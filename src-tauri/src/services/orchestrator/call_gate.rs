@@ -196,8 +196,8 @@ pub(super) struct LiveChecks<'a> {
 }
 
 impl CallChecks for LiveChecks<'_> {
-    /// The run's device and its level, read now: a level changed, a device
-    /// revoked or locked while the run goes on counts from the next call
+    /// The run's device, its level and what it's trusted with, read now: a
+    /// change while the run goes on counts from the next call
     async fn phone(&self, call: &PlannedCall) -> Result<Option<PhoneVerdict>, String> {
         let run_id = self.ctx.run_id.clone();
         let level = self
@@ -211,10 +211,14 @@ impl CallChecks for LiveChecks<'_> {
                 let Some(device) = controls::asked_from(&run) else {
                     return Ok(None);
                 };
-                Ok(Some(own_devices::store::ask_level_now(conn, device)?))
+                let level = own_devices::store::ask_level_now(conn, device)?;
+                let trusted = own_devices::store::trusted_tools(conn, device)?;
+                Ok(Some((level, trusted, device.to_string())))
             })
             .await?;
-        Ok(level.map(|level| controls::verdict(level, &call.tool)))
+        Ok(level.map(|(level, trusted, device)| {
+            controls::verdict_today(level, &call.tool, &trusted, &device, db::now_ms())
+        }))
     }
 
     /// A broken policy stops the call later, in `execute_tool`

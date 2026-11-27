@@ -14,6 +14,7 @@ import {
   useRevokeDevice,
   useStartPairing,
   useSetDeviceAskLevel,
+  useSetDeviceTrust,
   useUnlockDevice,
 } from '@/hooks/useOwnDevices'
 import type { AskLevel, DeviceView, PairingView } from '@/lib/bindings'
@@ -226,6 +227,42 @@ function ConfirmPhone({
 /** Phone Controls, the most a phone may do first */
 const ASK_LEVELS: AskLevel[] = ['confirm', 'answer', 'off']
 
+/** What the person trusts a phone to do without a yes, each removable */
+function TrustedList({ device }: { device: DeviceView }) {
+  const { t } = useTranslation()
+  const setTrust = useSetDeviceTrust()
+  if (device.trusted.length === 0) return null
+  return (
+    <div data-testid="device-trusted" className="mt-1 text-xs">
+      <p className="text-muted-foreground">{t('devices.trust.label')}</p>
+      <ul className="flex flex-wrap gap-2">
+        {device.trusted.map(tool => (
+          <li key={tool} className="flex items-center gap-1">
+            {t(`devices.trust.tool.${tool}`, { defaultValue: tool })}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2"
+              aria-label={t('devices.trust.remove', {
+                action: t(`devices.trust.tool.${tool}`, { defaultValue: tool }),
+              })}
+              onClick={() =>
+                setTrust.mutate({
+                  deviceId: device.deviceId,
+                  tool,
+                  trusted: false,
+                })
+              }
+            >
+              {t('devices.trust.removeShort')}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function DeviceList({ devices }: { devices: DeviceView[] }) {
   const { t } = useTranslation()
   const revoke = useRevokeDevice()
@@ -281,6 +318,7 @@ function DeviceList({ devices }: { devices: DeviceView[] }) {
                   {t('devices.lockedHint')}
                 </p>
               )}
+              <TrustedList device={device} />
             </div>
             {(device.status === 'active' || device.status === 'locked') && (
               <NativeSelect

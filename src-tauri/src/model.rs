@@ -259,6 +259,10 @@ pub struct PendingApproval {
 /// run goes on without that call (one hour)
 pub const APPROVAL_TTL_MS: i64 = 60 * 60 * 1000;
 
+/// How long an approval of a run asked from a phone waits: a day, so it
+/// still waits when the person is home (`own_devices::controls`)
+pub const PHONE_APPROVAL_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum AttentionKind {

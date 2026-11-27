@@ -54,6 +54,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(12, "012_lock_box.sql"),
     migration!(13, "013_device_ask_level.sql"),
     migration!(14, "014_todo_context.sql"),
+    migration!(15, "015_device_trust.sql"),
 ];
 
 /// The schema version this build writes: the last migration's number.

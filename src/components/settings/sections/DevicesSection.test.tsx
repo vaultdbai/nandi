@@ -26,6 +26,7 @@ const device = (patch: Partial<DeviceView>): DeviceView => ({
   online: false,
   failedPins: 0,
   askLevel: 'confirm',
+  trusted: [],
   ...patch,
 })
 
@@ -155,5 +156,36 @@ describe('Settings › Your devices', () => {
         'answer'
       )
     )
+  })
+
+  it('lists what a phone does without asking, each removable', async () => {
+    const user = userEvent.setup()
+    mocks().listOwnDevices = ok(
+      overview({ devices: [device({ trusted: ['todo_done'] })] })
+    )
+    mocks().setOwnDeviceTrust = ok(null)
+    render(<DevicesSection />)
+    const trusted = await screen.findByTestId('device-trusted')
+    expect(trusted).toHaveTextContent('Does without asking:')
+    expect(trusted).toHaveTextContent('Mark a to-do done')
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Stop trusting it to Mark a to-do done',
+      })
+    )
+    await waitFor(() =>
+      expect(mocks().setOwnDeviceTrust).toHaveBeenCalledWith(
+        DEVICE,
+        'todo_done',
+        false
+      )
+    )
+  })
+
+  it('shows nothing trusted when nothing is', async () => {
+    mocks().listOwnDevices = ok(overview({ devices: [device({})] }))
+    render(<DevicesSection />)
+    await screen.findByRole('combobox', { name: "What Ada's phone may ask" })
+    expect(screen.queryByTestId('device-trusted')).toBeNull()
   })
 })

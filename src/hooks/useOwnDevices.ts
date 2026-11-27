@@ -77,3 +77,21 @@ export function useSetDeviceAskLevel() {
     { invalidates: ownDeviceQueryKeys.all }
   )
 }
+
+/** Trusts a paired phone with an action from the fixed list, or no longer */
+export function useSetDeviceTrust() {
+  return useClientMutation(
+    (input: { deviceId: string; tool: string; trusted: boolean }) =>
+      client.setOwnDeviceTrust(input.deviceId, input.tool, input.trusted),
+    { invalidates: ownDeviceQueryKeys.all }
+  )
+}
+
+/** What a waiting approval of a phone's ask could trust that phone with */
+export function useTrustOffer(approvalId: string, enabled: boolean) {
+  return useClientQuery(
+    [...ownDeviceQueryKeys.all, 'offer', approvalId],
+    () => client.ownDeviceTrustOffer(approvalId),
+    { enabled }
+  )
+}

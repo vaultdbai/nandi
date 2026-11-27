@@ -124,6 +124,18 @@ pub struct DeviceView {
     pub failed_pins: u32,
     /// How much it may ask (Phone Controls)
     pub ask_level: controls::AskLevel,
+    /// What the person trusts it to do without a yes (migration 015)
+    pub trusted: Vec<String>,
+}
+
+/// An approval of a phone's ask the person may also trust that phone with
+/// from now on ("Always allow from <phone>")
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrustOffer {
+    pub device_id: String,
+    pub device_name: String,
+    pub tool: String,
 }
 
 /// Settings › Your devices
@@ -180,6 +192,24 @@ fn next_seq() -> u64 {
 }
 
 /// How the decisions record names a device
+/// The paired device run `run_id` was asked from, as a record names it
+/// ("Ada's phone (device.…)"), if any
+pub async fn device_of_run(db: &Db, run_id: &str) -> Option<String> {
+    let run_id = run_id.to_string();
+    db.call(move |conn| {
+        let Some(run) = crate::db::get_run(conn, &run_id)? else {
+            return Ok(None);
+        };
+        let Some(device) = controls::asked_from(&run) else {
+            return Ok(None);
+        };
+        Ok(store::get(conn, device)?.map(|row| label(&row)))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 fn label(row: &DeviceRow) -> String {
     format!("{} ({})", row.name, row.device_id)
 }
@@ -320,10 +350,22 @@ impl OwnDevices {
         };
         let mut rows = self.rows().await?;
         self.reconcile(&mut rows, &remote).await;
-        let devices = rows
+        let mut devices: Vec<DeviceView> = rows
             .iter()
             .map(|row| view(row, remote.iter().find(|d| d.device_id == row.device_id)))
             .collect();
+        let ids: Vec<String> = devices.iter().map(|d| d.device_id.clone()).collect();
+        let trusted = self
+            .db
+            .call(move |conn| {
+                ids.iter()
+                    .map(|id| store::trusted_tools(conn, id))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .await?;
+        for (device, trusted) in devices.iter_mut().zip(trusted) {
+            device.trusted = trusted;
+        }
         Ok(DevicesOverview {
             connected: true,
             relay_needs_update: false,
@@ -536,6 +578,61 @@ impl OwnDevices {
         }
         self.emit(Some(device_id));
         Ok(())
+    }
+
+    /// Trusts a paired phone with `tool` (one on `controls::TRUSTABLE`), or
+    /// no longer. Only from the computer: a phone has no call for it.
+    pub async fn set_trust(
+        &self,
+        device_id: &str,
+        tool: &str,
+        trusted: bool,
+    ) -> Result<(), String> {
+        let (id, name) = (device_id.to_string(), tool.to_string());
+        let done = self
+            .db
+            .call(move |conn| {
+                if trusted {
+                    store::trust(conn, &id, &name, now_ms())
+                } else {
+                    store::untrust(conn, &id, &name).map(|_| true)
+                }
+            })
+            .await?;
+        if !done {
+            return Err(format!("A paired phone can't be trusted with {tool}"));
+        }
+        self.emit(Some(device_id));
+        Ok(())
+    }
+
+    /// What approval `approval_id` lets the person trust, if anything: a
+    /// waiting call of a run asked from a paired phone, on the fixed list
+    pub async fn trust_offer(&self, approval_id: &str) -> Result<Option<TrustOffer>, String> {
+        let id = approval_id.to_string();
+        self.db
+            .call(move |conn| {
+                let Some(approval) = crate::db::get_approval(conn, &id)? else {
+                    return Ok(None);
+                };
+                if !controls::trustable(&approval.tool) {
+                    return Ok(None);
+                }
+                let Some(run) = crate::db::get_run(conn, &approval.run_id)? else {
+                    return Ok(None);
+                };
+                let Some(device_id) = controls::asked_from(&run) else {
+                    return Ok(None);
+                };
+                Ok(store::get(conn, device_id)?
+                    .filter(|row| row.state == RowState::Active)
+                    .map(|row| TrustOffer {
+                        device_id: row.device_id,
+                        device_name: row.name,
+                        tool: approval.tool,
+                    }))
+            })
+            .await
     }
 
     pub async fn unlock(&self, device_id: &str, new_pin: Option<String>) -> Result<(), String> {
@@ -835,12 +932,16 @@ impl OwnDevices {
             Err(e) => return Answer::refused(codes::FAILED, e),
         };
         let todos = self.inbox.todos().await.unwrap_or_default();
+        let mut listed = Vec::new();
+        for a in approvals.into_iter().take(wire::MAX_ITEMS) {
+            let why = self.desktop_only(&a).await;
+            listed.push((a, why));
+        }
         Answer::Inbox {
-            approvals: approvals
+            approvals: listed
                 .into_iter()
-                .take(wire::MAX_ITEMS)
-                .map(|a| PhoneApproval {
-                    desktop_only: desktop_only::reason(&a.tool, &a.args).map(str::to_string),
+                .map(|(a, why)| PhoneApproval {
+                    desktop_only: why.map(str::to_string),
                     title: wire::short(&a.tool, wire::MAX_TITLE_CHARS),
                     detail: wire::short(&a.args.to_string(), wire::MAX_DETAIL_CHARS),
                     id: a.id,
@@ -853,6 +954,18 @@ impl OwnDevices {
                 .into_iter()
                 .take(wire::MAX_ITEMS)
                 .collect::<Vec<PhoneTodo>>(),
+        }
+    }
+
+    /// Why only the computer may approve `approval`, if so: what it does, or
+    /// that a phone asked for it. Unsure counts as asked from a phone.
+    async fn desktop_only(&self, approval: &crate::model::PendingApproval) -> Option<&'static str> {
+        if let Some(why) = desktop_only::reason(&approval.tool, &approval.args) {
+            return Some(why);
+        }
+        match self.inbox.asked_from_a_phone(approval.run_id.clone()).await {
+            Ok(false) => None,
+            Ok(true) | Err(_) => Some(desktop_only::ASKED_FROM_A_PHONE),
         }
     }
 
@@ -877,7 +990,7 @@ impl OwnDevices {
             return Answer::refused(codes::ITEM_NOT_FOUND, "Nothing waits for that any more");
         };
         if decision == ApprovalDecision::Approved {
-            if let Some(why) = desktop_only::reason(&approval.tool, &approval.args) {
+            if let Some(why) = self.desktop_only(&approval).await {
                 return Answer::refused(
                     codes::DESKTOP_ONLY,
                     format!("Approve this on your computer. {why}."),
@@ -989,6 +1102,7 @@ fn view(row: &DeviceRow, remote: Option<&OwnDevice>) -> DeviceView {
         online: remote.is_some_and(|d| d.online),
         failed_pins: row.failed_pins,
         ask_level: row.ask_level,
+        trusted: Vec::new(),
     }
 }
 

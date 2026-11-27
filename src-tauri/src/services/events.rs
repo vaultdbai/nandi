@@ -934,9 +934,15 @@ impl EventBus {
         let (ctx, call) = (ctx.clone(), call.clone());
         self.commit(move |conn, outbox| {
             let approval_id = uuid::Uuid::new_v4().to_string();
-            // A hand-over waits for the person to finish in the browser
+            // A hand-over waits for the person to finish in the browser; a
+            // phone's ask waits for them to be home
+            let from_a_phone = db::get_run(conn, &ctx.run_id)?.is_some_and(|run| {
+                crate::services::own_devices::controls::asked_from(&run).is_some()
+            });
             let ttl = if crate::services::pilots::handover::is_hand_over(&call.tool) {
                 crate::services::pilots::handover::TTL_MS
+            } else if from_a_phone {
+                crate::model::PHONE_APPROVAL_TTL_MS
             } else {
                 crate::model::APPROVAL_TTL_MS
             };

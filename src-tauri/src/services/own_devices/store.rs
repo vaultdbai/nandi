@@ -5,7 +5,7 @@
 use nandi_protocol::PublicKeys;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use super::controls::AskLevel;
+use super::controls::{self, AskLevel};
 
 /// Where a device is, as this Nandi keeps it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +117,40 @@ pub fn ask_level_now(conn: &Connection, device_id: &str) -> rusqlite::Result<Opt
     Ok(get(conn, device_id)?
         .filter(|row| row.state == RowState::Active && !row.is_locked())
         .map(|row| row.ask_level))
+}
+
+/// The tools the person trusts `device_id` with (migration 015), in the
+/// order granted
+pub fn trusted_tools(conn: &Connection, device_id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT tool FROM own_device_trust WHERE device_id = ?1 ORDER BY granted_at, tool",
+    )?;
+    let rows = stmt.query_map([device_id], |row| row.get(0))?;
+    rows.collect()
+}
+
+/// Trusts an active `device_id` with `tool`, one on the fixed list
+/// ([`controls::trustable`]). `false`: not such a device or tool.
+pub fn trust(conn: &Connection, device_id: &str, tool: &str, at: i64) -> rusqlite::Result<bool> {
+    let active = get(conn, device_id)?.is_some_and(|row| row.state == RowState::Active);
+    if !active || !controls::trustable(tool) {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO own_device_trust (device_id, tool, granted_at)
+         VALUES (?1, ?2, ?3)",
+        params![device_id, tool, at],
+    )?;
+    Ok(true)
+}
+
+/// No longer trusts `device_id` with `tool`. `false`: it wasn't.
+pub fn untrust(conn: &Connection, device_id: &str, tool: &str) -> rusqlite::Result<bool> {
+    let gone = conn.execute(
+        "DELETE FROM own_device_trust WHERE device_id = ?1 AND tool = ?2",
+        params![device_id, tool],
+    )?;
+    Ok(gone == 1)
 }
 
 /// Every device, oldest first

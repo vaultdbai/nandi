@@ -83,6 +83,8 @@ beforeEach(() => {
     listRequestReturns: ok([]),
     getNandiDigest: ok({ since: null, items: [], queue: [] }),
     approveAction: ok(null),
+    ownDeviceTrustOffer: ok(null),
+    setOwnDeviceTrust: ok(null),
     dismissWork: ok(null),
     sendInboxMessage: ok({
       runId: 'run-1',
@@ -127,6 +129,41 @@ describe('an Inbox item’s Ask chat', () => {
         'ap1',
         'approved'
       )
+    )
+  })
+
+  it('trusts the phone that asked, from now on, and approves', async () => {
+    const user = userEvent.setup()
+    Object.assign(commands, {
+      openInboxThread: ok(thread({})),
+      listPendingApprovals: ok([approval]),
+      ownDeviceTrustOffer: ok({
+        deviceId: 'device.1',
+        deviceName: "Ada's phone",
+        tool: 'todo_done',
+      }),
+    })
+    render(<InboxItemThreadView conversationId="inbox:approval:ap1" />)
+    const card = await screen.findByTestId('approval-card')
+    expect(
+      await within(card).findByRole('button', { name: 'Allow once' })
+    ).toBeInTheDocument()
+    await user.click(
+      within(card).getByRole('button', {
+        name: "Always allow from Ada's phone",
+      })
+    )
+    await waitFor(() =>
+      expect(mocks().approveAction).toHaveBeenCalledWith(
+        'writer',
+        'ap1',
+        'approved'
+      )
+    )
+    expect(mocks().setOwnDeviceTrust).toHaveBeenCalledWith(
+      'device.1',
+      'todo_done',
+      true
     )
   })
 

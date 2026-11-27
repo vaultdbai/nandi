@@ -67,6 +67,14 @@ impl FakeInbox {
 }
 
 impl PhoneInbox for FakeInbox {
+    /// A run whose id starts `phone-` was asked from a phone
+    fn asked_from_a_phone(
+        &self,
+        run_id: String,
+    ) -> futures_util::future::BoxFuture<'_, Result<bool, String>> {
+        Box::pin(async move { Ok(run_id.starts_with("phone-")) })
+    }
+
     fn approvals(
         &self,
     ) -> futures_util::future::BoxFuture<'_, Result<Vec<PendingApproval>, String>> {
@@ -659,6 +667,60 @@ async fn risky_approvals_are_refused_from_a_device_but_may_be_declined() {
     let pair = json!({"id": "c", "op": "pair"});
     let answer = answer_of(home.devices.on_envelope(phone.seal(pair)).await.unwrap());
     assert_eq!(refusal_code(&answer), codes::UNKNOWN_COMMAND);
+}
+
+#[tokio::test]
+async fn a_phone_is_trusted_only_with_what_is_on_the_list() {
+    let home = Home::start().await;
+    let phone = home.paired_phone().await;
+    let id = phone.device_id.clone();
+    assert!(home.devices.set_trust(&id, "shell", true).await.is_err());
+    assert!(home
+        .devices
+        .set_trust("device.gone", "todo_done", true)
+        .await
+        .is_err());
+    home.devices
+        .set_trust(&id, "todo_done", true)
+        .await
+        .unwrap();
+    let overview = home.devices.overview().await.unwrap();
+    assert_eq!(overview.devices[0].trusted, vec!["todo_done".to_string()]);
+    home.devices
+        .set_trust(&id, "todo_done", false)
+        .await
+        .unwrap();
+    let overview = home.devices.overview().await.unwrap();
+    assert!(overview.devices[0].trusted.is_empty());
+}
+
+#[tokio::test]
+async fn what_a_phone_asked_for_is_approved_on_the_computer() {
+    let home = Home::start().await;
+    home.inbox.waiting("a1", "write_file");
+    home.inbox.approvals.lock().unwrap()[0].run_id = "phone-r1".into();
+    let mut phone = home.paired_phone().await;
+    let list = answer_of(
+        home.devices
+            .on_envelope(phone.seal(json!({"id": "c", "op": "inbox"})))
+            .await
+            .unwrap(),
+    );
+    let Answer::Inbox { approvals, .. } = list else {
+        panic!("{list:?}")
+    };
+    assert_eq!(
+        approvals[0].desktop_only.as_deref(),
+        Some(desktop_only::ASKED_FROM_A_PHONE)
+    );
+    let approve = json!({"id": "c", "op": "approve", "itemId": "a1", "pin": PIN});
+    let answer = answer_of(home.devices.on_envelope(phone.seal(approve)).await.unwrap());
+    assert_eq!(refusal_code(&answer), codes::DESKTOP_ONLY);
+    assert!(home.inbox.decided().is_empty());
+    // Declining never widens: still from the phone
+    let decline = json!({"id": "c", "op": "decline", "itemId": "a1", "pin": PIN});
+    let answer = answer_of(home.devices.on_envelope(phone.seal(decline)).await.unwrap());
+    assert!(matches!(answer, Answer::Decided { .. }), "{answer:?}");
 }
 
 #[tokio::test]
@@ -1265,17 +1327,21 @@ async fn asking_from_a_phone_set_to_off_is_refused_and_the_level_is_kept() {
         .is_err());
 }
 
-/// A phone at `level` asks for a change (a to-do) the agent's own rules let through
-/// without asking; what happens to that call
-async fn a_write_asked_at(level: controls::AskLevel) -> (AppState, bool, String) {
+/// A phone at `level`, trusted with `trusted`, asks for a change (`tool`)
+/// the agent's own rules let through without asking; what happens to that call
+async fn a_call_asked_at(
+    level: controls::AskLevel,
+    tool: &str,
+    trusted: &[&'static str],
+) -> (AppState, bool, String, Option<TrustOffer>) {
     let state = AppState::for_tests(Vec::new());
     crate::services::builtin_agents::seed(state.store().layout()).unwrap();
     state.store().load().unwrap();
     let script = json!({
         "agent": [
             { "text": "Noting it.", "toolCalls": [{
-                "tool": "todo_add",
-                "args": {"title": "Rent is paid"},
+                "tool": tool,
+                "args": {"text": "Rent is paid"},
                 "result": "added", "requiresApproval": false
             }] },
             { "text": "Done." }
@@ -1305,6 +1371,18 @@ async fn a_write_asked_at(level: controls::AskLevel) -> (AppState, bool, String)
         .set_ask_level(&phone.device_id, level)
         .await
         .unwrap();
+    let device = phone.device_id.clone();
+    let trusted = trusted.to_vec();
+    state
+        .db()
+        .call(move |conn| {
+            for tool in trusted {
+                assert!(store::trust(conn, &device, tool, 1)?, "{tool}");
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
     let answer = answer_of(
         home.devices
             .on_envelope(phone.seal(ask("Note that the rent is paid", None, Some(PIN))))
@@ -1316,12 +1394,19 @@ async fn a_write_asked_at(level: controls::AskLevel) -> (AppState, bool, String)
     };
     // Either the call waits for a yes, or the run ends without it
     let mut waited = false;
+    let mut offer = None;
     for _ in 0..500 {
-        if !crate::services::chat::list_pending_approvals(&state)
+        let pending = crate::services::chat::list_pending_approvals(&state)
             .await
-            .unwrap()
-            .is_empty()
-        {
+            .unwrap();
+        if let Some(approval) = pending.first() {
+            // It waits a day, for the person to be home
+            let waits = approval.expires_at.unwrap() - approval.created_at;
+            assert!(
+                waits >= (crate::model::PHONE_APPROVAL_TTL_MS - 60_000) as f64,
+                "{waits}"
+            );
+            offer = home.devices.trust_offer(&approval.id).await.unwrap();
             waited = true;
             break;
         }
@@ -1351,19 +1436,42 @@ async fn a_write_asked_at(level: controls::AskLevel) -> (AppState, bool, String)
             "
 ",
         );
-    (state, waited, said)
+    (state, waited, said, offer)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn with_your_yes_every_action_waits_even_one_the_agent_would_run_unasked() {
-    let (state, waited, _) = a_write_asked_at(controls::AskLevel::Confirm).await;
+    let (state, waited, _, offer) =
+        a_call_asked_at(controls::AskLevel::Confirm, "todo_done", &[]).await;
     assert!(waited, "a phone-started write waits for the person");
+    // The card on the computer may trust the phone with it from now on
+    let offer = offer.expect("todo_done is on the fixed list");
+    assert_eq!(offer.tool, "todo_done");
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_trusted_with_an_action_does_it_without_a_yes() {
+    let (state, waited, said, _) =
+        a_call_asked_at(controls::AskLevel::Confirm, "todo_done", &["todo_done"]).await;
+    assert!(!waited, "trusted on this phone: no yes");
+    assert!(!said.contains("This phone may"), "not refused: {said}");
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_your_yes_a_reminder_from_the_road_needs_no_yes() {
+    let (state, waited, said, _) =
+        a_call_asked_at(controls::AskLevel::Confirm, "todo_add", &[]).await;
+    assert!(!waited, "adding to the own list waits for nobody");
+    assert!(!said.contains("This phone may"), "not refused: {said}");
     state.shutdown();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn answer_only_refuses_every_action_and_still_answers() {
-    let (state, waited, said) = a_write_asked_at(controls::AskLevel::Answer).await;
+    let (state, waited, said, _) =
+        a_call_asked_at(controls::AskLevel::Answer, "todo_done", &[]).await;
     assert!(!waited, "nothing to approve: the write is refused");
     assert!(said.contains("only ask for answers"), "{said}");
     state.shutdown();

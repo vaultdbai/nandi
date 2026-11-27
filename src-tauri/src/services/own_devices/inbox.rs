@@ -43,6 +43,10 @@ pub trait PhoneInbox: Send + Sync {
         run_id: String,
         device: String,
     ) -> BoxFuture<'_, Result<(), String>>;
+
+    /// Whether run `run_id` was asked from a phone: its approvals are
+    /// for the computer only
+    fn asked_from_a_phone(&self, run_id: String) -> BoxFuture<'_, Result<bool, String>>;
 }
 
 /// The app's own Inbox
@@ -132,6 +136,19 @@ impl PhoneInbox for AppInbox {
             )
             .await
             .map(|_| ())
+        }
+        .boxed()
+    }
+
+    fn asked_from_a_phone(&self, run_id: String) -> BoxFuture<'_, Result<bool, String>> {
+        async move {
+            self.state
+                .db()
+                .call(move |conn| {
+                    Ok(crate::db::get_run(conn, &run_id)?
+                        .is_some_and(|run| super::controls::asked_from(&run).is_some()))
+                })
+                .await
         }
         .boxed()
     }

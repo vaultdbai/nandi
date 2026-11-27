@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Clock, Pencil, ShieldAlert, X } from 'lucide-react'
+import { Check, CheckCheck, Clock, Pencil, ShieldAlert, X } from 'lucide-react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,6 +29,7 @@ import {
   minutes,
 } from '@/components/inbox/approval-model'
 import { useNetworkSnapshot } from '@/hooks/useNetwork'
+import { useSetDeviceTrust, useTrustOffer } from '@/hooks/useOwnDevices'
 import { useSavePreview } from '@/hooks/useSavePreview'
 import { openEditInStudio } from '@/lib/ask'
 import { ActionPlanPreview } from '@/components/ask/ActionPlanPreview'
@@ -162,6 +163,10 @@ function ToolApprovalCard({
     ? saveDraft(message.args, savePreview.data?.id || null)
     : null
   const clock = approvalClock(now, message.createdAt, message.expiresAt)
+  // A phone's ask: the person may trust that phone with it from now on
+  const offer = useTrustOffer(message.id, pending && !!onDecide && !saving)
+  const trustPhone = useSetDeviceTrust()
+  const trust = offer.data ?? null
 
   // The status changes when Rust's approval_resolved event arrives; until
   // then, block double submits (and re-enable if the command failed)
@@ -169,6 +174,23 @@ function ToolApprovalCard({
     if (!onDecide) return
     setSubmitting(true)
     if (!(await onDecide(message.id, decision))) setSubmitting(false)
+  }
+
+  // Trust first: a trust that failed leaves the call waiting
+  const alwaysAllow = async () => {
+    if (!trust) return
+    setSubmitting(true)
+    try {
+      await trustPhone.mutateAsync({
+        deviceId: trust.deviceId,
+        tool: trust.tool,
+        trusted: true,
+      })
+    } catch {
+      setSubmitting(false)
+      return
+    }
+    await decide('approved')
   }
 
   return (
@@ -269,6 +291,17 @@ function ToolApprovalCard({
               {t('savePreview.edit')}
             </Button>
           )}
+          {trust && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={submitting}
+              onClick={() => void alwaysAllow()}
+            >
+              <CheckCheck />
+              {t('approval.alwaysFromPhone', { phone: trust.deviceName })}
+            </Button>
+          )}
           <Button
             size="sm"
             disabled={
@@ -282,7 +315,9 @@ function ToolApprovalCard({
               ? t('savePreview.create')
               : summary.key === 'pilotSetup'
                 ? t('approval.install')
-                : t('approval.approve')}
+                : trust
+                  ? t('approval.allowOnce')
+                  : t('approval.approve')}
           </Button>
         </div>
       )}

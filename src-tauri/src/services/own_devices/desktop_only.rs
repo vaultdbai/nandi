@@ -54,6 +54,10 @@ const RISKY_WORDS: &[&str] = &[
 
 /// Why the approval of `tool` with `args` can only be given on the
 /// computer, or `None` when a phone may give it
+/// Why a phone may not approve an action a phone asked for: asking and
+/// approving from one phone would let one stolen PIN do both
+pub const ASKED_FROM_A_PHONE: &str = "A phone asked for it";
+
 pub fn reason(tool: &str, args: &Value) -> Option<&'static str> {
     if tool == crate::services::access::ACCESS_TOOL {
         return Some("It gives an agent new access");

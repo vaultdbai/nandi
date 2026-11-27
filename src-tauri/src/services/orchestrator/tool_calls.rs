@@ -162,7 +162,15 @@ pub(super) async fn run_call(
                     }
                 }
                 Some(state) => {
-                    todos::tool::call(&state, &ctx.agent_id, &call.tool, &call.args).await
+                    let done = todos::tool::call(&state, &ctx.agent_id, &call.tool, &call.args);
+                    // Asked from a phone: the record names it
+                    match crate::services::own_devices::device_of_run(state.db(), &ctx.run_id).await
+                    {
+                        Some(device) => {
+                            crate::services::inbox::audit::on_device(device, done).await
+                        }
+                        None => done.await,
+                    }
                 }
                 None => ToolOutcome {
                     result: format!("Tool '{}' is not available right now", call.tool),

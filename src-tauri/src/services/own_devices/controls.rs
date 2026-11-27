@@ -5,13 +5,18 @@
 //! | Level                           | A phone-started run may                                  |
 //! | ------------------------------- | -------------------------------------------------------- |
 //! | [`AskLevel::Answer`]            | read what the agent may already read, and answer         |
-//! | [`AskLevel::Confirm`] (default) | act, but every action waits for the person's yes         |
+//! | [`AskLevel::Confirm`] (default) | act, but every action waits for the person's yes, except |
+//! |                                 | adding to their own to-do list ([`adds_to_own_list`])    |
+//! |                                 | and what they trust the phone with ([`trustable`])       |
 //! | [`AskLevel::Off`]               | nothing: the phone only approves, asks are refused       |
 //!
 //! At every level a phone never creates agents or automations, gives new
 //! access or changes settings ([`never_from_a_phone`]), and never unlocks a
 //! Lock box key that asks each time (`lock_box::release`). A run whose
 //! device is gone (revoked) or locked does nothing either.
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -100,9 +105,79 @@ pub fn only_reads(tool: &str) -> bool {
         || crate::services::run_plan::tool::is_plan_tool(tool)
 }
 
+/// Adding a to-do or reminder to the person's own list: it reaches nobody,
+/// is in Decisions and is undone in one tap, so a phone set to Do, with
+/// your yes adds it without a yes. Marking one done stays an action.
+pub fn adds_to_own_list(tool: &str) -> bool {
+    tool == crate::services::gateway::todos::tool::ADD
+}
+
+/// What a person may trust a phone to do without a yes, granted on the
+/// computer (`store::trust`): only what stays in their own list, undone in
+/// one tap. Never sending, paying, files, the browser or other people.
+const TRUSTABLE: &[&str] = &[crate::services::gateway::todos::tool::DONE];
+
+pub fn trustable(tool: &str) -> bool {
+    TRUSTABLE.contains(&tool)
+}
+
+/// The most actions a phone does without a yes in a day (owner,
+/// 2026-11-27); after that they wait for a yes again. A runaway loop stops
+/// there.
+pub const DAILY_CAP: u32 = 20;
+
+/// Each phone's actions done without a yes today, in memory: a restart
+/// starts the count again
+#[derive(Debug, Default)]
+pub struct DailyCap {
+    uses: HashMap<String, (i64, u32)>,
+}
+
+impl DailyCap {
+    /// Takes one of `device`'s actions for `day` (days since the epoch, in
+    /// UTC). `false`: none left, so it waits for a yes.
+    pub fn take(&mut self, device: &str, day: i64) -> bool {
+        let entry = self.uses.entry(device.to_string()).or_insert((day, 0));
+        if entry.0 != day {
+            *entry = (day, 0);
+        }
+        if entry.1 >= DAILY_CAP {
+            return false;
+        }
+        entry.1 += 1;
+        true
+    }
+}
+
+static TODAY: LazyLock<Mutex<DailyCap>> = LazyLock::new(Mutex::default);
+
+/// [`verdict`] with the daily cap: an action allowed without a yes (not a
+/// read) takes one of the phone's 20 for today, or waits for a yes
+pub fn verdict_today(
+    level: Option<AskLevel>,
+    tool: &str,
+    trusted: &[String],
+    device: &str,
+    now_ms: i64,
+) -> PhoneVerdict {
+    let verdict = verdict(level, tool, trusted);
+    if verdict != PhoneVerdict::Allow || only_reads(tool) {
+        return verdict;
+    }
+    let day = now_ms.div_euclid(24 * 60 * 60 * 1000);
+    let mut today = TODAY.lock().unwrap_or_else(|e| e.into_inner());
+    if today.take(device, day) {
+        PhoneVerdict::Allow
+    } else {
+        PhoneVerdict::NeedsYes
+    }
+}
+
 /// What `level` lets a phone-started run do with `tool`. `None` for the
 /// level: the device is gone or locked, and the run does nothing.
-pub fn verdict(level: Option<AskLevel>, tool: &str) -> PhoneVerdict {
+/// `trusted`: the tools the person trusts this phone with (migration 015);
+/// only those on the fixed list count.
+pub fn verdict(level: Option<AskLevel>, tool: &str, trusted: &[String]) -> PhoneVerdict {
     if never_from_a_phone(tool) {
         return PhoneVerdict::Refuse(
             "Not from a phone: making agents or automations, new access and settings are \
@@ -116,6 +191,11 @@ pub fn verdict(level: Option<AskLevel>, tool: &str) -> PhoneVerdict {
                 .to_string(),
         ),
         Some(_) if only_reads(tool) => PhoneVerdict::Allow,
+        Some(AskLevel::Confirm)
+            if adds_to_own_list(tool) || (trustable(tool) && trusted.iter().any(|t| t == tool)) =>
+        {
+            PhoneVerdict::Allow
+        }
         Some(AskLevel::Answer) => PhoneVerdict::Refuse(
             "This phone may only ask for answers: no actions. Answer from what you can read, \
              or tell the person to do it on the computer."
@@ -147,7 +227,7 @@ mod tests {
     fn answer_only_reads_and_answers() {
         for tool in READS {
             assert_eq!(
-                verdict(Some(AskLevel::Answer), tool),
+                verdict(Some(AskLevel::Answer), tool, &[]),
                 PhoneVerdict::Allow,
                 "{tool}"
             );
@@ -155,7 +235,7 @@ mod tests {
         for tool in ACTIONS {
             assert!(
                 matches!(
-                    verdict(Some(AskLevel::Answer), tool),
+                    verdict(Some(AskLevel::Answer), tool, &[]),
                     PhoneVerdict::Refuse(_)
                 ),
                 "{tool}"
@@ -167,14 +247,14 @@ mod tests {
     fn do_with_your_yes_asks_for_every_action() {
         for tool in READS {
             assert_eq!(
-                verdict(Some(AskLevel::Confirm), tool),
+                verdict(Some(AskLevel::Confirm), tool, &[]),
                 PhoneVerdict::Allow,
                 "{tool}"
             );
         }
         for tool in ACTIONS {
             assert_eq!(
-                verdict(Some(AskLevel::Confirm), tool),
+                verdict(Some(AskLevel::Confirm), tool, &[]),
                 PhoneVerdict::NeedsYes,
                 "{tool}"
             );
@@ -182,11 +262,82 @@ mod tests {
     }
 
     #[test]
+    fn with_your_yes_adds_to_the_own_list_without_a_yes() {
+        assert_eq!(
+            verdict(Some(AskLevel::Confirm), "todo_add", &[]),
+            PhoneVerdict::Allow
+        );
+        assert_eq!(
+            verdict(Some(AskLevel::Confirm), "todo_done", &[]),
+            PhoneVerdict::NeedsYes
+        );
+        for level in [Some(AskLevel::Answer), Some(AskLevel::Off), None] {
+            assert!(
+                matches!(verdict(level, "todo_add", &[]), PhoneVerdict::Refuse(_)),
+                "{level:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_trusted_phone_marks_done_without_a_yes_and_nothing_else_widens() {
+        let trusted = vec!["todo_done".to_string(), "shell".to_string()];
+        assert_eq!(
+            verdict(Some(AskLevel::Confirm), "todo_done", &trusted),
+            PhoneVerdict::Allow
+        );
+        // Not on the fixed list: a row can't make it trusted
+        assert_eq!(
+            verdict(Some(AskLevel::Confirm), "shell", &trusted),
+            PhoneVerdict::NeedsYes
+        );
+        // Answer only and Off stay as they are
+        for level in [Some(AskLevel::Answer), Some(AskLevel::Off), None] {
+            assert!(
+                matches!(
+                    verdict(level, "todo_done", &trusted),
+                    PhoneVerdict::Refuse(_)
+                ),
+                "{level:?}"
+            );
+        }
+        assert!(trustable("todo_done"));
+        assert!(!trustable("todo_add"), "on from day one, never granted");
+        assert!(!trustable("gmail__send_message"));
+    }
+
+    #[test]
+    fn twenty_a_day_then_a_yes_again() {
+        let mut cap = DailyCap::default();
+        for _ in 0..DAILY_CAP {
+            assert!(cap.take("phone", 100));
+        }
+        assert!(!cap.take("phone", 100), "the 21st waits for a yes");
+        assert!(cap.take("other phone", 100), "each phone its own count");
+        assert!(cap.take("phone", 101), "a new day starts again");
+    }
+
+    #[test]
+    fn reads_never_count_against_the_cap() {
+        let device = "phone.reads-only";
+        for _ in 0..(DAILY_CAP * 2) {
+            assert_eq!(
+                verdict_today(Some(AskLevel::Confirm), "todo_list", &[], device, 0),
+                PhoneVerdict::Allow
+            );
+        }
+        assert_eq!(
+            verdict_today(Some(AskLevel::Confirm), "todo_add", &[], device, 0),
+            PhoneVerdict::Allow
+        );
+    }
+
+    #[test]
     fn off_a_gone_or_locked_device_does_nothing() {
         for level in [Some(AskLevel::Off), None] {
             for tool in READS.iter().chain(ACTIONS) {
                 assert!(
-                    matches!(verdict(level, tool), PhoneVerdict::Refuse(_)),
+                    matches!(verdict(level, tool, &[]), PhoneVerdict::Refuse(_)),
                     "{tool}"
                 );
             }
@@ -202,7 +353,7 @@ mod tests {
             None,
         ] {
             for tool in NEVER {
-                let PhoneVerdict::Refuse(why) = verdict(level, tool) else {
+                let PhoneVerdict::Refuse(why) = verdict(level, tool, &[]) else {
                     panic!("{tool} at {level:?}");
                 };
                 assert!(

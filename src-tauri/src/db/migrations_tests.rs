@@ -49,6 +49,10 @@ const SHIPPED: &[(&str, &str)] = &[
         "014_todo_context.sql",
         "adb3c21f4e42157115dd7998cc424c375ca6be8191dbecbe4095a28555729a1a",
     ),
+    (
+        "015_device_trust.sql",
+        "5ca70af03b2ca8a7acdeb549cf45bd8fc224c425996d823a5c38ba288c5ef7fc",
+    ),
 ];
 
 /// A person's rows as Nandi 0.1.0 wrote them
@@ -124,13 +128,13 @@ const AGENT_ID_COLUMNS: &[(&str, &str)] = &[
 
 /// Test-only steps after the shipped chain, the way a real one would look
 const ADD_A_COLUMN: Migration = Migration {
-    version: 15,
-    file: "015_runs_label.sql",
+    version: 16,
+    file: "016_runs_label.sql",
     sql: "ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT '';",
 };
 const REBUILD_CONVERSATIONS: Migration = Migration {
-    version: 16,
-    file: "016_rebuild_conversations.sql",
+    version: 17,
+    file: "017_rebuild_conversations.sql",
     sql: "CREATE TABLE conversations_new (
               id         TEXT PRIMARY KEY,
               agent_id   TEXT NOT NULL,
@@ -331,8 +335,9 @@ fn each_version_has_its_standing() {
         (11, Standing::Behind),
         (12, Standing::Behind),
         (13, Standing::Behind),
-        (14, Standing::Current),
-        (15, Standing::Newer),
+        (14, Standing::Behind),
+        (15, Standing::Current),
+        (16, Standing::Newer),
     ];
     for (version, expected) in cases {
         assert_eq!(standing(version, MIGRATIONS), expected, "version {version}");
@@ -497,18 +502,18 @@ fn a_new_database_gets_the_whole_schema_and_no_copy() {
 #[test]
 fn a_failed_migration_rolls_every_step_back() {
     let broken_sql = Migration {
-        version: 15,
-        file: "015_broken.sql",
+        version: 16,
+        file: "016_broken.sql",
         sql: "ALTER TABLE no_such_table ADD COLUMN x TEXT;",
     };
     // Deletes a conversation its messages and runs still point to
     let breaks_a_key = Migration {
-        version: 15,
-        file: "015_breaks_a_key.sql",
+        version: 16,
+        file: "016_breaks_a_key.sql",
         sql: "DELETE FROM conversations WHERE id = 'conv-cos';",
     };
     let cases = [
-        (broken_sql, "migration 015_broken.sql failed"),
+        (broken_sql, "migration 016_broken.sql failed"),
         (breaks_a_key, "lost the row they refer to"),
     ];
     for (failing, reason) in cases {
@@ -518,7 +523,7 @@ fn a_failed_migration_rolls_every_step_back() {
         let schema_before = schema(&conn);
 
         let error = upgrade(&conn, &chain(&[ADD_A_COLUMN, failing]), Some(&path)).unwrap_err();
-        assert!(error.contains("from version 2 to 15"), "{error}");
+        assert!(error.contains("from version 2 to 16"), "{error}");
         assert!(error.contains(reason), "{error}");
         assert!(error.contains("Nothing was changed"), "{error}");
         assert!(error.contains("state.db.bak-v2"), "{error}");
@@ -848,4 +853,37 @@ fn a_0_3_2_database_keeps_its_to_dos_with_no_context() {
     assert_eq!(todo.request, "Reply to the landlord");
     assert_eq!(todo.source_ref.as_deref(), Some("msg-1#1"));
     assert_eq!(todo.context, None);
+}
+
+#[test]
+fn a_0_3_3_database_trusts_its_phones_with_nothing_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let (conn, path) = v0_1_0_file(dir.path());
+    // Where Nandi 0.3.3 left it, with a paired phone
+    let at_014 = MIGRATIONS.iter().position(|m| m.version == 14).unwrap();
+    upgrade(&conn, &MIGRATIONS[..=at_014], Some(&path)).unwrap();
+    conn.execute(
+        "INSERT INTO own_devices (device_id, name, state, created_at)
+         VALUES ('device.1', 'Ada''s phone', 'active', 1)",
+        [],
+    )
+    .unwrap();
+    let before = rows(&conn);
+
+    let done = upgrade(&conn, MIGRATIONS, Some(&path)).unwrap();
+    assert!(matches!(
+        done,
+        Upgrade::Upgraded {
+            from: 14,
+            to: SCHEMA_VERSION,
+            ..
+        }
+    ));
+    assert!(dir.path().join("state.db.bak-v14").exists());
+    assert_rows_survived(&before, &rows(&conn));
+    assert!(
+        crate::services::own_devices::store::trusted_tools(&conn, "device.1")
+            .unwrap()
+            .is_empty()
+    );
 }

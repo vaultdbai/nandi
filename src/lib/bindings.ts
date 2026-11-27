@@ -3481,6 +3481,28 @@ async setOwnDeviceAskLevel(deviceId: string, level: AskLevel) : Promise<Result<n
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Trusts a paired phone with an action from the fixed list, or no longer (works offline)
+ */
+async setOwnDeviceTrust(deviceId: string, tool: string, trusted: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_own_device_trust", { deviceId, tool, trusted }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What a waiting approval of a phone's ask could trust that phone with
+ */
+async ownDeviceTrustOffer(approvalId: string) : Promise<Result<TrustOffer | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("own_device_trust_offer", { approvalId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async setTrustRelationship(instanceId: string, update: TrustUpdate) : Promise<Result<TrustRelationship, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_trust_relationship", { instanceId, update }) };
@@ -6240,7 +6262,11 @@ lastSeenAt: number | null; online: boolean; failedPins: number;
 /**
  * How much it may ask (Phone Controls)
  */
-askLevel: AskLevel }
+askLevel: AskLevel; 
+/**
+ * What the person trusts it to do without a yes (migration 015)
+ */
+trusted: string[] }
 /**
  * Settings › Your devices
  */
@@ -10255,6 +10281,11 @@ export type TrustAnswer =
  * Not now: hide what's there; a new refusal brings them back
  */
 "deny"
+/**
+ * An approval of a phone's ask the person may also trust that phone with
+ * from now on ("Always allow from <phone>")
+ */
+export type TrustOffer = { deviceId: string; deviceName: string; tool: string }
 export type TrustPolicy = "allow" | "deny" | 
 /**
  * The user approves each call (the default for unknown callers)
