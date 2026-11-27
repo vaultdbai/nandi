@@ -121,13 +121,13 @@ These turned up while building the catalog. In each case the catalog follows the
 
 ## Summary
 
-586 features to test: all 649 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
+587 features to test: all 650 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
 
 | Area                                        | File                                                               | Features |
 | ------------------------------------------- | ------------------------------------------------------------------ | -------- |
 | App shell, onboarding and settings          | [shell-onboarding-settings.md](./shell-onboarding-settings.md)     | 72       |
 | Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 94       |
-| Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 65       |
+| Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 66       |
 | Policies                                    | [policies.md](./policies.md)                                       | 16       |
 | Workflows, triggers, requests and Inbox     | [workflows-triggers-requests.md](./workflows-triggers-requests.md) | 94       |
 | Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 76       |
@@ -137,7 +137,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Status      | Count |
 | ----------- | ----- |
-| Shipped     | 558   |
+| Shipped     | 559   |
 | Removed     | 20    |
 | Partial     | 15    |
 | ?           | 11    |
@@ -145,14 +145,14 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Best automation layer | Count |
 | --------------------- | ----- |
-| `unit`                | 340   |
+| `unit`                | 341   |
 | `api`                 | 188   |
 | `manual`              | 33    |
 | `ui-e2e`              | 25    |
 
 | Needs relay | Count |
 | ----------- | ----- |
-| no          | 491   |
+| no          | 492   |
 | yes         | 95    |
 
 ## Master index
@@ -438,6 +438,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | SB-14 | Egress relay container (`nandi-egress`)                                                    | Shipped                                                                                    | api                 | no          |               |
 | SB-15 | Coding agents through the egress proxy, with their model hosts for the run only            | Shipped                                                                                    | api                 | no          |               |
 | SB-18 | The Lock box: keys agents use but never see                                                | Shipped (API keys through the proxy; 0.3.4: the box's own lock with a second step, pass... | unit + api + manual | no          |               |
+| SB-19 | Settings › Trust: every standing yes in one place                                          | Shipped (0.3.4)                                                                            | unit + api          | no          |               |
 
 ### Policies
 

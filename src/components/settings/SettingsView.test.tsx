@@ -37,6 +37,7 @@ describe('SettingsView', () => {
       'Auto-approve',
       'Cloud credentials',
       'Lock box',
+      'Trust',
       'Internet access',
       'Browser',
       'Backup',

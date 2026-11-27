@@ -9,8 +9,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         help, identity, images, knowme, live, llm_keys, lock_box, machine, manual_steps,
         marketplace, marketplace_search, mascot, memory, network, notes, own_devices, palette,
         pilots, policies, preferences, queue, reassign, relay, relay_capabilities, remote, repo,
-        requests, retro, runs, shared, snapshots, studio, tasks, tools, triggers, work,
-        workflow_builder, workflows, workspace,
+        requests, retro, runs, shared, snapshots, standing_trust, studio, tasks, tools, triggers,
+        work, workflow_builder, workflows, workspace,
     };
     use crate::services::a2a::reassign::TaskReassigned;
     use crate::services::a2a::returns::RequestReturned;
@@ -408,6 +408,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             lock_box::delete_lock_box_password,
             lock_box::allow_lock_box_sign_in,
             lock_box::remove_lock_box_sign_in,
+            standing_trust::get_standing_trust,
             own_devices::list_own_devices,
             own_devices::start_device_pairing,
             own_devices::confirm_own_device,

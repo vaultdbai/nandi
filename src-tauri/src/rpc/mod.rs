@@ -169,6 +169,7 @@ pub mod retro;
 pub mod runs;
 pub mod shared;
 pub mod snapshots;
+pub mod standing_trust;
 pub mod studio;
 pub mod tasks;
 pub mod tools;
@@ -208,6 +209,7 @@ const TABLES: &[&[(&str, Handler)]] = &[
     gateway::RPC,
     groups::RPC,
     lock_box::RPC,
+    standing_trust::RPC,
     own_devices::RPC,
     harness_sessions::RPC,
     harnesses::RPC,

@@ -1081,6 +1081,18 @@ The agent asks for a key by name when it calls a site through Nandi's egress pro
 
 **Signing in in the browser.** An agent with the browser can sign in to a site with your saved password: it opens the sign-in page and asks Nandi to fill it in (`browser_fill_login`). Nandi types the username and password itself; the agent never sees them. It works only on the saved site itself, over `https` (not `www.` of it, not a lookalike), and only while the box is unlocked. Each time, a card asks first: **Allow once**, or **Always allow <agent> to sign in to <site>**. Settings › Lock box lists the sign-ins you always allow, each with **Remove**. The card can't be approved from your phone.
 
+### Settings › Trust: everything you allowed for good
+
+**Settings › Trust** shows, in one place, everything you said yes to for good:
+
+- phones you let do something without asking (with the date);
+- agents you always allow to sign in to a site (with the date);
+- your auto-approve rules;
+- which agents may use which connectors;
+- the Lock box's keys: which agents may use each, and where.
+
+**Remove** takes one away at once, the same as removing it on its own page. A key's rules are changed in Settings › Lock box (**Open the Lock box**). This page never grants anything. If you allowed nothing yet, it says "Nothing is trusted yet."
+
 ### What never leaves the machine
 
 - **Secrets.** LLM keys, AWS keys, the GitHub token, trigger secrets, registry tokens and Lock box keys live in the OS keychain. Files in your repo hold references only (`nandi.llm.deepseek`), so the repo is safe to push, and pasting a key into a config file fails validation instead of being committed.

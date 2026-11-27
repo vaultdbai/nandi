@@ -83,6 +83,7 @@ pub mod selection;
 pub mod shared;
 pub mod shipped_files;
 pub mod snapshots;
+pub mod standing_trust;
 pub mod stop;
 pub mod studio;
 pub mod tools;

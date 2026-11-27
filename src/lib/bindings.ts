@@ -3554,6 +3554,17 @@ async removeLockBoxSignIn(agentId: string, site: string) : Promise<Result<null, 
 }
 },
 /**
+ * Phones trusted to act, sign-ins always allowed, auto-approve rules, connector access, and the Lock box keys' rules
+ */
+async getStandingTrust() : Promise<Result<TrustOverview, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_standing_trust") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The paired devices (`connected: false` without a relay)
  */
 async listOwnDevices() : Promise<Result<DevicesOverview, string>> {
@@ -7486,6 +7497,10 @@ export type KeyTestFailure =
  */
 "noKey" | "other"
 /**
+ * A Lock box key's rules: who may use it where (edited in Settings › Lock box)
+ */
+export type KeyTrust = { name: string; hosts: string[]; agents: string[]; lock: LockLevel }
+/**
  * One key as the Lock box page shows it. Never its value.
  */
 export type KeyView = { name: string; rules: KeyRules; 
@@ -8245,6 +8260,14 @@ who: string; instanceId: string;
  * The group it was asked of, when it went to a group
  */
 group?: string | null }
+/**
+ * A paired phone trusted with one action, without a yes each time
+ */
+export type PhoneTrust = { deviceId: string; deviceName: string; 
+/**
+ * The tool it may do (`todo_done`)
+ */
+tool: string; grantedAt: number }
 /**
  * What the phrase gets: a line, nothing more
  */
@@ -10530,6 +10553,10 @@ export type TrustAnswer =
  * from now on ("Always allow from <phone>")
  */
 export type TrustOffer = { deviceId: string; deviceName: string; tool: string }
+/**
+ * Every standing yes, by where it is kept
+ */
+export type TrustOverview = { phones: PhoneTrust[]; signIns: SignInView[]; autoApprove: AutoApproveRule[]; connectorAccess: GrantInfo[]; keys: KeyTrust[] }
 export type TrustPolicy = "allow" | "deny" | 
 /**
  * The user approves each call (the default for unknown callers)

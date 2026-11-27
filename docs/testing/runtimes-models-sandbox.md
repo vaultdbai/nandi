@@ -856,6 +856,18 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Needs relay:** no
 - **Status:** Shipped (API keys through the proxy; 0.3.4: the box's own lock with a second step, passwords from a CSV, browser sign-in)
 
+### SB-19 — Settings › Trust: every standing yes in one place
+
+- **What:** Settings › Trust lists everything the person said yes to for good, read from where each is kept: phones trusted to act without asking (`own_device_trust`, with the date), agents' sign-ins always allowed (`lock_box_sign_ins`, with the date), auto-approve rules, connector access (Saved or This computer), and the Lock box keys' rules (who, where, lock level). Each row but a key has Remove, which goes through the command that owns it; a key's row opens Settings › Lock box. The page grants nothing, and it is not a file. With nothing trusted it says "Nothing is trusted yet."
+- **Where:** `services/standing_trust.rs` (`overview`), `own_devices/store.rs` (`all_trust`), `rpc/standing_trust.rs` (`get_standing_trust`), `src/hooks/useStandingTrust.ts`, `src/components/settings/sections/TrustSection.tsx`.
+- **Preconditions:** None. For a full list: a paired phone trusted with "Mark a to-do done", a sign-in always allowed, an auto-approve rule, a connector grant, a Lock box key.
+- **Steps:** 1. Open Settings › Trust with nothing granted. 2. Grant one of each (from their own places), then open Trust again. 3. Remove each. 4. On a key's row, choose Open the Lock box.
+- **Expected:** 1. "Nothing is trusted yet." 2. Each group lists its grant; phones and sign-ins say since when. 3. Each disappears, and is gone from its own page too (the phone asks again, the sign-in card comes back, the rule and the access are gone). 4. Settings › Lock box opens.
+- **Edge / negative cases:** a revoked phone's trust isn't listed; a key's value never appears; removing fails calmly with a message.
+- **Automation:** Covered by: `standing_trust.rs` (`every_standing_yes_shows_up_and_a_removed_one_goes`), `TrustSection.test.tsx` (empty, the list, Remove through each command) | Layer: unit + api
+- **Needs relay:** no
+- **Status:** Shipped (0.3.4)
+
 ## Gaps and planned (not testable yet)
 
 - Harness Test connection: falls back to the host when the image is missing, and its container isn't on `nandi-agents` (RT-10; checklist "Known gaps").

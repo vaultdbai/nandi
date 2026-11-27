@@ -1,0 +1,50 @@
+/**
+ * Settings › Trust: every standing yes in one list, and removing one
+ * through the command that owns it. Nothing is granted from here.
+ */
+import { client } from '@/lib/client'
+import type { AutoApproveRule, GrantInfo } from '@/lib/bindings'
+import { useClientMutation, useClientQuery } from '@/hooks/useClientQuery'
+
+export const standingTrustKeys = {
+  all: ['standing-trust'] as const,
+}
+
+export function useStandingTrust() {
+  return useClientQuery(standingTrustKeys.all, () => client.getStandingTrust())
+}
+
+/** A phone no longer does this without a yes */
+export function useRemovePhoneTrust() {
+  return useClientMutation(
+    (input: { deviceId: string; tool: string }) =>
+      client.setOwnDeviceTrust(input.deviceId, input.tool, false),
+    { invalidates: standingTrustKeys.all }
+  )
+}
+
+/** An agent's next fill on the site asks again */
+export function useRemoveTrustedSignIn() {
+  return useClientMutation(
+    (input: { agentId: string; site: string }) =>
+      client.removeLockBoxSignIn(input.agentId, input.site),
+    { invalidates: standingTrustKeys.all }
+  )
+}
+
+/** The rule list without `id`, saved the way Settings › Auto-approve does */
+export function useRemoveAutoApproveRule() {
+  return useClientMutation(
+    (input: { rules: AutoApproveRule[]; id: string }) =>
+      client.setAutoApproveRules(input.rules.filter(r => r.id !== input.id)),
+    { invalidates: standingTrustKeys.all }
+  )
+}
+
+/** The agent stops at its next call to the connector */
+export function useRevokeTrustedAccess() {
+  return useClientMutation(
+    (grant: GrantInfo) => client.revokeConnectorAccess(grant),
+    { invalidates: standingTrustKeys.all }
+  )
+}

@@ -144,6 +144,33 @@ pub fn trust(conn: &Connection, device_id: &str, tool: &str, at: i64) -> rusqlit
     Ok(true)
 }
 
+/// One phone trusted with one tool, for Settings › Trust
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrustRow {
+    pub device_id: String,
+    pub device_name: String,
+    pub tool: String,
+    pub granted_at: i64,
+}
+
+/// What every paired phone is trusted with, by phone, oldest first
+pub fn all_trust(conn: &Connection) -> rusqlite::Result<Vec<TrustRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.device_id, d.name, t.tool, t.granted_at
+           FROM own_device_trust t JOIN own_devices d ON d.device_id = t.device_id
+          ORDER BY d.name, t.granted_at, t.tool",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(TrustRow {
+            device_id: row.get(0)?,
+            device_name: row.get(1)?,
+            tool: row.get(2)?,
+            granted_at: row.get(3)?,
+        })
+    })?;
+    rows.collect()
+}
+
 /// No longer trusts `device_id` with `tool`. `false`: it wasn't.
 pub fn untrust(conn: &Connection, device_id: &str, tool: &str) -> rusqlite::Result<bool> {
     let gone = conn.execute(

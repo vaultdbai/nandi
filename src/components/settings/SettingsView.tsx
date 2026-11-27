@@ -33,6 +33,7 @@ import { LockBoxSection } from './sections/LockBoxSection'
 import { ModelsSection } from './sections/ModelsSection'
 import { SourcesSection } from './sections/SourcesSection'
 import { ThisComputerSection } from './sections/ThisComputerSection'
+import { TrustSection } from './sections/TrustSection'
 
 /**
  * Settings: one full page with a section rail (a select below 900 px).
@@ -120,6 +121,7 @@ export function SettingsView({
           {section === 'autoApprove' && <AutoApproveSection />}
           {section === 'cloud' && <CloudCredentialsSection />}
           {section === 'lockBox' && <LockBoxSection />}
+          {section === 'trust' && <TrustSection />}
           {section === 'internet' && (
             <InternetAccessSection agentId={view.agentId} />
           )}

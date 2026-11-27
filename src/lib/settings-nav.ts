@@ -22,6 +22,7 @@ export const SETTINGS_SECTIONS = [
   'autoApprove',
   'cloud',
   'lockBox',
+  'trust',
   'internet',
   'browser',
   'backup',
