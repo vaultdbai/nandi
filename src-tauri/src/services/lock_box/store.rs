@@ -1,9 +1,13 @@
-//! The `lock_box_keys` rows of `state.db` (migration 012): each key's
-//! rules and its last use. Never its value: that is in the OS keychain.
+//! The Lock box's rows in `state.db`: each key's rules and its last use
+//! (`lock_box_keys`, migration 012), the box's header and each password's
+//! site and sealed username (`lock_box_vault`, `lock_box_passwords`,
+//! migration 016). Never a value or a key in plain form: values are in the
+//! OS keychain, sealed.
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::services::domain::lock_box::{KeyHeader, KeyKind, KeyRules, LockLevel};
+use crate::services::domain::lock_box_vault::{KdfParams, VaultHeader, WrappedKey};
 
 /// One key's row
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,5 +143,171 @@ pub fn used(
           WHERE name = ?1",
         params![name, at, agent, host],
     )?;
+    Ok(())
+}
+
+/// Every key's rows go: Reset
+pub fn delete_all(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM lock_box_keys", [])?;
+    Ok(())
+}
+
+// --- The box's header (one row) ---------------------------------------------
+
+fn wrapped(row: &Row, prefix: &str) -> rusqlite::Result<WrappedKey> {
+    Ok(WrappedKey {
+        salt: row.get(format!("{prefix}_salt").as_str())?,
+        nonce: row.get(format!("{prefix}_nonce").as_str())?,
+        sealed: row.get(format!("{prefix}_wrapped").as_str())?,
+    })
+}
+
+/// The box's header and its unlock time; `None` before set-up
+pub fn header(conn: &Connection) -> rusqlite::Result<Option<(VaultHeader, u32)>> {
+    conn.query_row(
+        "SELECT kdf_memory_kib, kdf_passes, kdf_lanes, password_salt, password_nonce,
+                password_wrapped, phrase_salt, phrase_nonce, phrase_wrapped, unlock_minutes
+           FROM lock_box_vault WHERE id = 1",
+        [],
+        |row| {
+            let minutes: i64 = row.get("unlock_minutes")?;
+            Ok((
+                VaultHeader {
+                    kdf: KdfParams {
+                        memory_kib: row.get("kdf_memory_kib")?,
+                        passes: row.get("kdf_passes")?,
+                        lanes: row.get("kdf_lanes")?,
+                    },
+                    password: wrapped(row, "password")?,
+                    phrase: wrapped(row, "phrase")?,
+                },
+                u32::try_from(minutes).unwrap_or(1),
+            ))
+        },
+    )
+    .optional()
+}
+
+/// The header of a box just set up; `false` when there is one already
+pub fn insert_header(
+    conn: &Connection,
+    header: &VaultHeader,
+    unlock_minutes: u32,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let added = conn.execute(
+        "INSERT OR IGNORE INTO lock_box_vault
+             (id, kdf_memory_kib, kdf_passes, kdf_lanes, password_salt, password_nonce,
+              password_wrapped, phrase_salt, phrase_nonce, phrase_wrapped, unlock_minutes,
+              created_at, updated_at)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+        params![
+            header.kdf.memory_kib,
+            header.kdf.passes,
+            header.kdf.lanes,
+            header.password.salt,
+            header.password.nonce,
+            header.password.sealed,
+            header.phrase.salt,
+            header.phrase.nonce,
+            header.phrase.sealed,
+            unlock_minutes,
+            now,
+        ],
+    )?;
+    Ok(added == 1)
+}
+
+/// The box key wrapped by a new password
+pub fn set_password(conn: &Connection, password: &WrappedKey, now: i64) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE lock_box_vault
+            SET password_salt = ?1, password_nonce = ?2, password_wrapped = ?3, updated_at = ?4
+          WHERE id = 1",
+        params![password.salt, password.nonce, password.sealed, now],
+    )?;
+    Ok(changed == 1)
+}
+
+pub fn set_unlock_minutes(conn: &Connection, minutes: u32, now: i64) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE lock_box_vault SET unlock_minutes = ?1, updated_at = ?2 WHERE id = 1",
+        params![minutes, now],
+    )?;
+    Ok(changed == 1)
+}
+
+pub fn delete_header(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM lock_box_vault", [])?;
+    Ok(())
+}
+
+// --- Passwords --------------------------------------------------------------
+
+/// One password's row: its site and its sealed username. Never the
+/// password, which is in the keychain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordRow {
+    pub id: String,
+    pub site: String,
+    pub title: Option<String>,
+    /// Sealed with the box key
+    pub username: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+fn read_password(row: &Row) -> rusqlite::Result<PasswordRow> {
+    Ok(PasswordRow {
+        id: row.get("id")?,
+        site: row.get("site")?,
+        title: row.get("title")?,
+        username: row.get("username")?,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+/// Every password, by site
+pub fn passwords(conn: &Connection) -> rusqlite::Result<Vec<PasswordRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, site, title, username, created_at, updated_at
+           FROM lock_box_passwords ORDER BY site, created_at",
+    )?;
+    let rows = stmt.query_map([], read_password)?;
+    rows.collect()
+}
+
+pub fn insert_password(conn: &Connection, row: &PasswordRow) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO lock_box_passwords (id, site, title, username, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            row.id,
+            row.site,
+            row.title,
+            row.username,
+            row.created_at,
+            row.updated_at
+        ],
+    )?;
+    Ok(())
+}
+
+/// A password changed (its new value is in the keychain)
+pub fn password_changed(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE lock_box_passwords SET updated_at = ?2 WHERE id = ?1",
+        params![id, now],
+    )?;
+    Ok(changed == 1)
+}
+
+pub fn delete_password(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute("DELETE FROM lock_box_passwords WHERE id = ?1", [id])? == 1)
+}
+
+pub fn delete_all_passwords(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM lock_box_passwords", [])?;
     Ok(())
 }

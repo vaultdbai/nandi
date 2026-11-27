@@ -137,6 +137,14 @@ aws-runtime = { version = "1", default-features = false }
 # code its pairing shows (`services::own_devices`)
 argon2 = { version = "0.5", features = ["std"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+# The Lock box's own lock (`services::lock_box::vault`): each value sealed
+# with XChaCha20-Poly1305 under a 256-bit box key, keys wiped from memory
+# when dropped, and the box key's 24-word recovery phrase (BIP-39 English)
+chacha20poly1305 = "0.11"
+zeroize = "1"
+bip39 = "2"
+# Lock box: passwords imported from a browser's or password manager's CSV
+csv = "1"
 
 # Development builds use a sibling checkout of nandi-spec (clone it next to
 # this repo, at `../nandi-spec`), so a protocol change and its use land

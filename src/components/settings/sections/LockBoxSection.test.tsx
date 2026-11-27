@@ -25,6 +25,12 @@ const names = [
 const VALUE = 'ghp_never_shown_back_123'
 
 const overview = (patch: Partial<LockBoxOverview> = {}): LockBoxOverview => ({
+  vault: {
+    setUp: true,
+    unlockedUntil: Date.now() + 600_000,
+    unlockMinutes: 15,
+  },
+  passwords: [],
   keys: [
     {
       name: 'github',
@@ -89,6 +95,21 @@ describe('Settings › Lock box', () => {
     expect(
       screen.queryByRole('button', { name: /Unlock with/ })
     ).not.toBeInTheDocument()
+  })
+
+  it('adds no key until the box is set up and unlocked', async () => {
+    mocked.getLockBox = vi.fn(async () =>
+      ok(
+        overview({
+          vault: { setUp: true, unlockedUntil: null, unlockMinutes: 15 },
+        })
+      )
+    )
+    render(<LockBoxSection />)
+    expect(
+      await screen.findByText('The Lock box is locked')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add a key' })).toBeDisabled()
   })
 
   it('adds a key with its value typed once', async () => {

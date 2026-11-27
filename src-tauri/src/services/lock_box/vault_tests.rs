@@ -1,0 +1,406 @@
+//! The box's own lock and its passwords: set-up, unlock and its time,
+//! recovery, reset, release refused while locked, and CSV import.
+
+use reqwest::Url;
+
+use super::tests::{
+    add_key, decisions, open_the_box, rules, state_with_agent, AGENT, BOX_PASSWORD, VALUE,
+};
+use super::*;
+
+const NEW_PASSWORD: &str = "another long password, five words";
+
+fn github() -> Url {
+    Url::parse("https://api.github.com/user").unwrap()
+}
+
+/// A key as Nandi 0.3.3 kept it: its rules in state.db, its plain value in
+/// the keychain
+async fn key_from_before(state: &AppState, name: &str) {
+    let (n, r, now) = (
+        name.to_string(),
+        rules(&["api.github.com"], LockLevel::Open),
+        db::now_ms(),
+    );
+    state
+        .db()
+        .call(move |conn| store::insert(conn, &n, &r, now))
+        .await
+        .unwrap();
+    state.secrets().set(&keychain_entry(name), VALUE).unwrap();
+}
+
+/// Sets the box up and returns its recovery phrase
+async fn set_up(state: &AppState) -> String {
+    let phrase = vault::start_setup(state, BOX_PASSWORD.into())
+        .await
+        .unwrap();
+    let words: Vec<String> = phrase
+        .ask
+        .iter()
+        .map(|place| phrase.words[*place as usize - 1].clone())
+        .collect();
+    vault::finish_setup(state, words).await.unwrap();
+    phrase.words.join(" ")
+}
+
+#[tokio::test]
+async fn setting_up_seals_every_key_in_place_and_unlocks_the_box() {
+    let state = state_with_agent();
+    key_from_before(&state, "github").await;
+    set_up(&state).await;
+
+    let sealed = state
+        .secrets()
+        .get("nandi.lockbox.github")
+        .unwrap()
+        .unwrap();
+    assert!(sealed.starts_with("v1."), "{sealed}");
+    assert!(!sealed.contains(VALUE));
+    let status = vault::status(&state).await.unwrap();
+    assert!(status.set_up);
+    assert!(status.unlocked_until.is_some());
+    assert_eq!(status.unlock_minutes, 15);
+    // The sealed value opens with the box key on release
+    let released = release(&state, AGENT, "github", &github()).await.unwrap();
+    assert_eq!(released.header_value, format!("Bearer {VALUE}"));
+    assert!(decisions(&state).contains("- **Decision:** set up"));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn setting_up_wants_a_strong_password_and_three_words_of_the_phrase() {
+    let state = state_with_agent();
+    let weak = vault::start_setup(&state, "short".into()).await;
+    assert!(weak.unwrap_err().contains("12 characters"));
+
+    let phrase = vault::start_setup(&state, BOX_PASSWORD.into())
+        .await
+        .unwrap();
+    assert_eq!(phrase.words.len(), 24);
+    assert_eq!(phrase.ask.len(), 3);
+    assert!(format!("{phrase:?}").contains("[hidden]"));
+    let wrong = vault::finish_setup(&state, vec!["a".into(), "b".into(), "c".into()]).await;
+    assert!(wrong.unwrap_err().contains("don't match"));
+    assert!(!vault::status(&state).await.unwrap().set_up);
+    // Still waiting: the right words finish it, typed loosely
+    let words = phrase
+        .ask
+        .iter()
+        .map(|place| format!(" {} ", phrase.words[*place as usize - 1].to_uppercase()))
+        .collect();
+    vault::finish_setup(&state, words).await.unwrap();
+    assert!(vault::status(&state).await.unwrap().set_up);
+    let again = vault::start_setup(&state, BOX_PASSWORD.into()).await;
+    assert!(again.unwrap_err().contains("already set up"));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn nothing_is_released_or_added_until_the_box_is_set_up_and_unlocked() {
+    let state = state_with_agent();
+    key_from_before(&state, "github").await;
+    let refused = release(&state, AGENT, "github", &github())
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains("unlock the Lock box in Settings"),
+        "{refused}"
+    );
+    assert!(!refused.contains(VALUE));
+    assert!(decisions(&state).contains("the Lock box is locked"));
+    let new_key = NewKey {
+        name: "other".into(),
+        value: VALUE.into(),
+        rules: rules(&["api.github.com"], LockLevel::Open),
+    };
+    assert_eq!(
+        add(&state, new_key.clone()).await.unwrap_err(),
+        vault::NOT_SET_UP
+    );
+
+    set_up(&state).await;
+    vault::lock(&state);
+    assert!(release(&state, AGENT, "github", &github()).await.is_err());
+    assert_eq!(add(&state, new_key).await.unwrap_err(), vault::LOCKED);
+    let wrong = vault::unlock(&state, "not the box password".into()).await;
+    assert!(wrong.unwrap_err().contains("isn't the Lock box's password"));
+    assert!(vault::status(&state)
+        .await
+        .unwrap()
+        .unlocked_until
+        .is_none());
+
+    vault::unlock(&state, BOX_PASSWORD.into()).await.unwrap();
+    assert!(release(&state, AGENT, "github", &github()).await.is_ok());
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn the_box_locks_again_after_its_unlock_time() {
+    let state = state_with_agent();
+    key_from_before(&state, "github").await;
+    set_up(&state).await;
+    assert!(release(&state, AGENT, "github", &github()).await.is_ok());
+
+    state.lock_box().advance(15 * 60_000 + 1);
+    assert!(vault::status(&state)
+        .await
+        .unwrap()
+        .unlocked_until
+        .is_none());
+    let refused = release(&state, AGENT, "github", &github())
+        .await
+        .unwrap_err();
+    assert!(refused.contains("Lock box is locked"), "{refused}");
+
+    // A longer unlock time counts from the next unlock
+    for bad in [0, 241] {
+        assert!(vault::set_unlock_minutes(&state, bad).await.is_err());
+    }
+    vault::set_unlock_minutes(&state, 60).await.unwrap();
+    let until = vault::unlock(&state, BOX_PASSWORD.into()).await.unwrap();
+    let left = until as i64 - state.lock_box().now();
+    assert!((59 * 60_000..=60 * 60_000).contains(&left), "{left}");
+    state.lock_box().advance(59 * 60_000);
+    assert!(release(&state, AGENT, "github", &github()).await.is_ok());
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn quitting_locks_the_box() {
+    let state = state_with_agent();
+    set_up(&state).await;
+    assert!(state.lock_box().box_key().is_some());
+    state.shutdown();
+    assert!(state.lock_box().box_key().is_none());
+}
+
+#[tokio::test]
+async fn the_recovery_phrase_sets_a_new_password() {
+    let state = state_with_agent();
+    key_from_before(&state, "github").await;
+    let phrase = set_up(&state).await;
+    vault::lock(&state);
+
+    let weak = vault::recover(&state, phrase.clone(), "short".into()).await;
+    assert!(weak.is_err());
+    let wrong = vault::recover(&state, "abandon ".repeat(24), NEW_PASSWORD.into()).await;
+    assert!(wrong.is_err());
+    vault::recover(&state, phrase, NEW_PASSWORD.into())
+        .await
+        .unwrap();
+    // Open now, and the keys sealed before still open
+    assert!(release(&state, AGENT, "github", &github()).await.is_ok());
+    vault::lock(&state);
+    assert!(vault::unlock(&state, BOX_PASSWORD.into()).await.is_err());
+    vault::unlock(&state, NEW_PASSWORD.into()).await.unwrap();
+    assert!(decisions(&state).contains("- **Decision:** new password"));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn reset_deletes_every_value_after_a_typed_confirm() {
+    let state = state_with_agent();
+    add_key(
+        &state,
+        "github",
+        rules(&["api.github.com"], LockLevel::Open),
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let csv = dir.path().join("passwords.csv");
+    std::fs::write(
+        &csv,
+        "url,username,password\nhttps://a.example.com,ada,pw-a\n",
+    )
+    .unwrap();
+    passwords::import(&state, csv.display().to_string(), false)
+        .await
+        .unwrap();
+    let id = passwords::list(&state).await.unwrap()[0].id.clone();
+
+    assert!(vault::reset(&state, "reset please".into()).await.is_err());
+    assert!(vault::status(&state).await.unwrap().set_up);
+    vault::reset(&state, "RESET".into()).await.unwrap();
+    let shown = overview(&state).await.unwrap();
+    assert!(!shown.vault.set_up);
+    assert!(shown.keys.is_empty() && shown.passwords.is_empty());
+    assert_eq!(state.secrets().get("nandi.lockbox.github").unwrap(), None);
+    assert_eq!(state.secrets().get(&keychain_entry(&id)).unwrap(), None);
+    // A new box can be set up after
+    set_up(&state).await;
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn passwords_import_from_a_csv_and_never_come_back_out() {
+    let watching = crate::test_log::watch();
+    let state = state_with_agent();
+    let dir = tempfile::tempdir().unwrap();
+    let csv = dir.path().join("Chrome Passwords.csv");
+    let path = csv.display().to_string();
+    std::fs::write(
+        &csv,
+        "name,url,username,password,note\n\
+         GitHub,https://github.com/login,ada-user-71,pw-github-5c1e,\n\
+         Bank,https://online.bank.example/,ada-bank-71,pw-bank-9d2f,\n\
+         Old,http://plain.example.com/,ada,pw-plain,\n",
+    )
+    .unwrap();
+
+    // Locked or not set up: nothing is read
+    assert!(passwords::preview_import(&state, path.clone())
+        .await
+        .is_err());
+    open_the_box(&state).await;
+
+    let preview = passwords::preview_import(&state, path.clone())
+        .await
+        .unwrap();
+    let shown = serde_json::to_string(&preview).unwrap();
+    assert!(
+        shown.contains("github.com") && shown.contains("ada-user-71"),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains("pw-github-5c1e"),
+        "the preview never has a password"
+    );
+    assert_eq!(preview.rows.len(), 2);
+    assert!(preview.rows.iter().all(|row| !row.saved));
+    assert_eq!(preview.skipped.len(), 1);
+    assert_eq!(preview.skipped[0].line, 4);
+
+    let done = passwords::import(&state, path.clone(), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        (done.added, done.updated, done.kept, done.skipped),
+        (2, 0, 0, 1)
+    );
+    let list = passwords::list(&state).await.unwrap();
+    let sites: Vec<(&str, Option<&str>)> = list
+        .iter()
+        .map(|p| (p.site.as_str(), p.username.as_deref()))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            ("github.com", Some("ada-user-71")),
+            ("online.bank.example", Some("ada-bank-71"))
+        ]
+    );
+    // Sealed in the keychain, and the username sealed in state.db
+    let github = &list[0];
+    let sealed = state
+        .secrets()
+        .get(&keychain_entry(&github.id))
+        .unwrap()
+        .unwrap();
+    assert!(sealed.starts_with("v1.") && !sealed.contains("pw-github-5c1e"));
+    let db_text = state
+        .db()
+        .call(|conn| {
+            conn.query_row(
+                "SELECT group_concat(site || ' ' || username || ' ' || coalesce(title, ''), '\n')
+                   FROM lock_box_passwords",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+        })
+        .await
+        .unwrap();
+    assert!(db_text.contains("github.com"), "{db_text}");
+    assert!(
+        !db_text.contains("ada-user-71") && !db_text.contains("pw-github"),
+        "{db_text}"
+    );
+    let opened = crypto::open(
+        &state.lock_box().box_key().unwrap(),
+        &github.id,
+        SealedKind::Password,
+        &sealed,
+    )
+    .unwrap();
+    assert_eq!(opened.as_str(), "pw-github-5c1e");
+
+    // Again: saved ones are kept, or take the file's password after a yes
+    let preview = passwords::preview_import(&state, path.clone())
+        .await
+        .unwrap();
+    assert!(preview.rows.iter().all(|row| row.saved));
+    let done = passwords::import(&state, path.clone(), false)
+        .await
+        .unwrap();
+    assert_eq!((done.added, done.kept), (0, 2));
+    std::fs::write(
+        &csv,
+        "url,username,password\nhttps://github.com/,ada-user-71,pw-github-new\n",
+    )
+    .unwrap();
+    let done = passwords::import(&state, path.clone(), true).await.unwrap();
+    assert_eq!((done.added, done.updated), (0, 1));
+    let sealed = state
+        .secrets()
+        .get(&keychain_entry(&github.id))
+        .unwrap()
+        .unwrap();
+    let opened = crypto::open(
+        &state.lock_box().box_key().unwrap(),
+        &github.id,
+        SealedKind::Password,
+        &sealed,
+    )
+    .unwrap();
+    assert_eq!(opened.as_str(), "pw-github-new");
+
+    // Locked: the list keeps its sites and hides the usernames
+    vault::lock(&state);
+    let locked = passwords::list(&state).await.unwrap();
+    assert_eq!(locked.len(), 2);
+    assert!(locked.iter().all(|p| p.username.is_none()));
+
+    // The file imported last can be deleted, and only that one
+    passwords::delete_imported_file(&state).await.unwrap();
+    assert!(!csv.exists());
+    assert!(passwords::delete_imported_file(&state).await.is_err());
+
+    passwords::delete(&state, github.id.clone()).await.unwrap();
+    assert_eq!(
+        state.secrets().get(&keychain_entry(&github.id)).unwrap(),
+        None
+    );
+    assert!(passwords::delete(&state, "github".into()).await.is_err());
+
+    let record = decisions(&state);
+    assert!(record.contains("2 added"), "{record}");
+    for secret in ["pw-github-5c1e", "pw-bank-9d2f", "pw-github-new"] {
+        assert!(!record.contains(secret), "the record holds {secret}");
+        if watching {
+            assert!(
+                !crate::test_log::contains(secret),
+                "a log line holds {secret}"
+            );
+        }
+    }
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_csv_without_password_columns_is_refused_calmly() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let dir = tempfile::tempdir().unwrap();
+    let csv = dir.path().join("notes.csv");
+    std::fs::write(&csv, "title,notes\nA,secret-note\n").unwrap();
+    let error = passwords::preview_import(&state, csv.display().to_string())
+        .await
+        .unwrap_err();
+    assert!(error.contains("url and password"), "{error}");
+    assert!(!error.contains("secret-note"));
+    let missing =
+        passwords::preview_import(&state, dir.path().join("none.csv").display().to_string()).await;
+    assert!(missing.unwrap_err().contains("Couldn't read"));
+    state.shutdown();
+}

@@ -64,6 +64,15 @@ Existing API keys move into the sealed box on the first unlock (a migration, wit
 
 ### Slice 1: the sealed box and passwords
 
+**Done (2026-11-27).** Built as specified: `domain/lock_box_vault.rs`, `domain/password_csv.rs`, `lock_box/vault.rs`, `lock_box/passwords.rs`, migration 016, Settings › Lock box (`LockBoxVault.tsx`, `LockBoxPasswords.tsx`). Choices made while building:
+
+- `<kind>` in the associated data is what the sealed value is: `key`, `password` or `username` (not a key's kind, so changing a key's kind doesn't need the box open).
+- The username is sealed in `lock_box_passwords.username`; the password in the keychain entry `nandi.lockbox.login.<32 hex>`.
+- The phrase's 256 bits go through Argon2id too, with their own salt, so the header keeps one cost.
+- Reset deletes keys' rules too, not only values: a key without its value can't be used.
+- Adding a key needs the box set up and unlocked, like a release.
+- The second step goes between `vault::open_with_password` and `keep_open`.
+
 - **Crates:** `chacha20poly1305` (XChaCha20-Poly1305), `argon2` (already in), `zeroize`, `bip39` (English wordlist, 24 words). RustCrypto or MIT/Apache only.
 - **Header** in `state.db` (migration 016, `lock_box_vault`, one row): Argon2id salt and parameters (256 MiB, 3 passes, 1 lane; lower only in tests), the box key wrapped by the password key and by the phrase key, each with its nonce, `created_at`. Never a key in plain form.
 - **Values** stay in the keychain entry `nandi.lockbox.<name>`, now sealed: `v1.<nonce b64>.<ciphertext b64>`, associated data `nandi.lockbox|<name>|<kind>`. Setting up the box seals every existing key in place.

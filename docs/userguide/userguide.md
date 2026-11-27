@@ -1043,9 +1043,18 @@ network:
 
 ### The Lock box: keys agents use but never see
 
-**Settings › Lock box** holds the keys your agents call APIs with: an API key, a token or a password. An agent can use a key, but never sees it, and a key works only at the sites it belongs to.
+**Settings › Lock box** holds the keys your agents call APIs with (an API key, a token or a password) and your site passwords. An agent can use a key, but never sees it, and a key works only at the sites it belongs to.
 
-- **Add a key.** Give it a name (`github`), type its value once, and set its rules. The value goes straight into your system keychain. Nandi never shows it again; to change it, delete the key and add it again.
+**The Lock box has its own password.** Until you set it and unlock the box, Nandi adds no key and gives none to an agent: a call is refused with "unlock the Lock box".
+
+- **Set the password.** 12 characters or more, or 5 words or more, typed twice. Nandi then shows a **recovery phrase** of 24 words, once: write them down and keep them safe, then type back the 3 words it asks for. Setting the password seals every key you already have.
+- **Unlock.** Type the password. The box stays unlocked for 15 minutes, or the time you pick under **Stay unlocked for** (5 minutes to 4 hours). **Lock now** locks it at once, and so does quitting Nandi.
+- **Forgot the password?** Type the recovery phrase and a new password. Your keys stay as they are.
+- **Lost both?** **Reset the Lock box** deletes every key and password in it, after you type `RESET`. Nothing can bring them back.
+
+Without the password or the phrase, what is in the box is noise, even to a quantum computer: each value is sealed with a 256-bit key that only your password or phrase opens. What still breaks it: a weak password, or malware on your computer while the box is unlocked.
+
+- **Add a key.** Give it a name (`github`), type its value once, and set its rules. The value is sealed into your system keychain. Nandi never shows it again; to change it, delete the key and add it again.
 - **Sites.** The hosts it may go to, one per line: `api.github.com`, or `*.example.com` for the subdomains of `example.com`. Nothing else matches: not `api.github.com.evil.com`, not `api-github.com`, not a lookalike with a foreign letter, not plain `http`, another port or an IP address. A wildcard over a shared ending, like `*.co.uk` or `*.github.io`, is refused. A key with no site is never used. The agent also needs the site in its Internet access.
 - **Agents.** Only the agents you tick may use it. Untick one and its next call is refused.
 - **How Nandi adds it.** `Authorization: Bearer <key>`, `x-api-key: <key>`, or another header you name.
@@ -1067,6 +1076,8 @@ What an agent sees and doesn't:
 | Whether a call was refused, and why    | Keys it isn't allowed to use, or keys at other sites          |
 
 The agent asks for a key by name when it calls a site through Nandi's egress proxy (`POST $NANDI_FETCH_PROXY` with `"key": "github"`). Nandi checks the rules, adds the key to that one request, drops any header of that name the agent wrote itself, never follows a redirect with it, and hides the key if the site sends it back. Every use, and every refusal, is in **Decisions**: the key, the agent, the run, the site, the lock and who approved or unlocked it. The value never goes into a log, the run record, your repo, the relay or a backup.
+
+**Passwords.** **Import a CSV** reads a passwords export from Chrome, Edge, Firefox, Bitwarden or 1Password (the box must be unlocked). Nandi shows what it found, the site and username of each, never a password, marks the ones you have saved already, and lists the rows it skips (no `https` site, no password, or the same site and username twice). Saved ones get the file's password only if you tick it. After the import, Nandi offers to delete the file: it still holds every password in plain text. The list shows each site, and its username only while the box is unlocked. Agents can't use passwords yet: signing in on a site in the browser comes in a later update.
 
 ### What never leaves the machine
 

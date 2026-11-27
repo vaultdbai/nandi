@@ -3411,6 +3411,127 @@ async lockLockBoxKey(name: string) : Promise<Result<null, string>> {
 }
 },
 /**
+ * Setting up the box's password, step 1: returns the recovery phrase (shown once) and the places of 3 words to ask back
+ */
+async startLockBoxSetup(password: string) : Promise<Result<SetupPhrase, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_lock_box_setup", { password }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Setting up, step 2: the 3 words back. Seals every key in place and unlocks the box
+ */
+async finishLockBoxSetup(words: string[]) : Promise<Result<VaultStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("finish_lock_box_setup", { words }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Unlocks the box with its password for its unlock time; returns when it locks again (epoch ms)
+ */
+async unlockLockBox(password: string) : Promise<Result<number, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("unlock_lock_box", { password }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Locks the box now
+ */
+async lockLockBox() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("lock_lock_box") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * A forgotten password: the recovery phrase sets a new one and unlocks the box
+ */
+async recoverLockBox(phrase: string, password: string) : Promise<Result<number, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("recover_lock_box", { phrase, password }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes every key and password in the box, and its password; `confirm` is `RESET`
+ */
+async resetLockBox(confirm: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reset_lock_box", { confirm }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * How long an unlock lasts (1 to 240 minutes)
+ */
+async setLockBoxUnlockMinutes(minutes: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_lock_box_unlock_minutes", { minutes }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * What importing the passwords CSV at `path` would do: sites and usernames, never a password
+ */
+async previewPasswordImport(path: string) : Promise<Result<ImportPreview, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_password_import", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Imports the passwords CSV at `path`; saved ones get the file's password only with `update_saved`
+ */
+async importPasswords(path: string, updateSaved: boolean) : Promise<Result<ImportDone, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_passwords", { path, updateSaved }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Deletes the CSV imported last (it holds every password in plain text)
+ */
+async deleteImportedPasswordFile() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_imported_password_file") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Removes a password and its keychain entry
+ */
+async deleteLockBoxPassword(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_lock_box_password", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The paired devices (`connected: false` without a relay)
  */
 async listOwnDevices() : Promise<Result<DevicesOverview, string>> {
@@ -7119,6 +7240,26 @@ log: string[];
  */
 error: string | null }
 /**
+ * What importing did
+ */
+export type ImportDone = { added: number; updated: number; 
+/**
+ * Already saved, and left as they were
+ */
+kept: number; skipped: number }
+/**
+ * What importing a CSV would do
+ */
+export type ImportPreview = { rows: ImportRow[]; skipped: Skipped[] }
+/**
+ * One row of a CSV, before it is imported. Never its password.
+ */
+export type ImportRow = { line: number; site: string; title: string | null; username: string; 
+/**
+ * A password for this site and username is in the box already
+ */
+saved: boolean }
+/**
  * An item's thread as its page shows it
  */
 export type InboxThread = { conversationId: string; 
@@ -7502,7 +7643,15 @@ export type LlmProviderKind = "bedrock" | "azure" | "litellm" | "anthropic" | "o
 /**
  * The Lock box page
  */
-export type LockBoxOverview = { keys: KeyView[]; 
+export type LockBoxOverview = { 
+/**
+ * Set up, and unlocked until when
+ */
+vault: VaultStatus; keys: KeyView[]; 
+/**
+ * Sites and usernames (only while unlocked), never a password
+ */
+passwords: PasswordView[]; 
 /**
  * The OS prompt a Locked key uses here (`Windows Hello`); `None`:
  * Locked keys ask each time on this computer
@@ -8003,6 +8152,14 @@ args?: JsonValue | null;
  * The navigation-store `View` (as JSON) that opens this result
  */
 navigate?: JsonValue | null }
+/**
+ * One password as the Lock box page shows it. Never the password.
+ */
+export type PasswordView = { id: string; site: string; title: string | null; 
+/**
+ * `None` while the box is locked
+ */
+username: string | null; updatedAt: number }
 /**
  * A member's key, as the profile shows it
  */
@@ -9613,6 +9770,14 @@ inputSchema?: JsonValue | null;
  */
 outputSchema?: JsonValue | null }
 /**
+ * The recovery phrase, shown once, and the places of the words asked back
+ */
+export type SetupPhrase = { words: string[]; 
+/**
+ * 1-based
+ */
+ask: number[] }
+/**
  * Where a shared agent was found (with me) or how it's exposed (by me).
  * People share agents through the relay only; packs travel through git
  * registries in the marketplace instead.
@@ -9684,6 +9849,39 @@ export type SignInProblemKind =
  * Signed in, but the sign-in couldn't be saved to the keychain
  */
 "keychain" | "other"
+/**
+ * Why a row wasn't read as a password
+ */
+export type SkipReason = 
+/**
+ * No site in the row
+ */
+"noSite" | 
+/**
+ * Not an `https` address on its default port (`http://`, an app's
+ * `android://` link)
+ */
+"notHttps" | 
+/**
+ * An address, but not a site name (an IP address, a broken name)
+ */
+"notASite" | 
+/**
+ * No password in the row
+ */
+"noPassword" | 
+/**
+ * The same site and username came earlier in the file
+ */
+"repeated" | 
+/**
+ * The row couldn't be read
+ */
+"unreadable"
+/**
+ * A row skipped, by its line
+ */
+export type Skipped = { line: number; reason: SkipReason }
 /**
  * Something an answer cites: a run event, an artifact, a revision, …
  */
@@ -10374,6 +10572,22 @@ export type UpdateNeeded =
  * operator must update it
  */
 "relay"
+/**
+ * The box's state, for Settings › Lock box
+ */
+export type VaultStatus = { 
+/**
+ * Whether it has a password (and so a box key)
+ */
+setUp: boolean; 
+/**
+ * When the open box locks again (epoch ms); `None`: locked
+ */
+unlockedUntil: number | null; 
+/**
+ * How long an unlock lasts
+ */
+unlockMinutes: number }
 export type Verdict = "clean" | 
 /**
  * Warnings: the user sees them before approving

@@ -989,6 +989,8 @@ impl AppState {
     /// approval carry on at the next launch; a run still `running` is
     /// failed then (`EventBus::fail_interrupted_runs`).
     pub fn shutdown(&self) {
+        // Quitting locks the Lock box: its key leaves memory
+        self.lock_box().close_box();
         self.live().stop();
         if let Some(watcher) = self
             .0

@@ -33,7 +33,9 @@ pub mod group;
 pub mod ids;
 pub mod installed;
 pub mod lock_box;
+pub mod lock_box_vault;
 pub mod note_guard;
+pub mod password_csv;
 pub mod playbook;
 pub mod policy;
 pub mod repo;
@@ -152,6 +154,7 @@ mod tests {
             ("group.rs", include_str!("group.rs")),
             ("ids.rs", include_str!("ids.rs")),
             ("installed.rs", include_str!("installed.rs")),
+            ("lock_box_vault.rs", include_str!("lock_box_vault.rs")),
             ("playbook.rs", include_str!("playbook.rs")),
             ("repo.rs", include_str!("repo.rs")),
             ("settings.rs", include_str!("settings.rs")),

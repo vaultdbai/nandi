@@ -121,38 +121,39 @@ These turned up while building the catalog. In each case the catalog follows the
 
 ## Summary
 
-573 features to test: all 636 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
+586 features to test: all 649 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
 
 | Area                                        | File                                                               | Features |
 | ------------------------------------------- | ------------------------------------------------------------------ | -------- |
 | App shell, onboarding and settings          | [shell-onboarding-settings.md](./shell-onboarding-settings.md)     | 72       |
-| Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 84       |
+| Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 94       |
 | Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 65       |
 | Policies                                    | [policies.md](./policies.md)                                       | 16       |
 | Workflows, triggers, requests and Inbox     | [workflows-triggers-requests.md](./workflows-triggers-requests.md) | 94       |
 | Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 76       |
-| Teams, network, delegation and relay        | [teams-network-relay.md](./teams-network-relay.md)                 | 83       |
+| Teams, network, delegation and relay        | [teams-network-relay.md](./teams-network-relay.md)                 | 86       |
 | Instance gateway                            | [gateway.md](./gateway.md)                                         | 20       |
 | Data, platform and quality gates            | [data-platform-quality.md](./data-platform-quality.md)             | 63       |
 
 | Status      | Count |
 | ----------- | ----- |
-| Shipped     | 556   |
+| Shipped     | 558   |
 | Removed     | 20    |
 | Partial     | 15    |
+| ?           | 11    |
 | Known issue | 2     |
 
 | Best automation layer | Count |
 | --------------------- | ----- |
-| `unit`                | 328   |
+| `unit`                | 340   |
 | `api`                 | 188   |
 | `manual`              | 33    |
-| `ui-e2e`              | 24    |
+| `ui-e2e`              | 25    |
 
 | Needs relay | Count |
 | ----------- | ----- |
-| no          | 482   |
-| yes         | 91    |
+| no          | 491   |
+| yes         | 95    |
 
 ## Master index
 
@@ -335,16 +336,16 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CH-27 | Live sync: snapshots and agent events                                   | Shipped            | unit + api    | no          |                                             |
 | CH-28 | Working indicator while the agent answers                               | Shipped            | unit          | no          |                                             |
 | CH-29 | Select and copy chat text                                               | Shipped            | unit          | no          |                                             |
-| CH-30 | Live work in the Nandi home                                             | Shipped            | unit          | no          |                                             |
-| CH-31 | Reply into a live chat                                                  | Shipped            | unit          | no          |                                             |
-| CH-32 | Delegated work inside the parent chat                                   | Shipped            | unit          | no          |                                             |
-| CH-33 | The Inbox and Runs point to the live chat                               | Shipped            | unit          | no          |                                             |
-| CH-34 | The Nandi home: one place to talk                                       | Shipped            | unit          | no          |                                             |
-| CH-35 | Nandi makes agents and automations in a chat                            | Shipped            | unit          | no          |                                             |
-| CH-36 | @mention another agent                                                  | Shipped            | unit          | no          |                                             |
-| CH-37 | Stop means stop                                                         | Shipped            | unit          | no          |                                             |
-| CH-38 | Examples that teach                                                     | Shipped            | unit          | no          |                                             |
-| CH-39 | @people and @groups in the box                                          | Shipped            | unit          | yes         |                                             |
+| CH-30 | Live work in Ask                                                        | ?                  | unit          | no          |                                             |
+| CH-31 | Reply into a live chat                                                  | ?                  | unit          | no          |                                             |
+| CH-32 | Delegated work inside the parent chat                                   | ?                  | unit          | no          |                                             |
+| CH-33 | The Inbox and Runs point to the live chat                               | ?                  | ui-e2e        | no          |                                             |
+| CH-34 | The Nandi home: one place to talk                                       | ?                  | unit          | no          |                                             |
+| CH-35 | Nandi makes agents and automations in a chat                            | ?                  | unit          | no          |                                             |
+| CH-36 | @mention another agent                                                  | ?                  | unit          | no          |                                             |
+| CH-37 | Stop means stop                                                         | ?                  | unit          | no          |                                             |
+| CH-38 | Examples that teach                                                     | ?                  | unit          | no          |                                             |
+| CH-39 | @people and @groups in the box                                          | ?                  | unit          | yes         |                                             |
 | RN-01 | Run Detail page and header                                              | Shipped            | unit + ui-e2e | no          |                                             |
 | RN-02 | Overview tab: key results                                               | Shipped            | unit          | no          |                                             |
 | RN-03 | Timeline tab                                                            | Shipped            | unit          | no          |                                             |
@@ -436,7 +437,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | SB-13 | Agents' internal network (`nandi-agents`)                                                  | Shipped                                                                                    | api           | no          |               |
 | SB-14 | Egress relay container (`nandi-egress`)                                                    | Shipped                                                                                    | api           | no          |               |
 | SB-15 | Coding agents through the egress proxy, with their model hosts for the run only            | Shipped                                                                                    | api           | no          |               |
-| SB-18 | The Lock box: keys agents use but never see                                                | Shipped (slice 1: API keys through the proxy; browser sign-ins and password managers la... | unit + api    | no          |               |
+| SB-18 | The Lock box: keys agents use but never see                                                | Shipped (API keys through the proxy; 0.3.4: the box's own lock and passwords from a CSV... | unit + api    | no          |               |
 
 ### Policies
 
@@ -749,7 +750,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | OD-06 | Revoke one or all; no relay; an older relay                               | Shipped                                                                                    | unit            | yes         |                 |
 | OD-07 | Ask Nandi from the phone                                                  | Shipped                                                                                    | unit            | yes         |                 |
 | OD-08 | The PIN once per ask session                                              | Shipped                                                                                    | unit            | yes         |                 |
-| OD-09 | Phone Controls: what each phone may ask                                   | Shipped                                                                                    | unit            | yes         |                 |
+| OD-09 | Phone Controls: what each phone may ask                                   | ?                                                                                          | unit            | yes         |                 |
 
 ### Instance gateway
 

@@ -41,6 +41,8 @@ import {
 } from '@/hooks/useLockBox'
 import type { KeyKind, KeyView, LockLevel } from '@/lib/bindings'
 import { SettingsSectionFrame } from '../SettingsFrame'
+import { LockBoxPasswords } from './LockBoxPasswords'
+import { LockBoxVault } from './LockBoxVault'
 import {
   emptyForm,
   formOf,
@@ -62,20 +64,27 @@ function errorText(error: unknown): string {
 }
 
 /**
- * Settings › Lock box: keys agents can use but never see. Each key is
- * listed by name, kind, sites, agents, lock level and last use; never its
- * value, which goes straight into the system keychain when it is added.
+ * Settings › Lock box: keys and passwords agents can use but never see.
+ * The box has its own password: until it is set up and unlocked, nothing
+ * is added or released. Each key is listed by name, kind, sites, agents,
+ * lock level and last use; never its value, which is sealed into the
+ * system keychain when it is added.
  */
 export function LockBoxSection() {
   const { t } = useTranslation()
   const lockBox = useLockBox()
   const [editing, setEditing] = useState<KeyView | 'new' | null>(null)
+  const unlocked = lockBox.data?.vault.unlockedUntil != null
   return (
     <SettingsSectionFrame
       title={t('settings.section.lockBox')}
       description={t('lockBox.description')}
       actions={
-        <Button size="sm" onClick={() => setEditing('new')}>
+        <Button
+          size="sm"
+          disabled={!unlocked}
+          onClick={() => setEditing('new')}
+        >
           <Plus />
           {t('lockBox.add')}
         </Button>
@@ -90,6 +99,7 @@ export function LockBoxSection() {
           <AlertDescription>{t('lockBox.loadFailed')}</AlertDescription>
         </Alert>
       )}
+      {lockBox.isSuccess && <LockBoxVault vault={lockBox.data.vault} />}
       {lockBox.isSuccess && lockBox.data.systemUnlock === null && (
         <Alert>
           <AlertDescription>{t('lockBox.noSystemUnlock')}</AlertDescription>
@@ -106,6 +116,12 @@ export function LockBoxSection() {
           onEdit={() => setEditing(key)}
         />
       ))}
+      {lockBox.isSuccess && (
+        <LockBoxPasswords
+          passwords={lockBox.data.passwords}
+          unlocked={unlocked}
+        />
+      )}
       {editing !== null && (
         <KeyDialog
           entry={editing === 'new' ? null : editing}

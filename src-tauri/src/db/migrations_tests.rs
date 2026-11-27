@@ -53,6 +53,10 @@ const SHIPPED: &[(&str, &str)] = &[
         "015_device_trust.sql",
         "5ca70af03b2ca8a7acdeb549cf45bd8fc224c425996d823a5c38ba288c5ef7fc",
     ),
+    (
+        "016_lock_box_vault.sql",
+        "770e23ab2505be7df977f194f2fa2378cbe5e0b453a07342a428a4266ffaa954",
+    ),
 ];
 
 /// A person's rows as Nandi 0.1.0 wrote them
@@ -128,13 +132,13 @@ const AGENT_ID_COLUMNS: &[(&str, &str)] = &[
 
 /// Test-only steps after the shipped chain, the way a real one would look
 const ADD_A_COLUMN: Migration = Migration {
-    version: 16,
-    file: "016_runs_label.sql",
+    version: 17,
+    file: "017_runs_label.sql",
     sql: "ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT '';",
 };
 const REBUILD_CONVERSATIONS: Migration = Migration {
-    version: 17,
-    file: "017_rebuild_conversations.sql",
+    version: 18,
+    file: "018_rebuild_conversations.sql",
     sql: "CREATE TABLE conversations_new (
               id         TEXT PRIMARY KEY,
               agent_id   TEXT NOT NULL,
@@ -336,8 +340,9 @@ fn each_version_has_its_standing() {
         (12, Standing::Behind),
         (13, Standing::Behind),
         (14, Standing::Behind),
-        (15, Standing::Current),
-        (16, Standing::Newer),
+        (15, Standing::Behind),
+        (16, Standing::Current),
+        (17, Standing::Newer),
     ];
     for (version, expected) in cases {
         assert_eq!(standing(version, MIGRATIONS), expected, "version {version}");
@@ -502,18 +507,18 @@ fn a_new_database_gets_the_whole_schema_and_no_copy() {
 #[test]
 fn a_failed_migration_rolls_every_step_back() {
     let broken_sql = Migration {
-        version: 16,
-        file: "016_broken.sql",
+        version: 18,
+        file: "018_broken.sql",
         sql: "ALTER TABLE no_such_table ADD COLUMN x TEXT;",
     };
     // Deletes a conversation its messages and runs still point to
     let breaks_a_key = Migration {
-        version: 16,
-        file: "016_breaks_a_key.sql",
+        version: 18,
+        file: "018_breaks_a_key.sql",
         sql: "DELETE FROM conversations WHERE id = 'conv-cos';",
     };
     let cases = [
-        (broken_sql, "migration 016_broken.sql failed"),
+        (broken_sql, "migration 018_broken.sql failed"),
         (breaks_a_key, "lost the row they refer to"),
     ];
     for (failing, reason) in cases {
@@ -523,7 +528,7 @@ fn a_failed_migration_rolls_every_step_back() {
         let schema_before = schema(&conn);
 
         let error = upgrade(&conn, &chain(&[ADD_A_COLUMN, failing]), Some(&path)).unwrap_err();
-        assert!(error.contains("from version 2 to 16"), "{error}");
+        assert!(error.contains("from version 2 to 18"), "{error}");
         assert!(error.contains(reason), "{error}");
         assert!(error.contains("Nothing was changed"), "{error}");
         assert!(error.contains("state.db.bak-v2"), "{error}");
@@ -886,4 +891,67 @@ fn a_0_3_3_database_trusts_its_phones_with_nothing_yet() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn a_0_3_4_database_keeps_its_keys_and_waits_for_the_lock_box_to_be_set_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let (conn, path) = v0_1_0_file(dir.path());
+    // Where Nandi 0.3.4 left it, with a key whose value is in the keychain
+    let at_015 = MIGRATIONS.iter().position(|m| m.version == 15).unwrap();
+    upgrade(&conn, &MIGRATIONS[..=at_015], Some(&path)).unwrap();
+    conn.execute(
+        "INSERT INTO lock_box_keys (name, kind, hosts, agents, lock, created_at, updated_at)
+         VALUES ('github', 'token', '[\"api.github.com\"]', '[\"writer\"]', 'open', 1, 1)",
+        [],
+    )
+    .unwrap();
+    let before = rows(&conn);
+
+    let done = upgrade(&conn, MIGRATIONS, Some(&path)).unwrap();
+    assert!(matches!(
+        done,
+        Upgrade::Upgraded {
+            from: 15,
+            to: SCHEMA_VERSION,
+            ..
+        }
+    ));
+    assert!(dir.path().join("state.db.bak-v15").exists());
+    assert_rows_survived(&before, &rows(&conn));
+    // Not set up yet: no header, so nothing is released until it is
+    let vault: i64 = conn
+        .query_row("SELECT COUNT(*) FROM lock_box_vault", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(vault, 0);
+    // One header at most, and a password row takes its sealed username
+    conn.execute(
+        "INSERT INTO lock_box_vault (id, kdf_memory_kib, kdf_passes, kdf_lanes,
+             password_salt, password_nonce, password_wrapped,
+             phrase_salt, phrase_nonce, phrase_wrapped, created_at, updated_at)
+         VALUES (1, 8, 1, 1, x'00', x'00', x'00', x'00', x'00', x'00', 1, 1)",
+        [],
+    )
+    .unwrap();
+    let minutes: i64 = conn
+        .query_row("SELECT unlock_minutes FROM lock_box_vault", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(minutes, 15);
+    assert!(conn
+        .execute(
+            "INSERT INTO lock_box_vault (id, kdf_memory_kib, kdf_passes, kdf_lanes,
+                 password_salt, password_nonce, password_wrapped,
+                 phrase_salt, phrase_nonce, phrase_wrapped, created_at, updated_at)
+             VALUES (2, 8, 1, 1, x'00', x'00', x'00', x'00', x'00', x'00', 1, 1)",
+            [],
+        )
+        .is_err());
+    conn.execute(
+        "INSERT INTO lock_box_passwords (id, site, username, created_at, updated_at)
+         VALUES ('login.1', 'github.com', 'v1.a.b', 1, 1)",
+        [],
+    )
+    .unwrap();
 }

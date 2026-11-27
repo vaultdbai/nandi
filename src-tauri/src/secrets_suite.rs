@@ -159,7 +159,32 @@ async fn no_secret_reaches_the_repo_or_its_history() {
     .await;
     secrets.push(("remote token", remote_token.into()));
 
-    // Settings › Lock box: a key bound to its site, for the shopper
+    // Settings › Lock box: its own password and recovery phrase, then a key
+    // bound to its site, for the shopper
+    let box_password = "dt04 lock box password, long enough";
+    let phrase = rpc(
+        &router,
+        "start_lock_box_setup",
+        json!({ "password": box_password }),
+    )
+    .await;
+    let words: Vec<String> = phrase["ask"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|place| phrase["words"][place.as_u64().unwrap() as usize - 1].to_string())
+        .map(|word| word.trim_matches('"').to_string())
+        .collect();
+    rpc(&router, "finish_lock_box_setup", json!({ "words": words })).await;
+    secrets.push(("Lock box password", box_password.into()));
+    let phrase_text = phrase["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|word| word.as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join(" ");
+    secrets.push(("Lock box recovery phrase", phrase_text));
     let lock_box_key = "ghp_dt04LockBoxKey0123456789abcdef";
     rpc(
         &router,
@@ -193,13 +218,14 @@ async fn no_secret_reaches_the_repo_or_its_history() {
             .as_deref(),
         Some(connector_key)
     );
-    assert_eq!(
-        state
-            .secrets()
-            .get("nandi.lockbox.github")
-            .unwrap()
-            .as_deref(),
-        Some(lock_box_key)
+    let sealed = state
+        .secrets()
+        .get("nandi.lockbox.github")
+        .unwrap()
+        .unwrap();
+    assert!(
+        sealed.starts_with("v1.") && !sealed.contains(lock_box_key),
+        "the Lock box key is sealed in the keychain"
     );
     let skill = std::fs::read_to_string(state.store().layout().agent_md_path("shopper")).unwrap();
     assert!(

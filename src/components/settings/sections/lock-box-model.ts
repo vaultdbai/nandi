@@ -10,6 +10,7 @@ import type {
   KeyRules,
   KeyView,
   LockLevel,
+  SkipReason,
 } from '@/lib/bindings'
 
 export const KEY_KINDS: KeyKind[] = ['apiKey', 'token', 'password']
@@ -165,4 +166,46 @@ export function keyWarning(key: KeyView): string | null {
   if (key.rules.agents.length === 0) return 'lockBox.warning.noAgents'
   if (!key.rules.header) return 'lockBox.warning.noHeader'
   return null
+}
+
+// --- The box's own lock ------------------------------------------------------
+
+/** The box's password: 12 characters or more, or 5 words or more */
+export const MIN_PASSWORD_CHARS = 12
+export const MIN_PASSWORD_WORDS = 5
+/** How long the box stays unlocked: the choices (1 to 240 in the core) */
+export const BOX_UNLOCK_MINUTES = [5, 15, 30, 60, 120, 240] as const
+/** What the person types to reset the box (the core checks it too) */
+export const RESET_CONFIRM = 'RESET'
+
+/**
+ * The i18n key of why `password` can't lock the box, or `null`. `again`
+ * is the password typed a second time.
+ */
+export function passwordProblem(
+  password: string,
+  again: string
+): string | null {
+  const words = password.trim().split(/\s+/).filter(Boolean).length
+  const strong =
+    password.trim() !== '' &&
+    ([...password].length >= MIN_PASSWORD_CHARS || words >= MIN_PASSWORD_WORDS)
+  if (!strong) return 'lockBox.vault.problem.weak'
+  if (password !== again) return 'lockBox.vault.problem.different'
+  return null
+}
+
+/** Whole minutes until `until` (epoch ms), at least 1 while it is ahead */
+export function minutesLeft(until: number, now: number): number {
+  return Math.max(1, Math.ceil((until - now) / 60_000))
+}
+
+/** The unlock choices, with the saved time among them */
+export function unlockChoices(saved: number): number[] {
+  return [...new Set([...BOX_UNLOCK_MINUTES, saved])].sort((a, b) => a - b)
+}
+
+/** The i18n key of why a CSV row was skipped */
+export function skipReasonKey(reason: SkipReason): string {
+  return `lockBox.passwords.skip.${reason}`
 }

@@ -20,6 +20,8 @@ use crate::services::repos::Repository;
 /// The agent the helpers set up, and the one `events::tests::started` runs
 pub(crate) const AGENT: &str = "writer";
 pub(crate) const VALUE: &str = "ghp_lockbox_test_value_5f3a9c1e7b";
+/// The box's password in tests
+pub(crate) const BOX_PASSWORD: &str = "a long test password for the box";
 
 /// A core with the agent `writer` (allowed to reach api.github.com)
 pub(crate) fn state_with_agent() -> AppState {
@@ -56,7 +58,29 @@ pub(crate) fn rules(hosts: &[&str], lock: LockLevel) -> KeyRules {
     }
 }
 
+/// Sets the box up if it isn't, and unlocks it for 240 minutes, so a
+/// test that moves the clock past a key's 15 minutes keeps it open
+pub(crate) async fn open_the_box(state: &AppState) {
+    if !vault::status(state).await.unwrap().set_up {
+        let phrase = vault::start_setup(state, BOX_PASSWORD.into())
+            .await
+            .unwrap();
+        let words = phrase
+            .ask
+            .iter()
+            .map(|place| phrase.words[*place as usize - 1].clone())
+            .collect();
+        vault::finish_setup(state, words).await.unwrap();
+    }
+    vault::set_unlock_minutes(state, 240).await.unwrap();
+    vault::unlock(state, BOX_PASSWORD.into()).await.unwrap();
+}
+
+/// Adds a key with [`VALUE`], opening the box first if it is locked
 pub(crate) async fn add_key(state: &AppState, name: &str, rules: KeyRules) {
+    if state.lock_box().box_key().is_none() {
+        open_the_box(state).await;
+    }
     add(
         state,
         NewKey {
@@ -151,14 +175,14 @@ async fn a_key_s_value_goes_into_the_keychain_and_never_comes_back_out() {
         rules(&["api.github.com"], LockLevel::Open),
     )
     .await;
-    assert_eq!(
-        state
-            .secrets()
-            .get("nandi.lockbox.github")
-            .unwrap()
-            .as_deref(),
-        Some(VALUE)
-    );
+    // Sealed with the box key: the keychain doesn't hold it in plain form
+    let sealed = state
+        .secrets()
+        .get("nandi.lockbox.github")
+        .unwrap()
+        .unwrap();
+    assert!(sealed.starts_with("v1."), "{sealed}");
+    assert!(!sealed.contains(VALUE));
     let shown = serde_json::to_string(&overview(&state).await.unwrap()).unwrap();
     assert!(shown.contains("\"github\""), "{shown}");
     assert!(shown.contains("\"stored\":true"), "{shown}");
@@ -175,12 +199,8 @@ async fn a_key_s_value_goes_into_the_keychain_and_never_comes_back_out() {
     .await;
     assert!(again.unwrap_err().contains("already a key"));
     assert_eq!(
-        state
-            .secrets()
-            .get("nandi.lockbox.github")
-            .unwrap()
-            .as_deref(),
-        Some(VALUE)
+        state.secrets().get("nandi.lockbox.github").unwrap(),
+        Some(sealed)
     );
     // Debug output of what came in hides it too
     let debug = format!(
@@ -198,6 +218,7 @@ async fn a_key_s_value_goes_into_the_keychain_and_never_comes_back_out() {
 #[tokio::test]
 async fn a_key_needs_a_value_known_agents_and_valid_rules() {
     let state = state_with_agent();
+    open_the_box(&state).await;
     let new = |value: &str, rules: KeyRules| NewKey {
         name: "k".into(),
         value: value.into(),

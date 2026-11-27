@@ -7,8 +7,12 @@ import {
   headerPreset,
   isBoundHost,
   keyWarning,
+  minutesLeft,
   parseHosts,
+  passwordProblem,
   rulesOf,
+  skipReasonKey,
+  unlockChoices,
 } from './lock-box-model'
 
 const key = (patch: Partial<KeyView> = {}): KeyView => ({
@@ -104,5 +108,34 @@ describe('lock box model', () => {
     expect(keyWarning(key({ rules: { ...key().rules, header: null } }))).toBe(
       'lockBox.warning.noHeader'
     )
+  })
+})
+
+describe("the box's own lock", () => {
+  it('wants 12 characters or 5 words, typed the same twice', () => {
+    expect(passwordProblem('abcdefghijkl', 'abcdefghijkl')).toBeNull()
+    expect(passwordProblem('a b c d e', 'a b c d e')).toBeNull()
+    expect(passwordProblem('short', 'short')).toBe('lockBox.vault.problem.weak')
+    expect(passwordProblem('            ', '            ')).toBe(
+      'lockBox.vault.problem.weak'
+    )
+    expect(passwordProblem('abcdefghijkl', 'abcdefghijkm')).toBe(
+      'lockBox.vault.problem.different'
+    )
+  })
+
+  it('counts whole minutes left, at least one', () => {
+    expect(minutesLeft(10 * 60_000, 0)).toBe(10)
+    expect(minutesLeft(9 * 60_000 + 1, 0)).toBe(10)
+    expect(minutesLeft(1, 0)).toBe(1)
+  })
+
+  it('offers the saved unlock time among the choices', () => {
+    expect(unlockChoices(15)).toEqual([5, 15, 30, 60, 120, 240])
+    expect(unlockChoices(45)).toEqual([5, 15, 30, 45, 60, 120, 240])
+  })
+
+  it('names why a CSV row was skipped', () => {
+    expect(skipReasonKey('notHttps')).toBe('lockBox.passwords.skip.notHttps')
   })
 })

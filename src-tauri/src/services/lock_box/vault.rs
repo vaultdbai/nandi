@@ -1,0 +1,368 @@
+//! The Lock box's own lock: set up with a password and a recovery phrase,
+//! unlock for a time, lock, a new password from the phrase, and reset.
+//!
+//! ```text
+//! set up:  password ─▶ start_setup: new box key + 24-word phrase (shown once)
+//!          3 words back ─▶ finish_setup: every key's value sealed in place,
+//!                          the header saved, the box unlocked
+//! unlock:  password ─▶ open_with_password ─▶ [slice 2: a second step] ─▶ keep_open
+//!          the box key in memory only, for the unlock time; then dropped
+//! ```
+//!
+//! Until the box is set up and unlocked no key is released or added. The
+//! crypto is pure, in `domain::lock_box_vault`; this module holds the
+//! header row, the box key in memory, and the keychain.
+
+use std::time::Duration;
+
+use rand_core::{OsRng, RngCore};
+use serde::Serialize;
+use specta::Type;
+use zeroize::Zeroizing;
+
+use super::{keychain_entry, store, RECORD_KIND};
+use crate::db;
+use crate::services::domain::lock_box_vault::{
+    self as crypto, BoxKey, KdfParams, NewBox, SealedKind, VaultHeader, DEFAULT_UNLOCK_MINUTES,
+};
+use crate::services::inbox::audit::{self, Decided};
+use crate::services::AppState;
+
+/// What the person types to reset the box
+pub const RESET_CONFIRM: &str = "RESET";
+/// How many of the phrase's words setting up asks back
+const WORDS_ASKED: usize = 3;
+/// The record's item for the box itself
+const RECORD_ITEM: &str = "lock box";
+
+pub(super) const NOT_SET_UP: &str = "Set up the Lock box's password first";
+pub(super) const LOCKED: &str = "Unlock the Lock box first";
+
+/// The box's state, for Settings › Lock box
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultStatus {
+    /// Whether it has a password (and so a box key)
+    pub set_up: bool,
+    /// When the open box locks again (epoch ms); `None`: locked
+    #[specta(type = Option<f64>)]
+    pub unlocked_until: Option<i64>,
+    /// How long an unlock lasts
+    pub unlock_minutes: u32,
+}
+
+/// The recovery phrase, shown once, and the places of the words asked back
+#[derive(Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupPhrase {
+    pub words: Vec<String>,
+    /// 1-based
+    pub ask: Vec<u32>,
+}
+
+impl std::fmt::Debug for SetupPhrase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetupPhrase")
+            .field("words", &"[hidden]")
+            .field("ask", &self.ask)
+            .finish()
+    }
+}
+
+/// A set-up waiting for the phrase's words back: in memory only
+pub(super) struct PendingSetup {
+    made: NewBox,
+    /// 0-based places of the words asked
+    ask: [usize; WORDS_ASKED],
+}
+
+async fn header(state: &AppState) -> Result<Option<(VaultHeader, u32)>, String> {
+    state.db().call(|conn| store::header(conn)).await
+}
+
+/// Runs Argon2id (a quarter of a second and 256 MiB) off the async threads
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("The Lock box stopped: {e}"))?
+}
+
+pub async fn status(state: &AppState) -> Result<VaultStatus, String> {
+    let header = header(state).await?;
+    Ok(VaultStatus {
+        set_up: header.is_some(),
+        unlocked_until: state.lock_box().box_open_until(),
+        unlock_minutes: header.map_or(DEFAULT_UNLOCK_MINUTES, |(_, minutes)| minutes),
+    })
+}
+
+/// The box key while the box is open; else why not, for the person
+pub(super) async fn require_open(state: &AppState) -> Result<BoxKey, String> {
+    if let Some(key) = state.lock_box().box_key() {
+        return Ok(key);
+    }
+    Err(if header(state).await?.is_some() {
+        LOCKED
+    } else {
+        NOT_SET_UP
+    }
+    .to_string())
+}
+
+/// Three different places in the phrase, in order
+fn three_places() -> [usize; WORDS_ASKED] {
+    let mut places: Vec<usize> = Vec::with_capacity(WORDS_ASKED);
+    while places.len() < WORDS_ASKED {
+        let place = (OsRng.next_u32() as usize) % crypto::PHRASE_WORDS;
+        if !places.contains(&place) {
+            places.push(place);
+        }
+    }
+    places.sort_unstable();
+    [places[0], places[1], places[2]]
+}
+
+/// Setting up, step 1: a new box key and its recovery phrase, kept in
+/// memory until the person gives 3 of its words back
+pub async fn start_setup(state: &AppState, password: String) -> Result<SetupPhrase, String> {
+    let password = Zeroizing::new(password);
+    if header(state).await?.is_some() {
+        return Err("The Lock box is already set up".to_string());
+    }
+    if let Some(problem) = crypto::password_problem(&password) {
+        return Err(problem);
+    }
+    let made =
+        blocking(move || VaultHeader::create(&password, KdfParams::current(), &mut OsRng)).await?;
+    let ask = three_places();
+    let phrase = SetupPhrase {
+        words: made.phrase.words().into_iter().map(String::from).collect(),
+        ask: ask.iter().map(|place| *place as u32 + 1).collect(),
+    };
+    state
+        .lock_box()
+        .set_pending(Some(PendingSetup { made, ask }));
+    Ok(phrase)
+}
+
+/// Setting up, step 2: the 3 words back. Every key's value is sealed in
+/// place, the header is saved, and the box is open.
+pub async fn finish_setup(state: &AppState, words: Vec<String>) -> Result<VaultStatus, String> {
+    let lock_box = state.lock_box();
+    let pending = lock_box
+        .take_pending()
+        .ok_or("Start setting up the Lock box again")?;
+    let phrase = pending.made.phrase.words();
+    let right = words.len() == WORDS_ASKED
+        && pending
+            .ask
+            .iter()
+            .zip(&words)
+            .all(|(place, word)| phrase[*place] == word.trim().to_lowercase());
+    if !right {
+        lock_box.set_pending(Some(pending));
+        return Err(
+            "Those words don't match your recovery phrase. Check what you wrote down".to_string(),
+        );
+    }
+    seal_keys_and_save(state, &pending.made).await?;
+    keep_open(state, pending.made.key.clone()).await?;
+    log::info!("Lock box: set up");
+    audit::record(
+        state,
+        Decided::new(RECORD_KIND, RECORD_ITEM, "set up")
+            .subject("the Lock box's password and recovery phrase".to_string()),
+    );
+    status(state).await
+}
+
+/// Seals each key's plain value in its keychain entry, then saves the
+/// header. If either fails, the values written so far go back as they
+/// were and nothing is set up.
+async fn seal_keys_and_save(state: &AppState, made: &NewBox) -> Result<(), String> {
+    let secrets = state.secrets().clone();
+    let mut sealed: Vec<(String, Zeroizing<String>)> = Vec::new();
+    let undo = |sealed: &[(String, Zeroizing<String>)]| {
+        for (entry, plain) in sealed {
+            if let Err(e) = secrets.set(entry, plain) {
+                log::warn!("Lock box: couldn't put back {entry}: {e}");
+            }
+        }
+    };
+    for row in super::rows(state).await? {
+        let entry = keychain_entry(&row.name);
+        let plain = match secrets.read(&entry) {
+            Ok(Some(plain)) => Zeroizing::new(plain),
+            Ok(None) => continue,
+            Err(e) => {
+                undo(&sealed);
+                return Err(e);
+            }
+        };
+        let done = crypto::seal(&made.key, &row.name, SealedKind::Key, &plain, &mut OsRng)
+            .and_then(|value| secrets.set(&entry, &value));
+        if let Err(e) = done {
+            undo(&sealed);
+            return Err(e);
+        }
+        sealed.push((entry, plain));
+    }
+    let (header, now) = (made.header.clone(), db::now_ms());
+    let saved = state
+        .db()
+        .call(move |conn| store::insert_header(conn, &header, DEFAULT_UNLOCK_MINUTES, now))
+        .await;
+    match saved {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            undo(&sealed);
+            Err("The Lock box is already set up".to_string())
+        }
+        Err(e) => {
+            undo(&sealed);
+            Err(e)
+        }
+    }
+}
+
+/// Keeps the box key in memory for the box's unlock time; returns when it
+/// locks again. A timer drops it then, as do Lock now and quitting.
+async fn keep_open(state: &AppState, key: BoxKey) -> Result<f64, String> {
+    let minutes = header(state)
+        .await?
+        .map_or(DEFAULT_UNLOCK_MINUTES, |(_, minutes)| minutes);
+    let lock_box = state.lock_box().clone();
+    let until = lock_box.open_box(key, minutes);
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_secs(u64::from(minutes) * 60)).await;
+            lock_box.close_box_if_due();
+        });
+    }
+    Ok(until as f64)
+}
+
+/// The box key, if `password` opens this box. Nothing is kept: the
+/// caller decides (a second step comes here in slice 2, before
+/// [`keep_open`]).
+pub async fn open_with_password(state: &AppState, password: String) -> Result<BoxKey, String> {
+    let password = Zeroizing::new(password);
+    let (header, _) = header(state).await?.ok_or_else(|| NOT_SET_UP.to_string())?;
+    blocking(move || header.open_with_password(&password)).await
+}
+
+/// Unlocks the box with its password, for its unlock time. Returns when it
+/// locks again (epoch ms).
+pub async fn unlock(state: &AppState, password: String) -> Result<f64, String> {
+    let key = open_with_password(state, password).await?;
+    let until = keep_open(state, key).await?;
+    audit::record(
+        state,
+        Decided::new(RECORD_KIND, RECORD_ITEM, "unlocked")
+            .subject("the Lock box".to_string())
+            .by(format!(
+                "{} with the box's password",
+                crate::services::chat::decider(state)
+            )),
+    );
+    Ok(until)
+}
+
+/// Locks the box now: the box key is dropped from memory
+pub fn lock(state: &AppState) {
+    state.lock_box().close_box();
+}
+
+/// A forgotten password: the recovery phrase opens the box, and `password`
+/// becomes its new password. The box is open after.
+pub async fn recover(state: &AppState, phrase: String, password: String) -> Result<f64, String> {
+    let (phrase, password) = (Zeroizing::new(phrase), Zeroizing::new(password));
+    if let Some(problem) = crypto::password_problem(&password) {
+        return Err(problem);
+    }
+    let (header, _) = header(state).await?.ok_or_else(|| NOT_SET_UP.to_string())?;
+    let (key, changed) = blocking(move || {
+        let key = header.open_with_phrase(&phrase)?;
+        let changed = header.with_password(&key, &password, &mut OsRng)?;
+        Ok((key, changed))
+    })
+    .await?;
+    let now = db::now_ms();
+    state
+        .db()
+        .call(move |conn| store::set_password(conn, &changed.password, now))
+        .await?;
+    let until = keep_open(state, key).await?;
+    audit::record(
+        state,
+        Decided::new(RECORD_KIND, RECORD_ITEM, "new password")
+            .subject("the Lock box's password, set with its recovery phrase".to_string()),
+    );
+    Ok(until)
+}
+
+/// Deletes every Lock box value (keys and passwords, from the keychain and
+/// `state.db`) and the box's password: for a lost password and phrase.
+/// `confirm` is [`RESET_CONFIRM`], typed.
+pub async fn reset(state: &AppState, confirm: String) -> Result<(), String> {
+    if confirm.trim() != RESET_CONFIRM {
+        return Err(format!(
+            "Type {RESET_CONFIRM} to delete everything in the Lock box"
+        ));
+    }
+    let lock_box = state.lock_box();
+    lock_box.close_box();
+    lock_box.set_pending(None);
+    let secrets = state.secrets().clone();
+    for row in super::rows(state).await? {
+        secrets.delete(&keychain_entry(&row.name))?;
+        lock_box.lock(&row.name);
+    }
+    for row in state.db().call(|conn| store::passwords(conn)).await? {
+        secrets.delete(&keychain_entry(&row.id))?;
+    }
+    state
+        .db()
+        .call(|conn| {
+            store::delete_all(conn)?;
+            store::delete_all_passwords(conn)?;
+            store::delete_header(conn)
+        })
+        .await?;
+    log::info!("Lock box: reset");
+    audit::record(
+        state,
+        Decided::new(RECORD_KIND, RECORD_ITEM, "reset")
+            .subject("every key and password in the Lock box deleted".to_string()),
+    );
+    Ok(())
+}
+
+/// How long an unlock lasts, from the next unlock
+pub async fn set_unlock_minutes(state: &AppState, minutes: u32) -> Result<(), String> {
+    if let Some(problem) = crypto::unlock_minutes_problem(minutes) {
+        return Err(problem);
+    }
+    let now = db::now_ms();
+    let changed = state
+        .db()
+        .call(move |conn| store::set_unlock_minutes(conn, minutes, now))
+        .await?;
+    if changed {
+        Ok(())
+    } else {
+        Err(NOT_SET_UP.to_string())
+    }
+}
+
+/// `plain` sealed for keychain entry `name`
+pub(super) fn seal(
+    key: &BoxKey,
+    name: &str,
+    kind: SealedKind,
+    plain: &str,
+) -> Result<String, String> {
+    crypto::seal(key, name, kind, plain, &mut OsRng)
+}

@@ -1,14 +1,17 @@
 //! The Lock box: keys agents can use but never see.
 //!
 //! ```text
-//! Settings › Lock box ─▶ add: the value goes straight into the OS keychain
-//!                         (`nandi.lockbox.<name>`); state.db keeps the rules
+//! Settings › Lock box ─▶ set up its password (`vault`), unlock it for a time
+//!                      ─▶ add: the value, sealed with the box key, goes
+//!                         into the OS keychain (`nandi.lockbox.<name>`);
+//!                         state.db keeps the rules
 //!
 //! agent ─▶ POST /fetch { url, key: "<name>" } ─▶ egress proxy ─▶ release():
 //!   known key?                     no ─▶ refused
 //!   agent allowed?                 no ─▶ refused, on the record
 //!   https to a bound host on 443?  no ─▶ refused, on the record
 //!   a header to put it in?         no ─▶ refused
+//!   the box set up and unlocked?   no ─▶ refused: "Unlock the Lock box"
 //!   lock level  Open    ─▶ released
 //!               Ask     ─▶ approval card (key, agent, host), waits: yes ─▶ released
 //!               Locked  ─▶ unlocked now? ─▶ released
@@ -19,18 +22,24 @@
 //!
 //! The rules are enforced here, in code, at release time: never in a
 //! prompt. The value is read from the keychain only after every rule
-//! passed, and only the proxy holds it, for that one request. It never
+//! passed, opened with the box key, and only the proxy holds it, for that
+//! one request. It never
 //! goes into a log, a run record, the gold copy, the relay, a backup or an
 //! error message.
 
 pub mod approvals;
+pub mod passwords;
 mod store;
 pub mod unlock;
+pub mod vault;
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod vault_tests;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -40,6 +49,7 @@ use specta::Type;
 
 use crate::db;
 use crate::services::domain::lock_box::{self as rules, Destination, KeyRules, LockLevel};
+use crate::services::domain::lock_box_vault::{self as crypto, BoxKey, SealedKind};
 use crate::services::inbox::audit::{self, Decided};
 use crate::services::AppState;
 
@@ -70,9 +80,20 @@ struct Unlocked {
     by: String,
 }
 
-/// What the Lock box keeps in memory: open unlocks (never on disk, so a
-/// restart locks every key again) and the OS prompt
+/// The box key while the box is unlocked
+struct OpenBox {
+    key: BoxKey,
+    until: i64,
+}
+
+/// What the Lock box keeps in memory: the box key while it is unlocked,
+/// open unlocks of Locked keys (never on disk, so a restart locks the box
+/// and every key again), a set-up waiting for its phrase, the CSV imported
+/// last, and the OS prompt
 pub struct LockBoxState {
+    opened: Mutex<Option<OpenBox>>,
+    pending: Mutex<Option<vault::PendingSetup>>,
+    imported: Mutex<Option<PathBuf>>,
     unlocks: Mutex<HashMap<String, Unlocked>>,
     unlocker: RwLock<Arc<dyn SystemUnlock>>,
     /// One OS prompt at a time
@@ -85,6 +106,9 @@ pub struct LockBoxState {
 impl Default for LockBoxState {
     fn default() -> Self {
         Self {
+            opened: Mutex::default(),
+            pending: Mutex::default(),
+            imported: Mutex::default(),
             unlocks: Mutex::default(),
             unlocker: RwLock::new(Arc::new(OsUnlock)),
             prompting: tokio::sync::Mutex::new(()),
@@ -142,6 +166,65 @@ impl LockBoxState {
         self.unlocks().remove(name);
     }
 
+    fn opened(&self) -> std::sync::MutexGuard<'_, Option<OpenBox>> {
+        self.opened.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The box key while the box is unlocked; one past its time is dropped
+    fn box_key(&self) -> Option<BoxKey> {
+        let now = self.now();
+        let mut opened = self.opened();
+        match opened.as_ref() {
+            Some(open) if open.until > now => Some(open.key.clone()),
+            Some(_) => {
+                *opened = None;
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// When the open box locks again
+    fn box_open_until(&self) -> Option<i64> {
+        self.box_key()?;
+        self.opened().as_ref().map(|open| open.until)
+    }
+
+    fn open_box(&self, key: BoxKey, minutes: u32) -> i64 {
+        let until = self.now() + i64::from(minutes) * 60_000;
+        *self.opened() = Some(OpenBox { key, until });
+        until
+    }
+
+    /// Locks the box: the box key is dropped (and wiped)
+    pub fn close_box(&self) {
+        *self.opened() = None;
+    }
+
+    /// The unlock timer: drops the box key if its time is up
+    fn close_box_if_due(&self) {
+        self.box_key();
+    }
+
+    fn set_pending(&self, setup: Option<vault::PendingSetup>) {
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = setup;
+    }
+
+    fn take_pending(&self) -> Option<vault::PendingSetup> {
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    /// Remembers the CSV imported last; returns the one before
+    fn set_imported(&self, path: Option<PathBuf>) -> Option<PathBuf> {
+        std::mem::replace(
+            &mut *self.imported.lock().unwrap_or_else(|e| e.into_inner()),
+            path,
+        )
+    }
+
     #[cfg(test)]
     pub fn set_unlocker(&self, unlocker: Arc<dyn SystemUnlock>) {
         *self.unlocker.write().unwrap_or_else(|e| e.into_inner()) = unlocker;
@@ -178,7 +261,11 @@ pub struct KeyView {
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LockBoxOverview {
+    /// Set up, and unlocked until when
+    pub vault: vault::VaultStatus,
     pub keys: Vec<KeyView>,
+    /// Sites and usernames (only while unlocked), never a password
+    pub passwords: Vec<passwords::PasswordView>,
     /// The OS prompt a Locked key uses here (`Windows Hello`); `None`:
     /// Locked keys ask each time on this computer
     pub system_unlock: Option<String>,
@@ -256,7 +343,9 @@ pub async fn overview(state: &AppState) -> Result<LockBoxOverview, String> {
         .collect();
     let system_unlock = lock_box.unlocker().available().await.map(str::to_string);
     Ok(LockBoxOverview {
+        vault: vault::status(state).await?,
         keys,
+        passwords: passwords::list(state).await?,
         system_unlock,
     })
 }
@@ -269,7 +358,8 @@ fn known_agents(state: &AppState, rules: &KeyRules) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds a key: its value into the keychain, its rules into state.db
+/// Adds a key: its value sealed into the keychain, its rules into
+/// state.db. The box must be set up and unlocked.
 pub async fn add(state: &AppState, key: NewKey) -> Result<(), String> {
     let name = rules::validate_name(&key.name)?;
     let rules = key.rules.validated()?;
@@ -284,7 +374,9 @@ pub async fn add(state: &AppState, key: NewKey) -> Result<(), String> {
     if row(state, &name).await?.is_some() {
         return Err(format!("There is already a key named '{name}'"));
     }
-    state.secrets().set(&keychain_entry(&name), value)?;
+    let box_key = vault::require_open(state).await?;
+    let sealed = vault::seal(&box_key, &name, SealedKind::Key, value)?;
+    state.secrets().set(&keychain_entry(&name), &sealed)?;
     let (n, r, now) = (name.clone(), rules.clone(), db::now_ms());
     let added = state
         .db()
@@ -439,6 +531,10 @@ pub async fn prompt(state: &AppState, agent: &str) -> String {
         usable.join("\n")
     )
 }
+
+/// Why nothing is released while the box is locked, for the agent
+const BOX_LOCKED: &str =
+    "the Lock box is locked. Ask the person to unlock the Lock box in Settings, then try again";
 
 /// Why a release was refused, for the agent (never with the value)
 fn refused(name: &str, why: &str) -> String {
@@ -619,6 +715,17 @@ pub async fn release(
         ));
     };
 
+    // Nothing leaves a box that isn't set up and unlocked
+    if state.lock_box().box_key().is_none() {
+        release.record(
+            state,
+            "refused",
+            Some(RULES.into()),
+            "the Lock box is locked".into(),
+        );
+        return Err(refused(&name, BOX_LOCKED));
+    }
+
     // Never unlocked for an ask from a phone (Phone Controls): only a key
     // left open works in a phone-started run
     if key_rules.lock != LockLevel::Open && phone_run(run.as_ref()) {
@@ -642,8 +749,20 @@ pub async fn release(
         LockLevel::Locked => locked(state, &release, run.as_ref(), key_rules).await?,
     };
 
+    // Locked while the person was asked: nothing leaves
+    let Some(box_key) = state.lock_box().box_key() else {
+        return Err(refused(&name, BOX_LOCKED));
+    };
     let value = match state.secrets().read(&keychain_entry(&name)) {
-        Ok(Some(value)) => value,
+        Ok(Some(sealed)) => match crypto::open(&box_key, &name, SealedKind::Key, &sealed) {
+            Ok(value) => value,
+            Err(_) => {
+                return Err(refused(
+                    &name,
+                    "its value doesn't open with this Lock box: add it again",
+                ))
+            }
+        },
         Ok(None) => return Err(refused(&name, "its value isn't in the keychain any more")),
         Err(_) => {
             return Err(refused(
@@ -655,7 +774,7 @@ pub async fn release(
             ))
         }
     };
-    let header_value = format!("{}{value}", header.prefix);
+    let header_value = format!("{}{}", header.prefix, value.as_str());
     if axum::http::HeaderValue::from_str(&header_value).is_err() {
         return Err(refused(&name, "its value can't go in a request header"));
     }
@@ -671,7 +790,7 @@ pub async fn release(
     Ok(ReleasedKey {
         header: header.name,
         header_value,
-        secret: value,
+        secret: value.to_string(),
     })
 }
 
