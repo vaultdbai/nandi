@@ -406,6 +406,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             lock_box::import_passwords,
             lock_box::delete_imported_password_file,
             lock_box::delete_lock_box_password,
+            lock_box::allow_lock_box_sign_in,
+            lock_box::remove_lock_box_sign_in,
             own_devices::list_own_devices,
             own_devices::start_device_pairing,
             own_devices::confirm_own_device,

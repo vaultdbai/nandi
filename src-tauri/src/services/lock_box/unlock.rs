@@ -128,6 +128,22 @@ mod windows_hello {
     }
 }
 
+/// Tests' default: no OS prompt, so no test ever raises the real one
+#[cfg(test)]
+pub struct NoUnlock;
+
+#[cfg(test)]
+#[async_trait::async_trait]
+impl SystemUnlock for NoUnlock {
+    async fn available(&self) -> Option<&'static str> {
+        None
+    }
+
+    async fn verify(&self, _message: &str) -> UnlockOutcome {
+        UnlockOutcome::Unavailable
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

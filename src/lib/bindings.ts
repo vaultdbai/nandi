@@ -3532,6 +3532,28 @@ async deleteLockBoxPassword(id: string) : Promise<Result<null, string>> {
 }
 },
 /**
+ * "Always allow <agent> to sign in to <site>": its fills no longer ask (the sign-in card's second button)
+ */
+async allowLockBoxSignIn(agentId: string, site: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("allow_lock_box_sign_in", { agentId, site }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Removes an "Always allow": the agent's next fill on the site asks again
+ */
+async removeLockBoxSignIn(agentId: string, site: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_lock_box_sign_in", { agentId, site }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The paired devices (`connected: false` without a relay)
  */
 async listOwnDevices() : Promise<Result<DevicesOverview, string>> {
@@ -7653,6 +7675,10 @@ vault: VaultStatus; keys: KeyView[];
  */
 passwords: PasswordView[]; 
 /**
+ * "Always allow <agent> to sign in to <site>"
+ */
+signIns: SignInView[]; 
+/**
  * The OS prompt a Locked key uses here (`Windows Hello`); `None`:
  * Locked keys ask each time on this computer
  */
@@ -9737,6 +9763,22 @@ reasons: string[];
  * Every link found
  */
 links: string[] }
+/**
+ * Which second step unlocking asks for here
+ */
+export type SecondStep = 
+/**
+ * The OS prompt (Windows Hello)
+ */
+"systemUnlock" | 
+/**
+ * An approval on a paired phone
+ */
+"phone" | 
+/**
+ * The password alone
+ */
+"none"
 export type SendMessageResult = { runId: string; 
 /**
  * The user message's ID (the client ID, if one was given). A queued
@@ -9849,6 +9891,10 @@ export type SignInProblemKind =
  * Signed in, but the sign-in couldn't be saved to the keychain
  */
 "keychain" | "other"
+/**
+ * A sign-in the person always allows, for Settings › Lock box
+ */
+export type SignInView = { agentId: string; site: string; grantedAt: number }
 /**
  * Why a row wasn't read as a password
  */
@@ -10587,7 +10633,15 @@ unlockedUntil: number | null;
 /**
  * How long an unlock lasts
  */
-unlockMinutes: number }
+unlockMinutes: number; 
+/**
+ * What unlocking asks for after the password
+ */
+secondStep: SecondStep; 
+/**
+ * Its name here: `Windows Hello`, the paired phone's name
+ */
+secondStepName: string | null }
 export type Verdict = "clean" | 
 /**
  * Warnings: the user sees them before approving

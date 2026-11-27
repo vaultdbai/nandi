@@ -19,6 +19,7 @@ const names = [
   'importPasswords',
   'deleteImportedPasswordFile',
   'deleteLockBoxPassword',
+  'removeLockBoxSignIn',
 ]
 
 const FILE = 'C:/Users/ada/Downloads/Chrome Passwords.csv'
@@ -64,6 +65,7 @@ describe('Settings › Lock box › passwords', () => {
     )
     mocked.deleteImportedPasswordFile = vi.fn(async () => ok(null))
     mocked.deleteLockBoxPassword = vi.fn(async () => ok(null))
+    mocked.removeLockBoxSignIn = vi.fn(async () => ok(null))
   })
 
   afterEach(() => {
@@ -72,13 +74,14 @@ describe('Settings › Lock box › passwords', () => {
 
   it('lists each password by site and username, hiding usernames while locked', () => {
     const { rerender } = render(
-      <LockBoxPasswords passwords={[saved()]} unlocked />
+      <LockBoxPasswords passwords={[saved()]} signIns={[]} unlocked />
     )
     expect(screen.getByText('github.com')).toBeInTheDocument()
     expect(screen.getByText(/ada/)).toBeInTheDocument()
     rerender(
       <LockBoxPasswords
         passwords={[saved({ username: null })]}
+        signIns={[]}
         unlocked={false}
       />
     )
@@ -88,7 +91,7 @@ describe('Settings › Lock box › passwords', () => {
 
   it('previews a CSV, imports it after a yes for saved ones, then offers to delete the file', async () => {
     const user = userEvent.setup()
-    render(<LockBoxPasswords passwords={[]} unlocked />)
+    render(<LockBoxPasswords passwords={[]} signIns={[]} unlocked />)
     expect(screen.getByText('No passwords yet.')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Import a CSV' }))
     await waitFor(() =>
@@ -119,13 +122,34 @@ describe('Settings › Lock box › passwords', () => {
 
   it('deletes a password after a confirm', async () => {
     const user = userEvent.setup()
-    render(<LockBoxPasswords passwords={[saved()]} unlocked />)
+    render(<LockBoxPasswords passwords={[saved()]} signIns={[]} unlocked />)
     await user.click(
       screen.getByRole('button', { name: 'Delete the password for github.com' })
     )
     await user.click(screen.getByRole('button', { name: 'Delete' }))
     await waitFor(() =>
       expect(mocked.deleteLockBoxPassword).toHaveBeenCalledWith('login.1')
+    )
+  })
+
+  it('lists the sign-ins always allowed, each removable', async () => {
+    const user = userEvent.setup()
+    render(
+      <LockBoxPasswords
+        passwords={[saved()]}
+        signIns={[{ agentId: 'writer', site: 'github.com', grantedAt: 1 }]}
+        unlocked
+      />
+    )
+    expect(
+      screen.getByText('writer signs in to github.com without asking')
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    await waitFor(() =>
+      expect(mocked.removeLockBoxSignIn).toHaveBeenCalledWith(
+        'writer',
+        'github.com'
+      )
     )
   })
 })

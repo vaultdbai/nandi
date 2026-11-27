@@ -94,6 +94,10 @@ A refusal is `{"re","outcome":"refused","code","message","triesLeft"?}`:
 | `failed`          | Allowed, but it didn't go through (or an agent is on that to-do already)  |
 | `asks_off`        | `todo_hand` or `ask` from a phone whose asks are off                      |
 
+### Unlocking the Lock Box
+
+When the computer has no Windows Hello, unlocking the Lock box asks the phone after the password ([lock-box.md](./lock-box.md#the-second-step)). The item is in `inbox` like an approval, listed first, for 3 minutes: `{id: "lockbox-unlock:<hex>", agent: "nandi", title: "lock_box_unlock", detail: "{\"minutes\":15,\"title\":\"Unlock the Lock box on your computer\"}", createdAt, expiresAt, desktopOnly: null}`. `approve` and `decline` with the PIN answer it, as any approval. It is the phone's only: the computer's Inbox never lists it. The phone page shows it as "Unlock the Lock box on your computer, for N minutes" (title `lock_box_unlock`, minutes from `detail`) with Approve and Decline.
+
 ### To-dos From the Phone
 
 `todo_done` and `todo_hand` take the PIN every time, like approvals, and the Decisions entry names the device (`gateway::todos::done`, `handed`).
@@ -133,7 +137,7 @@ WebAuthn or Face ID on the phone can come later as a second check; the PIN stays
 - any other connector or pilot tool (`<id>__<tool>`): it acts outside the sandbox, whatever it's called;
 - a tool whose name, word by word, says it sends, replies, forwards, posts, publishes, shares, invites, grants, pays, transfers, buys, orders, refunds, or changes access, permissions, trust or devices.
 
-A phone may decline any of them. Pairing, revoking, settings, grants and keys aren't calls at all.
+A phone may decline any of them. Pairing, revoking, settings, grants and keys aren't calls at all. The Lock box's cards (a key's release `lock_box_key`, a browser sign-in `lock_box_sign_in`) are desktop only; unlocking the box (`lock_box_unlock`) is the reverse: the phone's only.
 
 ## The Record
 

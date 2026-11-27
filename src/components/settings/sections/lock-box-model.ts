@@ -10,6 +10,7 @@ import type {
   KeyRules,
   KeyView,
   LockLevel,
+  SecondStep,
   SkipReason,
 } from '@/lib/bindings'
 
@@ -203,6 +204,11 @@ export function minutesLeft(until: number, now: number): number {
 /** The unlock choices, with the saved time among them */
 export function unlockChoices(saved: number): number[] {
   return [...new Set([...BOX_UNLOCK_MINUTES, saved])].sort((a, b) => a - b)
+}
+
+/** The i18n key of what unlocking asks for after the password */
+export function secondStepKey(step: SecondStep): string {
+  return `lockBox.vault.secondStep.${step}`
 }
 
 /** The i18n key of why a CSV row was skipped */

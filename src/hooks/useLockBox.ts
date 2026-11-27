@@ -124,6 +124,24 @@ export function useDeleteImportedFile() {
   return useClientMutation(() => client.deleteImportedPasswordFile())
 }
 
+/** "Always allow <agent> to sign in to <site>" (the sign-in card's button) */
+export function useAllowSignIn() {
+  return useClientMutation(
+    (input: { agentId: string; site: string }) =>
+      client.allowLockBoxSignIn(input.agentId, input.site),
+    { invalidates: lockBoxQueryKeys.all }
+  )
+}
+
+/** Removes an "Always allow": the next fill asks again */
+export function useRemoveSignIn() {
+  return useClientMutation(
+    (input: { agentId: string; site: string }) =>
+      client.removeLockBoxSignIn(input.agentId, input.site),
+    { invalidates: lockBoxQueryKeys.all }
+  )
+}
+
 export function useDeletePassword() {
   return useClientMutation((id: string) => client.deleteLockBoxPassword(id), {
     invalidates: lockBoxQueryKeys.all,

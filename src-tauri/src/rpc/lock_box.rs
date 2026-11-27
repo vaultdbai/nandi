@@ -58,4 +58,10 @@ super::commands! {
 
     /// Removes a password and its keychain entry
     fn delete_lock_box_password(state, id: String) -> () => passwords::delete(&state, id).await;
+
+    /// "Always allow <agent> to sign in to <site>": its fills no longer ask (the sign-in card's second button)
+    fn allow_lock_box_sign_in(state, agent_id: String, site: String) -> () => lock_box::sign_in::allow(&state, agent_id, site).await;
+
+    /// Removes an "Always allow": the agent's next fill on the site asks again
+    fn remove_lock_box_sign_in(state, agent_id: String, site: String) -> () => lock_box::sign_in::remove(&state, agent_id, site).await;
 }

@@ -1,5 +1,6 @@
 //! Ask each time: one approval card per release, while the request waits
-//! in the egress proxy.
+//! in the egress proxy; and the same for a browser sign-in with a saved
+//! password (`sign_in`), while the browser's call waits.
 //!
 //! ```text
 //! proxy request with a key ─▶ approval row + card (tool `lock_box_key`,
@@ -39,8 +40,8 @@ fn waiting() -> std::sync::MutexGuard<'static, HashMap<String, oneshot::Sender<A
     WAITING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether `approval` asks to release a key
-pub fn is_key_approval(approval: &ApprovalRow) -> bool {
+/// Whether `approval` is the Lock box's: a key's release or a sign-in
+pub fn is_lock_box_approval(approval: &ApprovalRow) -> bool {
     approval.tool_call_id.starts_with(CALL_PREFIX)
 }
 
@@ -100,13 +101,19 @@ pub enum Answer {
     Declined(Option<String>),
 }
 
-/// Asks to release a key in `run`, with `args` on the card, and waits up
-/// to `wait` for the person
-pub async fn ask(state: &AppState, run: &RunSummary, args: Value, wait: Duration) -> Answer {
+/// Asks in `run` with a card for `tool` (a key's release, a sign-in) with
+/// `args`, and waits up to `wait` for the person
+pub async fn ask(
+    state: &AppState,
+    run: &RunSummary,
+    tool: &str,
+    args: Value,
+    wait: Duration,
+) -> Answer {
     let ctx = context(state, run).await;
     let planned = PlannedCall {
         id: format!("{CALL_PREFIX}{}", uuid::Uuid::new_v4().simple()),
-        tool: super::KEY_TOOL.to_string(),
+        tool: tool.to_string(),
         args,
         requires_approval: true,
     };
@@ -114,7 +121,7 @@ pub async fn ask(state: &AppState, run: &RunSummary, args: Value, wait: Duration
     let approval_id = match state.bus().approval_request(&ctx, &planned).await {
         Ok(id) => id,
         Err(e) => {
-            log::warn!("Couldn't ask to release a key: {e}");
+            log::warn!("Couldn't ask with a Lock box card: {e}");
             return Answer::Declined(None);
         }
     };

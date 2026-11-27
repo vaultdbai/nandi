@@ -33,7 +33,13 @@ describe('Settings › Lock box › its own lock', () => {
     for (const name of names) original[name] = mocked[name]
     mocked.startLockBoxSetup = vi.fn(async () => ok(PHRASE))
     mocked.finishLockBoxSetup = vi.fn(async () =>
-      ok({ setUp: true, unlockedUntil: Date.now() + 60_000, unlockMinutes: 15 })
+      ok({
+        setUp: true,
+        unlockedUntil: Date.now() + 60_000,
+        unlockMinutes: 15,
+        secondStep: 'none',
+        secondStepName: null,
+      })
     )
     mocked.unlockLockBox = vi.fn(async () => ok(Date.now() + 60_000))
     mocked.lockLockBox = vi.fn(async () => ok(null))
@@ -50,7 +56,13 @@ describe('Settings › Lock box › its own lock', () => {
     const user = userEvent.setup()
     render(
       <LockBoxVault
-        vault={{ setUp: false, unlockedUntil: null, unlockMinutes: 15 }}
+        vault={{
+          setUp: false,
+          unlockedUntil: null,
+          unlockMinutes: 15,
+          secondStep: 'none',
+          secondStepName: null,
+        }}
       />
     )
     await user.click(screen.getByRole('button', { name: 'Set the password' }))
@@ -91,7 +103,13 @@ describe('Settings › Lock box › its own lock', () => {
     const user = userEvent.setup()
     render(
       <LockBoxVault
-        vault={{ setUp: true, unlockedUntil: null, unlockMinutes: 15 }}
+        vault={{
+          setUp: true,
+          unlockedUntil: null,
+          unlockMinutes: 15,
+          secondStep: 'none',
+          secondStepName: null,
+        }}
       />
     )
     expect(screen.getByText('The Lock box is locked')).toBeInTheDocument()
@@ -110,6 +128,8 @@ describe('Settings › Lock box › its own lock', () => {
           setUp: true,
           unlockedUntil: Date.now() + 10 * 60_000,
           unlockMinutes: 15,
+          secondStep: 'none',
+          secondStepName: null,
         }}
       />
     )
@@ -126,7 +146,13 @@ describe('Settings › Lock box › its own lock', () => {
     const user = userEvent.setup()
     render(
       <LockBoxVault
-        vault={{ setUp: true, unlockedUntil: null, unlockMinutes: 15 }}
+        vault={{
+          setUp: true,
+          unlockedUntil: null,
+          unlockMinutes: 15,
+          secondStep: 'none',
+          secondStepName: null,
+        }}
       />
     )
     await user.click(
@@ -151,7 +177,13 @@ describe('Settings › Lock box › its own lock', () => {
     const user = userEvent.setup()
     render(
       <LockBoxVault
-        vault={{ setUp: true, unlockedUntil: null, unlockMinutes: 15 }}
+        vault={{
+          setUp: true,
+          unlockedUntil: null,
+          unlockMinutes: 15,
+          secondStep: 'none',
+          secondStepName: null,
+        }}
       />
     )
     await user.click(screen.getByRole('button', { name: 'Reset the Lock box' }))
@@ -164,5 +196,36 @@ describe('Settings › Lock box › its own lock', () => {
     await waitFor(() =>
       expect(mocked.resetLockBox).toHaveBeenCalledWith('RESET')
     )
+  })
+
+  it('says what unlocking asks for after the password', () => {
+    const { rerender } = render(
+      <LockBoxVault
+        vault={{
+          setUp: true,
+          unlockedUntil: null,
+          unlockMinutes: 15,
+          secondStep: 'phone',
+          secondStepName: "Ada's phone",
+        }}
+      />
+    )
+    expect(
+      screen.getByText(
+        "After the password, approve on Ada's phone with its PIN."
+      )
+    ).toBeInTheDocument()
+    rerender(
+      <LockBoxVault
+        vault={{
+          setUp: true,
+          unlockedUntil: null,
+          unlockMinutes: 15,
+          secondStep: 'none',
+          secondStepName: null,
+        }}
+      />
+    )
+    expect(screen.getByText(/Pair a phone in Settings/)).toBeInTheDocument()
   })
 })

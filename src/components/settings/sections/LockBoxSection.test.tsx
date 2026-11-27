@@ -29,8 +29,11 @@ const overview = (patch: Partial<LockBoxOverview> = {}): LockBoxOverview => ({
     setUp: true,
     unlockedUntil: Date.now() + 600_000,
     unlockMinutes: 15,
+    secondStep: 'none',
+    secondStepName: null,
   },
   passwords: [],
+  signIns: [],
   keys: [
     {
       name: 'github',
@@ -101,7 +104,13 @@ describe('Settings › Lock box', () => {
     mocked.getLockBox = vi.fn(async () =>
       ok(
         overview({
-          vault: { setUp: true, unlockedUntil: null, unlockMinutes: 15 },
+          vault: {
+            setUp: true,
+            unlockedUntil: null,
+            unlockMinutes: 15,
+            secondStep: 'none',
+            secondStepName: null,
+          },
         })
       )
     )

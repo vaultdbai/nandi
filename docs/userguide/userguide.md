@@ -1048,7 +1048,7 @@ network:
 **The Lock box has its own password.** Until you set it and unlock the box, Nandi adds no key and gives none to an agent: a call is refused with "unlock the Lock box".
 
 - **Set the password.** 12 characters or more, or 5 words or more, typed twice. Nandi then shows a **recovery phrase** of 24 words, once: write them down and keep them safe, then type back the 3 words it asks for. Setting the password seals every key you already have.
-- **Unlock.** Type the password. The box stays unlocked for 15 minutes, or the time you pick under **Stay unlocked for** (5 minutes to 4 hours). **Lock now** locks it at once, and so does quitting Nandi.
+- **Unlock.** Type the password, then the second step: Windows Hello (face, fingerprint or the computer's PIN) when this computer has it; else **Unlock the Lock box** on your paired phone, approved with its PIN within 3 minutes. With neither, the password alone unlocks it, and the page suggests pairing a phone. If you decline the second step, or it times out, the box stays locked. The box stays unlocked for 15 minutes, or the time you pick under **Stay unlocked for** (5 minutes to 4 hours). **Lock now** locks it at once, and so does quitting Nandi.
 - **Forgot the password?** Type the recovery phrase and a new password. Your keys stay as they are.
 - **Lost both?** **Reset the Lock box** deletes every key and password in it, after you type `RESET`. Nothing can bring them back.
 
@@ -1077,7 +1077,9 @@ What an agent sees and doesn't:
 
 The agent asks for a key by name when it calls a site through Nandi's egress proxy (`POST $NANDI_FETCH_PROXY` with `"key": "github"`). Nandi checks the rules, adds the key to that one request, drops any header of that name the agent wrote itself, never follows a redirect with it, and hides the key if the site sends it back. Every use, and every refusal, is in **Decisions**: the key, the agent, the run, the site, the lock and who approved or unlocked it. The value never goes into a log, the run record, your repo, the relay or a backup.
 
-**Passwords.** **Import a CSV** reads a passwords export from Chrome, Edge, Firefox, Bitwarden or 1Password (the box must be unlocked). Nandi shows what it found, the site and username of each, never a password, marks the ones you have saved already, and lists the rows it skips (no `https` site, no password, or the same site and username twice). Saved ones get the file's password only if you tick it. After the import, Nandi offers to delete the file: it still holds every password in plain text. The list shows each site, and its username only while the box is unlocked. Agents can't use passwords yet: signing in on a site in the browser comes in a later update.
+**Passwords.** **Import a CSV** reads a passwords export from Chrome, Edge, Firefox, Bitwarden or 1Password (the box must be unlocked). Nandi shows what it found, the site and username of each, never a password, marks the ones you have saved already, and lists the rows it skips (no `https` site, no password, or the same site and username twice). Saved ones get the file's password only if you tick it. After the import, Nandi offers to delete the file: it still holds every password in plain text. The list shows each site, and its username only while the box is unlocked.
+
+**Signing in in the browser.** An agent with the browser can sign in to a site with your saved password: it opens the sign-in page and asks Nandi to fill it in (`browser_fill_login`). Nandi types the username and password itself; the agent never sees them. It works only on the saved site itself, over `https` (not `www.` of it, not a lookalike), and only while the box is unlocked. Each time, a card asks first: **Allow once**, or **Always allow <agent> to sign in to <site>**. Settings › Lock box lists the sign-ins you always allow, each with **Remove**. The card can't be approved from your phone.
 
 ### What never leaves the machine
 

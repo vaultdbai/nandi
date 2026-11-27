@@ -373,6 +373,19 @@ pub fn destination(rules: &KeyRules, url: &reqwest::Url) -> Destination {
     }
 }
 
+/// Whether a page at `url` is the saved password's `site` (an exact host,
+/// as [`normalize_bound_host`] keeps it): `https` on its default port, no
+/// user info, and the very same name. The rule a key's release follows,
+/// with no `*.` cover: a password fills only on its own site.
+pub fn page_is_site(site: &str, url: &reqwest::Url) -> bool {
+    !site.starts_with("*.")
+        && url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.domain().is_some_and(|host| host_matches(site, host))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,6 +411,40 @@ mod tests {
         reqwest::Url::parse(url)
             .map(|url| destination(rules, &url))
             .unwrap_or(Destination::NotHttps)
+    }
+
+    #[test]
+    fn a_password_fills_only_on_its_own_site() {
+        let page = |url: &str| reqwest::Url::parse(url).unwrap();
+        assert!(page_is_site(
+            "github.com",
+            &page("https://github.com/login")
+        ));
+        assert!(page_is_site(
+            "github.com",
+            &page("https://GitHub.com:443/login")
+        ));
+        assert!(page_is_site(
+            "xn--bcher-kva.de",
+            &page("https://bücher.de/")
+        ));
+        for wrong in [
+            "http://github.com/login",
+            "https://github.com:8443/login",
+            "https://user@github.com/",
+            "https://github.com.evil.com/",
+            "https://evilgithub.com/",
+            "https://www.github.com/",
+            "https://gіthub.com/",
+            "https://140.82.112.4/",
+        ] {
+            assert!(!page_is_site("github.com", &page(wrong)), "{wrong}");
+        }
+        // No subdomain cover, even if one were saved that way
+        assert!(!page_is_site(
+            "*.github.com",
+            &page("https://a.github.com/")
+        ));
     }
 
     #[test]

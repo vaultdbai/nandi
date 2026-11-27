@@ -27,8 +27,10 @@ import {
   delegateWho,
   isHandOver,
   minutes,
+  signInOf,
 } from '@/components/inbox/approval-model'
 import { useNetworkSnapshot } from '@/hooks/useNetwork'
+import { useAllowSignIn } from '@/hooks/useLockBox'
 import { useSetDeviceTrust, useTrustOffer } from '@/hooks/useOwnDevices'
 import { useSavePreview } from '@/hooks/useSavePreview'
 import { openEditInStudio } from '@/lib/ask'
@@ -167,6 +169,10 @@ function ToolApprovalCard({
   const offer = useTrustOffer(message.id, pending && !!onDecide && !saving)
   const trustPhone = useSetDeviceTrust()
   const trust = offer.data ?? null
+  // A browser sign-in: the person may always allow this agent on this site
+  const signIn =
+    pending && onDecide ? signInOf(message.tool, message.args) : null
+  const allowSignIn = useAllowSignIn()
 
   // The status changes when Rust's approval_resolved event arrives; until
   // then, block double submits (and re-enable if the command failed)
@@ -186,6 +192,19 @@ function ToolApprovalCard({
         tool: trust.tool,
         trusted: true,
       })
+    } catch {
+      setSubmitting(false)
+      return
+    }
+    await decide('approved')
+  }
+
+  // The grant first: one that failed leaves the sign-in waiting
+  const alwaysSignIn = async () => {
+    if (!signIn) return
+    setSubmitting(true)
+    try {
+      await allowSignIn.mutateAsync(signIn)
     } catch {
       setSubmitting(false)
       return
@@ -291,6 +310,20 @@ function ToolApprovalCard({
               {t('savePreview.edit')}
             </Button>
           )}
+          {signIn && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={submitting}
+              onClick={() => void alwaysSignIn()}
+            >
+              <CheckCheck />
+              {t('approval.alwaysSignIn', {
+                agent: agentName ?? signIn.agentId,
+                site: signIn.site,
+              })}
+            </Button>
+          )}
           {trust && (
             <Button
               size="sm"
@@ -315,7 +348,7 @@ function ToolApprovalCard({
               ? t('savePreview.create')
               : summary.key === 'pilotSetup'
                 ? t('approval.install')
-                : trust
+                : trust || signIn
                   ? t('approval.allowOnce')
                   : t('approval.approve')}
           </Button>

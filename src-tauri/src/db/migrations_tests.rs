@@ -55,7 +55,7 @@ const SHIPPED: &[(&str, &str)] = &[
     ),
     (
         "016_lock_box_vault.sql",
-        "770e23ab2505be7df977f194f2fa2378cbe5e0b453a07342a428a4266ffaa954",
+        "39be47f04ddf39e4246d157532f0311f9caf4bbf7fb68b91313d468b21610d65",
     ),
 ];
 
@@ -954,4 +954,14 @@ fn a_0_3_4_database_keeps_its_keys_and_waits_for_the_lock_box_to_be_set_up() {
         [],
     )
     .unwrap();
+    // No sign-in is always allowed yet; one per agent and site
+    let allow = || {
+        conn.execute(
+            "INSERT INTO lock_box_sign_ins (agent_id, site, granted_at)
+             VALUES ('writer', 'github.com', 1)",
+            [],
+        )
+    };
+    allow().unwrap();
+    assert!(allow().is_err());
 }

@@ -1,4 +1,4 @@
--- Migration 016: the Lock box's own lock and its passwords
+-- Migration 016: the Lock box's own lock, its passwords and sign-ins
 -- (`services::lock_box::vault`, Nandi 0.3.4).
 --
 -- `lock_box_vault` has one row once the box is set up: the Argon2id cost
@@ -12,6 +12,9 @@
 -- host it is for (a key's bound site, kept the same way). `username` is
 -- sealed with the box key (`v1.<nonce>.<ciphertext>`); the password is in
 -- the OS keychain only, sealed too, under `nandi.lockbox.<id>`.
+-- `lock_box_sign_ins`: "Always allow <agent> to sign in to <site>", one
+-- row per agent and site, removable in Settings › Lock box. Without one,
+-- each fill asks first on the computer.
 -- Times are epoch ms.
 
 CREATE TABLE lock_box_vault (
@@ -40,3 +43,10 @@ CREATE TABLE lock_box_passwords (
 );
 
 CREATE INDEX lock_box_passwords_site ON lock_box_passwords(site);
+
+CREATE TABLE lock_box_sign_ins (
+    agent_id   TEXT NOT NULL,
+    site       TEXT NOT NULL,
+    granted_at INTEGER NOT NULL,
+    PRIMARY KEY (agent_id, site)
+);

@@ -29,8 +29,15 @@ import {
   useDeletePassword,
   useImportPasswords,
   usePreviewImport,
+  useRemoveSignIn,
 } from '@/hooks/useLockBox'
-import type { ImportDone, ImportPreview, PasswordView } from '@/lib/bindings'
+import { useAgents } from '@/hooks/useAgents'
+import type {
+  ImportDone,
+  ImportPreview,
+  PasswordView,
+  SignInView,
+} from '@/lib/bindings'
 import { isDesktop } from '@/lib/client'
 import { skipReasonKey } from './lock-box-model'
 
@@ -58,9 +65,11 @@ async function pickCsv(): Promise<string | null> {
  */
 export function LockBoxPasswords({
   passwords,
+  signIns,
   unlocked,
 }: {
   passwords: PasswordView[]
+  signIns: SignInView[]
   unlocked: boolean
 }) {
   const { t } = useTranslation()
@@ -118,6 +127,7 @@ export function LockBoxPasswords({
           ))}
         </ul>
       )}
+      {signIns.length > 0 && <SignIns signIns={signIns} />}
       {picked && (
         <ImportDialog
           path={picked.path}
@@ -133,6 +143,52 @@ export function LockBoxPasswords({
         <DeleteFileDialog done={imported} onClose={() => setImported(null)} />
       )}
     </section>
+  )
+}
+
+/** "Always allow <agent> to sign in to <site>", each removable */
+function SignIns({ signIns }: { signIns: SignInView[] }) {
+  const { t } = useTranslation()
+  const { data: agents = [] } = useAgents()
+  const remove = useRemoveSignIn()
+  const nameOf = (id: string) => agents.find(a => a.id === id)?.name ?? id
+  return (
+    <div className="flex flex-col gap-2">
+      <h4 className="text-sm font-medium">{t('lockBox.signIns.title')}</h4>
+      <ul className="flex flex-col divide-y rounded-lg border">
+        {signIns.map(grant => (
+          <li
+            key={`${grant.agentId} ${grant.site}`}
+            className="flex items-center gap-3 px-3 py-2 text-sm"
+          >
+            <span className="min-w-0 flex-1">
+              {t('lockBox.signIns.always', {
+                agent: nameOf(grant.agentId),
+                site: grant.site,
+              })}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={remove.isPending}
+              onClick={() =>
+                remove.mutate(
+                  { agentId: grant.agentId, site: grant.site },
+                  {
+                    onError: error =>
+                      toast.error(t('lockBox.deleteFailed'), {
+                        description: errorText(error),
+                      }),
+                  }
+                )
+              }
+            >
+              {t('lockBox.signIns.remove')}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 

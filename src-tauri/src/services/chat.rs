@@ -381,7 +381,7 @@ async fn resolve(
         return a2a::escalation::resolve_approval(state, &approval_id, decision).await;
     }
     // A Lock box key waits in the egress proxy, not in the orchestrator
-    if crate::services::lock_box::approvals::is_key_approval(approval) {
+    if crate::services::lock_box::approvals::is_lock_box_approval(approval) {
         if crate::services::lock_box::approvals::decide(&approval_id, decision) {
             return Ok(());
         }
@@ -416,7 +416,7 @@ fn record_decision(state: &AppState, approval: &db::ApprovalRow, decision: Appro
         return;
     }
     // A key release records itself, with the key, the host and who decided
-    if crate::services::lock_box::approvals::is_key_approval(approval) {
+    if crate::services::lock_box::approvals::is_lock_box_approval(approval) {
         return;
     }
     let approved = decision == ApprovalDecision::Approved;
@@ -547,7 +547,7 @@ pub async fn expire_overdue_approvals(state: &AppState) -> Result<usize, String>
         }
         // A waiting key request expires itself; one nobody waits for
         // closes, releasing nothing
-        if crate::services::lock_box::approvals::is_key_approval(&approval) {
+        if crate::services::lock_box::approvals::is_lock_box_approval(&approval) {
             if !crate::services::lock_box::approvals::is_waiting(&approval.id) {
                 match crate::services::lock_box::approvals::close_stale(state, &approval).await {
                     Ok(()) => expired += 1,

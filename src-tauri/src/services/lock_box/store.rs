@@ -1,7 +1,8 @@
 //! The Lock box's rows in `state.db`: each key's rules and its last use
 //! (`lock_box_keys`, migration 012), the box's header and each password's
-//! site and sealed username (`lock_box_vault`, `lock_box_passwords`,
-//! migration 016). Never a value or a key in plain form: values are in the
+//! site and sealed username, and the sign-ins always allowed
+//! (`lock_box_vault`, `lock_box_passwords`, `lock_box_sign_ins`, migration
+//! 016). Never a value or a key in plain form: values are in the
 //! OS keychain, sealed.
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -309,5 +310,59 @@ pub fn delete_password(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
 
 pub fn delete_all_passwords(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM lock_box_passwords", [])?;
+    Ok(())
+}
+
+// --- Sign-ins always allowed -------------------------------------------------
+
+/// "Always allow <agent> to sign in to <site>"
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignInRow {
+    pub agent_id: String,
+    pub site: String,
+    pub granted_at: i64,
+}
+
+pub fn sign_ins(conn: &Connection) -> rusqlite::Result<Vec<SignInRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT agent_id, site, granted_at FROM lock_box_sign_ins ORDER BY site, agent_id",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(SignInRow {
+            agent_id: row.get(0)?,
+            site: row.get(1)?,
+            granted_at: row.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn sign_in_allowed(conn: &Connection, agent: &str, site: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT 1 FROM lock_box_sign_ins WHERE agent_id = ?1 AND site = ?2",
+        [agent, site],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|found| found.is_some())
+}
+
+pub fn allow_sign_in(conn: &Connection, agent: &str, site: &str, now: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO lock_box_sign_ins (agent_id, site, granted_at) VALUES (?1, ?2, ?3)",
+        params![agent, site, now],
+    )?;
+    Ok(())
+}
+
+pub fn remove_sign_in(conn: &Connection, agent: &str, site: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute(
+        "DELETE FROM lock_box_sign_ins WHERE agent_id = ?1 AND site = ?2",
+        [agent, site],
+    )? == 1)
+}
+
+pub fn delete_all_sign_ins(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM lock_box_sign_ins", [])?;
     Ok(())
 }

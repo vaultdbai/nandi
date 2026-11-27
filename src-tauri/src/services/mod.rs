@@ -905,6 +905,7 @@ impl AppState {
             proxy_tokens: self.proxy_tokens().clone(),
             secrets: self.secrets().clone(),
             store: self.store().clone(),
+            sign_in: Arc::new(lock_box::sign_in::SignInDesk(self.downgrade())),
         });
         self.egress()
             .credentials()

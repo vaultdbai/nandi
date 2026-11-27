@@ -116,7 +116,7 @@ pub fn kind_word(action: Action) -> Option<&'static str> {
         Action::Read | Action::Navigate | Action::HandOver => None,
         Action::Interact => Some("interact"),
         Action::Submit => Some("submit"),
-        Action::Secret => Some("secrets"),
+        Action::Secret | Action::SignIn => Some("secrets"),
         Action::Upload => Some("upload"),
         Action::Pay => Some("pay"),
     }

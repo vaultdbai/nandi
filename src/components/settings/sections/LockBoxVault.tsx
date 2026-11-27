@@ -32,6 +32,7 @@ import {
   minutesLeft,
   passwordProblem,
   RESET_CONFIRM,
+  secondStepKey,
   unlockChoices,
 } from './lock-box-model'
 
@@ -48,7 +49,7 @@ function errorText(error: unknown): string {
  */
 export function LockBoxVault({ vault }: { vault: VaultStatus }) {
   if (!vault.setUp) return <NotSetUp />
-  if (vault.unlockedUntil === null) return <Locked />
+  if (vault.unlockedUntil === null) return <Locked vault={vault} />
   return <Unlocked until={vault.unlockedUntil} minutes={vault.unlockMinutes} />
 }
 
@@ -254,7 +255,7 @@ function SetupDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-function Locked() {
+function Locked({ vault }: { vault: VaultStatus }) {
   const { t } = useTranslation()
   const unlock = useUnlockBox()
   const [password, setPassword] = useState('')
@@ -273,6 +274,18 @@ function Locked() {
       <AlertTitle>{t('lockBox.vault.lockedTitle')}</AlertTitle>
       <AlertDescription className="flex flex-col items-stretch gap-2">
         <p>{t('lockBox.vault.lockedDescription')}</p>
+        <p className="text-xs">
+          {t(secondStepKey(vault.secondStep), {
+            name: vault.secondStepName ?? '',
+          })}
+        </p>
+        {unlock.isPending && vault.secondStep === 'phone' && (
+          <p className="text-xs font-medium" role="status">
+            {t('lockBox.vault.approveOnPhone', {
+              name: vault.secondStepName ?? '',
+            })}
+          </p>
+        )}
         <form
           className="flex gap-2"
           onSubmit={event => {

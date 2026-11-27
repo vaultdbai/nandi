@@ -1,7 +1,9 @@
 //! What a paired device reaches of the Inbox: the approvals waiting and
 //! the open to-dos; approving or declining an approval, and marking a
 //! to-do done or recording it handed, through the same services as their
-//! buttons, with the decisions record naming the device.
+//! buttons, with the decisions record naming the device. An unlock of the
+//! Lock box waiting for the phone (`lock_box::second_step`) is listed
+//! first: only a phone ever answers it.
 
 use futures_util::future::BoxFuture;
 use futures_util::FutureExt;
@@ -11,6 +13,7 @@ use crate::model::{ApprovalDecision, PendingApproval};
 use crate::services::builtin_agents::DEFAULT_AGENT;
 use crate::services::gateway::assignments::AssignmentStatus;
 use crate::services::gateway::todos::{self, Actor};
+use crate::services::lock_box::second_step;
 use crate::services::AppState;
 
 /// The Inbox, as a device's commands use it
@@ -62,7 +65,14 @@ impl AppInbox {
 
 impl PhoneInbox for AppInbox {
     fn approvals(&self) -> BoxFuture<'_, Result<Vec<PendingApproval>, String>> {
-        crate::services::chat::list_pending_approvals(&self.state).boxed()
+        async move {
+            let mut approvals = crate::services::chat::list_pending_approvals(&self.state).await?;
+            if let Some(unlock) = second_step::phone_item(&self.state) {
+                approvals.insert(0, unlock);
+            }
+            Ok(approvals)
+        }
+        .boxed()
     }
 
     fn todos(&self) -> BoxFuture<'_, Result<Vec<PhoneTodo>, String>> {
@@ -93,6 +103,10 @@ impl PhoneInbox for AppInbox {
         decision: ApprovalDecision,
         device: String,
     ) -> BoxFuture<'_, Result<(), String>> {
+        if second_step::is_phone_item(&id) {
+            let answered = second_step::phone_answered(&self.state, &id, decision, device);
+            return async move { answered }.boxed();
+        }
         crate::services::inbox::audit::on_device(
             device,
             crate::services::chat::approve_action(&self.state, None, id, decision),

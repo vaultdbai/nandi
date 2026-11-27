@@ -10,6 +10,7 @@ Keys and passwords agents can use but never see. **An agent can use a key, but n
 | Kind, sites, agents, lock level, unlock time, header, last use                 | `state.db` table `lock_box_keys` (migration 012)                                                        |
 | The box's header: Argon2id cost, the box key wrapped twice, the unlock time    | `state.db` table `lock_box_vault`, one row once set up (migration 016)                                  |
 | A password's site and title, its username sealed                               | `state.db` table `lock_box_passwords` (migration 016)                                                   |
+| "Always allow <agent> to sign in to <site>"                                    | `state.db` table `lock_box_sign_ins` (migration 016)                                                    |
 | The box key while unlocked, open unlocks of Locked keys                        | Memory only (`LockBoxState`): a restart locks the box and every key                                     |
 | Every add, change, delete, unlock, release and refusal (key name, never value) | The decision record, kind `keyRelease` (`inbox::audit`); the box's own events under the item `lock box` |
 
@@ -73,18 +74,52 @@ set up:    password (twice, the rule) ─▶ start_setup: box key + phrase, kept
            the phrase shown once ─▶ 3 of its words back ─▶ finish_setup:
              every key's plain value sealed in place (a failure puts them back)
              ─▶ the header saved ─▶ the box unlocked
-unlock:    password ─▶ open_with_password ─▶ (slice 2: the second step) ─▶ keep_open
+unlock:    password ─▶ open_with_password ─▶ second_step::verify ─▶ keep_open
            for the unlock time (15 minutes, 1 to 240), then a timer drops the key
 lock:      Lock now, the time running out, and quitting (`AppState::shutdown`) drop it
 forgot:    the phrase opens the box key ─▶ a new password wraps it ─▶ unlocked
 lost both: Reset (typed `RESET`) deletes every key, password and the header
 ```
 
-`vault::open_with_password` returns the box key and keeps nothing: it is the seam for the second step (slice 2), which goes between it and `keep_open`.
+`vault::open_with_password` returns the box key and keeps nothing; `vault::unlock` keeps it only after the second step. Setting up and the recovery phrase open the box without a second step: the person just made the box, or holds its 256-bit phrase.
+
+## The second step
+
+`lock_box/second_step.rs`, after the password, before the box key is kept:
+
+| This computer has                      | The second step                                                                    |
+| -------------------------------------- | ---------------------------------------------------------------------------------- |
+| Windows Hello (`unlock::SystemUnlock`) | Its prompt: "Unlock the Lock box for N minutes"                                    |
+| Else a paired, unlocked phone          | "Unlock the Lock box" in the phone's Inbox, approved with its PIN within 3 minutes |
+| Neither                                | The password alone; Settings suggests pairing a phone                              |
+
+A declined, cancelled or timed-out step keeps the box locked, recorded as "not unlocked". It never falls back to a weaker step: a Windows Hello that can't ask now is a refusal, not the phone. A phone with no relay connection can't be reached: the unlock is refused at once and says the recovery phrase still works.
+
+The phone's item lives in memory (`LockBoxState`), not in `approvals`. `own_devices::inbox::AppInbox` lists it first in the phone's Inbox and routes its answer to the waiting unlock (`second_step::phone_answered`). The computer's Inbox never lists it, so the person at the computer can't approve their own unlock; `desktop_only::reason` lets a phone approve it. The contract the phone page follows is in [own-devices.md](./own-devices.md#unlocking-the-lock-box). Tests default to no OS prompt (`unlock::NoUnlock`), so no test raises the real one.
+
+## Browser sign-in
+
+`browser_fill_login {site}` ([pilots.md](./pilots.md)), both browser pilots. The agent names the site; Nandi reads the page's address and asks `lock_box::sign_in::login`:
+
+```text
+a site name (exact, never *.)?                          no ─▶ refused
+the page is that site: https, port 443, the same name   no ─▶ refused, recorded
+(`domain::lock_box::page_is_site`, the key's matching)
+the box unlocked?                                       no ─▶ refused, recorded
+one password saved for the site?                        no ─▶ refused
+"Always allow <agent> to sign in to <site>"?           yes ─▶ go on
+  else a card on the computer (tool `lock_box_sign_in`): Allow once, or Always
+  allow; waits ≤ 10 min in the agent's run. No run, a phone's run, or a no
+  earlier in the run: refused without a card
+the username and password opened with the box key ─▶ recorded ("filled")
+─▶ the browser types them (`browser::fill_page`) ─▶ "Filled …" or why not
+```
+
+The fill is one function in the page (`fill_login::script`): it checks the page is still on the origin the Lock box allowed (a page that moved while the person was asked gets nothing), finds the first visible password field and the username field before it (or the one marked `autocomplete="username"`), and types the values with input and change events. The values go in as JSON string literals. Playwright's reply repeats the function, so nothing of it leaves `fill_page`: the agent reads only the outcome. The pilot audit records the call's arguments (`{site}`) and outcome, never a value. The card is desktop only. "Always allow" grants are `lock_box_sign_ins` rows (migration 016), listed in Settings › Lock box with Remove; Reset deletes them too. Several passwords saved for one site: refused ("keep one").
 
 ## Passwords
 
-A password is a site (its exact host, kept like a key's bound site), a username and a password. The site is plain in `lock_box_passwords`, so the list shows it while the box is locked. The username is sealed in the same row and shown only while unlocked. The password is sealed in the keychain entry `nandi.lockbox.login.<32 hex>`. Nothing releases a password yet: browser sign-in is slice 3.
+A password is a site (its exact host, kept like a key's bound site), a username and a password. The site is plain in `lock_box_passwords`, so the list shows it while the box is locked. The username is sealed in the same row and shown only while unlocked. The password is sealed in the keychain entry `nandi.lockbox.login.<32 hex>`. Only [browser sign-in](#browser-sign-in) uses it.
 
 **CSV import** (`passwords::preview_import`, then `import`): the file is read on the host into memory (10 MiB at most), never copied or logged. Columns are found by header, ignoring case:
 
@@ -145,6 +180,11 @@ The agent's system prompt lists the keys it may use (name and sites only, `lock_
 - `domain/password_csv.rs`: Chrome, Edge, Firefox, Bitwarden and 1Password exports, skipped rows by line, a file without the columns.
 - `lock_box/vault_tests.rs`: set-up seals every key in place, the 3 words, nothing added or released while not set up or locked, the unlock time, quitting, recovery, reset, the CSV import (sealed, never in the record or the logs).
 - `db/migrations_tests.rs`: `a_0_3_4_database_keeps_its_keys_and_waits_for_the_lock_box_to_be_set_up`.
+- `lock_box/second_step_tests.rs`: Windows Hello after the password, a declined or unavailable one with no fallback to the phone, the phone approving, declining or not answering, an unreachable phone, neither.
+- `own_devices/tests.rs`: `the_phone_approves_unlocking_the_lock_box_with_its_pin` (a real relay, a wrong PIN first).
+- `lock_box/sign_in_tests.rs`: only on its own site (http, ports, lookalikes, `www.`), only unlocked, the card (Allow once, Always allow, a no not asked again), no run, a phone's run, Reset.
+- `pilots/fill_login.rs`: values as string literals that can't break out, the page's answer, the agent's message.
+- The real browser: `cargo test --lib fill_login_check -- --ignored --nocapture` (Node.js, `@playwright/mcp`, Chrome or Edge): a local https sign-in page through the egress proxy; the tool refused for another site, the fill refused on another origin, then filled and submitted, and the page's server got the username and password exactly.
 - `http_proxy.rs`: the header is replaced, a redirect isn't followed, a refused key sends nothing, and a whole run's release leaves the value nowhere (the reply, every `state.db` table, the decisions file, every gold-copy file, the logs through `test_log`).
 - `secrets_suite.rs`: the value is never in the repo or its git history.
 - Windows Hello itself: `cargo test system_unlock_here -- --ignored --nocapture` (is it set up) and `real_system_unlock -- --ignored` (shows the prompt).

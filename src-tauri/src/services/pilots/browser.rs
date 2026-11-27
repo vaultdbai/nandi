@@ -34,6 +34,9 @@
 //!   control is and where it is, and refuses it with the policy's words.
 //! - The visible browser also has `browser_hand_over` ([`super::handover`]):
 //!   the agent prepares a page and a person finishes it.
+//! - Both browsers have `browser_fill_login` ([`super::fill_login`]): Nandi
+//!   types a password saved in the Lock box into the page, only on that
+//!   site, after the Lock box's checks and the person's yes.
 //! - My Nandi browser's window (Settings › Browser) is the same launch with
 //!   no model driving it ([`open_person_window`]): its own identity, every
 //!   connection recorded, blocked only by Nandi's policies
@@ -52,8 +55,10 @@ use rmcp::{RoleClient, ServiceExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
+use zeroize::Zeroizing;
 
 use super::detect::Probe;
+use super::fill_login::{self, Filled, Login};
 use super::mcp::PilotTool;
 use super::profiles::{self, BrowserKind};
 use super::{handover, refusal, sites, PilotDefinition};
@@ -136,6 +141,8 @@ pub struct Host {
     pub proxy_tokens: ProxyTokens,
     pub secrets: Secrets,
     pub store: RepoStore,
+    /// The Lock box, for `browser_fill_login`
+    pub sign_in: std::sync::Arc<dyn fill_login::SignIn>,
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
@@ -286,6 +293,8 @@ pub enum Action {
     Pay,
     /// `browser_hand_over`: always waits for the person
     HandOver,
+    /// `browser_fill_login`: the Lock box asks the person itself
+    SignIn,
 }
 
 const PAY_WORDS: &[&str] = &[
@@ -343,6 +352,7 @@ pub fn action(tool: &str, args: &Value, read_only: bool, secret_names: &[String]
         || (!typed.is_empty() && field_names.iter().any(|n| says(n, SECRET_WORDS)));
     match tool {
         handover::TOOL => Action::HandOver,
+        fill_login::TOOL => Action::SignIn,
         "browser_navigate"
         | "browser_navigate_back"
         | "browser_tabs"
@@ -375,6 +385,9 @@ pub fn needs_approval(action: Action, options: Option<&PilotOptions>) -> bool {
         Action::Upload => !allows("upload"),
         Action::Pay => !allows("pay"),
         Action::HandOver => true,
+        // Its card is the Lock box's (Allow once, Always allow), asked
+        // while the call runs: not a second one before it
+        Action::SignIn => false,
     }
 }
 
@@ -430,6 +443,12 @@ enum ProxySignIn<'a> {
     Door,
 }
 
+/// Tests only: browsers launched from now on accept any certificate, for a
+/// local https page (`fill_login_check`). Never in a build.
+#[cfg(test)]
+pub(crate) static TRUST_ANY_CERTIFICATE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Playwright MCP's config file. `proxy` is the egress proxy URL as the
 /// browser reaches it.
 fn config(
@@ -461,6 +480,13 @@ fn config(
     if user == User::Agent {
         if let Some(args) = launch["args"].as_array_mut() {
             args.push(Value::from(NO_EXTENSIONS));
+        }
+    }
+    // Tests only: a local https page with a self-signed certificate
+    #[cfg(test)]
+    if TRUST_ANY_CERTIFICATE.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(args) = launch["args"].as_array_mut() {
+            args.push(Value::from("--ignore-certificate-errors"));
         }
     }
     if let Mode::Window(channel) = mode {
@@ -1148,6 +1174,11 @@ pub async fn tools(agent: &Agent, pilot: &str) -> Result<Vec<PilotTool>, String>
             read_only: t.read_only,
         })
         .collect();
+    // A password from the Lock box, typed by Nandi
+    tools.push(PilotTool {
+        spec: fill_login::spec(),
+        read_only: false,
+    });
     // Someone watches the visible browser, so the agent can hand over
     if pilot == BROWSER {
         tools.push(PilotTool {
@@ -1234,6 +1265,9 @@ pub async fn call(
     let host = host()?;
     let agent_id = agent.id().as_str();
     let skill = host.store.skill(agent_id)?;
+    if tool == fill_login::TOOL {
+        return fill(agent, call_id, pilot, args, &skill.browser_refusals).await;
+    }
     let mut args = args.clone();
     // Nandi's own argument (`sites::REASON_ARG`), not Playwright's
     if let Some(map) = args.as_object_mut() {
@@ -1337,6 +1371,89 @@ pub async fn call(
         ));
     }
     Ok((content, is_error))
+}
+
+/// `browser_fill_login`: the page's address, the Lock box's yes, then the
+/// fill. The browser isn't held while the person is asked.
+async fn fill(
+    agent: &Agent,
+    call_id: &str,
+    pilot: &str,
+    args: &Value,
+    refusals: &[Refusal],
+) -> Result<(String, bool), String> {
+    let Some(site) = fill_login::site_of(args) else {
+        return Ok((
+            "Name the site: browser_fill_login {\"site\": \"github.com\"}".to_string(),
+            true,
+        ));
+    };
+    let host = host()?;
+    let agent_id = agent.id().as_str();
+    let page = {
+        let mut pool = POOL.lock().await;
+        let instance = ensure(&mut pool, agent, pilot).await?;
+        current_url(instance).await
+    };
+    let Some(page) = page.and_then(|url| reqwest::Url::parse(&url).ok()) else {
+        return Ok((
+            "No page is open: open the site's sign-in page first".to_string(),
+            true,
+        ));
+    };
+    if let Some(message) = refusal::refused(
+        refusals,
+        page.as_str(),
+        fill_login::TOOL,
+        args,
+        Action::SignIn,
+        None,
+    ) {
+        crate::services::policies::record_refused(
+            &host.store,
+            agent_id,
+            call_id,
+            "browser controls",
+        );
+        return Ok((message, true));
+    }
+    let login = match host.sign_in.login(agent_id, site, &page).await {
+        Ok(login) => login,
+        Err(why) => return Ok((why, true)),
+    };
+    let filled = fill_page(agent, pilot, &page.origin().ascii_serialization(), &login).await?;
+    Ok(filled.message(site))
+}
+
+/// The address of the page the browser shows now
+async fn current_url(instance: &mut Instance) -> Option<String> {
+    let (tabs, _) = run_tool(instance, "browser_tabs", &json!({ "action": "list" }))
+        .await
+        .ok()?;
+    refusal::page_url(&tabs)
+}
+
+/// Types `login` into the page `agent`'s `pilot` browser shows, if it is
+/// still on `origin`. Nothing Playwright answers leaves here: its reply
+/// repeats the function, values and all.
+pub async fn fill_page(
+    agent: &Agent,
+    pilot: &str,
+    origin: &str,
+    login: &Login,
+) -> Result<Filled, String> {
+    let script = fill_login::script(origin, login);
+    let mut pool = POOL.lock().await;
+    let instance = ensure(&mut pool, agent, pilot).await?;
+    let call = json!({ "function": script.as_str() });
+    let refused = || "The page didn't take the login".to_string();
+    match run_tool(instance, "browser_evaluate", &call).await {
+        Ok((reply, _)) => {
+            let reply = Zeroizing::new(reply);
+            Filled::of(&reply).ok_or_else(refused)
+        }
+        Err(_) => Err(refused()),
+    }
 }
 
 /// Of `refused`, the hosts the page itself asked for, by its own list of

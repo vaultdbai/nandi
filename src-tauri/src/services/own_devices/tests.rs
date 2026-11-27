@@ -1476,3 +1476,77 @@ async fn answer_only_refuses_every_action_and_still_answers() {
     assert!(said.contains("only ask for answers"), "{said}");
     state.shutdown();
 }
+
+// ---------------------------------------------------------------------
+// Unlocking the Lock box: the phone's second step
+// ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn the_phone_approves_unlocking_the_lock_box_with_its_pin() {
+    use crate::services::lock_box::{second_step, tests as lock_box, vault};
+
+    let state = lock_box::state_with_agent();
+    // Set up, then locked: unlocking asks the phone after the password
+    let phrase = vault::start_setup(&state, lock_box::BOX_PASSWORD.into())
+        .await
+        .unwrap();
+    let words = phrase
+        .ask
+        .iter()
+        .map(|place| phrase.words[*place as usize - 1].clone())
+        .collect();
+    vault::finish_setup(&state, words).await.unwrap();
+    vault::lock(&state);
+    let home = Home::with(
+        RelayServerConfig::open(),
+        state.db().clone(),
+        Arc::new(AppInbox::new(state.clone())),
+        Arc::new(FakeInbox::default()),
+        Arc::new(FakeChat::default()),
+        Arc::new(FakeChat::default()),
+    )
+    .await;
+    let mut phone = home.paired_phone().await;
+    state.lock_box().set_test_relay_up(true);
+
+    let unlocking = tokio::spawn({
+        let state = state.clone();
+        async move { vault::unlock(&state, lock_box::BOX_PASSWORD.into()).await }
+    });
+    wait_for("the unlock in the phone's Inbox", || async {
+        second_step::phone_item(&state).is_some()
+    })
+    .await;
+    // The phone sees it, approvable from the phone
+    let inbox = answer_of(
+        home.devices
+            .on_envelope(phone.seal(json!({"id": "c0", "op": "inbox"})))
+            .await
+            .unwrap(),
+    );
+    let Answer::Inbox { approvals, .. } = inbox else {
+        panic!("{inbox:?}")
+    };
+    let item = approvals
+        .iter()
+        .find(|a| a.title == second_step::PHONE_TOOL)
+        .expect("the unlock is listed");
+    assert_eq!(item.desktop_only, None);
+
+    // A wrong PIN decides nothing
+    let wrong = json!({"id": "c1", "op": "approve", "itemId": item.id, "pin": "000001"});
+    let answer = answer_of(home.devices.on_envelope(phone.seal(wrong)).await.unwrap());
+    assert_eq!(refusal_code(&answer), codes::PIN_WRONG);
+    assert!(!unlocking.is_finished());
+
+    let call = json!({"id": "c2", "op": "approve", "itemId": item.id, "pin": PIN});
+    let answer = answer_of(home.devices.on_envelope(phone.seal(call)).await.unwrap());
+    assert!(matches!(answer, Answer::Decided { .. }), "{answer:?}");
+    unlocking.await.unwrap().unwrap();
+    assert!(vault::status(&state)
+        .await
+        .unwrap()
+        .unlocked_until
+        .is_some());
+    state.shutdown();
+}

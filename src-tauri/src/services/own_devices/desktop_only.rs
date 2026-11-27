@@ -11,6 +11,7 @@
 //! | Any other connector or pilot tool (`<id>__<tool>`)         | desktop only |
 //! | A tool whose name says it sends, pays, grants or shares    | desktop only |
 //! | Anything else, inside the agent's own sandbox              | may approve  |
+//! | Unlocking the Lock box (the second step after its password) | phone only   |
 //!
 //! It fails closed: a connector or pilot acts outside the sandbox (a
 //! mailbox, a cloud account, a calendar), so its approval stays on the
@@ -59,11 +60,19 @@ const RISKY_WORDS: &[&str] = &[
 pub const ASKED_FROM_A_PHONE: &str = "A phone asked for it";
 
 pub fn reason(tool: &str, args: &Value) -> Option<&'static str> {
+    // Unlocking the Lock box is the phone's to approve, and only the
+    // phone's: the computer never lists it (`lock_box::second_step`)
+    if tool == crate::services::lock_box::second_step::PHONE_TOOL {
+        return None;
+    }
     if tool == crate::services::access::ACCESS_TOOL {
         return Some("It gives an agent new access");
     }
     if tool == crate::services::lock_box::KEY_TOOL {
         return Some("It lets an agent use a key from the Lock box");
+    }
+    if tool == crate::services::lock_box::sign_in::CARD_TOOL {
+        return Some("It signs an agent in to a site with a saved password");
     }
     // A new or changed agent, workflow or trigger: what may run, and reach
     if tool == crate::services::studio::save::SAVE_ARTIFACT {
@@ -109,6 +118,7 @@ mod tests {
         for tool in [
             "connector_access",
             "lock_box_key",
+            "lock_box_sign_in",
             "nandi_save_artifact",
             "work_start",
             "delegate_to_agent",

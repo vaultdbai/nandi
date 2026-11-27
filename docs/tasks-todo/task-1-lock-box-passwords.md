@@ -88,6 +88,21 @@ Existing API keys move into the sealed box on the first unlock (a migration, wit
 
 After the password: Windows Hello (`unlock::SystemUnlock`) if available; else Approve with the PIN on a paired phone (an approval only the phone answers, `own_devices`); else the password alone, and Settings suggests pairing a phone.
 
+**Done (2026-11-27).** `lock_box/second_step.rs`; the phone's item through `own_devices::inbox::AppInbox`. Choices made while building:
+
+- The phone's item lives in memory, not in `approvals`: the computer's Inbox never lists it, so only the phone can answer. It waits 3 minutes.
+- A phone with no relay connection: the unlock is refused at once (no fallback to the password alone), and the message points to the recovery phrase.
+- Setting up and recovering with the phrase open the box without a second step.
+- The phone page needs no change to answer it: it is listed as an ordinary approval (title `lock_box_unlock`). A friendlier label on the phone is in [own-devices.md](../developer/own-devices.md#unlocking-the-lock-box), for `vaultdb-web`.
+
 ### Slice 3: browser sign-in
 
 A browser tool `fill_login {site}`: the host fills the page's username and password fields when the page's host matches the password's site exactly. The model never sees either value. Each fill asks first on the computer: Allow once, or Always allow <agent> to sign in to <site> (kept per agent and site, removable). A live test signs in to a local test page in the headless browser.
+
+**Done (2026-11-27).** `pilots/fill_login.rs`, `lock_box/sign_in.rs`, `lock_box_sign_ins` in migration 016 (not released yet). Choices made while building:
+
+- The tool is `browser_fill_login`, beside Playwright's `browser_*` tools, in both browser pilots.
+- Its card is the Lock box's, asked while the call runs (like a key's Ask each time), not the call gate's: `Action::SignIn` needs no approval before the call.
+- Several passwords saved for one site: refused ("keep one"); the agent can't pick a username it never sees.
+- A phone's run: refused unless always allowed (like a key that asks first).
+- The live test (`fill_login_check`, ignored) uses the visible `browser` pilot, like `browser_launch_check`: the headless one needs Docker. It serves https with a self-signed certificate (`rcgen`, dev only) that a test-only switch lets the browser accept. A local page can't be a saved https site on port 443, so after checking the tool refuses it, the test drives the fill on the page directly (`browser::fill_page`). It passes on this machine.

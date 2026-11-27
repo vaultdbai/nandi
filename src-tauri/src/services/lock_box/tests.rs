@@ -58,8 +58,9 @@ pub(crate) fn rules(hosts: &[&str], lock: LockLevel) -> KeyRules {
     }
 }
 
-/// Sets the box up if it isn't, and unlocks it for 240 minutes, so a
-/// test that moves the clock past a key's 15 minutes keeps it open
+/// Sets the box up if it isn't, and unlocks it for 240 minutes (with no
+/// second step), so a test that moves the clock past a key's 15 minutes
+/// keeps it open
 pub(crate) async fn open_the_box(state: &AppState) {
     if !vault::status(state).await.unwrap().set_up {
         let phrase = vault::start_setup(state, BOX_PASSWORD.into())
@@ -73,7 +74,14 @@ pub(crate) async fn open_the_box(state: &AppState) {
         vault::finish_setup(state, words).await.unwrap();
     }
     vault::set_unlock_minutes(state, 240).await.unwrap();
+    // The box's own second step isn't what these tests are about: the OS
+    // prompt a test set up stays for its keys
+    let unlocker = state.lock_box().unlocker();
+    state
+        .lock_box()
+        .set_unlocker(Arc::new(super::unlock::NoUnlock));
     vault::unlock(state, BOX_PASSWORD.into()).await.unwrap();
+    state.lock_box().set_unlocker(unlocker);
 }
 
 /// Adds a key with [`VALUE`], opening the box first if it is locked
@@ -106,7 +114,7 @@ pub(crate) async fn pending_key_approval(state: &AppState, run_id: &str) -> Appr
             .call(move |conn| db::pending_approvals_for_run(conn, &id))
             .await
             .unwrap();
-        if let Some(row) = rows.into_iter().find(approvals::is_key_approval) {
+        if let Some(row) = rows.into_iter().find(approvals::is_lock_box_approval) {
             return row;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -513,6 +521,7 @@ async fn a_card_nobody_answers_releases_nothing() {
     let answer = approvals::ask(
         &state,
         &summary,
+        KEY_TOOL,
         serde_json::json!({ "key": "github" }),
         Duration::from_millis(50),
     )

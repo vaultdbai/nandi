@@ -108,7 +108,8 @@ pub fn effect(tool: &str, args: &Value, browser: Option<Action>) -> Effect {
             Action::Interact | Action::Upload => Effect::Changes,
             Action::Submit => Effect::Risky(Risk::Submit),
             Action::Pay => Effect::Risky(Risk::Pay),
-            Action::Secret => Effect::Risky(Risk::Secret),
+            // A saved password typed into the page
+            Action::Secret | Action::SignIn => Effect::Risky(Risk::Secret),
             Action::HandOver => Effect::Risky(Risk::HandOver),
         };
     }

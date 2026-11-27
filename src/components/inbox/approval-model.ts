@@ -29,6 +29,7 @@ export interface ApprovalSummary {
     | 'saveArtifact'
     | 'pause'
     | 'useKey'
+    | 'signIn'
     | 'postReview'
     | 'batchRestart'
     | 'ecsRedeploy'
@@ -165,6 +166,19 @@ function short(text: string): string {
 
 /** A Lock box key's release card (`services::lock_box`): never its value */
 export const LOCK_BOX_KEY_TOOL = 'lock_box_key'
+/** A browser sign-in with a saved password (`lock_box::sign_in`): never a value */
+export const LOCK_BOX_SIGN_IN_TOOL = 'lock_box_sign_in'
+
+/** The agent and site of a sign-in card, for "Always allow" */
+export function signInOf(
+  tool: string,
+  args: Args
+): { agentId: string; site: string } | null {
+  if (tool !== LOCK_BOX_SIGN_IN_TOOL) return null
+  const agentId = field(args, 'agent')
+  const site = field(args, 'site')
+  return agentId && site ? { agentId, site } : null
+}
 
 /** `shell {cmd: "git push"}` → "Run a command: `git push`" */
 export function approvalSummary(tool: string, args: Args): ApprovalSummary {
@@ -199,6 +213,11 @@ export function approvalSummary(tool: string, args: Args): ApprovalSummary {
     }
     case PAUSE_TOOL:
       return { key: 'pause', values: { reason: value('reason') } }
+    case LOCK_BOX_SIGN_IN_TOOL:
+      return {
+        key: 'signIn',
+        values: { agent: agentLabel(value('agent')), site: value('site') },
+      }
     case LOCK_BOX_KEY_TOOL:
       return {
         key: 'useKey',

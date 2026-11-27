@@ -29,10 +29,16 @@
 
 pub mod approvals;
 pub mod passwords;
+pub mod second_step;
+pub mod sign_in;
 mod store;
 pub mod unlock;
 pub mod vault;
 
+#[cfg(test)]
+mod second_step_tests;
+#[cfg(test)]
+mod sign_in_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
@@ -53,7 +59,7 @@ use crate::services::domain::lock_box_vault::{self as crypto, BoxKey, SealedKind
 use crate::services::inbox::audit::{self, Decided};
 use crate::services::AppState;
 
-use unlock::{OsUnlock, SystemUnlock, UnlockOutcome};
+use unlock::{SystemUnlock, UnlockOutcome};
 
 /// The keychain entry of a key: `nandi.lockbox.<name>`
 const KEYCHAIN_PREFIX: &str = "nandi.lockbox.";
@@ -94,6 +100,13 @@ pub struct LockBoxState {
     opened: Mutex<Option<OpenBox>>,
     pending: Mutex<Option<vault::PendingSetup>>,
     imported: Mutex<Option<PathBuf>>,
+    /// An unlock waiting for the phone's answer (`second_step`)
+    phone_ask: Mutex<Option<second_step::PhoneAsk>>,
+    /// How long the phone has to answer, in ms
+    phone_wait_ms: std::sync::atomic::AtomicU64,
+    /// For tests: the relay counts as connected
+    #[cfg(test)]
+    relay_up: std::sync::atomic::AtomicBool,
     unlocks: Mutex<HashMap<String, Unlocked>>,
     unlocker: RwLock<Arc<dyn SystemUnlock>>,
     /// One OS prompt at a time
@@ -109,8 +122,17 @@ impl Default for LockBoxState {
             opened: Mutex::default(),
             pending: Mutex::default(),
             imported: Mutex::default(),
+            phone_ask: Mutex::default(),
+            phone_wait_ms: std::sync::atomic::AtomicU64::new(
+                u64::try_from(second_step::PHONE_WAIT.as_millis()).unwrap_or(u64::MAX),
+            ),
+            #[cfg(test)]
+            relay_up: std::sync::atomic::AtomicBool::new(false),
             unlocks: Mutex::default(),
-            unlocker: RwLock::new(Arc::new(OsUnlock)),
+            #[cfg(not(test))]
+            unlocker: RwLock::new(Arc::new(unlock::OsUnlock)),
+            #[cfg(test)]
+            unlocker: RwLock::new(Arc::new(unlock::NoUnlock)),
             prompting: tokio::sync::Mutex::new(()),
             #[cfg(test)]
             skew_ms: std::sync::atomic::AtomicI64::new(0),
@@ -217,6 +239,59 @@ impl LockBoxState {
             .take()
     }
 
+    fn phone_asks(&self) -> std::sync::MutexGuard<'_, Option<second_step::PhoneAsk>> {
+        self.phone_ask.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_phone_ask(&self, ask: Option<second_step::PhoneAsk>) {
+        *self.phone_asks() = ask;
+    }
+
+    /// Takes the phone's waiting unlock, if `id` names it
+    fn take_phone_ask(&self, id: &str) -> Option<second_step::PhoneAsk> {
+        let mut asks = self.phone_asks();
+        if asks.as_ref().is_some_and(|ask| ask.id() == id) {
+            asks.take()
+        } else {
+            None
+        }
+    }
+
+    fn clear_phone_ask(&self, id: &str) {
+        self.take_phone_ask(id);
+    }
+
+    fn with_phone_ask<T>(&self, read: impl FnOnce(&second_step::PhoneAsk) -> T) -> Option<T> {
+        self.phone_asks().as_ref().map(read)
+    }
+
+    fn phone_wait(&self) -> Duration {
+        Duration::from_millis(
+            self.phone_wait_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
+    #[cfg(test)]
+    pub fn set_phone_wait(&self, wait: Duration) {
+        self.phone_wait_ms.store(
+            u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    #[cfg(test)]
+    fn test_relay_up(&self) -> bool {
+        self.relay_up.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// For tests: a phone can reach this Nandi as if the relay were connected
+    #[cfg(test)]
+    pub fn set_test_relay_up(&self, up: bool) {
+        self.relay_up
+            .store(up, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Remembers the CSV imported last; returns the one before
     fn set_imported(&self, path: Option<PathBuf>) -> Option<PathBuf> {
         std::mem::replace(
@@ -266,6 +341,8 @@ pub struct LockBoxOverview {
     pub keys: Vec<KeyView>,
     /// Sites and usernames (only while unlocked), never a password
     pub passwords: Vec<passwords::PasswordView>,
+    /// "Always allow <agent> to sign in to <site>"
+    pub sign_ins: Vec<sign_in::SignInView>,
     /// The OS prompt a Locked key uses here (`Windows Hello`); `None`:
     /// Locked keys ask each time on this computer
     pub system_unlock: Option<String>,
@@ -346,6 +423,7 @@ pub async fn overview(state: &AppState) -> Result<LockBoxOverview, String> {
         vault: vault::status(state).await?,
         keys,
         passwords: passwords::list(state).await?,
+        sign_ins: sign_in::allowed(state).await?,
         system_unlock,
     })
 }
@@ -848,7 +926,15 @@ async fn ask_card(
             "the person didn't allow it earlier in this task. Don't ask for it again",
         ));
     }
-    match approvals::ask(state, run, card(release, locked_fallback), ASK_WAIT).await {
+    match approvals::ask(
+        state,
+        run,
+        KEY_TOOL,
+        card(release, locked_fallback),
+        ASK_WAIT,
+    )
+    .await
+    {
         approvals::Answer::Approved(by) => Ok(by),
         approvals::Answer::Declined(by) => {
             let by = by.unwrap_or_else(|| "nobody: the card expired".to_string());

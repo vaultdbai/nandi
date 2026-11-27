@@ -119,6 +119,7 @@ export function LockBoxSection() {
       {lockBox.isSuccess && (
         <LockBoxPasswords
           passwords={lockBox.data.passwords}
+          signIns={lockBox.data.signIns}
           unlocked={unlocked}
         />
       )}

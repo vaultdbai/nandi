@@ -20,6 +20,7 @@ use serde::Serialize;
 use specta::Type;
 use zeroize::Zeroizing;
 
+use super::second_step::{self, SecondStep};
 use super::{keychain_entry, store, RECORD_KIND};
 use crate::db;
 use crate::services::domain::lock_box_vault::{
@@ -49,6 +50,10 @@ pub struct VaultStatus {
     pub unlocked_until: Option<i64>,
     /// How long an unlock lasts
     pub unlock_minutes: u32,
+    /// What unlocking asks for after the password
+    pub second_step: SecondStep,
+    /// Its name here: `Windows Hello`, the paired phone's name
+    pub second_step_name: Option<String>,
 }
 
 /// The recovery phrase, shown once, and the places of the words asked back
@@ -91,10 +96,13 @@ async fn blocking<T: Send + 'static>(
 
 pub async fn status(state: &AppState) -> Result<VaultStatus, String> {
     let header = header(state).await?;
+    let (second_step, second_step_name) = second_step::current(state).await;
     Ok(VaultStatus {
         set_up: header.is_some(),
         unlocked_until: state.lock_box().box_open_until(),
         unlock_minutes: header.map_or(DEFAULT_UNLOCK_MINUTES, |(_, minutes)| minutes),
+        second_step,
+        second_step_name,
     })
 }
 
@@ -244,26 +252,42 @@ async fn keep_open(state: &AppState, key: BoxKey) -> Result<f64, String> {
     Ok(until as f64)
 }
 
-/// The box key, if `password` opens this box. Nothing is kept: the
-/// caller decides (a second step comes here in slice 2, before
-/// [`keep_open`]).
+/// The box key, if `password` opens this box. Nothing is kept: [`unlock`]
+/// asks the second step before [`keep_open`].
 pub async fn open_with_password(state: &AppState, password: String) -> Result<BoxKey, String> {
     let password = Zeroizing::new(password);
     let (header, _) = header(state).await?.ok_or_else(|| NOT_SET_UP.to_string())?;
     blocking(move || header.open_with_password(&password)).await
 }
 
-/// Unlocks the box with its password, for its unlock time. Returns when it
-/// locks again (epoch ms).
+/// Unlocks the box with its password, then the second step
+/// ([`second_step`]), for its unlock time. Returns when it locks again
+/// (epoch ms). A second step that fails keeps the box locked; the key it
+/// opened is dropped (and wiped).
 pub async fn unlock(state: &AppState, password: String) -> Result<f64, String> {
     let key = open_with_password(state, password).await?;
+    let minutes = header(state)
+        .await?
+        .map_or(DEFAULT_UNLOCK_MINUTES, |(_, minutes)| minutes);
+    let how = match second_step::verify(state, minutes).await {
+        Ok(how) => how,
+        Err(why) => {
+            audit::record(
+                state,
+                Decided::new(RECORD_KIND, RECORD_ITEM, "not unlocked")
+                    .subject("the Lock box".to_string())
+                    .note(Some(&why)),
+            );
+            return Err(why);
+        }
+    };
     let until = keep_open(state, key).await?;
     audit::record(
         state,
         Decided::new(RECORD_KIND, RECORD_ITEM, "unlocked")
             .subject("the Lock box".to_string())
             .by(format!(
-                "{} with the box's password",
+                "{} with the box's password and {how}",
                 crate::services::chat::decider(state)
             )),
     );
@@ -328,6 +352,7 @@ pub async fn reset(state: &AppState, confirm: String) -> Result<(), String> {
         .call(|conn| {
             store::delete_all(conn)?;
             store::delete_all_passwords(conn)?;
+            store::delete_all_sign_ins(conn)?;
             store::delete_header(conn)
         })
         .await?;

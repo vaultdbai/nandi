@@ -19,6 +19,8 @@ mod connector_hub_suite;
 mod db;
 mod desktop;
 mod engine;
+#[cfg(test)]
+mod fill_login_check;
 mod headless;
 mod http;
 mod llm;

@@ -33,6 +33,7 @@ pub mod audit;
 pub mod browser;
 pub mod catalog;
 pub mod detect;
+pub mod fill_login;
 pub mod handover;
 pub mod install;
 mod mcp;
