@@ -1,0 +1,41 @@
+# Trackers Refused Quietly in the Browser (0.3.4)
+
+Owner ask (2026-11-28): sites that only track people should not each ask for permission. Refuse them quietly, say they were blocked, and let the user allow one with a button. Serves **trust** (approval cards stay worth reading) and **verification** (every refusal is in the run record).
+
+## Today
+
+The browser pilots refuse any site outside the agent's allowed sites, and the hosts the page asked for become an approval card (`services/pilots/browser.rs`, `asked_by_the_page`). A news page can ask for a dozen tracker hosts, so the user gets a dozen asks.
+
+## Owner Decisions (2026-11-28)
+
+- **Browser only** (`browser` and `browser-headless`). Container tools and other egress are not covered.
+- **Allow is once by default.** "Always for this agent" is the second choice.
+- **The list lives in `nandi-registry`**, signed, with a copy shipped in the app. Not the relay: it is optional and per company.
+- **No automatic contributions.** Sending the sites people visit would be tracking. "Report as tracker" opens a GitHub issue the user sees and sends.
+
+## How It Works
+
+| Case                                             | What happens                                                    |
+| ------------------------------------------------ | --------------------------------------------------------------- |
+| Host is in the agent's allowed sites             | Allowed. The agent's own list always wins over the tracker list |
+| Host (or a parent domain) is on the tracker list | Refused, no card. Recorded in the run as "blocked tracker"      |
+| Host is on neither                               | Asks, as today                                                  |
+| The user taps Allow on a blocked tracker         | Allowed for this run (once), or Always for this agent (a grant) |
+
+- **Whole sites only:** `doubleclick.net` blocks `ad.doubleclick.net`. No path or ad-block filter rules.
+- **The list only refuses.** A wrong or tampered list can break a page, never leak; Allow fixes it.
+- **Shown:** the run shows "12 trackers blocked" with the hosts and Allow. "Always" grants show in Settings › Trust, removable.
+
+## Slices
+
+1. **Shipped list, quiet refusal.** A list file bundled with the app, domain matching in `services/domain/` (pure), the refusal and run record in the browser pilot, the "N blocked" line with Allow once / Always, the grant on the Trust page. Tests: matching (parent domains, no lookalikes like `notdoubleclick.net`), allowed sites win, the record, Allow once doesn't persist.
+2. **Signed updates through the registry.** `nandi-registry/trackers.json` signed like packs; the app fetches it with registry refreshes, checks the signature, keeps the last good list on a bad one. A scheduled job in the registry copies the source list for review and signing. Works offline with the shipped copy.
+3. **Report as tracker.** A button on an asked or blocked host opens a ready-made GitHub issue on `nandi-registry`.
+
+## Open Before Slice 1
+
+- **The source list and its licence.** It ships in the Apache app and the registry. Not usable: lists with non-commercial terms (Disconnect, DuckDuckGo Tracker Radar). Share-alike lists (EasyPrivacy: GPL or CC BY-SA) force their terms on the copy. Find a permissive domain list, check its licence, and get the owner's pick (maybe the lawyer's review).
+
+## Tests
+
+Each slice: unit tests in the domain module, a pilot test with a canned page asking for a listed host, and a catalog entry in `docs/testing/` (Needs relay: no).

@@ -129,8 +129,8 @@ pub fn trusted_tools(conn: &Connection, device_id: &str) -> rusqlite::Result<Vec
     rows.collect()
 }
 
-/// Trusts an active `device_id` with `tool`, one on the fixed list
-/// ([`controls::trustable`]). `false`: not such a device or tool.
+/// Trusts an active `device_id` with `tool`, a kind on the fixed list
+/// ([`controls::TrustKind`]). `false`: not such a device or kind.
 pub fn trust(conn: &Connection, device_id: &str, tool: &str, at: i64) -> rusqlite::Result<bool> {
     let active = get(conn, device_id)?.is_some_and(|row| row.state == RowState::Active);
     if !active || !controls::trustable(tool) {

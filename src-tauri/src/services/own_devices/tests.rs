@@ -1334,6 +1334,16 @@ async fn a_call_asked_at(
     tool: &str,
     trusted: &[&'static str],
 ) -> (AppState, bool, String, Option<TrustOffer>) {
+    a_call_with_args_asked_at(level, tool, json!({"text": "Rent is paid"}), trusted).await
+}
+
+/// [`a_call_asked_at`] with the call's own arguments
+async fn a_call_with_args_asked_at(
+    level: controls::AskLevel,
+    tool: &str,
+    args: serde_json::Value,
+    trusted: &[&'static str],
+) -> (AppState, bool, String, Option<TrustOffer>) {
     let state = AppState::for_tests(Vec::new());
     crate::services::builtin_agents::seed(state.store().layout()).unwrap();
     state.store().load().unwrap();
@@ -1341,7 +1351,7 @@ async fn a_call_asked_at(
         "agent": [
             { "text": "Noting it.", "toolCalls": [{
                 "tool": tool,
-                "args": {"text": "Rent is paid"},
+                "args": args,
                 "result": "added", "requiresApproval": false
             }] },
             { "text": "Done." }
@@ -1548,5 +1558,49 @@ async fn the_phone_approves_unlocking_the_lock_box_with_its_pin() {
         .unwrap()
         .unlocked_until
         .is_some());
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_trusted_with_my_notes_writes_a_note_without_a_yes() {
+    let note = || {
+        json!({"path": "my-notes/rent.md", "content": "# Rent
+Paid."})
+    };
+    // Not trusted yet: it waits, and the card offers to trust the phone
+    let (state, waited, _said, offer) = a_call_with_args_asked_at(
+        controls::AskLevel::Confirm,
+        "filesystem__write_file",
+        note(),
+        &[],
+    )
+    .await;
+    assert!(waited, "{_said}");
+    assert_eq!(offer.expect("a note in My notes").tool, "notes_write");
+    state.shutdown();
+
+    // Trusted: it goes ahead without a yes
+    let (state, waited, said, _) = a_call_with_args_asked_at(
+        controls::AskLevel::Confirm,
+        "filesystem__write_file",
+        note(),
+        &["notes_write"],
+    )
+    .await;
+    assert!(!waited, "{said}");
+    state.shutdown();
+
+    // Trusted, but the path leaves My notes: never run without a yes, no offer
+    let (state, waited, escaped, offer) = a_call_with_args_asked_at(
+        controls::AskLevel::Confirm,
+        "filesystem__write_file",
+        json!({"path": "my-notes/../escape.md", "content": "x"}),
+        &["notes_write"],
+    )
+    .await;
+    // Not allowed without a yes: it waits, or an earlier rule stops it
+    assert!(waited || escaped.contains("Blocked"), "{escaped}");
+    assert!(!escaped.contains("\"result\":\"added\""), "{escaped}");
+    assert!(offer.is_none());
     state.shutdown();
 }

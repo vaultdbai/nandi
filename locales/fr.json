@@ -5373,6 +5373,7 @@
   "devices.askLevel.offHint": "Aucune demande : le téléphone ne fait qu'approuver.",
   "devices.trust.label": "Fait sans demander :",
   "devices.trust.tool.todo_done": "Marquer une tâche faite",
+  "devices.trust.tool.notes_write": "Écrire une note dans Mes notes",
   "devices.trust.remove": "Ne plus lui faire confiance pour : {{action}}",
   "devices.trust.removeShort": "Retirer",
   "liveWork.origin.phone": "Depuis votre téléphone",

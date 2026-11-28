@@ -5373,6 +5373,7 @@
   "devices.askLevel.offHint": "依頼はできません。電話は承認のみです。",
   "devices.trust.label": "確認なしで行うこと:",
   "devices.trust.tool.todo_done": "ToDoを完了にする",
+  "devices.trust.tool.notes_write": "マイノートにノートを書く",
   "devices.trust.remove": "「{{action}}」の信頼をやめる",
   "devices.trust.removeShort": "削除",
   "liveWork.origin.phone": "電話から",

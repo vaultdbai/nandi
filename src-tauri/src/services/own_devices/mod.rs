@@ -607,7 +607,8 @@ impl OwnDevices {
     }
 
     /// What approval `approval_id` lets the person trust, if anything: a
-    /// waiting call of a run asked from a paired phone, on the fixed list
+    /// waiting call of a run asked from a paired phone, of a kind on the
+    /// fixed list (its arguments checked too). `tool` is the kind.
     pub async fn trust_offer(&self, approval_id: &str) -> Result<Option<TrustOffer>, String> {
         let id = approval_id.to_string();
         self.db
@@ -615,9 +616,9 @@ impl OwnDevices {
                 let Some(approval) = crate::db::get_approval(conn, &id)? else {
                     return Ok(None);
                 };
-                if !controls::trustable(&approval.tool) {
+                let Some(kind) = controls::kind_of(&approval.tool, &approval.args) else {
                     return Ok(None);
-                }
+                };
                 let Some(run) = crate::db::get_run(conn, &approval.run_id)? else {
                     return Ok(None);
                 };
@@ -629,7 +630,7 @@ impl OwnDevices {
                     .map(|row| TrustOffer {
                         device_id: row.device_id,
                         device_name: row.name,
-                        tool: approval.tool,
+                        tool: kind.as_str().to_string(),
                     }))
             })
             .await

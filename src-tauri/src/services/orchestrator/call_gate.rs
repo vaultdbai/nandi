@@ -217,7 +217,14 @@ impl CallChecks for LiveChecks<'_> {
             })
             .await?;
         Ok(level.map(|(level, trusted, device)| {
-            controls::verdict_today(level, &call.tool, &trusted, &device, db::now_ms())
+            controls::verdict_today(
+                level,
+                &call.tool,
+                &call.args,
+                &trusted,
+                &device,
+                db::now_ms(),
+            )
         }))
     }
 

@@ -28,7 +28,9 @@ The PIN and end-to-end sealing guard who asks. The bigger risk is what Nandi rea
 3. ✅ **Allow once or always.** The approval card of a phone's trustable action has Allow once, Always allow from <phone>, Decline. Settings › Your devices lists each phone's trusted actions, each removable. Only the computer grants.
 4. ✅ **The record and the cap.** (The cap counts in memory; a restart starts it again.) Decisions say "from <phone>"; 20 trusted actions a day per phone, then a yes again.
 
-Later, once their tool names are known: My notes (a `write_file` only under the notes folder), an email draft and a calendar event without invitees (connector tools, args checked).
+5. ✅ **Trust by kind, arguments checked** (2026-11-28). `controls::TrustKind`: each kind checks the call's tool and arguments; `own_device_trust.tool` stores the kind's name, and a name not on the list counts for nothing. Added `notes_write`: a note written inside My notes (`notes::is_notes_write`), never a delete. The Always allow offer appears only for a call that matches a kind.
+
+Not added: an email draft and a calendar event without invitees. Nandi has no tool that makes either: mail and calendar are read-only (`mail_*`, `calendar_*`), and no official connector offers a draft or event tool yet (`gmail__send_email` and `calendar__create_event` appear only in tests). Each becomes one `TrustKind` and its tests once a connector ships them with known names.
 
 ## Tests
 

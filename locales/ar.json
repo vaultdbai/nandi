@@ -5373,6 +5373,7 @@
   "devices.askLevel.offHint": "لا طلبات: الهاتف للموافقة فقط.",
   "devices.trust.label": "يفعل دون سؤال:",
   "devices.trust.tool.todo_done": "وضع علامة منجزة على مهمة",
+  "devices.trust.tool.notes_write": "كتابة ملاحظة في ملاحظاتي",
   "devices.trust.remove": "إيقاف الثقة به في: {{action}}",
   "devices.trust.removeShort": "إزالة",
   "liveWork.origin.phone": "من هاتفك",
