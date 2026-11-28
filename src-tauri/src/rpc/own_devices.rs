@@ -28,7 +28,7 @@ super::commands! {
     fn set_own_device_trust(state, device_id: String, tool: String, trusted: bool) -> () => OwnDevices::of(&state)?.set_trust(&device_id, &tool, trusted).await;
 
     /// What a waiting approval of a phone's ask could trust that phone with
-    fn own_device_trust_offer(state, approval_id: String) -> Option<TrustOffer> => OwnDevices::of(&state)?.trust_offer(&approval_id).await;
+    fn own_device_trust_offer(state, approval_id: String) -> Option<TrustOffer> => OwnDevices::of(&state)?.trust_offer(&approval_id, state.store()).await;
 
     /// Unlocks a device the wrong PINs locked (works offline)
     fn unlock_own_device(state, device_id: String, pin: Option<String>) -> () => OwnDevices::of(&state)?.unlock(&device_id, pin).await;

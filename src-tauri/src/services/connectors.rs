@@ -1363,7 +1363,15 @@ pub async fn configure_connector(
 
 /// The folder shared as `id` on the `filesystem` connector, if there is one
 pub fn shared_folder(state: &AppState, id: &str) -> Option<folders::SharedFolder> {
-    let decl = manifest(state).get(catalog::FILESYSTEM)?.clone();
+    shared_folder_in(state.store(), id)
+}
+
+/// [`shared_folder`], from the gold copy alone
+pub fn shared_folder_in(
+    store: &crate::services::repo_store::RepoStore,
+    id: &str,
+) -> Option<folders::SharedFolder> {
+    let decl = store.read(|repo| repo.connectors().get(catalog::FILESYSTEM).cloned())?;
     folders::shared_folders(&decl)
         .ok()?
         .into_iter()

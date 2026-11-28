@@ -5373,7 +5373,7 @@
   "devices.askLevel.offHint": "No asks: the phone only approves.",
   "devices.trust.label": "Does without asking:",
   "devices.trust.tool.todo_done": "Mark a to-do done",
-  "devices.trust.tool.notes_write": "Write a note in My notes",
+  "devices.trust.tool.notes_write": "Add notes in My notes",
   "devices.trust.remove": "Stop trusting it to {{action}}",
   "devices.trust.removeShort": "Remove",
   "liveWork.origin.phone": "From your phone",

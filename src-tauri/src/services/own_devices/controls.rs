@@ -23,6 +23,7 @@ use serde_json::Value;
 use specta::Type;
 
 use crate::model::{RunSummary, SourceType};
+use crate::services::notes::{self, NoteNow};
 
 /// How much a paired phone may ask
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
@@ -124,7 +125,7 @@ pub fn adds_to_own_list(tool: &str) -> bool {
 /// | Kind          | The call                                                                 |
 /// | ------------- | ------------------------------------------------------------------------ |
 /// | `todo_done`   | Marking one of their own to-dos done                                     |
-/// | `notes_write` | `filesystem__write_file` to a note inside My notes (`notes::is_notes_write`): a name under `my-notes/`, no `..`, no absolute path; the filesystem connector refuses a write through a symlink that leaves the folder. Never a delete |
+/// | `notes_write` | `filesystem__write_file` to a note inside My notes (`notes::written_note`): a name under `my-notes/`, no `..`, no absolute path. Only a new note, or an addition: the new text starts with the note's current text byte for byte ([`NoteNow`], read by the gate). Never a replace, a shorter note, an edit or a delete |
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrustKind {
     TodoDone,
@@ -146,21 +147,35 @@ impl TrustKind {
         Self::ALL.into_iter().find(|kind| kind.as_str() == text)
     }
 
-    /// Whether a call of `tool` with `args` is this kind of action. Arguments
-    /// that don't read, or don't match, mean no: it waits for a yes.
-    pub fn covers(self, tool: &str, args: &Value) -> bool {
+    /// Whether a call of `tool` with `args` is this kind of action. `note`:
+    /// the note a notes write targets, as it is now (`None`: not read).
+    /// Arguments that don't read, or don't match, mean no: it waits for a yes.
+    pub fn covers(self, tool: &str, args: &Value, note: Option<&NoteNow>) -> bool {
         match self {
             Self::TodoDone => tool == crate::services::gateway::todos::tool::DONE,
-            Self::NotesWrite => crate::services::notes::is_notes_write(tool, args),
+            Self::NotesWrite => notes::is_notes_write(tool, args) && only_adds(args, note),
         }
     }
 }
 
+/// Whether a notes write only makes a new note or adds to the end of one:
+/// its text starts with the note's current text, byte for byte
+fn only_adds(args: &Value, note: Option<&NoteNow>) -> bool {
+    let Some(content) = args.get("content").and_then(Value::as_str) else {
+        return false;
+    };
+    match note {
+        Some(NoteNow::Absent) => true,
+        Some(NoteNow::Text(current)) => content.as_bytes().starts_with(current.as_bytes()),
+        Some(NoteNow::Unreadable) | None => false,
+    }
+}
+
 /// The kind of trustable action a call is, if it is one
-pub fn kind_of(tool: &str, args: &Value) -> Option<TrustKind> {
+pub fn kind_of(tool: &str, args: &Value, note: Option<&NoteNow>) -> Option<TrustKind> {
     TrustKind::ALL
         .into_iter()
-        .find(|kind| kind.covers(tool, args))
+        .find(|kind| kind.covers(tool, args, note))
 }
 
 /// Whether `kind` (as stored) is one a phone may be trusted with
@@ -170,8 +185,8 @@ pub fn trustable(kind: &str) -> bool {
 
 /// Whether the person trusts the phone with this call: its kind is among
 /// `trusted` (unknown names count for nothing)
-fn trusted_with(tool: &str, args: &Value, trusted: &[String]) -> bool {
-    kind_of(tool, args).is_some_and(|kind| trusted.iter().any(|t| t == kind.as_str()))
+fn trusted_with(tool: &str, args: &Value, note: Option<&NoteNow>, trusted: &[String]) -> bool {
+    kind_of(tool, args, note).is_some_and(|kind| trusted.iter().any(|t| t == kind.as_str()))
 }
 
 /// The most actions a phone does without a yes in a day (owner,
@@ -210,11 +225,12 @@ pub fn verdict_today(
     level: Option<AskLevel>,
     tool: &str,
     args: &Value,
+    note: Option<&NoteNow>,
     trusted: &[String],
     device: &str,
     now_ms: i64,
 ) -> PhoneVerdict {
-    let verdict = verdict(level, tool, args, trusted);
+    let verdict = verdict(level, tool, args, note, trusted);
     if verdict != PhoneVerdict::Allow || only_reads(tool) {
         return verdict;
     }
@@ -229,12 +245,14 @@ pub fn verdict_today(
 
 /// What `level` lets a phone-started run do with `tool` called with
 /// `args`. `None` for the level: the device is gone or locked, and the run
-/// does nothing. `trusted`: the kinds the person trusts this phone with
-/// (migration 015); only those on the fixed list count ([`TrustKind`]).
+/// does nothing. `note`: the note a notes write targets, as it is now.
+/// `trusted`: the kinds the person trusts this phone with (migration 015);
+/// only those on the fixed list count ([`TrustKind`]).
 pub fn verdict(
     level: Option<AskLevel>,
     tool: &str,
     args: &Value,
+    note: Option<&NoteNow>,
     trusted: &[String],
 ) -> PhoneVerdict {
     if never_from_a_phone(tool) {
@@ -250,7 +268,9 @@ pub fn verdict(
                 .to_string(),
         ),
         Some(_) if only_reads(tool) => PhoneVerdict::Allow,
-        Some(AskLevel::Confirm) if adds_to_own_list(tool) || trusted_with(tool, args, trusted) => {
+        Some(AskLevel::Confirm)
+            if adds_to_own_list(tool) || trusted_with(tool, args, note, trusted) =>
+        {
             PhoneVerdict::Allow
         }
         Some(AskLevel::Answer) => PhoneVerdict::Refuse(
@@ -266,6 +286,35 @@ pub fn verdict(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The verdict for a call whose note (if any) doesn't exist yet
+    fn verdict_absent(
+        level: Option<AskLevel>,
+        tool: &str,
+        args: &Value,
+        trusted: &[String],
+    ) -> PhoneVerdict {
+        verdict(level, tool, args, Some(&NoteNow::Absent), trusted)
+    }
+
+    fn today_absent(
+        level: Option<AskLevel>,
+        tool: &str,
+        args: &Value,
+        trusted: &[String],
+        device: &str,
+        now_ms: i64,
+    ) -> PhoneVerdict {
+        verdict_today(
+            level,
+            tool,
+            args,
+            Some(&NoteNow::Absent),
+            trusted,
+            device,
+            now_ms,
+        )
+    }
 
     fn none() -> Value {
         json!({})
@@ -289,7 +338,7 @@ mod tests {
     fn answer_only_reads_and_answers() {
         for tool in READS {
             assert_eq!(
-                verdict(Some(AskLevel::Answer), tool, &none(), &[]),
+                verdict_absent(Some(AskLevel::Answer), tool, &none(), &[]),
                 PhoneVerdict::Allow,
                 "{tool}"
             );
@@ -297,7 +346,7 @@ mod tests {
         for tool in ACTIONS {
             assert!(
                 matches!(
-                    verdict(Some(AskLevel::Answer), tool, &none(), &[]),
+                    verdict_absent(Some(AskLevel::Answer), tool, &none(), &[]),
                     PhoneVerdict::Refuse(_)
                 ),
                 "{tool}"
@@ -309,14 +358,14 @@ mod tests {
     fn do_with_your_yes_asks_for_every_action() {
         for tool in READS {
             assert_eq!(
-                verdict(Some(AskLevel::Confirm), tool, &none(), &[]),
+                verdict_absent(Some(AskLevel::Confirm), tool, &none(), &[]),
                 PhoneVerdict::Allow,
                 "{tool}"
             );
         }
         for tool in ACTIONS {
             assert_eq!(
-                verdict(Some(AskLevel::Confirm), tool, &none(), &[]),
+                verdict_absent(Some(AskLevel::Confirm), tool, &none(), &[]),
                 PhoneVerdict::NeedsYes,
                 "{tool}"
             );
@@ -326,17 +375,17 @@ mod tests {
     #[test]
     fn with_your_yes_adds_to_the_own_list_without_a_yes() {
         assert_eq!(
-            verdict(Some(AskLevel::Confirm), "todo_add", &none(), &[]),
+            verdict_absent(Some(AskLevel::Confirm), "todo_add", &none(), &[]),
             PhoneVerdict::Allow
         );
         assert_eq!(
-            verdict(Some(AskLevel::Confirm), "todo_done", &none(), &[]),
+            verdict_absent(Some(AskLevel::Confirm), "todo_done", &none(), &[]),
             PhoneVerdict::NeedsYes
         );
         for level in [Some(AskLevel::Answer), Some(AskLevel::Off), None] {
             assert!(
                 matches!(
-                    verdict(level, "todo_add", &none(), &[]),
+                    verdict_absent(level, "todo_add", &none(), &[]),
                     PhoneVerdict::Refuse(_)
                 ),
                 "{level:?}"
@@ -348,19 +397,19 @@ mod tests {
     fn a_trusted_phone_marks_done_without_a_yes_and_nothing_else_widens() {
         let trusted = vec!["todo_done".to_string(), "shell".to_string()];
         assert_eq!(
-            verdict(Some(AskLevel::Confirm), "todo_done", &none(), &trusted),
+            verdict_absent(Some(AskLevel::Confirm), "todo_done", &none(), &trusted),
             PhoneVerdict::Allow
         );
         // Not on the fixed list: a row can't make it trusted
         assert_eq!(
-            verdict(Some(AskLevel::Confirm), "shell", &none(), &trusted),
+            verdict_absent(Some(AskLevel::Confirm), "shell", &none(), &trusted),
             PhoneVerdict::NeedsYes
         );
         // Answer only and Off stay as they are
         for level in [Some(AskLevel::Answer), Some(AskLevel::Off), None] {
             assert!(
                 matches!(
-                    verdict(level, "todo_done", &none(), &trusted),
+                    verdict_absent(level, "todo_done", &none(), &trusted),
                     PhoneVerdict::Refuse(_)
                 ),
                 "{level:?}"
@@ -386,7 +435,7 @@ Paid." })
             r" my-notes\rent.md",
         ] {
             assert_eq!(
-                verdict(confirm, "filesystem__write_file", &write(path), &trusted),
+                verdict_absent(confirm, "filesystem__write_file", &write(path), &trusted),
                 PhoneVerdict::Allow,
                 "{path}"
             );
@@ -404,7 +453,7 @@ Paid." })
             "my-notesx/rent.md",
         ] {
             assert_eq!(
-                verdict(confirm, "filesystem__write_file", &write(path), &trusted),
+                verdict_absent(confirm, "filesystem__write_file", &write(path), &trusted),
                 PhoneVerdict::NeedsYes,
                 "{path}"
             );
@@ -417,7 +466,7 @@ Paid." })
             Value::Null,
         ] {
             assert_eq!(
-                verdict(confirm, "filesystem__write_file", &args, &trusted),
+                verdict_absent(confirm, "filesystem__write_file", &args, &trusted),
                 PhoneVerdict::NeedsYes,
                 "{args}"
             );
@@ -430,14 +479,14 @@ Paid." })
             "notes__write_file",
         ] {
             assert_eq!(
-                verdict(confirm, tool, &write("my-notes/rent.md"), &trusted),
+                verdict_absent(confirm, tool, &write("my-notes/rent.md"), &trusted),
                 PhoneVerdict::NeedsYes,
                 "{tool}"
             );
         }
         // Not trusted with it: a yes, even inside My notes
         assert_eq!(
-            verdict(
+            verdict_absent(
                 confirm,
                 "filesystem__write_file",
                 &write("my-notes/rent.md"),
@@ -447,13 +496,106 @@ Paid." })
         );
         // Trusted with to-dos only: it doesn't widen to notes
         assert_eq!(
-            verdict(
+            verdict_absent(
                 confirm,
                 "filesystem__write_file",
                 &write("my-notes/rent.md"),
                 &["todo_done".to_string()]
             ),
             PhoneVerdict::NeedsYes
+        );
+    }
+
+    /// A trusted phone's write of `content` to `my-notes/rent.md`, which is `now`
+    fn note_write(content: &str, now: Option<&NoteNow>) -> PhoneVerdict {
+        verdict(
+            Some(AskLevel::Confirm),
+            "filesystem__write_file",
+            &json!({ "path": "my-notes/rent.md", "content": content }),
+            now,
+            &["notes_write".to_string()],
+        )
+    }
+
+    #[test]
+    fn a_trusted_phone_only_makes_new_notes_and_adds_to_old_ones() {
+        let current = NoteNow::Text("# Rent\nPaid in May.\n".to_string());
+        // A new note
+        assert_eq!(
+            note_write("# Rent\n", Some(&NoteNow::Absent)),
+            PhoneVerdict::Allow
+        );
+        // An addition at the end (and the same text again)
+        assert_eq!(
+            note_write("# Rent\nPaid in May.\nPaid in June.\n", Some(&current)),
+            PhoneVerdict::Allow
+        );
+        assert_eq!(
+            note_write("# Rent\nPaid in May.\n", Some(&current)),
+            PhoneVerdict::Allow
+        );
+        for (what, content) in [
+            ("replaced", "Something else entirely\n"),
+            ("shortened", "# Rent\n"),
+            ("emptied", ""),
+            (
+                "edited in the middle",
+                "# Rent\nPaid in April.\nPaid in June.\n",
+            ),
+            (
+                "a space changed in the old part",
+                "# Rent\nPaid in  May.\nPaid in June.\n",
+            ),
+            (
+                "a line ending changed",
+                "# Rent\r\nPaid in May.\r\nPaid in June.\n",
+            ),
+            ("put before it", "Note: \n# Rent\nPaid in May.\n"),
+        ] {
+            assert_eq!(
+                note_write(content, Some(&current)),
+                PhoneVerdict::NeedsYes,
+                "{what}"
+            );
+        }
+        // Can't tell what's there, or wasn't read: a yes
+        assert_eq!(
+            note_write("# Rent\n", Some(&NoteNow::Unreadable)),
+            PhoneVerdict::NeedsYes
+        );
+        assert_eq!(note_write("# Rent\n", None), PhoneVerdict::NeedsYes);
+        // No content to compare: a yes
+        assert_eq!(
+            verdict(
+                Some(AskLevel::Confirm),
+                "filesystem__write_file",
+                &json!({ "path": "my-notes/rent.md" }),
+                Some(&NoteNow::Absent),
+                &["notes_write".to_string()],
+            ),
+            PhoneVerdict::NeedsYes
+        );
+        // The offer is only for a new note or an addition
+        let args = |content: &str| json!({ "path": "my-notes/rent.md", "content": content });
+        assert_eq!(
+            kind_of(
+                "filesystem__write_file",
+                &args("# Rent\nPaid in May.\nMore.\n"),
+                Some(&current)
+            ),
+            Some(TrustKind::NotesWrite)
+        );
+        assert_eq!(
+            kind_of("filesystem__write_file", &args("# Rent\n"), Some(&current)),
+            None
+        );
+        assert_eq!(
+            kind_of(
+                "filesystem__write_file",
+                &args("# Rent\n"),
+                Some(&NoteNow::Unreadable)
+            ),
+            None
         );
     }
 
@@ -467,14 +609,21 @@ Paid." })
             assert!(!trustable(name), "{name}");
         }
         assert_eq!(
-            kind_of("filesystem__write_file", &write("my-notes/a.md")),
+            kind_of(
+                "filesystem__write_file",
+                &write("my-notes/a.md"),
+                Some(&NoteNow::Absent)
+            ),
             Some(TrustKind::NotesWrite)
         );
-        assert_eq!(kind_of("todo_done", &none()), Some(TrustKind::TodoDone));
-        assert_eq!(kind_of("gmail__send_message", &none()), None);
+        assert_eq!(
+            kind_of("todo_done", &none(), None),
+            Some(TrustKind::TodoDone)
+        );
+        assert_eq!(kind_of("gmail__send_message", &none(), None), None);
         // A row naming a tool can't make the tool trusted
         assert_eq!(
-            verdict(
+            verdict_absent(
                 Some(AskLevel::Confirm),
                 "filesystem__write_file",
                 &write("/etc/x.md"),
@@ -491,7 +640,7 @@ Paid." })
         let args = write("my-notes/a.md");
         for _ in 0..DAILY_CAP {
             assert_eq!(
-                verdict_today(
+                today_absent(
                     Some(AskLevel::Confirm),
                     "filesystem__write_file",
                     &args,
@@ -503,7 +652,7 @@ Paid." })
             );
         }
         assert_eq!(
-            verdict_today(
+            today_absent(
                 Some(AskLevel::Confirm),
                 "filesystem__write_file",
                 &args,
@@ -531,7 +680,7 @@ Paid." })
         let device = "phone.reads-only";
         for _ in 0..(DAILY_CAP * 2) {
             assert_eq!(
-                verdict_today(
+                today_absent(
                     Some(AskLevel::Confirm),
                     "todo_list",
                     &none(),
@@ -543,7 +692,7 @@ Paid." })
             );
         }
         assert_eq!(
-            verdict_today(Some(AskLevel::Confirm), "todo_add", &none(), &[], device, 0),
+            today_absent(Some(AskLevel::Confirm), "todo_add", &none(), &[], device, 0),
             PhoneVerdict::Allow
         );
     }
@@ -553,7 +702,10 @@ Paid." })
         for level in [Some(AskLevel::Off), None] {
             for tool in READS.iter().chain(ACTIONS) {
                 assert!(
-                    matches!(verdict(level, tool, &none(), &[]), PhoneVerdict::Refuse(_)),
+                    matches!(
+                        verdict_absent(level, tool, &none(), &[]),
+                        PhoneVerdict::Refuse(_)
+                    ),
                     "{tool}"
                 );
             }
@@ -569,7 +721,7 @@ Paid." })
             None,
         ] {
             for tool in NEVER {
-                let PhoneVerdict::Refuse(why) = verdict(level, tool, &none(), &[]) else {
+                let PhoneVerdict::Refuse(why) = verdict_absent(level, tool, &none(), &[]) else {
                     panic!("{tool} at {level:?}");
                 };
                 assert!(

@@ -245,15 +245,69 @@ fn title_of(text: &str) -> Option<String> {
 /// notes (the share is read-only otherwise, and the connector refuses).
 /// The path must name the folder (`my-notes/...`) and can't climb out.
 pub fn is_notes_write(tool: &str, args: &serde_json::Value) -> bool {
+    written_note(tool, args).is_some()
+}
+
+/// The note a planned call writes inside the notes folder, by name
+/// (`home/rent.md`): see [`is_notes_write`]
+pub fn written_note(tool: &str, args: &serde_json::Value) -> Option<String> {
     let Some(("filesystem", "write_file")) = tool.split_once("__") else {
-        return false;
+        return None;
     };
-    let Some(path) = args.get("path").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
+    let path = args.get("path").and_then(serde_json::Value::as_str)?;
     let path = path.trim().replace('\\', "/");
     path.strip_prefix(&format!("{NOTES_FOLDER_ID}/"))
-        .is_some_and(|rest| check_name(rest).is_ok())
+        .filter(|rest| check_name(rest).is_ok())
+        .map(str::to_string)
+}
+
+/// A note as it is before a write, for deciding whether the write only
+/// adds to it (`own_devices::controls`)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoteNow {
+    /// No such note yet
+    Absent,
+    /// Its whole text
+    Text(String),
+    /// It can't be read now, is bigger than a note may be, or leaves the
+    /// folder through a link: never taken as absent or empty
+    Unreadable,
+}
+
+/// Note `name` in the folder shared as `my-notes` (where agents write), as
+/// it is now. Reads at most a note's size limit.
+pub fn note_now(store: &crate::services::repo_store::RepoStore, name: &str) -> NoteNow {
+    let Some(shared) = connectors::shared_folder_in(store, NOTES_FOLDER_ID) else {
+        return NoteNow::Unreadable;
+    };
+    note_in(&connectors::expand_home(&shared.path), name)
+}
+
+/// [`note_now`] in the folder at `root`
+pub fn note_in(root: &Path, name: &str) -> NoteNow {
+    let Ok(path) = NotesFolder::new(root).path_of(name) else {
+        return NoteNow::Unreadable;
+    };
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return NoteNow::Absent,
+        Err(_) => return NoteNow::Unreadable,
+        Ok(meta) if meta.len() > MAX_NOTE_BYTES as u64 => return NoteNow::Unreadable,
+        Ok(_) => {}
+    }
+    // Through a link, only to a file still inside the folder
+    let inside = match (std::fs::canonicalize(root), std::fs::canonicalize(&path)) {
+        (Ok(root), Ok(file)) => file.starts_with(root),
+        _ => false,
+    };
+    if !inside {
+        return NoteNow::Unreadable;
+    }
+    match std::fs::read(&path) {
+        Ok(bytes) if bytes.len() <= MAX_NOTE_BYTES => {
+            String::from_utf8(bytes).map_or(NoteNow::Unreadable, NoteNow::Text)
+        }
+        _ => NoteNow::Unreadable,
+    }
 }
 
 // -- The service --------------------------------------------------------------
@@ -610,5 +664,37 @@ mod tests {
         // Stored portably (`~/…` here), the same folder on this machine
         assert_eq!(connectors::expand_home(&shared.path), tmp.path());
         state.shutdown();
+    }
+
+    #[test]
+    fn a_note_is_read_as_it_is_absent_or_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(note_in(root, "rent.md"), NoteNow::Absent);
+        std::fs::write(root.join("rent.md"), "# Rent\n").unwrap();
+        assert_eq!(note_in(root, "rent.md"), NoteNow::Text("# Rent\n".into()));
+        // Over a note's size, not text, or not a note name: unreadable
+        std::fs::write(root.join("big.md"), vec![b'a'; MAX_NOTE_BYTES + 1]).unwrap();
+        assert_eq!(note_in(root, "big.md"), NoteNow::Unreadable);
+        std::fs::write(root.join("bin.md"), [0xff, 0xfe, 0x00]).unwrap();
+        assert_eq!(note_in(root, "bin.md"), NoteNow::Unreadable);
+        assert_eq!(note_in(root, "../rent.md"), NoteNow::Unreadable);
+        // A folder where the note would be
+        std::fs::create_dir(root.join("dir.md")).unwrap();
+        assert_eq!(note_in(root, "dir.md"), NoteNow::Unreadable);
+        assert_eq!(
+            written_note(
+                "filesystem__write_file",
+                &serde_json::json!({"path": "my-notes/home/rent.md"})
+            ),
+            Some("home/rent.md".to_string())
+        );
+        assert_eq!(
+            written_note(
+                "filesystem__write_file",
+                &serde_json::json!({"path": "my-notes/../x.md"})
+            ),
+            None
+        );
     }
 }

@@ -197,7 +197,9 @@ pub(super) struct LiveChecks<'a> {
 
 impl CallChecks for LiveChecks<'_> {
     /// The run's device, its level and what it's trusted with, read now: a
-    /// change while the run goes on counts from the next call
+    /// change while the run goes on counts from the next call. For a phone's
+    /// write in My notes, the note as it is now, so a trusted phone only
+    /// makes new notes or adds to old ones (`controls::TrustKind`)
     async fn phone(&self, call: &PlannedCall) -> Result<Option<PhoneVerdict>, String> {
         let run_id = self.ctx.run_id.clone();
         let level = self
@@ -216,16 +218,31 @@ impl CallChecks for LiveChecks<'_> {
                 Ok(Some((level, trusted, device.to_string())))
             })
             .await?;
-        Ok(level.map(|(level, trusted, device)| {
-            controls::verdict_today(
-                level,
-                &call.tool,
-                &call.args,
-                &trusted,
-                &device,
-                db::now_ms(),
-            )
-        }))
+        let Some((level, trusted, device)) = level else {
+            return Ok(None);
+        };
+        let note = match crate::services::notes::written_note(&call.tool, &call.args) {
+            Some(name) => {
+                let store = self.deps.store.clone();
+                Some(
+                    tokio::task::spawn_blocking(move || {
+                        crate::services::notes::note_now(&store, &name)
+                    })
+                    .await
+                    .unwrap_or(crate::services::notes::NoteNow::Unreadable),
+                )
+            }
+            None => None,
+        };
+        Ok(Some(controls::verdict_today(
+            level,
+            &call.tool,
+            &call.args,
+            note.as_ref(),
+            &trusted,
+            &device,
+            db::now_ms(),
+        )))
     }
 
     /// A broken policy stops the call later, in `execute_tool`

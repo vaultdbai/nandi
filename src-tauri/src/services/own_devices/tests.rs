@@ -1334,19 +1334,35 @@ async fn a_call_asked_at(
     tool: &str,
     trusted: &[&'static str],
 ) -> (AppState, bool, String, Option<TrustOffer>) {
-    a_call_with_args_asked_at(level, tool, json!({"text": "Rent is paid"}), trusted).await
+    a_call_with_args_asked_at(level, tool, json!({"text": "Rent is paid"}), trusted, None).await
 }
 
-/// [`a_call_asked_at`] with the call's own arguments
+/// [`a_call_asked_at`] with the call's own arguments, and My notes shared
+/// with `rent.md` holding `rent` (`None`: no such note yet)
 async fn a_call_with_args_asked_at(
     level: controls::AskLevel,
     tool: &str,
     args: serde_json::Value,
     trusted: &[&'static str],
+    rent: Option<&str>,
 ) -> (AppState, bool, String, Option<TrustOffer>) {
     let state = AppState::for_tests(Vec::new());
     crate::services::builtin_agents::seed(state.store().layout()).unwrap();
     state.store().load().unwrap();
+    let notes = tempfile::tempdir().unwrap().keep();
+    if let Some(text) = rent {
+        std::fs::write(notes.join("rent.md"), text).unwrap();
+    }
+    crate::services::connectors::share_folder(
+        &state,
+        crate::services::connectors::folders::SharedFolder {
+            id: crate::services::notes::NOTES_FOLDER_ID.to_string(),
+            path: notes.display().to_string(),
+            access: crate::services::connectors::folders::Access::Write,
+        },
+    )
+    .await
+    .unwrap();
     let script = json!({
         "agent": [
             { "text": "Noting it.", "toolCalls": [{
@@ -1416,7 +1432,11 @@ async fn a_call_with_args_asked_at(
                 waits >= (crate::model::PHONE_APPROVAL_TTL_MS - 60_000) as f64,
                 "{waits}"
             );
-            offer = home.devices.trust_offer(&approval.id).await.unwrap();
+            offer = home
+                .devices
+                .trust_offer(&approval.id, state.store())
+                .await
+                .unwrap();
             waited = true;
             break;
         }
@@ -1573,6 +1593,7 @@ Paid."})
         "filesystem__write_file",
         note(),
         &[],
+        None,
     )
     .await;
     assert!(waited, "{_said}");
@@ -1585,6 +1606,7 @@ Paid."})
         "filesystem__write_file",
         note(),
         &["notes_write"],
+        None,
     )
     .await;
     assert!(!waited, "{said}");
@@ -1596,11 +1618,37 @@ Paid."})
         "filesystem__write_file",
         json!({"path": "my-notes/../escape.md", "content": "x"}),
         &["notes_write"],
+        None,
     )
     .await;
     // Not allowed without a yes: it waits, or an earlier rule stops it
     assert!(waited || escaped.contains("Blocked"), "{escaped}");
     assert!(!escaped.contains("\"result\":\"added\""), "{escaped}");
+    assert!(offer.is_none());
+    state.shutdown();
+
+    // Trusted, adding to the end of a note: no yes
+    let (state, waited, said, _) = a_call_with_args_asked_at(
+        controls::AskLevel::Confirm,
+        "filesystem__write_file",
+        json!({"path": "my-notes/rent.md", "content": "# Rent\nPaid.\nAnd June.\n"}),
+        &["notes_write"],
+        Some("# Rent\nPaid.\n"),
+    )
+    .await;
+    assert!(!waited, "{said}");
+    state.shutdown();
+
+    // Trusted, replacing a note: a yes, and no offer
+    let (state, waited, said, offer) = a_call_with_args_asked_at(
+        controls::AskLevel::Confirm,
+        "filesystem__write_file",
+        json!({"path": "my-notes/rent.md", "content": "Something else\n"}),
+        &["notes_write"],
+        Some("# Rent\nPaid.\n"),
+    )
+    .await;
+    assert!(waited, "{said}");
     assert!(offer.is_none());
     state.shutdown();
 }

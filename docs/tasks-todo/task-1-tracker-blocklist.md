@@ -32,6 +32,18 @@ The browser pilots refuse any site outside the agent's allowed sites, and the ho
 2. **Signed updates through the registry.** `nandi-registry/trackers.json` signed like packs; the app fetches it with registry refreshes, checks the signature, keeps the last good list on a bad one. A scheduled job in the registry copies the source list for review and signing. Works offline with the shipped copy.
 3. **Report as tracker.** A button on an asked or blocked host opens a ready-made GitHub issue on `nandi-registry`.
 
+## Licence Check (2026-11-28)
+
+No popular list is both permissive and maintained. GPL: hagezi, OISD, AdGuard, EasyPrivacy. Non-commercial: Disconnect, DuckDuckGo Tracker Radar, Mozilla shavar, parts of StevenBlack. Candidates:
+
+| List                      | Licence                                            | Note                                                                                              |
+| ------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Peter Lowe (pgl.yoyo.org) | None stated; "feel free to combine… and put it up" | About 3,500 hosts, ads and trackers, very low breakage. Needs a written grant                     |
+| 1Hosts                    | MPL-2.0                                            | File-level copyleft: the file stays MPL, the app stays Apache. Maintenance and breakage unchecked |
+| Blocklist Project         | Unlicense                                          | Archived 2026-10: a seed only                                                                     |
+
+**Decision (owner, 2026-11-28):** Peter Lowe granted permission by email on 2026-11-28: "Sure, go ahead. Please credit https://domainintelligence.uk/ as well for malicious c2 domains." So slice 1 ships his list (pgl.yoyo.org), credited to Peter Lowe (https://pgl.yoyo.org/adservers/) and Domain Intelligence (https://domainintelligence.uk/, malicious C2 domains) in the data file header, `NOTICE`, the user guide and the registry. The owner keeps the email. Fallbacks: 1Hosts (MPL-2.0), the Blocklist Project (Unlicense, archived).
+
 ## Open Before Slice 1
 
 - **The source list and its licence.** It ships in the Apache app and the registry. Not usable: lists with non-commercial terms (Disconnect, DuckDuckGo Tracker Radar). Share-alike lists (EasyPrivacy: GPL or CC BY-SA) force their terms on the copy. Find a permissive domain list, check its licence, and get the owner's pick (maybe the lawyer's review).

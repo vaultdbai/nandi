@@ -608,15 +608,39 @@ impl OwnDevices {
 
     /// What approval `approval_id` lets the person trust, if anything: a
     /// waiting call of a run asked from a paired phone, of a kind on the
-    /// fixed list (its arguments checked too). `tool` is the kind.
-    pub async fn trust_offer(&self, approval_id: &str) -> Result<Option<TrustOffer>, String> {
+    /// fixed list (its arguments checked too, and for a note in My notes,
+    /// the note as it is now: `store` is the gold copy that says where My
+    /// notes is). `tool` is the kind.
+    pub async fn trust_offer(
+        &self,
+        approval_id: &str,
+        store: &crate::services::repo_store::RepoStore,
+    ) -> Result<Option<TrustOffer>, String> {
         let id = approval_id.to_string();
+        let Some(approval) = self
+            .db
+            .call(move |conn| crate::db::get_approval(conn, &id))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let note = match crate::services::notes::written_note(&approval.tool, &approval.args) {
+            Some(name) => {
+                let store = store.clone();
+                Some(
+                    tokio::task::spawn_blocking(move || {
+                        crate::services::notes::note_now(&store, &name)
+                    })
+                    .await
+                    .unwrap_or(crate::services::notes::NoteNow::Unreadable),
+                )
+            }
+            None => None,
+        };
         self.db
             .call(move |conn| {
-                let Some(approval) = crate::db::get_approval(conn, &id)? else {
-                    return Ok(None);
-                };
-                let Some(kind) = controls::kind_of(&approval.tool, &approval.args) else {
+                let Some(kind) = controls::kind_of(&approval.tool, &approval.args, note.as_ref())
+                else {
                     return Ok(None);
                 };
                 let Some(run) = crate::db::get_run(conn, &approval.run_id)? else {
