@@ -90,8 +90,8 @@ pub const BUILTIN_AGENTS: &[BuiltinAgent] = &[BuiltinAgent {
 
 /// The trigger that has Nandi write the morning digest, at 08:00 every day
 pub const MORNING_DIGEST: &str = "morning-digest";
-/// The trigger that has Nandi look over the day's mail, at 16:00 on
-/// weekdays. It runs only while a mailbox is connected
+/// The trigger that has Nandi look over the day's mail, at 16:00 every
+/// day. It runs only while a mailbox is connected
 /// (`email::MailCheckGuard`)
 pub const MAIL_CHECK: &str = "mail-check";
 /// The trigger that has Nandi run the weekly retro, on Friday afternoons:
