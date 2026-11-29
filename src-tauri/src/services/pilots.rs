@@ -44,10 +44,13 @@ pub mod runtime;
 pub mod sites;
 pub mod store;
 pub mod tools;
+pub mod tracker_updates;
 pub mod trackers;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tracker_updates_tests;
 #[cfg(test)]
 mod trackers_tests;
 

@@ -3,6 +3,7 @@
 # Source: Peter Lowe's ad and tracking server list, https://pgl.yoyo.org/adservers/
 # Used with permission from Peter Lowe (email, 2026-11-28).
 # Malicious C2 domains in the list: Domain Intelligence, https://domainintelligence.uk/
+# Version: 2026.11.28
 # Fetched 2026-11-28 from
 # https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext
 #

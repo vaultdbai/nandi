@@ -26,7 +26,7 @@ pub const USAGE: &str = "Usage: nandi [OPTIONS]
        nandi keygen [--key <PATH>|keyring:<NAME>] [--import <PATH>]
        nandi name
        nandi rename <NAME> | --reset
-       nandi sign --kind <agent|pack|connector> --id <ID> --release <VERSION>
+       nandi sign --kind <agent|pack|connector|trackers> --id <ID> --release <VERSION>
                  (--commit <SHA> | --repo <REPO>) [--key <PATH>|keyring:<NAME>]
 
 Options:
@@ -137,9 +137,10 @@ fn parse_publisher(
             import: take("--import"),
         });
     }
-    let kind = take("--kind").ok_or("sign needs --kind agent|pack|connector")?;
-    if !matches!(kind.as_str(), "agent" | "pack" | "connector") {
-        return Err("--kind must be agent, pack or connector".to_string());
+    let kind = take("--kind").ok_or("sign needs --kind agent|pack|connector|trackers")?;
+    // `trackers`: the tracker list, its digest as --commit (`pilots::tracker_updates`)
+    if !matches!(kind.as_str(), "agent" | "pack" | "connector" | "trackers") {
+        return Err("--kind must be agent, pack, connector or trackers".to_string());
     }
     let id = take("--id").ok_or("sign needs --id <ID>")?;
     let release = take("--release").ok_or("sign needs --release <VERSION>")?;
@@ -376,7 +377,35 @@ mod tests {
             parse_err(&["sign", "--kind", "pack", "--id", "x", "--release", "1.0.0"])
                 .contains("exactly one")
         );
-        assert!(parse_err(&["sign", "--kind", "tool"]).contains("agent, pack or connector"));
+        assert!(
+            parse_err(&["sign", "--kind", "tool"]).contains("agent, pack, connector or trackers")
+        );
+        // The tracker list: its digest in place of a commit
+        let digest = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(
+            parse(&[
+                "sign",
+                "--kind",
+                "trackers",
+                "--id",
+                "trackers",
+                "--release",
+                "2026.12.1",
+                "--commit",
+                digest,
+                "--key",
+                "keyring:publisher"
+            ])
+            .publisher,
+            Some(PublisherCommand::Sign {
+                kind: "trackers".into(),
+                id: "trackers".into(),
+                release: "2026.12.1".into(),
+                commit: Some(digest.into()),
+                repo: None,
+                key: Some("keyring:publisher".into()),
+            })
+        );
         assert!(parse_err(&["keygen", "--server"]).contains("Unknown option"));
     }
 

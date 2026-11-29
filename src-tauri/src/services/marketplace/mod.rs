@@ -288,6 +288,7 @@ fn progress_emitter(
 /// Every registry's index (cached within its TTL). A registry that fails
 /// is left out, with why.
 async fn indexes(state: &AppState, force: bool) -> (Vec<RegistryIndex>, Vec<(String, String)>) {
+    tokio::spawn(refresh_trackers(state.clone(), force));
     let list = registries(state);
     let client = &state.marketplace().client;
     let fetches = list.registries.iter().map(|registry| {
@@ -306,6 +307,30 @@ async fn indexes(state: &AppState, force: bool) -> (Vec<RegistryIndex>, Vec<(Str
         }
     }
     (ok, failed)
+}
+
+/// The tracker list from the default registry (`pilots::tracker_updates`),
+/// with a registry refresh: at most once an hour unless forced, in the
+/// background. Without the default registry, the list in use stays.
+async fn refresh_trackers(state: AppState, force: bool) {
+    let Some(lists) = crate::services::pilots::tracker_updates::lists() else {
+        return;
+    };
+    let list = registries(&state);
+    let Some(registry) = list.find(DEFAULT_REGISTRY) else {
+        return;
+    };
+    if !lists.due(force) {
+        return;
+    }
+    let token = token(&state, registry);
+    let file = crate::services::pilots::tracker_updates::FILE;
+    let fetched = state
+        .marketplace()
+        .client
+        .fetch_file(registry, file, token.as_deref())
+        .await;
+    lists.fetched(fetched);
 }
 
 /// Verified official entries first, the rest in registry order, so the

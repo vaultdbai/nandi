@@ -87,7 +87,7 @@ nandi sign --kind pack --id research-pack --release 1.0.0 --repo github.com/vaul
 The app trusts only the key it ships, so a new key needs an app release. Old apps keep trusting the old key until they update.
 
 1. `nandi keygen --key keyring:<new name>` on the signing machine. Keep the old key until step 5.
-2. Re-sign every current entry in `packs/` and `agents/` with the new key, and put the new public key in `publishers/vaultdbai.json`. Don't push the registry yet.
+2. Re-sign every current entry in `packs/` and `agents/`, and `trackers.json`, with the new key, and put the new public key in `publishers/vaultdbai.json`. Don't push the registry yet.
 3. Change `FIRST_PARTY_PUBLIC_KEY` in `src-tauri/src/services/marketplace/trust.rs` and the release table in `the_shipped_key_verifies_every_published_first_party_release` to the new key and signatures.
 4. Release the app.
 5. Push the registry. Apps still on the old release now see the first-party entries as unsigned and refuse them until they update, so push only once the release is out.
@@ -215,6 +215,16 @@ A workflow's agent steps may drive only the agents it ships with (`validate_work
 3. Point the agent's own workflows at the new ID (`Workflow::rename_agent`).
 4. Trash the vendored copy. Remove its `installed.yaml` entry, or for a pack agent add it to the pack's `forked_out` and record the pack's new `tree_hash`.
 5. Re-scan. The result lists anything that still names the original agent, such as a pack workflow.
+
+## The tracker list
+
+The default registry's `trackers.json` updates the browser's tracker list (`services/pilots/tracker_updates.rs`). Every registry refresh (`indexes`) also asks for it in the background, at most once an hour unless forced; only the default registry's copy counts.
+
+- It is checked against `FIRST_PARTY_PUBLIC_KEY` only, with the same signed statement as a release: kind `trackers`, id `trackers`, the list's `version`, and in place of a commit the list's digest (the first 40 hex digits of the SHA-256 of its domains, one per line: `domain::trackers::digest`). Signed with `nandi sign --kind trackers --id trackers --release <version> --commit <digest> --key keyring:publisher`.
+- Refused, and the list in use stays: over 4 MB, not JSON, unsigned, a bad signature, a `digest` field that doesn't match the domains, no domains or over 100,000, or any entry that isn't a plain lowercase host name.
+- Taken only when its version (`2026.11.28`, or `2026.11.28.1` for a second that day) is newer than the list in use; it is then kept in `~/.nandi/local/cache/trackers.json`. At start the kept file is checked again and used only when it is newer than the shipped `resources/trackers/trackers.txt` (`# Version:` line). Offline, nothing changes.
+- A tracker grant still needs its host on the list in use (`pilots::trackers::with_grants`), so a list that drops a host also drops what was granted for it.
+- The registry builds the file with `tools/build_trackers.py`; its weekly workflow opens a pull request and never signs.
 
 ## Updates
 

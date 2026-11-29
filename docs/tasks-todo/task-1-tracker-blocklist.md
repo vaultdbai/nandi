@@ -30,7 +30,8 @@ The browser pilots refuse any site outside the agent's allowed sites, and the ho
 
 1. **Done (2026-11-28).** Shipped list, quiet refusal. A list file bundled with the app, domain matching in `services/domain/` (pure), the refusal and run record in the browser pilot, the "N blocked" line with Allow once / Always, the grant on the Trust page. Tests: matching (parent domains, no lookalikes like `notdoubleclick.net`), allowed sites win, the record, Allow once doesn't persist.
    Built: the list is `src-tauri/resources/trackers/trackers.txt` (3,569 domains, fetched 2026-11-28). Always is a row in `browser_tracker_grants` (migration 017) for the exact host. Catalog: CP-39.
-2. **Signed updates through the registry.** `nandi-registry/trackers.json` signed like packs; the app fetches it with registry refreshes, checks the signature, keeps the last good list on a bad one. A scheduled job in the registry copies the source list for review and signing. Works offline with the shipped copy.
+2. **Done (2026-11-28).** Signed updates through the registry. `nandi-registry/trackers.json` signed like packs; the app fetches it with registry refreshes, checks the signature, keeps the last good list on a bad one. A scheduled job in the registry copies the source list for review and signing. Works offline with the shipped copy.
+   Built: `services/pilots/tracker_updates.rs`, signed as kind `trackers` with the domains' digest in place of a commit, kept in `~/.nandi/local/cache/trackers.json`. Registry: `trackers.json` (unsigned until the owner signs), `tools/build_trackers.py`, a weekly PR workflow. Catalog: CP-40.
 3. **Report as tracker.** A button on an asked or blocked host opens a ready-made GitHub issue on `nandi-registry`.
 
 ## Licence Check (2026-11-28)

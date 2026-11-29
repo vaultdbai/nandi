@@ -29,7 +29,6 @@ use specta::Type;
 
 use super::sites;
 use crate::db::{self, Db};
-use crate::services::domain::trackers::TrackerList;
 use crate::services::egress::capabilities::{Capabilities, HostRule};
 use crate::services::events::{EventBus, NandiEvent};
 use crate::services::inbox::audit::{self, Decided};
@@ -74,9 +73,10 @@ pub struct TrackerGrant {
     pub granted_at: i64,
 }
 
-/// Whether `host` (or a parent domain) is on the shipped tracker list
+/// Whether `host` (or a parent domain) is on the tracker list in use (the
+/// last good signed one, else the shipped copy: `tracker_updates`)
 pub fn is_listed(host: &str) -> bool {
-    TrackerList::shipped().is_tracker(host)
+    super::tracker_updates::current().is_tracker(host)
 }
 
 /// Splits hosts a page couldn't reach into `(to ask about, trackers)`

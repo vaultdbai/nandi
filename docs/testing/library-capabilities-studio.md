@@ -671,6 +671,18 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 - **Needs relay:** no
 - **Status:** Shipped
 
+### CP-40 — Tracker list updates, signed, from the registry
+
+- **What:** A registry refresh also fetches `trackers.json` from the default registry (at most hourly unless forced, in the background). It is used only when signed by the shipped first-party key (kind `trackers`, the list's version, its domains' digest in place of a commit) and newer than the list in use; then it is kept in `~/.nandi/local/cache/trackers.json` and used after restarts. A bad or missing signature, a changed body, a parse failure, no domains, over 100,000 domains, over 4 MB, or any entry that isn't a plain host keeps the list in use. Offline, the shipped or kept list stays. Grants still need their host on the list in use.
+- **Where:** `services/pilots/tracker_updates.rs`, `services/domain/trackers.rs` (`from_signed`, `digest`, `TrackerVersion`), `marketplace/mod.rs` `refresh_trackers`, `cli.rs` (`nandi sign --kind trackers`); registry `trackers.json`, `tools/build_trackers.py`, `.github/workflows/trackers.yml`.
+- **Preconditions:** The default registry configured. A signed `trackers.json` newer than the shipped list (2026.11.28).
+- **Steps:** 1. Open Library with **Refresh**. 2. Check the app log and `~/.nandi/local/cache/trackers.json`. 3. Restart offline and open a page with a tracker only the new list names. 4. Edit one domain in the kept file and restart.
+- **Expected:** 1-2. "Tracker list updated to <version>"; the file is there. 3. The tracker is blocked (CP-39). 4. The shipped list is used again, with a calm log line.
+- **Edge / negative cases:** An unsigned registry copy logs "Kept tracker list … it isn't signed" and changes nothing. An older signed list never rolls the list back. Without the default registry, nothing is fetched.
+- **Automation:** Covered by: Rust `pilots/tracker_updates_tests.rs` (8: good signature, not newer, bad and missing signature, tampered body, oversized and rule-breaking lists, offline, a kept file that no longer checks out, hourly), `domain/trackers.rs` (versions, strict reading, digest), `cli.rs` `parses_publisher_commands`; registry `tools/test_build_trackers.py` | Layer: unit | Gap: a live signed list from GitHub (manual, once the owner signs one).
+- **Needs relay:** no
+- **Status:** Shipped
+
 ## Capabilities
 
 ### CP-11 — Capabilities list (Network › Sharing › Capabilities)

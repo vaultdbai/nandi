@@ -416,6 +416,8 @@ impl AppState {
             || layout.root.join(".cache"),
             |nandi| nandi.join("local").join("cache"),
         );
+        // The tracker list kept from the registry, read once
+        pilots::tracker_updates::init(&cache_dir);
         let marketplace = marketplace::Marketplace::new(cache_dir);
         let git_service = Arc::new(GitService::new(layout.root.clone()));
         let store = RepoStore::sqlite(Repos::new(layout), db.clone());
