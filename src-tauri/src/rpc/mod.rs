@@ -173,6 +173,7 @@ pub mod standing_trust;
 pub mod studio;
 pub mod tasks;
 pub mod tools;
+pub mod trackers;
 pub mod triggers;
 pub mod work;
 pub mod workflow_builder;
@@ -210,6 +211,7 @@ const TABLES: &[&[(&str, Handler)]] = &[
     groups::RPC,
     lock_box::RPC,
     standing_trust::RPC,
+    trackers::RPC,
     own_devices::RPC,
     harness_sessions::RPC,
     harnesses::RPC,

@@ -18,6 +18,7 @@ const names = [
   'removeLockBoxSignIn',
   'setAutoApproveRules',
   'revokeConnectorAccess',
+  'removeTrackerGrant',
   'listAgents',
 ]
 
@@ -27,6 +28,7 @@ const NOTHING: TrustOverview = {
   autoApprove: [],
   connectorAccess: [],
   keys: [],
+  trackers: [],
 }
 
 const rule = {
@@ -62,6 +64,7 @@ const everything: TrustOverview = {
       lock: 'ask',
     },
   ],
+  trackers: [{ agentId: 'writer', host: 'ad.doubleclick.net', grantedAt: 2 }],
 }
 
 describe('Settings › Trust', () => {
@@ -74,6 +77,7 @@ describe('Settings › Trust', () => {
     mocked.removeLockBoxSignIn = vi.fn(async () => ok(null))
     mocked.setAutoApproveRules = vi.fn(async () => ok(null))
     mocked.revokeConnectorAccess = vi.fn(async () => ok(null))
+    mocked.removeTrackerGrant = vi.fn(async () => ok(null))
     mocked.listAgents = vi.fn(async () =>
       ok([{ id: 'writer', name: 'Writer' }])
     )
@@ -99,7 +103,12 @@ describe('Settings › Trust', () => {
     expect(
       await screen.findByText('Writer signs in to github.com without asking')
     ).toBeInTheDocument()
-    expect(screen.getAllByText(/^Since /).length).toBe(2)
+    expect(
+      screen.getByText(
+        "Writer's browser may reach the tracker ad.doubleclick.net"
+      )
+    ).toBeInTheDocument()
+    expect(screen.getAllByText(/^Since /).length).toBe(3)
     expect(screen.getByText(/chase\.com/)).toBeInTheDocument()
     expect(screen.getByText('Writer may use gmail (Read)')).toBeInTheDocument()
     expect(
@@ -145,6 +154,13 @@ describe('Settings › Trust', () => {
     await remove('Writer may use gmail (Read)')
     await waitFor(() =>
       expect(mocked.revokeConnectorAccess).toHaveBeenCalledWith(grant)
+    )
+    await remove("Writer's browser may reach the tracker ad.doubleclick.net")
+    await waitFor(() =>
+      expect(mocked.removeTrackerGrant).toHaveBeenCalledWith(
+        'writer',
+        'ad.doubleclick.net'
+      )
     )
   })
 })

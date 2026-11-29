@@ -27,3 +27,9 @@ Third-party notices
 This project started from dannysmith/tauri-template, Copyright (c) 2025
 Tauri Template Contributors, used under the MIT License. See
 licenses/tauri-template-MIT.md.
+
+Tracker list
+src-tauri/resources/trackers/trackers.txt is Peter Lowe's ad and tracking
+server list, https://pgl.yoyo.org/adservers/, used with his permission
+(2026-11-28). It includes malicious command-and-control domains from
+Domain Intelligence, https://domainintelligence.uk/.

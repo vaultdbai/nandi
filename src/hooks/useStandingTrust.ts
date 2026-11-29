@@ -32,6 +32,15 @@ export function useRemoveTrustedSignIn() {
   )
 }
 
+/** The agent's browser is refused the tracker again */
+export function useRemoveTrackerGrant() {
+  return useClientMutation(
+    (input: { agentId: string; host: string }) =>
+      client.removeTrackerGrant(input.agentId, input.host),
+    { invalidates: standingTrustKeys.all }
+  )
+}
+
 /** The rule list without `id`, saved the way Settings › Auto-approve does */
 export function useRemoveAutoApproveRule() {
   return useClientMutation(

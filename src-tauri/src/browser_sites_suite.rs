@@ -12,6 +12,9 @@
 //! - addresses, local names and ports are never asked about.
 //! - hosts a page needed that the proxy refused are asked about in one
 //!   card, and one yes allows them all for the run (or always).
+//! - a tracker on the shipped list is refused without a card and recorded
+//!   in the run; the agent's own allowed sites win over the list; Always
+//!   lets the agent's later runs reach it.
 
 use serde_json::{json, Value};
 
@@ -330,5 +333,124 @@ async fn hosts_a_page_needed_are_asked_in_one_card_and_allowed_for_the_run() {
         allowed_hosts_of(&state, GROUPER),
         ["example.com", "cdn.example.net", "fonts.example.org"]
     );
+    state.shutdown();
+}
+
+/// The hosts the run's record says were blocked as trackers
+fn blocked_trackers(detail: &Value) -> Vec<String> {
+    detail["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "agent://trackers_blocked")
+        .flat_map(|event| {
+            event["payload"]["hosts"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .map(|host| host.as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn no_card(router: &axum::Router) {
+    let pending = rpc(router, "list_pending_approvals", json!({})).await;
+    assert!(pending.as_array().unwrap().is_empty(), "{pending}");
+}
+
+#[tokio::test]
+async fn a_tracker_is_refused_without_a_card_and_recorded() {
+    let (state, router) = start("https://ad.doubleclick.net/pixel").await;
+    let (_, detail) = run(&router).await;
+    assert_eq!(detail["run"]["status"], "completed", "{detail}");
+    no_card(&router).await;
+    let text = detail.to_string();
+    assert!(text.contains("known tracker"), "{text}");
+    assert!(!text.contains("Page: Your order"), "never opened: {text}");
+    assert_eq!(blocked_trackers(&detail), ["ad.doubleclick.net"]);
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn the_agent_s_allowed_sites_win_over_the_tracker_list() {
+    const FAN: &str = "fan";
+    let (state, router) = boot(BuiltInRelay::new(None, None));
+    let path = state.store().layout().agent_md_path(FAN);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        "---
+name: Fan
+pilots: [browser]
+network:
+  allow:
+    - host: ad.doubleclick.net
+---
+Read.
+",
+    )
+    .unwrap();
+    state.store().commit(EntityKind::Agent, FAN).unwrap();
+    canned(&state, script("https://ad.doubleclick.net/pixel")).await;
+    let (_, detail) = run_as(&router, FAN).await;
+    assert_eq!(detail["run"]["status"], "completed", "{detail}");
+    assert!(detail.to_string().contains("Page: Your order"), "{detail}");
+    assert!(blocked_trackers(&detail).is_empty());
+    state.shutdown();
+}
+
+/// A page needed a tracker and another host: the card names only the
+/// other host, and the tracker is on the record
+#[tokio::test]
+async fn a_tracker_a_page_needed_never_reaches_the_card() {
+    const READER: &str = "reader";
+    let (state, router) = boot(BuiltInRelay::new(None, None));
+    add_agent_named(&state, READER);
+    canned(&state, script("https://example.com/news")).await;
+    let hosts = ["ad.doubleclick.net", "fonts.example.org"].map(String::from);
+    sites::need("browser:reader", &hosts);
+    let (run_id, _) = run_as(&router, READER).await;
+    let request = pending_site(&router).await;
+    let site = &request["args"]["site"];
+    assert_eq!(site["host"], "fonts.example.org", "{site}");
+    assert_eq!(site["also"], json!([]), "{site}");
+    answer(&router, &request, "allowOnce", false).await;
+    let detail = finished(&router, &run_id).await;
+    assert_eq!(blocked_trackers(&detail), ["ad.doubleclick.net"]);
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn always_lets_the_agent_s_later_runs_reach_a_tracker() {
+    let (state, router) = start("https://ad.doubleclick.net/pixel").await;
+    let (run_id, detail) = run(&router).await;
+    assert_eq!(blocked_trackers(&detail), ["ad.doubleclick.net"]);
+    // Allow once on an ended run has nothing to last for
+    let args =
+        json!({ "agentId": AGENT, "runId": run_id, "host": "ad.doubleclick.net", "always": false });
+    let (status, _) =
+        crate::offline_suite::call(&router, "POST", "rpc/allow_blocked_tracker", args).await;
+    assert_ne!(status, axum::http::StatusCode::OK);
+    let args =
+        json!({ "agentId": AGENT, "runId": run_id, "host": "ad.doubleclick.net", "always": true });
+    rpc(&router, "allow_blocked_tracker", args).await;
+    let trust = rpc(&router, "get_standing_trust", json!({})).await;
+    assert_eq!(
+        trust["trackers"][0]["host"], "ad.doubleclick.net",
+        "{trust}"
+    );
+    assert_eq!(allowed_hosts(&state), ["example.com"], "agent.md unchanged");
+
+    let (_, detail) = run(&router).await;
+    assert_eq!(detail["run"]["status"], "completed", "{detail}");
+    assert!(detail.to_string().contains("Page: Your order"), "{detail}");
+    assert!(blocked_trackers(&detail).is_empty());
+    no_card(&router).await;
+
+    // Removed in Settings › Trust: refused again
+    let args = json!({ "agentId": AGENT, "host": "ad.doubleclick.net" });
+    rpc(&router, "remove_tracker_grant", args).await;
+    let (_, detail) = run(&router).await;
+    assert_eq!(blocked_trackers(&detail), ["ad.doubleclick.net"]);
     state.shutdown();
 }

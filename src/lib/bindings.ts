@@ -3554,11 +3554,33 @@ async removeLockBoxSignIn(agentId: string, site: string) : Promise<Result<null, 
 }
 },
 /**
- * Phones trusted to act, sign-ins always allowed, auto-approve rules, connector access, and the Lock box keys' rules
+ * Phones trusted to act, sign-ins always allowed, auto-approve rules, connector access, the Lock box keys' rules, and trackers always allowed
  */
 async getStandingTrust() : Promise<Result<TrustOverview, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_standing_trust") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lets the agent reach a blocked tracker: for this run only, or always (the exact host, never its parent domain)
+ */
+async allowBlockedTracker(agentId: string, runId: string, host: string, always: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("allow_blocked_tracker", { agentId, runId, host, always }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The tracker is refused again from the agent's next request
+ */
+async removeTrackerGrant(agentId: string, host: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_tracker_grant", { agentId, host }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -10421,6 +10443,10 @@ downloadBytes: number; log: string[];
  */
 error: string | null }
 /**
+ * "Always allow `agent` to reach `host`", as Settings › Trust lists it
+ */
+export type TrackerGrant = { agentId: string; host: string; grantedAt: number }
+/**
  * `GET /v1/trial`: the person's allowance as the gateway counts it
  */
 export type TrialAccount = { 
@@ -10556,7 +10582,7 @@ export type TrustOffer = { deviceId: string; deviceName: string; tool: string }
 /**
  * Every standing yes, by where it is kept
  */
-export type TrustOverview = { phones: PhoneTrust[]; signIns: SignInView[]; autoApprove: AutoApproveRule[]; connectorAccess: GrantInfo[]; keys: KeyTrust[] }
+export type TrustOverview = { phones: PhoneTrust[]; signIns: SignInView[]; autoApprove: AutoApproveRule[]; connectorAccess: GrantInfo[]; keys: KeyTrust[]; trackers: TrackerGrant[] }
 export type TrustPolicy = "allow" | "deny" | 
 /**
  * The user approves each call (the default for unknown callers)

@@ -57,6 +57,10 @@ const SHIPPED: &[(&str, &str)] = &[
         "016_lock_box_vault.sql",
         "39be47f04ddf39e4246d157532f0311f9caf4bbf7fb68b91313d468b21610d65",
     ),
+    (
+        "017_tracker_grants.sql",
+        "f343271d5f3ac2313f74d221747b118cc2e1672c2cffcee8e351f57f9378a6e3",
+    ),
 ];
 
 /// A person's rows as Nandi 0.1.0 wrote them
@@ -132,13 +136,13 @@ const AGENT_ID_COLUMNS: &[(&str, &str)] = &[
 
 /// Test-only steps after the shipped chain, the way a real one would look
 const ADD_A_COLUMN: Migration = Migration {
-    version: 17,
-    file: "017_runs_label.sql",
+    version: 18,
+    file: "018_runs_label.sql",
     sql: "ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT '';",
 };
 const REBUILD_CONVERSATIONS: Migration = Migration {
-    version: 18,
-    file: "018_rebuild_conversations.sql",
+    version: 19,
+    file: "019_rebuild_conversations.sql",
     sql: "CREATE TABLE conversations_new (
               id         TEXT PRIMARY KEY,
               agent_id   TEXT NOT NULL,
@@ -341,8 +345,9 @@ fn each_version_has_its_standing() {
         (13, Standing::Behind),
         (14, Standing::Behind),
         (15, Standing::Behind),
-        (16, Standing::Current),
-        (17, Standing::Newer),
+        (16, Standing::Behind),
+        (17, Standing::Current),
+        (18, Standing::Newer),
     ];
     for (version, expected) in cases {
         assert_eq!(standing(version, MIGRATIONS), expected, "version {version}");
@@ -507,18 +512,18 @@ fn a_new_database_gets_the_whole_schema_and_no_copy() {
 #[test]
 fn a_failed_migration_rolls_every_step_back() {
     let broken_sql = Migration {
-        version: 18,
-        file: "018_broken.sql",
+        version: 19,
+        file: "019_broken.sql",
         sql: "ALTER TABLE no_such_table ADD COLUMN x TEXT;",
     };
     // Deletes a conversation its messages and runs still point to
     let breaks_a_key = Migration {
-        version: 18,
-        file: "018_breaks_a_key.sql",
+        version: 19,
+        file: "019_breaks_a_key.sql",
         sql: "DELETE FROM conversations WHERE id = 'conv-cos';",
     };
     let cases = [
-        (broken_sql, "migration 018_broken.sql failed"),
+        (broken_sql, "migration 019_broken.sql failed"),
         (breaks_a_key, "lost the row they refer to"),
     ];
     for (failing, reason) in cases {
@@ -528,7 +533,7 @@ fn a_failed_migration_rolls_every_step_back() {
         let schema_before = schema(&conn);
 
         let error = upgrade(&conn, &chain(&[ADD_A_COLUMN, failing]), Some(&path)).unwrap_err();
-        assert!(error.contains("from version 2 to 18"), "{error}");
+        assert!(error.contains("from version 2 to 19"), "{error}");
         assert!(error.contains(reason), "{error}");
         assert!(error.contains("Nothing was changed"), "{error}");
         assert!(error.contains("state.db.bak-v2"), "{error}");
@@ -964,4 +969,47 @@ fn a_0_3_4_database_keeps_its_keys_and_waits_for_the_lock_box_to_be_set_up() {
     };
     allow().unwrap();
     assert!(allow().is_err());
+}
+
+#[test]
+fn a_0_3_4_database_allows_no_tracker_yet_and_keeps_every_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let (conn, path) = v0_1_0_file(dir.path());
+    // Where the Lock box's own lock left it, with a sign-in always allowed
+    let at_016 = MIGRATIONS.iter().position(|m| m.version == 16).unwrap();
+    upgrade(&conn, &MIGRATIONS[..=at_016], Some(&path)).unwrap();
+    conn.execute(
+        "INSERT INTO lock_box_sign_ins (agent_id, site, granted_at)
+         VALUES ('writer', 'github.com', 1)",
+        [],
+    )
+    .unwrap();
+    let before = rows(&conn);
+
+    let done = upgrade(&conn, MIGRATIONS, Some(&path)).unwrap();
+    assert!(matches!(
+        done,
+        Upgrade::Upgraded {
+            from: 16,
+            to: SCHEMA_VERSION,
+            ..
+        }
+    ));
+    assert!(dir.path().join("state.db.bak-v16").exists());
+    assert_rows_survived(&before, &rows(&conn));
+    // No tracker is allowed yet; one grant per agent and host
+    assert!(
+        crate::services::pilots::trackers::granted_hosts(&conn, "writer")
+            .unwrap()
+            .is_empty()
+    );
+    let grant = || {
+        conn.execute(
+            "INSERT INTO browser_tracker_grants (agent_id, host, granted_at)
+             VALUES ('writer', 'ad.doubleclick.net', 1)",
+            [],
+        )
+    };
+    grant().unwrap();
+    assert!(grant().is_err());
 }

@@ -8,6 +8,7 @@ import { useAgents } from '@/hooks/useAgents'
 import {
   useRemoveAutoApproveRule,
   useRemovePhoneTrust,
+  useRemoveTrackerGrant,
   useRemoveTrustedSignIn,
   useRevokeTrustedAccess,
   useStandingTrust,
@@ -35,6 +36,7 @@ export function TrustSection() {
   const removeSignIn = useRemoveTrustedSignIn()
   const removeRule = useRemoveAutoApproveRule()
   const revokeAccess = useRevokeTrustedAccess()
+  const removeTracker = useRemoveTrackerGrant()
   const nameOf = (id: string) => agents.find(a => a.id === id)?.name ?? id
   const since = (at: number) =>
     t('standingTrust.since', { when: new Date(at).toLocaleDateString() })
@@ -95,6 +97,26 @@ export function TrustSection() {
               onRemove={() =>
                 removeSignIn.mutate(
                   { agentId: grant.agentId, site: grant.site },
+                  { onError: failed }
+                )
+              }
+            />
+          ))}
+        </Group>
+      )}
+      {data && data.trackers.length > 0 && (
+        <Group title={t('standingTrust.trackers')}>
+          {data.trackers.map(grant => (
+            <Row
+              key={`${grant.agentId} ${grant.host}`}
+              text={t('standingTrust.tracker', {
+                agent: nameOf(grant.agentId),
+                host: grant.host,
+              })}
+              detail={since(grant.grantedAt)}
+              onRemove={() =>
+                removeTracker.mutate(
+                  { agentId: grant.agentId, host: grant.host },
                   { onError: failed }
                 )
               }

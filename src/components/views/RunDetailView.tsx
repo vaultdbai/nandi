@@ -45,6 +45,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AgentAvatar } from '@/components/agent-console/AgentAvatar'
+import { BlockedTrackers } from '@/components/agent-console/BlockedTrackers'
 import { RunAskBox, RunSummaryTab } from '@/components/agent-console/RunSummary'
 import {
   RunApprovals,
@@ -464,6 +465,12 @@ function RunDetailLayout({
             <TabsContent value="overview" className="flex flex-col gap-4">
               <RunAsk runId={run.id} />
               <RunPlanCard runId={run.id} />
+              <BlockedTrackers
+                agentId={run.agentId}
+                runId={run.id}
+                active={active}
+                events={detail.events}
+              />
               {run.compactionSummary && (
                 <CompactedContext summary={run.compactionSummary} />
               )}

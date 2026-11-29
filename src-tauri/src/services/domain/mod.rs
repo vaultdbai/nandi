@@ -42,6 +42,7 @@ pub mod repo;
 pub mod retro;
 pub mod settings;
 pub mod todo;
+pub mod trackers;
 pub mod trigger;
 pub mod workflow;
 
@@ -159,6 +160,7 @@ mod tests {
             ("repo.rs", include_str!("repo.rs")),
             ("settings.rs", include_str!("settings.rs")),
             ("todo.rs", include_str!("todo.rs")),
+            ("trackers.rs", include_str!("trackers.rs")),
             ("trigger.rs", include_str!("trigger.rs")),
             ("workflow.rs", include_str!("workflow.rs")),
         ];

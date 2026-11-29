@@ -10,6 +10,7 @@
 //! | Auto-approve rules       | the `intake.autoApprove` setting           | `set_auto_approve_rules`      |
 //! | Connector access         | `settings.yaml`, `settings.local.yaml`     | `revoke_connector_access`     |
 //! | Lock box keys' rules     | `lock_box_keys` (state.db)                 | Settings › Lock box           |
+//! | Trackers always allowed  | `browser_tracker_grants` (state.db)        | `remove_tracker_grant`        |
 
 use serde::Serialize;
 use specta::Type;
@@ -19,6 +20,7 @@ use crate::services::grants::GrantInfo;
 use crate::services::intake::rules::AutoApproveRule;
 use crate::services::lock_box::sign_in::SignInView;
 use crate::services::own_devices::store as devices;
+use crate::services::pilots::trackers::{self, TrackerGrant};
 use crate::services::AppState;
 
 /// A paired phone trusted with one action, without a yes each time
@@ -52,6 +54,7 @@ pub struct TrustOverview {
     pub auto_approve: Vec<AutoApproveRule>,
     pub connector_access: Vec<GrantInfo>,
     pub keys: Vec<KeyTrust>,
+    pub trackers: Vec<TrackerGrant>,
 }
 
 /// Gathers every standing yes from where it is kept
@@ -85,6 +88,7 @@ pub async fn overview(state: &AppState) -> Result<TrustOverview, String> {
         auto_approve: crate::services::intake::get_rules(state).await?,
         connector_access: state.grants().list(),
         keys,
+        trackers: trackers::granted(state).await?,
     })
 }
 
@@ -132,7 +136,7 @@ mod tests {
         let empty = overview(&state).await.unwrap();
         assert!(empty.phones.is_empty() && empty.sign_ins.is_empty());
         assert!(empty.auto_approve.is_empty() && empty.connector_access.is_empty());
-        assert!(empty.keys.is_empty());
+        assert!(empty.keys.is_empty() && empty.trackers.is_empty());
 
         // The key first: with a phone paired, unlocking would ask it
         add_key(&state, "github", rules(&["api.github.com"], LockLevel::Ask)).await;
@@ -150,6 +154,15 @@ mod tests {
             mailboxes: Vec::new(),
         };
         state.grants().grant(grant, GrantScope::Local).unwrap();
+        trackers::allow(
+            &state,
+            AGENT.into(),
+            "no-run".into(),
+            "ad.doubleclick.net".into(),
+            true,
+        )
+        .await
+        .unwrap();
 
         let all = overview(&state).await.unwrap();
         assert_eq!(all.phones.len(), 1);
@@ -163,6 +176,8 @@ mod tests {
         assert_eq!(all.connector_access[0].connector, "gmail");
         assert_eq!(all.keys[0].name, "github");
         assert_eq!(all.keys[0].hosts, ["api.github.com"]);
+        assert_eq!(all.trackers[0].host, "ad.doubleclick.net");
+        assert_eq!(all.trackers[0].agent_id, AGENT);
         let shown = serde_json::to_string(&all).unwrap();
         assert!(!shown.contains(crate::services::lock_box::tests::VALUE));
 
@@ -182,9 +197,13 @@ mod tests {
         crate::services::access::revoke(&state, all.connector_access[0].clone())
             .await
             .unwrap();
+        trackers::remove(&state, AGENT.into(), "ad.doubleclick.net".into())
+            .await
+            .unwrap();
         let left = overview(&state).await.unwrap();
         assert!(left.phones.is_empty() && left.sign_ins.is_empty());
         assert!(left.auto_approve.is_empty() && left.connector_access.is_empty());
+        assert!(left.trackers.is_empty());
         assert_eq!(left.keys.len(), 1, "keys are changed in the Lock box");
         state.shutdown();
     }

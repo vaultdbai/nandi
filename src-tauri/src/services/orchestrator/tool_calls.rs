@@ -357,7 +357,13 @@ pub(super) async fn execute_tool(
             return Ok(unavailable("a policy doesn't allow this pilot"));
         }
         let agent = deps.store.agent(&ctx.agent_id)?;
-        return Ok(pilots::tools::call(&deps.bus, &agent, &call.id, &call.tool, &call.args).await);
+        let outcome =
+            pilots::tools::call(&deps.bus, &agent, &call.id, &call.tool, &call.args).await;
+        // Trackers the browser refused without asking go on the run's record
+        if pilots::browser::is_browser(pilot) {
+            pilots::trackers::record_blocked(&deps.bus, &ctx.run_id, &ctx.agent_id, pilot).await;
+        }
+        return Ok(outcome);
     }
     if let Some(outcome) = connector_call(connector_registry(deps), deps, ctx, call).await {
         return Ok(outcome);

@@ -44,9 +44,12 @@ pub mod runtime;
 pub mod sites;
 pub mod store;
 pub mod tools;
+pub mod trackers;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trackers_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};

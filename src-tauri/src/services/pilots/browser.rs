@@ -16,7 +16,9 @@
 //!   Navigation to a site outside the rules is refused before it's tried,
 //!   so the agent says why. Hosts the proxy refused while a page loaded
 //!   are named in the call's reply, and the agent's next page-opening call
-//!   asks for all of them in one card ([`super::sites`]). (Playwright's own `allowedOrigins` is "not a
+//!   asks for all of them in one card ([`super::sites`]). Trackers on the
+//!   shipped list are refused without a card and recorded in the run
+//!   ([`super::trackers`]). (Playwright's own `allowedOrigins` is "not a
 //!   security boundary" and has no `*.domain` patterns, so it isn't used.)
 //! - Everything else is Playwright MCP's own: its tools, its persistent
 //!   profile (`~/.nandi/local/browser/<agent>/<pilot>/profile`, never the
@@ -61,7 +63,7 @@ use super::detect::Probe;
 use super::fill_login::{self, Filled, Login};
 use super::mcp::PilotTool;
 use super::profiles::{self, BrowserKind};
-use super::{handover, refusal, sites, PilotDefinition};
+use super::{handover, refusal, sites, trackers, PilotDefinition};
 use crate::llm::ToolSpec;
 use crate::runtime::ProxyTokens;
 use crate::sandbox::{Access, SandboxSpec};
@@ -1274,8 +1276,14 @@ pub async fn call(
         map.remove(sites::REASON_ARG);
     }
     if let Some(url) = url_of(tool, &args) {
-        // The agent's sites, plus any a person allowed once in this run
-        let allowed = sites::with_run_sites(agent_id, skill.capabilities.clone());
+        // The agent's sites, plus any a person allowed once in this run or
+        // always (a tracker)
+        let allowed = trackers::with_grants(
+            &host.db,
+            &host.store,
+            agent_id,
+            sites::with_run_sites(agent_id, skill.capabilities.clone()),
+        );
         if let Err(refused) = allowed_url(&allowed, &url) {
             return Ok((refused, true));
         }
@@ -1351,15 +1359,25 @@ pub async fn call(
         refused = asked_by_the_page(instance, refused).await;
     }
     refused.retain(|host| !sites::was_asked(&browser_id, host));
-    let needed = needed_hosts(
+    let allowed = trackers::with_grants(
+        &host.db,
         &host.store,
         agent_id,
-        &sites::with_run_sites(agent_id, skill.capabilities.clone()),
-        refused,
+        sites::with_run_sites(agent_id, skill.capabilities.clone()),
     );
+    // Trackers are refused without a card; the run records them
+    let (needed, blocked) = trackers::split(needed_hosts(&host.store, agent_id, &allowed, refused));
+    trackers::note_blocked(&browser_id, &blocked);
     sites::need(&browser_id, &needed);
     if let Some(note) = needed_note(tool, &needed, is_error, &content) {
         content.push_str(&note);
+    }
+    if !blocked.is_empty() {
+        content.push_str(&format!(
+            "
+Nandi blocked trackers on this page without asking: {}. Carry on without them.",
+            blocked.join(", ")
+        ));
     }
     set_pages_open(agent_id, pilot, tool != "browser_close");
     if let Some(url) = refusal::page_url(&content) {

@@ -579,6 +579,7 @@ pub fn bind_proxy_listener() -> std::io::Result<std::net::TcpListener> {
 
 /// What the holder of a proxy token for `identity` may reach
 fn capabilities_of(
+    db: &crate::db::Db,
     store: &crate::services::repo_store::RepoStore,
     identity: &str,
 ) -> Result<Capabilities, String> {
@@ -598,11 +599,12 @@ fn capabilities_of(
         return crate::services::pilots::my_browser::capabilities(store);
     }
     // A browser pilot (`browser:<agent>`): that agent's own sites, plus any
-    // a person allowed once in its current run
+    // a person allowed once in its current run, or always (a tracker)
     if let Some(agent) = crate::services::pilots::browser::agent_of_identity(identity) {
-        return store
-            .skill(agent)
-            .map(|s| crate::services::pilots::sites::with_run_sites(agent, s.capabilities));
+        return store.skill(agent).map(|s| {
+            let caps = crate::services::pilots::sites::with_run_sites(agent, s.capabilities);
+            crate::services::pilots::trackers::with_grants(db, store, agent, caps)
+        });
     }
     store
         .skill(identity)
@@ -616,8 +618,8 @@ pub fn start_server(state: &AppState) {
     let context = ProxyContext {
         tokens: state.proxy_tokens().clone(),
         capabilities: {
-            let store = state.store().clone();
-            Arc::new(move |identity| capabilities_of(&store, identity))
+            let (db, store) = (state.db().clone(), state.store().clone());
+            Arc::new(move |identity| capabilities_of(&db, &store, identity))
         },
         keys: Some(Arc::new(crate::services::lock_box::Releaser(state.clone()))),
         refused: Some(Arc::new(crate::services::pilots::sites::SiteRefusals)),
@@ -869,18 +871,19 @@ pub(crate) mod tests {
 
     #[test]
     fn a_harness_test_session_reaches_only_its_model_hosts_while_it_is_open() {
-        let store = crate::services::repo_store::RepoStore::for_tests(crate::db::Db::in_memory());
+        let db = crate::db::Db::in_memory();
+        let store = crate::services::repo_store::RepoStore::for_tests(db.clone());
         let identity = crate::services::harness::test_identity("claude-code");
-        let closed = capabilities_of(&store, &identity).unwrap_err();
+        let closed = capabilities_of(&db, &store, &identity).unwrap_err();
         assert!(closed.contains("No harness test is running"), "{closed}");
 
         allow_session_hosts(&identity, &["api.anthropic.com".to_string()]);
-        let open = capabilities_of(&store, &identity).unwrap();
+        let open = capabilities_of(&db, &store, &identity).unwrap();
         clear_session_hosts(&identity);
         assert!(open.allows_tunnel("api.anthropic.com", 443));
         assert!(!open.allows_tunnel("evil.example", 443));
         assert!(open.aws.is_none());
-        assert!(capabilities_of(&store, &identity).is_err());
+        assert!(capabilities_of(&db, &store, &identity).is_err());
     }
 
     #[test]

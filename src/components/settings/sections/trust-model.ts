@@ -10,6 +10,7 @@ export function isTrustEmpty(trust: TrustOverview): boolean {
     trust.signIns.length === 0 &&
     trust.autoApprove.length === 0 &&
     trust.connectorAccess.length === 0 &&
-    trust.keys.length === 0
+    trust.keys.length === 0 &&
+    trust.trackers.length === 0
   )
 }

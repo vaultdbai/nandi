@@ -28,7 +28,8 @@ The browser pilots refuse any site outside the agent's allowed sites, and the ho
 
 ## Slices
 
-1. **Shipped list, quiet refusal.** A list file bundled with the app, domain matching in `services/domain/` (pure), the refusal and run record in the browser pilot, the "N blocked" line with Allow once / Always, the grant on the Trust page. Tests: matching (parent domains, no lookalikes like `notdoubleclick.net`), allowed sites win, the record, Allow once doesn't persist.
+1. **Done (2026-11-28).** Shipped list, quiet refusal. A list file bundled with the app, domain matching in `services/domain/` (pure), the refusal and run record in the browser pilot, the "N blocked" line with Allow once / Always, the grant on the Trust page. Tests: matching (parent domains, no lookalikes like `notdoubleclick.net`), allowed sites win, the record, Allow once doesn't persist.
+   Built: the list is `src-tauri/resources/trackers/trackers.txt` (3,569 domains, fetched 2026-11-28). Always is a row in `browser_tracker_grants` (migration 017) for the exact host. Catalog: CP-39.
 2. **Signed updates through the registry.** `nandi-registry/trackers.json` signed like packs; the app fetches it with registry refreshes, checks the signature, keeps the last good list on a bad one. A scheduled job in the registry copies the source list for review and signing. Works offline with the shipped copy.
 3. **Report as tracker.** A button on an asked or blocked host opens a ready-made GitHub issue on `nandi-registry`.
 
@@ -43,10 +44,6 @@ No popular list is both permissive and maintained. GPL: hagezi, OISD, AdGuard, E
 | Blocklist Project         | Unlicense                                          | Archived 2026-10: a seed only                                                                     |
 
 **Decision (owner, 2026-11-28):** Peter Lowe granted permission by email on 2026-11-28: "Sure, go ahead. Please credit https://domainintelligence.uk/ as well for malicious c2 domains." So slice 1 ships his list (pgl.yoyo.org), credited to Peter Lowe (https://pgl.yoyo.org/adservers/) and Domain Intelligence (https://domainintelligence.uk/, malicious C2 domains) in the data file header, `NOTICE`, the user guide and the registry. The owner keeps the email. Fallbacks: 1Hosts (MPL-2.0), the Blocklist Project (Unlicense, archived).
-
-## Open Before Slice 1
-
-- **The source list and its licence.** It ships in the Apache app and the registry. Not usable: lists with non-commercial terms (Disconnect, DuckDuckGo Tracker Radar). Share-alike lists (EasyPrivacy: GPL or CC BY-SA) force their terms on the copy. Find a permissive domain list, check its licence, and get the owner's pick (maybe the lawyer's review).
 
 ## Tests
 

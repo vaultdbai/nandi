@@ -18,7 +18,9 @@
 //! (`network.allow`), Don't allow fails the call. Hosts a page needed that
 //! the proxy refused ride along in the same card (`SiteAccess::also`), so
 //! one yes allows them all. My Nandi browser's window never asks: it is the
-//! person's own browsing (`pilots::my_browser`).
+//! person's own browsing (`pilots::my_browser`). A tracker on the shipped
+//! list is never put on a card: it is refused and recorded in the run
+//! (`pilots::trackers`).
 //!
 //! Grants are read on every call, so a removed grant stops the next call,
 //! even mid-run. The request is an ordinary approval row (it survives
@@ -36,7 +38,7 @@ use crate::services::agents::SkillConfig;
 use crate::services::domain::grant::{ConnectorGrant, GrantAccess, GrantScope};
 use crate::services::domain::policy::connector_rule_matches;
 use crate::services::grants::{self, GrantInfo, GrantsChanged};
-use crate::services::pilots::sites;
+use crate::services::pilots::{sites, trackers};
 use crate::services::repos::agent_locator::{self, Origin};
 use crate::services::repos::Repository;
 use crate::services::{connectors, email, events, AppState};
@@ -610,7 +612,18 @@ async fn site_decision(
     let (pilot, url) = sites::requested_page(tool, args)?;
     let page = sites::askable(&url)?;
     let caps = &skill?.capabilities;
-    let open = |host: &str| caps.allows_tunnel(host, 443) || caps.allows_request(host, None, "GET");
+    // A tracker allowed once in this run or always is open too
+    let allowed = trackers::with_grants(
+        state.db(),
+        state.store(),
+        agent,
+        sites::with_run_sites(agent, caps.clone()),
+    );
+    let open = |host: &str| {
+        caps.allows_tunnel(host, 443)
+            || caps.allows_request(host, None, "GET")
+            || (trackers::is_listed(host) && allowed.allows_tunnel(host, 443))
+    };
     // The page's own site, then the hosts its last load was refused
     let mut wanted = Vec::new();
     if !open(&page.host) {
@@ -625,8 +638,28 @@ async fn site_decision(
         crate::services::policies::admits_hosts(state.store(), agent, &[host.to_string()])
     };
     let mut ask = Vec::new();
+    let mut blocked = Vec::new();
     for site in wanted {
         let own = site.host == page.host;
+        // A tracker: refused without a card, on the run's record
+        if trackers::is_listed(&site.host) {
+            // Past a policy's ceiling: refused as before, nobody asked
+            if !admitted(&site.host) {
+                if own {
+                    return None;
+                }
+                continue;
+            }
+            blocked.push(site.host.clone());
+            if own {
+                trackers::record_hosts(state.bus(), run_id, agent, blocked).await;
+                return Some(Decision::Refused(format!(
+                    "{} is a known tracker, so Nandi blocked it. Open another page; the person can allow it from the run if the task needs it.",
+                    site.display
+                )));
+            }
+            continue;
+        }
         match site_earlier(state, run_id, &site.host).await {
             SiteEarlier::Once(hosts) => {
                 // Again after a restart, or for the next page on the site
@@ -649,6 +682,7 @@ async fn site_decision(
             SiteEarlier::Unasked => ask.push(site),
         }
     }
+    trackers::record_hosts(state.bus(), run_id, agent, blocked).await;
     let (site, more) = ask.split_first()?;
     let reason = if site.host == page.host {
         sites::reason_of(args)

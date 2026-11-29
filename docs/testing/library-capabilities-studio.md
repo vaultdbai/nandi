@@ -659,6 +659,18 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 - **Needs relay:** no
 - **Status:** Shipped
 
+### CP-39 — Browser trackers refused without asking
+
+- **What:** Both browser pilots refuse hosts on the shipped tracker list (Peter Lowe's list, `src-tauri/resources/trackers/trackers.txt`) without a card. A listed domain covers its subdomains on label boundaries (`doubleclick.net` covers `ad.doubleclick.net`, never `notdoubleclick.net`); IP addresses never match. The agent's own allowed sites win over the list, and a policy's ceiling still holds. Each refusal goes on the run record (`agent://trackers_blocked`). Run Detail › Overview shows "N trackers blocked" with the hosts: **Allow once** (this run only, in memory, while the run goes) and **Always** (a grant for the agent on that exact host, in `browser_tracker_grants`). Always grants show in Settings › Trust, each with **Remove**. Only a listed host can be allowed this way; the list never opens a site.
+- **Where:** `services/domain/trackers.rs` (matching), `services/pilots/trackers.rs` (split, record, grants), `pilots/browser.rs` `call`, `access.rs` `site_decision`, `egress/mod.rs` `capabilities_of`, migration `017_tracker_grants.sql`; commands `allow_blocked_tracker`, `remove_tracker_grant`, `get_standing_trust`; UI `BlockedTrackers.tsx`, `TrustSection.tsx`.
+- **Preconditions:** CP-26: an agent with `pilots: [browser]`.
+- **Steps:** 1. Ask the agent to read a news page full of ads. 2. Open the run, Overview. 3. Expand "N trackers blocked"; **Allow once** one host while the run goes. 4. **Always** another. 5. Settings › Trust: remove it. 6. Ask the agent to open `https://ad.doubleclick.net/` directly.
+- **Expected:** 1. No card for the trackers; cards only for other hosts. 2-3. The line lists the hosts; the allowed one says "Allowed for this run" and loads on the next page. 4. "Always allowed"; Trust lists it with the date. 5. The next run blocks it again. 6. The call says it is a known tracker; no card.
+- **Edge / negative cases:** Allow once on an ended run is refused (only Always shows). Allowing a host not on the list, an IP or a local name is refused. An agent that lists a tracker in its Internet access reaches it, never blocked. Always covers the exact host only, not its parent or siblings.
+- **Automation:** Covered by: Rust `domain/trackers.rs` (6), `pilots/trackers_tests.rs` (7), `browser_sites_suite.rs` (4 tracker cases), `standing_trust.rs`, `migrations_tests.rs` `a_0_3_4_database_allows_no_tracker_yet_and_keeps_every_row`; `blocked-trackers-model.test.ts` (3), `BlockedTrackers.test.tsx` (3), `TrustSection.test.tsx` | Layer: unit + integration (canned engine) | Gap: a real page's trackers through the proxy (manual).
+- **Needs relay:** no
+- **Status:** Shipped
+
 ## Capabilities
 
 ### CP-11 — Capabilities list (Network › Sharing › Capabilities)
