@@ -38,6 +38,7 @@ const languageNames: Record<string, string> = {
   fr: 'Français',
   ar: 'العربية',
   ja: '日本語',
+  es: 'Español',
 }
 
 export function AppearancePane() {

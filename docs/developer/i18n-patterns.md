@@ -244,7 +244,7 @@ On app startup, the language is initialized based on:
 2. **System locale** (if we have translations for it)
 3. **English** (fallback)
 
-Shipped languages: English (`en`), French (`fr`), Arabic (`ar`, RTL), Japanese (`ja`).
+Shipped languages: English (`en`), French (`fr`), Arabic (`ar`, RTL), Japanese (`ja`), Latin American Spanish (`es`). The glossary of product terms per language is [i18n-glossary.md](i18n-glossary.md).
 
 `resolveSystemLanguage()` reads the OS locale (the browser language on the
 web) and `languageForLocale()` maps a tag like `ja-JP` or `ja_JP` to an

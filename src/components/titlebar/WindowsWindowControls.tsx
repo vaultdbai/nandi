@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { useState, useEffect } from 'react'
 import { cn } from '@/lib/utils'
 import { useCommandContext } from '@/hooks/use-command-context'
@@ -10,6 +11,7 @@ import { WindowsIcons } from './WindowControlIcons'
  * Positioned on the RIGHT side of the title bar, following Windows conventions.
  */
 export function WindowsWindowControls() {
+  const { t } = useTranslation()
   const context = useCommandContext()
   const [isMaximized, setIsMaximized] = useState(false)
 
@@ -92,8 +94,8 @@ export function WindowsWindowControls() {
         type="button"
         onClick={handleMinimize}
         className={cn(buttonClass, 'hover:bg-foreground/10')}
-        title="Minimize"
-        aria-label="Minimize window"
+        title={t('window.minimize')}
+        aria-label={t('window.minimizeWindow')}
       >
         <WindowsIcons.minimize />
       </button>
@@ -103,8 +105,10 @@ export function WindowsWindowControls() {
         type="button"
         onClick={handleMaximizeToggle}
         className={cn(buttonClass, 'hover:bg-foreground/10')}
-        title={isMaximized ? 'Restore' : 'Maximize'}
-        aria-label={isMaximized ? 'Restore window' : 'Maximize window'}
+        title={isMaximized ? t('window.restore') : t('window.maximize')}
+        aria-label={
+          isMaximized ? t('window.restoreWindow') : t('window.maximizeWindow')
+        }
       >
         {isMaximized ? <WindowsIcons.restore /> : <WindowsIcons.maximize />}
       </button>
@@ -117,8 +121,8 @@ export function WindowsWindowControls() {
           buttonClass,
           'hover:bg-destructive hover:text-destructive-foreground'
         )}
-        title="Close"
-        aria-label="Close window"
+        title={t('window.close')}
+        aria-label={t('window.closeWindow')}
       >
         <WindowsIcons.close />
       </button>

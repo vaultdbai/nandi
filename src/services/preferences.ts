@@ -5,6 +5,7 @@ import {
   type QueryClient,
 } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import i18n from '@/i18n/config'
 import { logger } from '@/lib/logger'
 import { client } from '@/lib/client'
 import type { AppPreferences } from '@/lib/tauri-bindings'
@@ -76,7 +77,9 @@ export function useSavePreferences() {
           error: result.error,
           preferences,
         })
-        toast.error('Failed to save preferences', { description: result.error })
+        toast.error(i18n.t('preferences.saveFailed'), {
+          description: result.error,
+        })
         throw new Error(result.error)
       }
 
@@ -86,7 +89,7 @@ export function useSavePreferences() {
       // Update the cache with the new preferences
       queryClient.setQueryData(preferencesQueryKeys.preferences(), preferences)
       logger.info('Preferences cache updated')
-      toast.success('Preferences saved')
+      toast.success(i18n.t('preferences.saved'))
     },
   })
 }

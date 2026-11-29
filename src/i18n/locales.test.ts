@@ -3,10 +3,11 @@ import en from '../../locales/en.json'
 import ar from '../../locales/ar.json'
 import fr from '../../locales/fr.json'
 import ja from '../../locales/ja.json'
+import es from '../../locales/es.json'
 import { availableLanguages } from './config'
 import { languageForLocale } from './language-init'
 
-const locales: Record<string, Record<string, string>> = { ar, fr, ja }
+const locales: Record<string, Record<string, string>> = { ar, fr, ja, es }
 
 const placeholders = (value: string) =>
   (value.match(/\{\{\s*[\w.]+\s*\}\}/g) ?? [])
@@ -15,7 +16,13 @@ const placeholders = (value: string) =>
 
 describe('locales', () => {
   it('registers every locale file', () => {
-    expect([...availableLanguages].sort()).toEqual(['ar', 'en', 'fr', 'ja'])
+    expect([...availableLanguages].sort()).toEqual([
+      'ar',
+      'en',
+      'es',
+      'fr',
+      'ja',
+    ])
   })
 
   it.each(Object.keys(locales))('%s has exactly the English keys', lang => {
@@ -42,6 +49,8 @@ describe('languageForLocale', () => {
     ['fr-CA', 'fr'],
     ['ar-EG', 'ar'],
     ['en-GB', 'en'],
+    ['es-MX', 'es'],
+    ['es-419', 'es'],
     ['de-DE', 'en'],
     ['', 'en'],
     [null, 'en'],

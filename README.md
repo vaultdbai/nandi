@@ -149,7 +149,7 @@ src-tauri/src/
 ├── rpc/                      # Each command declared once, for desktop and browser
 ├── desktop/                  # Desktop-only Tauri commands (windows, file picker, ...)
 └── bindings.rs               # tauri-specta command registration
-locales/                      # Translations (en, fr, ar, ja)
+locales/                      # Translations (en, fr, ar, ja, es)
 ```
 
 ### Adding a Tauri command

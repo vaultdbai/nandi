@@ -5445,5 +5445,19 @@
   "personAsk.sent": "Sent",
   "personAsk.seen": "Seen",
   "personAsk.answered": "Answered",
-  "personAsk.notAnswered": "Not answered"
+  "personAsk.notAnswered": "Not answered",
+  "common.close": "Close",
+  "common.more": "More",
+  "common.loading": "Loading",
+  "window.close": "Close",
+  "window.minimize": "Minimize",
+  "window.maximize": "Maximize",
+  "window.restore": "Restore",
+  "window.closeWindow": "Close window",
+  "window.minimizeWindow": "Minimize window",
+  "window.maximizeWindow": "Maximize window",
+  "window.restoreWindow": "Restore window",
+  "window.enterFullscreen": "Enter full screen",
+  "preferences.saved": "Preferences saved",
+  "preferences.saveFailed": "Could not save preferences"
 }

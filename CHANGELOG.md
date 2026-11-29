@@ -2,6 +2,16 @@
 
 What changed in each Nandi release, grouped by what you notice. The release notes for each version are in [docs/release-notes/](docs/release-notes/).
 
+## 0.3.6 (unreleased)
+
+### Changed
+
+- Nandi now speaks Latin American Spanish, next to English, French, Arabic and Japanese.
+- On a fresh install Nandi starts in your computer's language (English when it is not one of ours). You can still pick another in Settings › Appearance.
+- The floating bison window now follows the app's language instead of staying in English.
+- Nandi answers in the language you write to it.
+- Window buttons, loading labels and the preferences message are translated, and two untranslated Arabic and Japanese labels are fixed.
+
 ## 0.3.5 (2026-11-29)
 
 ### Fixed

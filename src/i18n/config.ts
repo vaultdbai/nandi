@@ -4,12 +4,14 @@ import en from '../../locales/en.json'
 import ar from '../../locales/ar.json'
 import fr from '../../locales/fr.json'
 import ja from '../../locales/ja.json'
+import es from '../../locales/es.json'
 
 const resources = {
   en: { translation: en },
   ar: { translation: ar },
   fr: { translation: fr },
   ja: { translation: ja },
+  es: { translation: es },
 }
 
 // RTL language detection (includes languages not yet in resources for future expansion)

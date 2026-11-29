@@ -1,3 +1,4 @@
+import { SrMoreLabel } from './sr-only-labels'
 import * as React from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { ChevronRight, MoreHorizontal } from 'lucide-react'
@@ -93,7 +94,7 @@ function BreadcrumbEllipsis({
       {...props}
     >
       <MoreHorizontal className="size-4" />
-      <span className="sr-only">More</span>
+      <SrMoreLabel />
     </span>
   )
 }

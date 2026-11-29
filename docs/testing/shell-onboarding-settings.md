@@ -1360,7 +1360,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### ST-26 — Language and right-to-left layout
 
-- **What:** Settings › Appearance › Language offers System Default, English, Français, 日本語 and العربية. A change applies at once, is saved to preferences and `settings.yaml`, rebuilds the native menu, and sets `<html lang dir>`. Arabic switches to right-to-left. At startup the saved language is used, else the system locale if it is available, else English.
+- **What:** Settings › Appearance › Language offers System Default, English, Español, Français, 日本語 and العربية. A change applies at once, is saved to preferences and `settings.yaml`, rebuilds the native menu, and sets `<html lang dir>`. Arabic switches to right-to-left. At startup the saved language is used, else the system locale if it is available, else English. The companion window reads the same locale (its capability allows `os:allow-locale`) and follows the app language.
 - **Where:** `src/components/preferences/panes/AppearancePane.tsx`, `src/i18n/config.ts` (`rtlLanguages`), `src/i18n/language-init.ts`, `src/lib/system-locale.ts`, `locales/{en,fr,ja,ar}.json` (3,701 keys each), `docs/developer/i18n-patterns.md`.
 - **Preconditions:** None.
 - **Steps:**
@@ -1374,8 +1374,9 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   - (4) French.
 - **Edge / negative cases:**
   - An unsupported system locale (de) falls back to English.
-  - Strings that are not translated: the Windows window-control labels.
-- **Automation:** Covered by: `src/i18n/locales.test.ts` (only checks that the files are registered) | Layer: unit | Gap: no test that key sets match across locales, and no RTL visual test.
+  - Fresh install (no saved language) on a Spanish OS (es-MX) starts in Español.
+  - The bison companion window shows the same language as the app, also after a relaunch.
+- **Automation:** Covered by: `src/i18n/locales.test.ts` (files registered, same keys and placeholders in every locale), `src/i18n/language-init.test.ts` (fresh install follows the system locale) | Layer: unit | Gap: the companion window and a real non-English OS are checked by hand, and no RTL visual test.
 - **Needs relay:** no
 - **Status:** Shipped
 
