@@ -1,6 +1,6 @@
 [package]
 name = "nandi"
-version = "0.3.3"
+version = "0.3.4"
 description = "Nandi: a local-first desktop app for running AI agents"
 authors = ["VaultDB.ai"]
 license = "Apache-2.0"

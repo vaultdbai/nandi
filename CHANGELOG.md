@@ -2,6 +2,20 @@
 
 What changed in each Nandi release, grouped by what you notice. The release notes for each version are in [docs/release-notes/](docs/release-notes/).
 
+## 0.3.4 (2026-11-28)
+
+### New
+
+- **The Lock box has its own password, and holds your site passwords.** Set a password in Settings › Lock box; unlocking also asks Windows Hello, or your paired phone's PIN, when you have one. **Import a CSV** from Chrome, Edge, Firefox, Bitwarden or 1Password; Nandi shows sites and usernames, never a password, and offers to delete the file after. The box locks after 15 minutes, or the time you pick.
+- **Agents sign in without seeing your password.** An agent with the browser asks Nandi to fill a sign-in page; Nandi types the username and password itself, only on the saved site over `https`, after a card: Allow once, or Always allow.
+- **Settings › Trust.** Everything you said yes to for good, in one place: phones, sign-ins, auto-approve rules, connector access, Lock box keys, trackers, pilot capabilities and My Nandi browser. Each has Remove.
+- **Trusted actions from your phone.** For marking a to-do done, and a new note in My notes or adding to the end of one, the card offers **Always allow from <phone>**. A trusted phone never replaces a note, and does at most 20 such actions a day without asking.
+- **Trackers blocked without asking.** The browser refuses ad and tracking sites on Peter Lowe's list (used with permission; Domain Intelligence credited for malicious C2 domains) with no card, and the run says "N trackers blocked" with **Allow once** or **Always**. The agent's own sites always win. The list updates from the registry, only when it is signed. **Report as tracker** and **Not a tracker?** open a ready-made GitHub issue naming only the site.
+
+### Changed
+
+- **Lock box keys need the box unlocked.** After updating, set the Lock box password and unlock it: until then agents get no key, and a call says "unlock the Lock box".
+
 ## 0.3.3 (2026-11-27)
 
 ### New
