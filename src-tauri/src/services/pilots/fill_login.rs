@@ -121,6 +121,13 @@ impl Filled {
     }
 }
 
+/// Whether the page may hold the password after a fill that answered
+/// `filled`: anything but a clear "nothing typed" (an unclear answer may
+/// have come after the typing)
+pub fn may_have_typed(filled: &Result<Filled, String>) -> bool {
+    !matches!(filled, Ok(Filled::Moved | Filled::NoPasswordField))
+}
+
 /// The function the page runs: only on `origin`, it types `login` into
 /// the first password field and the username field before it (or the one
 /// marked `autocomplete="username"`), the way a person typing would look
@@ -203,6 +210,15 @@ mod tests {
         assert!(!is_error && text.contains("github.com"));
         assert!(Filled::Moved.message("github.com").1);
         assert!(format!("{:?}", login("ada", "secret")).contains("[hidden]"));
+    }
+
+    #[test]
+    fn the_password_is_hidden_unless_surely_nothing_was_typed() {
+        assert!(may_have_typed(&Ok(Filled::Both)));
+        assert!(may_have_typed(&Ok(Filled::PasswordOnly)));
+        assert!(may_have_typed(&Err("timed out".to_string())));
+        assert!(!may_have_typed(&Ok(Filled::Moved)));
+        assert!(!may_have_typed(&Ok(Filled::NoPasswordField)));
     }
 
     #[test]

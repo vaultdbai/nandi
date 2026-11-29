@@ -61,6 +61,7 @@ use zeroize::Zeroizing;
 
 use super::detect::Probe;
 use super::fill_login::{self, Filled, Login};
+use super::masks::{Masks, OutputFiles};
 use super::mcp::PilotTool;
 use super::profiles::{self, BrowserKind};
 use super::{handover, refusal, sites, trackers, PilotDefinition};
@@ -165,8 +166,12 @@ struct Instance {
     /// The settings it started with (no token), to restart on change
     fingerprint: String,
     tools: Vec<PilotTool>,
-    /// The secrets it types, by name, to mask in its replies (memory only)
-    secrets: HashMap<String, String>,
+    /// What its replies hide: the secrets it types and the passwords the
+    /// Lock box filled in it (memory only, gone when it stops)
+    masks: Masks,
+    /// The text files it writes into the agent's work folder, masked the
+    /// same way after each call
+    output: OutputFiles,
     /// My Nandi browser's profile it uses, if the person granted one
     shared: Option<BrowserKind>,
     /// A browser on the host: its way through the egress proxy, kept open
@@ -767,7 +772,8 @@ async fn ensure<'a>(
                 child,
                 fingerprint,
                 tools,
-                secrets,
+                masks: Masks::new(&secrets),
+                output: OutputFiles::new(workdir.join("browser")),
                 shared,
                 _door: door,
             },
@@ -850,7 +856,8 @@ pub(super) async fn open_person_window(
         child,
         fingerprint: String::new(),
         tools: Vec::new(),
-        secrets: HashMap::new(),
+        masks: Masks::default(),
+        output: OutputFiles::new(base.clone()),
         shared: Some(kind),
         _door: Some(door),
     };
@@ -1121,16 +1128,6 @@ pub async fn sign_out_shared(
     cleared
 }
 
-/// `content` with every secret value replaced by its name
-fn mask_secrets(content: String, secrets: &HashMap<String, String>) -> String {
-    secrets
-        .iter()
-        .filter(|(_, value)| !value.is_empty())
-        .fold(content, |content, (name, value)| {
-            content.replace(value.as_str(), &format!("[{name}]"))
-        })
-}
-
 /// The `aws s3 sync --exclude` pattern that keeps the browsers' profiles
 /// out of a backup of `folder`, when `local` (`~/.nandi/local`) is in it
 /// or it is inside a browser's folder
@@ -1274,6 +1271,11 @@ pub async fn call(
     // Nandi's own argument (`sites::REASON_ARG`), not Playwright's
     if let Some(map) = args.as_object_mut() {
         map.remove(sites::REASON_ARG);
+        // Text comes back here to be masked, never to a file the agent
+        // reads unmasked (a snapshot saved to a file holds field values)
+        if tool != SCREENSHOT_TOOL {
+            map.remove("filename");
+        }
     }
     if let Some(url) = url_of(tool, &args) {
         // The agent's sites, plus any a person allowed once in this run or
@@ -1301,6 +1303,9 @@ pub async fn call(
     }
     let mut pool = POOL.lock().await;
     let instance = ensure(&mut pool, agent, pilot).await?;
+    if let Some(refused) = refused_after_fill(tool, &instance.masks) {
+        return Ok((refused, true));
+    }
     // One browser per shared profile: someone else has it open
     if let (Some(kind), true) = (instance.shared, tool != "browser_close") {
         let dir = profiles::profile_dir(&crate::utils::nandi_config::local_dir()?, kind);
@@ -1328,6 +1333,7 @@ pub async fn call(
             )
         });
         if let Some(message) = refused {
+            let message = instance.masks.apply(message);
             drop(pool);
             crate::services::policies::record_refused(
                 &host.store,
@@ -1348,9 +1354,12 @@ pub async fn call(
         }
     }
     let started = std::time::Instant::now();
-    let (content, is_error) = run_tool(instance, tool, &args).await?;
-    // Playwright hides the values it typed; this is the second lock
-    let mut content = mask_secrets(content, &instance.secrets);
+    let (content, is_error) = run_tool(instance, tool, &args)
+        .await
+        .map_err(|e| instance.masks.apply(e))?;
+    // Playwright hides the secrets it typed; this is the second lock, and
+    // the only one for the passwords the Lock box filled
+    let mut content = instance.masks.apply(content);
     // What the page couldn't reach: named here, asked about in one card on
     // the next page-opening call (`sites::need`), each host once
     let browser_id = identity(pilot, agent_id);
@@ -1443,6 +1452,19 @@ async fn fill(
     Ok(filled.message(site))
 }
 
+/// The tool a browser refuses once the Lock box filled a password in it:
+/// `browser_find` searches the page unmasked, so whether a search matched
+/// would tell the password piece by piece
+const FIND_TOOL: &str = "browser_find";
+
+/// Why `tool` is refused in a browser holding `masks`, if it is
+fn refused_after_fill(tool: &str, masks: &Masks) -> Option<String> {
+    (tool == FIND_TOOL && masks.filled()).then(|| {
+        "browser_find isn't available after a Lock box sign-in in this browser. Take a browser_snapshot and read it instead."
+            .to_string()
+    })
+}
+
 /// The address of the page the browser shows now
 async fn current_url(instance: &mut Instance) -> Option<String> {
     let (tabs, _) = run_tool(instance, "browser_tabs", &json!({ "action": "list" }))
@@ -1453,7 +1475,9 @@ async fn current_url(instance: &mut Instance) -> Option<String> {
 
 /// Types `login` into the page `agent`'s `pilot` browser shows, if it is
 /// still on `origin`. Nothing Playwright answers leaves here: its reply
-/// repeats the function, values and all.
+/// repeats the function, values and all. Unless the page surely took
+/// nothing, the browser hides the password in every reply from then on (a
+/// snapshot shows each field's value).
 pub async fn fill_page(
     agent: &Agent,
     pilot: &str,
@@ -1465,13 +1489,18 @@ pub async fn fill_page(
     let instance = ensure(&mut pool, agent, pilot).await?;
     let call = json!({ "function": script.as_str() });
     let refused = || "The page didn't take the login".to_string();
-    match run_tool(instance, "browser_evaluate", &call).await {
+    let filled = match run_tool(instance, "browser_evaluate", &call).await {
         Ok((reply, _)) => {
             let reply = Zeroizing::new(reply);
             Filled::of(&reply).ok_or_else(refused)
         }
         Err(_) => Err(refused()),
+    };
+    if fill_login::may_have_typed(&filled) {
+        instance.masks.add_filled(&login.password);
+        instance.output.scrub(&instance.masks);
     }
+    filled
 }
 
 /// Of `refused`, the hosts the page itself asked for, by its own list of
@@ -1549,8 +1578,10 @@ async fn run_tool(
 ) -> Result<(String, bool), String> {
     let mut params = CallToolRequestParams::new(tool.to_string());
     params.arguments = args.as_object().cloned();
-    let result = tokio::time::timeout(CALL_TIMEOUT, instance.service.call_tool(params))
-        .await
+    let result = tokio::time::timeout(CALL_TIMEOUT, instance.service.call_tool(params)).await;
+    // It may have written a snapshot or a console log into the work folder
+    instance.output.scrub(&instance.masks);
+    let result = result
         .map_err(|_| format!("'{tool}' timed out"))?
         .map_err(|e| format!("'{tool}' failed: {e}"))?;
     Ok(outcome(&serde_json::to_value(&result).unwrap_or_default()))
@@ -2050,18 +2081,45 @@ mod tests {
     }
 
     #[test]
-    fn secret_values_never_reach_a_reply() {
+    fn find_is_refused_after_a_fill_for_the_rest_of_the_browser_s_life() {
+        let mut masks = Masks::new(&HashMap::new());
+        assert_eq!(refused_after_fill("browser_find", &masks), None);
+        masks.add_filled("hunter2");
+        let refused = refused_after_fill("browser_find", &masks).unwrap();
+        assert!(refused.contains("browser_snapshot"), "{refused}");
+        assert_eq!(refused_after_fill("browser_snapshot", &masks), None);
+        assert_eq!(refused_after_fill("browser_click", &masks), None);
+        // A restarted browser starts without the fill
+        let fresh = Masks::new(&HashMap::new());
+        assert_eq!(refused_after_fill("browser_find", &fresh), None);
+    }
+
+    #[test]
+    fn secret_values_and_filled_passwords_never_reach_a_reply() {
         let secrets = HashMap::from([
             ("SITE_PASSWORD".to_string(), "hunter2-xyz".to_string()),
             ("EMPTY".to_string(), String::new()),
         ]);
-        let reply = "- textbox \"Password\" [value=hunter2-xyz]
-Typed hunter2-xyz"
+        let mut masks = Masks::new(&secrets);
+        masks.add_filled(r#"pa"ss\word"#);
+        // A snapshot quotes a value with a quote or backslash in it
+        let reply = "- textbox \"Password\" [value=hunter2-xyz]\n\
+                     - textbox \"Lock box\": \"pa\\\"ss\\\\word\""
             .to_string();
-        let masked = mask_secrets(reply, &secrets);
-        assert!(!masked.contains("hunter2-xyz"), "{masked}");
+        let masked = masks.apply(reply.clone());
+        assert!(
+            !masked.contains("hunter2-xyz") && !masked.contains(r#"ss\"#),
+            "{masked}"
+        );
         assert!(masked.contains("[value=[SITE_PASSWORD]]"));
-        assert_eq!(mask_secrets("plain".into(), &secrets), "plain");
+        assert!(masked.contains(r#": "[LOCK_BOX_PASSWORD]""#), "{masked}");
+        // Another agent's browser, or this one restarted, starts from its
+        // secrets alone: the filled password went with the old one
+        let fresh = Masks::new(&secrets).apply(reply);
+        assert!(
+            fresh.contains(r#"ss\\word"#) && !fresh.contains("hunter2-xyz"),
+            "{fresh}"
+        );
     }
 
     /// The reply names the hosts the proxy refused while the page loaded

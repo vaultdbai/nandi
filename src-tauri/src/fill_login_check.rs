@@ -14,8 +14,11 @@
 //! - the tool itself, for a saved site that isn't this page: refused by the
 //!   Lock box's site rule, nothing typed;
 //! - the fill with an origin the page isn't on: nothing typed;
-//! - the fill on the page's own origin, then Enter: the page's server gets
-//!   the username and password exactly.
+//! - the fill on the page's own origin, then a snapshot (also one asked to
+//!   go to a file): the password reads as `[LOCK_BOX_PASSWORD]`, the
+//!   username shows, and so in the snapshot file a click saves;
+//!   `browser_find` is refused;
+//! - then Enter: the page's server gets the username and password exactly.
 //!
 //! The site rule (https, port 443, the saved site's exact name) can't be
 //! met by a local page, so the fill on the page is driven with the
@@ -217,6 +220,61 @@ async fn the_browser_fills_a_sign_in_page_and_the_site_gets_the_login() {
         .await
         .unwrap();
     assert_eq!(filled, Filled::Both);
+    // A snapshot lists each field's value: the password reads as its label
+    let snapshot = call("c4", "browser_snapshot", json!({})).await;
+    println!("snapshot after the fill: {}", snapshot.result);
+    assert!(!snapshot.is_error, "{}", snapshot.result);
+    assert!(
+        !snapshot.result.contains("5c1e"),
+        "the snapshot showed the password"
+    );
+    assert!(snapshot.result.contains("[LOCK_BOX_PASSWORD]"));
+    assert!(
+        snapshot.result.contains(USERNAME),
+        "the username isn't secret"
+    );
+    // Asked to save it to a file, it still comes back here, masked
+    let saved = call("c5", "browser_snapshot", json!({"filename": "snapshot.md"})).await;
+    assert!(!saved.result.contains("5c1e"), "{}", saved.result);
+    assert!(
+        saved.result.contains("[LOCK_BOX_PASSWORD]"),
+        "{}",
+        saved.result
+    );
+    // A search would tell whether the password matched: refused now
+    let found = call("c7", "browser_find", json!({"text": "5c1e"})).await;
+    assert!(found.is_error, "{}", found.result);
+    assert!(
+        found.result.contains("browser_snapshot"),
+        "{}",
+        found.result
+    );
+    // An action saves a snapshot file into the agent's work folder, which
+    // the agent can read: masked there too
+    let clicked = call(
+        "c6",
+        "browser_click",
+        json!({"element": "Email", "target": "e5"}),
+    )
+    .await;
+    assert!(!clicked.is_error, "{}", clicked.result);
+    let folder = crate::utils::nandi_config::work_dir()
+        .unwrap()
+        .join(AGENT)
+        .join("browser");
+    let mut snapshots = 0;
+    for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+        if let Ok(text) = std::fs::read_to_string(entry.path()) {
+            assert!(
+                !text.contains("5c1e"),
+                "{} held the password",
+                entry.path().display()
+            );
+            snapshots += usize::from(text.contains("[LOCK_BOX_PASSWORD]"));
+        }
+    }
+    println!("snapshot files with the password masked: {snapshots}");
+    assert!(snapshots > 0, "no snapshot file in {}", folder.display());
     let pressed = call("c3", "browser_press_key", json!({"key": "Enter"})).await;
     println!("press Enter: {}", pressed.is_error);
     for _ in 0..200 {

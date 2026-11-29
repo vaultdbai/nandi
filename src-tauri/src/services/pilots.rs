@@ -36,6 +36,7 @@ pub mod detect;
 pub mod fill_login;
 pub mod handover;
 pub mod install;
+mod masks;
 mod mcp;
 pub mod my_browser;
 pub mod profiles;
