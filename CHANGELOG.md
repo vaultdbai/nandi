@@ -6,7 +6,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 
 ### Fixed
 
-- A page snapshot after a Lock box sign-in could show the password to the agent. Nandi now hides it in every reply from that browser, and in the page snapshots and logs the browser saves in the agent's files, until the browser stops. Browser tools no longer save text replies to a file the agent names. After a sign-in, that browser also refuses `browser_find`, whose matches could give the password away piece by piece: the agent reads a snapshot instead.
+- A page snapshot after a Lock box sign-in could show the password to the agent. Nandi now hides it in every reply from that browser, and in the page snapshots and logs the browser saves in the agent's files, until the browser stops. Browser tools no longer save text replies to a file the agent names. After a sign-in, that browser also refuses `browser_find`, whose matches could give the password away piece by piece: the agent reads a snapshot instead. While a page shows that password as text (a "show password" button), the browser refuses screenshots.
 
 ## 0.3.4 (2026-11-28)
 

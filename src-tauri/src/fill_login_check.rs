@@ -18,6 +18,8 @@
 //!   go to a file): the password reads as `[LOCK_BOX_PASSWORD]`, the
 //!   username shows, and so in the snapshot file a click saves;
 //!   `browser_find` is refused;
+//! - "Show password": a screenshot (of the page or one element) is
+//!   refused while the page shows it, taken once it's hidden again;
 //! - then Enter: the page's server gets the username and password exactly.
 //!
 //! The site rule (https, port 443, the saved site's exact name) can't be
@@ -51,6 +53,7 @@ const PAGE: &str = r#"<!doctype html>
 <form method="post" action="/login">
   <label>Email <input name="username" type="email" autocomplete="username"></label>
   <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+  <button type="button" onclick="const p = document.getElementsByName('password')[0]; p.type = p.type === 'password' ? 'text' : 'password'">Show password</button>
   <button type="submit">Sign in</button>
 </form>
 </body></html>"#;
@@ -147,6 +150,20 @@ async fn add_agent(state: &AppState, port: u16) {
             .await
             .unwrap();
     }
+}
+
+/// The ref of the first snapshot line naming `element` (`[ref=e8]`)
+fn ref_of(snapshot: &str, element: &str) -> String {
+    let line = snapshot
+        .lines()
+        .find(|line| line.contains(element))
+        .unwrap_or_else(|| panic!("no {element} in {snapshot}"));
+    let start = line.find("[ref=").expect("a ref") + "[ref=".len();
+    line[start..]
+        .split(']')
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn login() -> Login {
@@ -275,6 +292,41 @@ async fn the_browser_fills_a_sign_in_page_and_the_site_gets_the_login() {
     }
     println!("snapshot files with the password masked: {snapshots}");
     assert!(snapshots > 0, "no snapshot file in {}", folder.display());
+    // "Show password": the page shows it as text, so no screenshot, of
+    // the page or of one element; hidden again, the screenshot is taken
+    let look = call("c8", "browser_snapshot", json!({})).await;
+    let show = ref_of(&look.result, "button \"Show password\"");
+    let toggle = json!({"element": "Show password", "target": show});
+    let shown = call("c9", "browser_click", toggle.clone()).await;
+    assert!(!shown.is_error, "{}", shown.result);
+    let refused = call("c10", "browser_take_screenshot", json!({})).await;
+    println!("screenshot while shown: {}", refused.result);
+    assert!(refused.is_error, "{}", refused.result);
+    assert!(
+        refused.result.contains("won't take a screenshot"),
+        "{}",
+        refused.result
+    );
+    let element = json!({"element": "Email", "target": "e5"});
+    let refused = call("c11", "browser_take_screenshot", element).await;
+    assert!(
+        refused.result.contains("won't take a screenshot"),
+        "{}",
+        refused.result
+    );
+    let hidden = call("c12", "browser_click", toggle).await;
+    assert!(!hidden.is_error, "{}", hidden.result);
+    let taken = call("c13", "browser_take_screenshot", json!({})).await;
+    println!("screenshot while hidden: {}", taken.result);
+    assert!(!taken.is_error, "{}", taken.result);
+    // Enter from the email field signs in
+    let back = call(
+        "c14",
+        "browser_click",
+        json!({"element": "Email", "target": "e5"}),
+    )
+    .await;
+    assert!(!back.is_error, "{}", back.result);
     let pressed = call("c3", "browser_press_key", json!({"key": "Enter"})).await;
     println!("press Enter: {}", pressed.is_error);
     for _ in 0..200 {

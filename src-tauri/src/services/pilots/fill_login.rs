@@ -164,6 +164,85 @@ pub fn script(origin: &str, login: &Login) -> Zeroizing<String> {
     ))
 }
 
+/// Whether a page shows a filled password where a screenshot would catch it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// Nowhere a screenshot would show it
+    Hidden,
+    /// As text: a field that isn't a password field, or the page's text
+    Visible,
+    /// The page left the origin the password was filled on before the check
+    Moved,
+}
+
+impl Shown {
+    /// From the check's answer, as Playwright reports it
+    pub fn of(reply: &str) -> Option<Self> {
+        [
+            ("nandi-shown:no", Self::Hidden),
+            ("nandi-shown:yes", Self::Visible),
+            ("nandi-shown:moved", Self::Moved),
+        ]
+        .into_iter()
+        .find(|(marker, _)| reply.contains(marker))
+        .map(|(_, shown)| shown)
+    }
+}
+
+/// The check the page runs before a screenshot, only on `origin` (where
+/// `passwords` were filled): whether any of them shows as text in a field
+/// that isn't a password field, in the page's visible text, or in a
+/// same-origin frame. It answers yes or no, never a value. The values are
+/// JSON string literals, and strict mode keeps the page's own scripts from
+/// reading this function's source through `caller`. A page could still
+/// draw a password into a canvas or an image: out of scope.
+pub fn shown_script(origin: &str, passwords: &[&str]) -> Zeroizing<String> {
+    let quote = |text: &str| serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string());
+    // The page's text collapses runs of spaces
+    let mut forms: Vec<Zeroizing<String>> = Vec::new();
+    for password in passwords {
+        for form in [
+            password.to_string(),
+            password.split_whitespace().collect::<Vec<_>>().join(" "),
+        ] {
+            let form = Zeroizing::new(form);
+            if !form.is_empty() && !forms.contains(&form) {
+                forms.push(form);
+            }
+        }
+    }
+    let secrets = Zeroizing::new(
+        forms
+            .iter()
+            .map(|form| quote(form))
+            .collect::<Vec<_>>()
+            .join(", "),
+    );
+    Zeroizing::new(format!(
+        r#"() => {{
+  'use strict';
+  const origin = {origin}, secrets = [{secrets}];
+  if (location.origin !== origin) return 'nandi-shown:moved';
+  const shows = text => typeof text === 'string' && secrets.some(s => text.includes(s));
+  const look = doc => {{
+    for (const e of doc.querySelectorAll('input, textarea')) {{
+      if (e.type !== 'password' && e.type !== 'hidden' && shows(e.value)) return true;
+    }}
+    if (doc.body && shows(doc.body.innerText)) return true;
+    for (const frame of doc.querySelectorAll('iframe, frame')) {{
+      let inner = null;
+      try {{ inner = frame.contentDocument; }} catch (_) {{}}
+      if (inner && look(inner)) return true;
+    }}
+    return false;
+  }};
+  return look(document) ? 'nandi-shown:yes' : 'nandi-shown:no';
+}}"#,
+        origin = quote(origin),
+        secrets = secrets.as_str(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +298,30 @@ mod tests {
         assert!(may_have_typed(&Err("timed out".to_string())));
         assert!(!may_have_typed(&Ok(Filled::Moved)));
         assert!(!may_have_typed(&Ok(Filled::NoPasswordField)));
+    }
+
+    #[test]
+    fn the_shown_check_carries_the_passwords_as_literals_and_answers_yes_or_no() {
+        let text = shown_script("https://github.com", &["p'w\"}); x(", "a  b"]);
+        assert!(
+            text.contains(r#"origin = "https://github.com""#),
+            "{}",
+            *text
+        );
+        assert!(text.contains(r#""p'w\"}); x(""#), "{}", *text);
+        assert!(
+            text.contains(r#""a  b", "a b""#),
+            "spaces collapsed too: {}",
+            *text
+        );
+        assert!(text.contains("'use strict'"));
+        assert_eq!(
+            Shown::of("### Result\n\"nandi-shown:no\""),
+            Some(Shown::Hidden)
+        );
+        assert_eq!(Shown::of("\"nandi-shown:yes\""), Some(Shown::Visible));
+        assert_eq!(Shown::of("\"nandi-shown:moved\""), Some(Shown::Moved));
+        assert_eq!(Shown::of("Error: boom"), None);
     }
 
     #[test]

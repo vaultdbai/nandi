@@ -33,8 +33,9 @@ pub const FILLED_PASSWORD: &str = "LOCK_BOX_PASSWORD";
 pub struct Masks {
     /// `(form, label)`, the longest form first
     forms: Vec<(Zeroizing<String>, String)>,
-    /// Whether the Lock box filled a password in this browser
-    filled: bool,
+    /// The passwords the Lock box filled in this browser, by the origin
+    /// of the page each went into
+    filled: Vec<(String, Zeroizing<String>)>,
 }
 
 impl Masks {
@@ -47,15 +48,27 @@ impl Masks {
         masks
     }
 
-    /// Hides a password the Lock box typed into a page, from now on
     /// Whether the Lock box filled a password in this browser
     pub fn filled(&self) -> bool {
-        self.filled
+        !self.filled.is_empty()
     }
 
-    pub fn add_filled(&mut self, password: &str) {
+    /// The passwords filled on pages of `origin`
+    pub fn filled_on(&self, origin: &str) -> Vec<&str> {
+        self.filled
+            .iter()
+            .filter(|(on, _)| on == origin)
+            .map(|(_, password)| password.as_str())
+            .collect()
+    }
+
+    /// Hides `password`, typed into a page of `origin`, from now on
+    pub fn add_filled(&mut self, origin: &str, password: &str) {
         self.add(password, &format!("[{FILLED_PASSWORD}]"));
-        self.filled = true;
+        if !password.is_empty() {
+            self.filled
+                .push((origin.to_string(), Zeroizing::new(password.to_string())));
+        }
     }
 
     fn add(&mut self, value: &str, label: &str) {
@@ -120,7 +133,7 @@ impl OutputFiles {
 
     /// Masks every text file written or changed since the last check
     pub fn scrub(&mut self, masks: &Masks) {
-        if !masks.filled {
+        if !masks.filled() {
             return;
         }
         let mut files = Vec::new();
@@ -290,9 +303,11 @@ fn html_escaped(text: &str, apostrophe: &str) -> String {
 mod tests {
     use super::*;
 
+    const ORIGIN: &str = "https://github.com";
+
     fn filled(password: &str) -> Masks {
         let mut masks = Masks::default();
-        masks.add_filled(password);
+        masks.add_filled(ORIGIN, password);
         masks
     }
 
@@ -358,7 +373,7 @@ mod tests {
             ("SITE_PASSWORD".to_string(), "hunter2-xyz".to_string()),
             ("EMPTY".to_string(), String::new()),
         ]));
-        masks.add_filled("ab");
+        masks.add_filled(ORIGIN, "ab");
         let masked = masks.apply("[value=hunter2-xyz] cab ab".to_string());
         assert_eq!(
             masked,
@@ -384,7 +399,7 @@ mod tests {
                 .contains("hunter2"),
             "no fill yet"
         );
-        masks.add_filled("hunter2-xyz");
+        masks.add_filled(ORIGIN, "hunter2-xyz");
         files.scrub(&masks);
         assert_eq!(
             std::fs::read_to_string(&snapshot).unwrap(),
@@ -450,6 +465,17 @@ mod tests {
             let masked = masks.apply(format!("auth \"{encoded}\""));
             assert_eq!(masked, "auth \"[LOCK_BOX_PASSWORD]\"", "{encoded}");
         }
+    }
+
+    #[test]
+    fn filled_passwords_are_kept_by_origin() {
+        let mut masks = Masks::default();
+        assert!(!masks.filled());
+        masks.add_filled(ORIGIN, "one");
+        masks.add_filled("https://example.com", "two");
+        assert!(masks.filled());
+        assert_eq!(masks.filled_on(ORIGIN), ["one"]);
+        assert!(masks.filled_on("https://other.example").is_empty());
     }
 
     #[test]

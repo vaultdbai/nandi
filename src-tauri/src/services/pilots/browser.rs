@@ -60,7 +60,7 @@ use tokio::process::Child;
 use zeroize::Zeroizing;
 
 use super::detect::Probe;
-use super::fill_login::{self, Filled, Login};
+use super::fill_login::{self, Filled, Login, Shown};
 use super::masks::{Masks, OutputFiles};
 use super::mcp::PilotTool;
 use super::profiles::{self, BrowserKind};
@@ -1306,6 +1306,11 @@ pub async fn call(
     if let Some(refused) = refused_after_fill(tool, &instance.masks) {
         return Ok((refused, true));
     }
+    if tool == SCREENSHOT_TOOL {
+        if let Some(refused) = check_screenshot(instance).await {
+            return Ok((refused, true));
+        }
+    }
     // One browser per shared profile: someone else has it open
     if let (Some(kind), true) = (instance.shared, tool != "browser_close") {
         let dir = profiles::profile_dir(&crate::utils::nandi_config::local_dir()?, kind);
@@ -1465,6 +1470,65 @@ fn refused_after_fill(tool: &str, masks: &Masks) -> Option<String> {
     })
 }
 
+/// What a screenshot gets while the page shows a filled password
+const SHOWN_REFUSAL: &str =
+    "The page shows a password, so Nandi won't take a screenshot. Read it with browser_snapshot instead.";
+
+/// Before a screenshot (of the page, the full page or one element) in a
+/// browser the Lock box filled a password in: Nandi's own check, never the
+/// agent's, of whether the page shows it as text (a "show password"
+/// button, a page that prints it). Refused if it does, or if the check
+/// fails or can't tell. The check's reply never leaves here. A page could
+/// still draw the password into a canvas or an image: out of scope.
+async fn check_screenshot(instance: &mut Instance) -> Option<String> {
+    if !instance.masks.filled() {
+        return None;
+    }
+    let page = current_url(instance).await;
+    let script = match screenshot_check(&instance.masks, page.as_deref()) {
+        Ok(None) => return None,
+        Ok(Some(script)) => script,
+        Err(refused) => return Some(refused),
+    };
+    let call = json!({ "function": script.as_str() });
+    let shown = match run_tool(instance, "browser_evaluate", &call).await {
+        Ok((reply, false)) => {
+            let reply = Zeroizing::new(reply);
+            Shown::of(&reply).ok_or(())
+        }
+        _ => Err(()),
+    };
+    screenshot_refused(&shown)
+}
+
+/// The check a screenshot needs first in a browser holding `masks`, on the
+/// page at `page`: none when no password was filled on that page's origin
+/// (only a page of that origin was given it), refused when the page can't
+/// be read
+fn screenshot_check(
+    masks: &Masks,
+    page: Option<&str>,
+) -> Result<Option<Zeroizing<String>>, String> {
+    if !masks.filled() {
+        return Ok(None);
+    }
+    let origin = page
+        .and_then(|url| reqwest::Url::parse(url).ok())
+        .map(|url| url.origin().ascii_serialization())
+        .ok_or_else(|| SHOWN_REFUSAL.to_string())?;
+    let passwords = masks.filled_on(&origin);
+    if passwords.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(fill_login::shown_script(&origin, &passwords)))
+}
+
+/// Whether the check's answer refuses the screenshot: anything but a clear
+/// "not shown" (an error, a page that moved, an answer it can't read)
+fn screenshot_refused(shown: &Result<Shown, ()>) -> Option<String> {
+    (*shown != Ok(Shown::Hidden)).then(|| SHOWN_REFUSAL.to_string())
+}
+
 /// The address of the page the browser shows now
 async fn current_url(instance: &mut Instance) -> Option<String> {
     let (tabs, _) = run_tool(instance, "browser_tabs", &json!({ "action": "list" }))
@@ -1497,7 +1561,7 @@ pub async fn fill_page(
         Err(_) => Err(refused()),
     };
     if fill_login::may_have_typed(&filled) {
-        instance.masks.add_filled(&login.password);
+        instance.masks.add_filled(origin, &login.password);
         instance.output.scrub(&instance.masks);
     }
     filled
@@ -2081,10 +2145,48 @@ mod tests {
     }
 
     #[test]
+    fn a_screenshot_is_refused_while_the_page_shows_a_filled_password() {
+        let page = Some("https://github.com/login");
+        // Not filled: no check at all
+        let mut masks = Masks::new(&HashMap::new());
+        assert!(matches!(screenshot_check(&masks, page), Ok(None)));
+        assert!(matches!(screenshot_check(&masks, None), Ok(None)));
+        // Filled: the check runs on that origin, with the password in it
+        masks.add_filled("https://github.com", "hunter2");
+        let script = screenshot_check(&masks, page).unwrap().unwrap();
+        assert!(script.contains(r#"secrets = ["hunter2"]"#), "{}", *script);
+        // Another origin was never given it; a page it can't read is refused
+        assert!(matches!(
+            screenshot_check(&masks, Some("https://example.com/")),
+            Ok(None)
+        ));
+        assert_eq!(
+            screenshot_check(&masks, None).err().as_deref(),
+            Some(SHOWN_REFUSAL)
+        );
+        assert_eq!(
+            screenshot_check(&masks, Some("nonsense")).err().as_deref(),
+            Some(SHOWN_REFUSAL)
+        );
+        // Visible: refused; not visible: allowed; an error, a moved page or
+        // an answer it can't read: refused
+        assert_eq!(
+            screenshot_refused(&Ok(Shown::Visible)).as_deref(),
+            Some(SHOWN_REFUSAL)
+        );
+        assert_eq!(screenshot_refused(&Ok(Shown::Hidden)), None);
+        assert_eq!(screenshot_refused(&Err(())).as_deref(), Some(SHOWN_REFUSAL));
+        assert_eq!(
+            screenshot_refused(&Ok(Shown::Moved)).as_deref(),
+            Some(SHOWN_REFUSAL)
+        );
+    }
+
+    #[test]
     fn find_is_refused_after_a_fill_for_the_rest_of_the_browser_s_life() {
         let mut masks = Masks::new(&HashMap::new());
         assert_eq!(refused_after_fill("browser_find", &masks), None);
-        masks.add_filled("hunter2");
+        masks.add_filled("https://github.com", "hunter2");
         let refused = refused_after_fill("browser_find", &masks).unwrap();
         assert!(refused.contains("browser_snapshot"), "{refused}");
         assert_eq!(refused_after_fill("browser_snapshot", &masks), None);
@@ -2101,7 +2203,7 @@ mod tests {
             ("EMPTY".to_string(), String::new()),
         ]);
         let mut masks = Masks::new(&secrets);
-        masks.add_filled(r#"pa"ss\word"#);
+        masks.add_filled("https://github.com", r#"pa"ss\word"#);
         // A snapshot quotes a value with a quote or backslash in it
         let reply = "- textbox \"Password\" [value=hunter2-xyz]\n\
                      - textbox \"Lock box\": \"pa\\\"ss\\\\word\""
