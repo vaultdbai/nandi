@@ -8,22 +8,22 @@
 
 <p align="center">
   <a href="https://github.com/vaultdbai/nandi/releases/latest">Download</a> ·
-  <a href="https://vaultdb.ai/">Nandi Business</a> ·
-  <a href="https://vaultdb.ai/personal.html">Nandi Personal</a> ·
+  <a href="https://vaultdb.ai/business.html">Nandi Business</a> ·
+  <a href="https://vaultdb.ai/">Nandi Personal</a> ·
   <a href="SECURITY.md">Security</a>
 </p>
 
-Nandi is a free, open source desktop app that runs AI agents sealed in a container on your own computer. Agents reach only the sites you allow, never see your keys or passwords, and ask before anything risky. You can approve from your phone, and every step is on the record.
+Nandi is a free, open source desktop app that runs AI agents sealed in a container on your own computer. Agents reach only the sites you allow, never see your keys or passwords, and ask before anything risky. You can approve many steps from your phone, and every step is on the record.
 
 <!-- The 60-second demo GIF goes here once it is recorded. -->
 
 ## What It Does
 
 - **Agents in a sealed box.** Claude Code, Codex and Nandi's own agents run in a hardened Docker container with no route out except Nandi's proxy.
-- **Keys and passwords they never see.** The Lock box holds API keys and site passwords behind its own password and a second step (Windows Hello or your phone). Nandi adds a key to the one request that needs it, and types a password into the sign-in page itself.
-- **Approve from your phone.** Risky steps wait in your Inbox. A paired phone gets them too, sealed end to end, and asks for your PIN.
+- **Keys and passwords they never see.** The Lock box holds API keys and site passwords behind its own password, plus a second step where one is set up (Windows Hello, or your paired phone). Nandi adds a key to the one request that needs it, and types a password into the sign-in page itself.
+- **Approve from your phone.** Risky steps wait in your Inbox. A paired phone sees them too, sealed end to end, and approves the ones inside the agent's container with your PIN. Sign-ins, sending, paying and new access are approved on the computer.
 - **Trackers blocked without asking.** The agent's browser refuses known ad and tracking sites, so approval cards stay worth reading.
-- **Everything on the record.** Every tool call, site, approval and refusal is kept on your machine. **Settings › Trust** shows everything you allowed for good, each with Remove.
+- **Everything on the record.** Every tool call, site, approval and refusal is kept on your machine. **Settings › Trust** lists your lasting grants (trusted phones, sign-ins, Lock box keys, connector access, trackers), each with Remove. Sites and approvals you relax for one agent are in its file.
 
 ## Install
 
@@ -58,7 +58,7 @@ flowchart LR
 
 | Area            | What Nandi does                                                                                                                                                                                                                                                                                                            |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **The box**     | Every agent runs in a Docker container: read-only root, all capabilities dropped, `no-new-privileges`, a non-root user, memory and process limits. Only the project folder and the folders you share with the agent are mounted                                                                                            |
+| **The box**     | Every agent runs in a Docker container: read-only root, all capabilities dropped, `no-new-privileges`, a non-root user, memory and process limits. Only the project folder and the folders you share with the agent are mounted. The visible browser you watch runs on your desktop, through the same proxy and allow list |
 | **Keys**        | Model keys and sign-ins never enter the container. Model calls go through Nandi's proxy on the host, which adds the real credential: Claude Team or Enterprise, AWS SSO through Bedrock, Azure Foundry, or a key from the OS keyring. An agent you grant AWS access gets temporary keys limited to the actions you granted |
 | **The network** | The container has no route out except Nandi's egress proxy. Sites not on the agent's allow list are refused. The exceptions are the search engine, for web search, and the agent's model provider while a run lasts                                                                                                        |
 | **Approvals**   | By default, tools that write files or run commands wait for your approval in the Inbox or on your paired phone. You can relax that per agent, and the change is in its file                                                                                                                                                |
@@ -72,7 +72,7 @@ flowchart LR
 - **Nandi Business:** for teams. An optional relay that your company hosts connects teammates' Nandis, so people can ask or assign work and share an inbox. The relay sees who asked whom, when, which job and its status. It never sees the request or the answer, which are sealed end to end. Free for up to 20 users.
 - **Nandi Personal:** an AI assistant that asks first. It runs on your computer and keeps your notes. Its Gmail and Outlook connection is read-only: it can't send, move, delete or mark mail as read.
 
-Both work without any server.
+Both work without any server. Team features and a paired phone use a relay.
 
 ### What Leaves Your Machine
 
@@ -83,7 +83,7 @@ Nandi has no account and sends no telemetry. These are the only things it sends 
 - The sites you allowed, and mail and files read from Google or Microsoft if you connect them.
 - Pushes to your own git remote, if you back up your agents.
 - Your relay, if you join one or pair a phone. It sees who asked whom and when, never what was said.
-- Update checks and ready-made agents from GitHub, container images from `ghcr.io`, and Claude Code from npm the first time you use it.
+- Update checks, ready-made agents and the tracker list from GitHub, container images from `ghcr.io`, and Claude Code from npm the first time you use it.
 
 ## Why It Runs on Your Machine
 

@@ -2,7 +2,7 @@
 
 What changed in each Nandi release, grouped by what you notice. The release notes for each version are in [docs/release-notes/](docs/release-notes/).
 
-## 0.3.5 (unreleased)
+## 0.3.5 (2026-11-29)
 
 ### Fixed
 
