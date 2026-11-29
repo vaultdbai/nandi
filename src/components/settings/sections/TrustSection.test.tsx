@@ -19,6 +19,8 @@ const names = [
   'setAutoApproveRules',
   'revokeConnectorAccess',
   'removeTrackerGrant',
+  'revokePilotCapability',
+  'setAgentBrowserProfile',
   'listAgents',
 ]
 
@@ -29,6 +31,8 @@ const NOTHING: TrustOverview = {
   connectorAccess: [],
   keys: [],
   trackers: [],
+  pilots: [],
+  browserProfiles: [],
 }
 
 const rule = {
@@ -65,6 +69,16 @@ const everything: TrustOverview = {
     },
   ],
   trackers: [{ agentId: 'writer', host: 'ad.doubleclick.net', grantedAt: 2 }],
+  pilots: [
+    {
+      agentId: 'writer',
+      pilotId: 'opendesk',
+      pilotName: 'OpenDesk',
+      capability: 'file_system',
+      grantedAt: 3,
+    },
+  ],
+  browserProfiles: [{ agentId: 'writer', browser: 'edge', grantedAt: null }],
 }
 
 describe('Settings › Trust', () => {
@@ -78,6 +92,8 @@ describe('Settings › Trust', () => {
     mocked.setAutoApproveRules = vi.fn(async () => ok(null))
     mocked.revokeConnectorAccess = vi.fn(async () => ok(null))
     mocked.removeTrackerGrant = vi.fn(async () => ok(null))
+    mocked.revokePilotCapability = vi.fn(async () => ok(null))
+    mocked.setAgentBrowserProfile = vi.fn(async () => ok(null))
     mocked.listAgents = vi.fn(async () =>
       ok([{ id: 'writer', name: 'Writer' }])
     )
@@ -108,7 +124,14 @@ describe('Settings › Trust', () => {
         "Writer's browser may reach the tracker ad.doubleclick.net"
       )
     ).toBeInTheDocument()
-    expect(screen.getAllByText(/^Since /).length).toBe(3)
+    expect(
+      screen.getByText('Writer may use OpenDesk: File system')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText("Writer's browser uses My Nandi browser (Edge)")
+    ).toBeInTheDocument()
+    // The profile grant is from before dates were kept
+    expect(screen.getAllByText(/^Since /).length).toBe(4)
     expect(screen.getByText(/chase\.com/)).toBeInTheDocument()
     expect(screen.getByText('Writer may use gmail (Read)')).toBeInTheDocument()
     expect(
@@ -154,6 +177,18 @@ describe('Settings › Trust', () => {
     await remove('Writer may use gmail (Read)')
     await waitFor(() =>
       expect(mocked.revokeConnectorAccess).toHaveBeenCalledWith(grant)
+    )
+    await remove('Writer may use OpenDesk: File system')
+    await waitFor(() =>
+      expect(mocked.revokePilotCapability).toHaveBeenCalledWith(
+        'writer',
+        'opendesk',
+        'file_system'
+      )
+    )
+    await remove("Writer's browser uses My Nandi browser (Edge)")
+    await waitFor(() =>
+      expect(mocked.setAgentBrowserProfile).toHaveBeenCalledWith('writer', null)
     )
     await remove("Writer's browser may reach the tracker ad.doubleclick.net")
     await waitFor(() =>

@@ -683,6 +683,18 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 - **Needs relay:** no
 - **Status:** Shipped
 
+### CP-41 — Report as tracker, Not a tracker?
+
+- **What:** On a site card each asked host has **Report as tracker**; in "N trackers blocked" each host has **Not a tracker?**. Each opens a ready-made issue on vaultdbai/nandi-registry (template `tracker.yml`) in the system browser, with only the host and the Nandi version filled in. Nothing is sent by Nandi: no page address, agent or run. A host that isn't a plain host name gets no link.
+- **Where:** `src/lib/tracker-report.ts` (`trackerIssueUrl`, `plainHost`), `src/components/agent-console/ReportTrackerLink.tsx`, `AccessRequestCard.tsx`, `BlockedTrackers.tsx`; registry `.github/ISSUE_TEMPLATE/tracker.yml`.
+- **Preconditions:** CP-26 and CP-39.
+- **Steps:** 1. On a site card, choose **Report as tracker**. 2. In a run's "N trackers blocked", choose **Not a tracker?**.
+- **Expected:** The browser opens GitHub's new issue form with the title "Tracker: <host>" or "Not a tracker: <host>", the site and the version filled in, nothing else.
+- **Edge / negative cases:** The host is lowercased and URL-encoded; a host with spaces, a path, an IP or a local name gets no link. In the browser UI it opens a new tab.
+- **Automation:** Covered by: `tracker-report.test.ts` (4), `BlockedTrackers.test.tsx`, `AccessRequestCard.test.tsx` (only the host goes in the URL) | Layer: unit | Gap: GitHub filling in the form (manual).
+- **Needs relay:** no
+- **Status:** Shipped
+
 ## Capabilities
 
 ### CP-11 — Capabilities list (Network › Sharing › Capabilities)

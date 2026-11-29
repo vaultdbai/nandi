@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { render, screen, waitFor } from '@/test/test-utils'
+import { client } from '@/lib/client'
 import { commands } from '@/lib/tauri-bindings'
 import { ApprovalRequestCard } from '@/components/agent-console/ApprovalRequestCard'
 import { DEFAULT_AGENT, type JsonValue } from '@/lib/bindings'
@@ -74,6 +75,31 @@ describe('AccessRequestCard for a site', () => {
     )
     expect(screen.getByText('Why: Find the opening hours')).toBeInTheDocument()
     expect(screen.queryByLabelText('Saved (backed up)')).not.toBeInTheDocument()
+  })
+
+  it('offers to report each asked host as a tracker, sending only the host', async () => {
+    const user = userEvent.setup()
+    const opened = vi.spyOn(client, 'openExternal').mockResolvedValue()
+    render(
+      card({
+        ...SITE_ARGS,
+        site: { ...SITE_ARGS.site, also: ['stats.example-ads.com'] },
+      })
+    )
+    expect(
+      screen.getByRole('button', {
+        name: 'Report xn--bcher-kva.example as a tracker',
+      })
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Report stats.example-ads.com as a tracker',
+      })
+    )
+    const url = new URL(opened.mock.calls[0]?.[0] ?? '')
+    expect(url.searchParams.get('host')).toBe('stats.example-ads.com')
+    expect(url.toString()).not.toContain('opening')
+    opened.mockRestore()
   })
 
   it('allows once, the host only by default', async () => {

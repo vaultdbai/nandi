@@ -32,7 +32,8 @@ The browser pilots refuse any site outside the agent's allowed sites, and the ho
    Built: the list is `src-tauri/resources/trackers/trackers.txt` (3,569 domains, fetched 2026-11-28). Always is a row in `browser_tracker_grants` (migration 017) for the exact host. Catalog: CP-39.
 2. **Done (2026-11-28).** Signed updates through the registry. `nandi-registry/trackers.json` signed like packs; the app fetches it with registry refreshes, checks the signature, keeps the last good list on a bad one. A scheduled job in the registry copies the source list for review and signing. Works offline with the shipped copy.
    Built: `services/pilots/tracker_updates.rs`, signed as kind `trackers` with the domains' digest in place of a commit, kept in `~/.nandi/local/cache/trackers.json`. Registry: `trackers.json` (unsigned until the owner signs), `tools/build_trackers.py`, a weekly PR workflow. Catalog: CP-40.
-3. **Report as tracker.** A button on an asked or blocked host opens a ready-made GitHub issue on `nandi-registry`.
+3. **Done (2026-11-28).** Report as tracker. A button on an asked or blocked host opens a ready-made GitHub issue on `nandi-registry`.
+   Built: "Report as tracker" on a site card and "Not a tracker?" on a blocked host open a GitHub issue (`src/lib/tracker-report.ts`, only the host and the version). Registry template `.github/ISSUE_TEMPLATE/tracker.yml`. Catalog: CP-41.
 
 ## Licence Check (2026-11-28)
 

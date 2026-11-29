@@ -41,6 +41,27 @@ export function useRemoveTrackerGrant() {
   )
 }
 
+/** The agent loses the pilot's tools from its next step */
+export function useRemovePilotGrant() {
+  return useClientMutation(
+    (input: { agentId: string; pilotId: string; capability: string }) =>
+      client.revokePilotCapability(
+        input.agentId,
+        input.pilotId,
+        input.capability
+      ),
+    { invalidates: standingTrustKeys.all }
+  )
+}
+
+/** The agent's visible browser uses its own profile again */
+export function useRemoveBrowserProfile() {
+  return useClientMutation(
+    (agentId: string) => client.setAgentBrowserProfile(agentId, null),
+    { invalidates: standingTrustKeys.all }
+  )
+}
+
 /** The rule list without `id`, saved the way Settings › Auto-approve does */
 export function useRemoveAutoApproveRule() {
   return useClientMutation(

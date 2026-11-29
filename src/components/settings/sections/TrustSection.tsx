@@ -7,12 +7,15 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useAgents } from '@/hooks/useAgents'
 import {
   useRemoveAutoApproveRule,
+  useRemoveBrowserProfile,
   useRemovePhoneTrust,
+  useRemovePilotGrant,
   useRemoveTrackerGrant,
   useRemoveTrustedSignIn,
   useRevokeTrustedAccess,
   useStandingTrust,
 } from '@/hooks/useStandingTrust'
+import { BROWSER_LABELS } from '@/lib/browser-profile'
 import { openSettings } from '@/lib/settings-nav'
 import { ruleLabel } from '../auto-approve/auto-approve-model'
 import { SettingsSectionFrame } from '../SettingsFrame'
@@ -37,9 +40,14 @@ export function TrustSection() {
   const removeRule = useRemoveAutoApproveRule()
   const revokeAccess = useRevokeTrustedAccess()
   const removeTracker = useRemoveTrackerGrant()
+  const removePilot = useRemovePilotGrant()
+  const removeProfile = useRemoveBrowserProfile()
   const nameOf = (id: string) => agents.find(a => a.id === id)?.name ?? id
   const since = (at: number) =>
     t('standingTrust.since', { when: new Date(at).toLocaleDateString() })
+  // A grant from before Nandi 0.3.4 has no date
+  const sinceIfKnown = (at: number | null) =>
+    at === null ? undefined : since(at)
   const failed = (error: unknown) =>
     toast.error(t('standingTrust.removeFailed'), {
       description: errorText(error),
@@ -119,6 +127,50 @@ export function TrustSection() {
                   { agentId: grant.agentId, host: grant.host },
                   { onError: failed }
                 )
+              }
+            />
+          ))}
+        </Group>
+      )}
+      {data && data.pilots.length > 0 && (
+        <Group title={t('standingTrust.pilots')}>
+          {data.pilots.map(grant => (
+            <Row
+              key={`${grant.agentId} ${grant.pilotId} ${grant.capability}`}
+              text={t('standingTrust.pilot', {
+                agent: nameOf(grant.agentId),
+                pilot: grant.pilotName,
+                capability: t(`pilots.capability.${grant.capability}`, {
+                  defaultValue: grant.capability,
+                }),
+              })}
+              detail={sinceIfKnown(grant.grantedAt)}
+              onRemove={() =>
+                removePilot.mutate(
+                  {
+                    agentId: grant.agentId,
+                    pilotId: grant.pilotId,
+                    capability: grant.capability,
+                  },
+                  { onError: failed }
+                )
+              }
+            />
+          ))}
+        </Group>
+      )}
+      {data && data.browserProfiles.length > 0 && (
+        <Group title={t('standingTrust.browserProfiles')}>
+          {data.browserProfiles.map(grant => (
+            <Row
+              key={grant.agentId}
+              text={t('standingTrust.browserProfile', {
+                agent: nameOf(grant.agentId),
+                browser: BROWSER_LABELS[grant.browser],
+              })}
+              detail={sinceIfKnown(grant.grantedAt)}
+              onRemove={() =>
+                removeProfile.mutate(grant.agentId, { onError: failed })
               }
             />
           ))}

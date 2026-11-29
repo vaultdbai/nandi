@@ -11,6 +11,8 @@
 //! | Connector access         | `settings.yaml`, `settings.local.yaml`     | `revoke_connector_access`     |
 //! | Lock box keys' rules     | `lock_box_keys` (state.db)                 | Settings › Lock box           |
 //! | Trackers always allowed  | `browser_tracker_grants` (state.db)        | `remove_tracker_grant`        |
+//! | Pilot capabilities       | `consent.*` (state.db `local_settings`)    | `revoke_pilot_capability`     |
+//! | My Nandi browser's profile | `consent.<agent>.browser.profile`        | `set_agent_browser_profile` none |
 
 use serde::Serialize;
 use specta::Type;
@@ -20,6 +22,8 @@ use crate::services::grants::GrantInfo;
 use crate::services::intake::rules::AutoApproveRule;
 use crate::services::lock_box::sign_in::SignInView;
 use crate::services::own_devices::store as devices;
+use crate::services::pilots::profiles::BrowserKind;
+use crate::services::pilots::store as pilot_store;
 use crate::services::pilots::trackers::{self, TrackerGrant};
 use crate::services::AppState;
 
@@ -45,6 +49,30 @@ pub struct KeyTrust {
     pub lock: LockLevel,
 }
 
+/// A pilot capability an agent may use (the pilot consent)
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PilotTrust {
+    pub agent_id: String,
+    pub pilot_id: String,
+    /// As the catalog names it; the id for a pilot it no longer lists
+    pub pilot_name: String,
+    pub capability: String,
+    /// Unknown for a grant from before Nandi 0.3.4
+    #[specta(type = Option<f64>)]
+    pub granted_at: Option<i64>,
+}
+
+/// An agent's visible browser using My Nandi browser's profile
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileTrust {
+    pub agent_id: String,
+    pub browser: BrowserKind,
+    #[specta(type = Option<f64>)]
+    pub granted_at: Option<i64>,
+}
+
 /// Every standing yes, by where it is kept
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +83,8 @@ pub struct TrustOverview {
     pub connector_access: Vec<GrantInfo>,
     pub keys: Vec<KeyTrust>,
     pub trackers: Vec<TrackerGrant>,
+    pub pilots: Vec<PilotTrust>,
+    pub browser_profiles: Vec<ProfileTrust>,
 }
 
 /// Gathers every standing yes from where it is kept
@@ -71,6 +101,39 @@ pub async fn overview(state: &AppState) -> Result<TrustOverview, String> {
             granted_at: row.granted_at,
         })
         .collect();
+    let catalog = crate::services::pilots::catalog::all();
+    let pilots = state
+        .db()
+        .call(|conn| pilot_store::all_granted(conn))
+        .await?
+        .into_iter()
+        .map(|row| PilotTrust {
+            pilot_name: catalog
+                .iter()
+                .find(|p| p.id == row.pilot_id)
+                .map_or_else(|| row.pilot_id.clone(), |p| p.name.clone()),
+            agent_id: row.agent_id,
+            pilot_id: row.pilot_id,
+            capability: row.capability,
+            granted_at: row.granted_at,
+        })
+        .collect();
+    let browser_profiles = state
+        .db()
+        .call(|conn| {
+            pilot_store::browser_profiles(conn)?
+                .into_iter()
+                .map(|(agent_id, browser)| {
+                    let granted_at = pilot_store::browser_profile_granted_at(conn, &agent_id)?;
+                    Ok(ProfileTrust {
+                        agent_id,
+                        browser,
+                        granted_at,
+                    })
+                })
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await?;
     let keys = crate::services::lock_box::overview(state)
         .await?
         .keys
@@ -89,6 +152,8 @@ pub async fn overview(state: &AppState) -> Result<TrustOverview, String> {
         connector_access: state.grants().list(),
         keys,
         trackers: trackers::granted(state).await?,
+        pilots,
+        browser_profiles,
     })
 }
 
@@ -137,6 +202,7 @@ mod tests {
         assert!(empty.phones.is_empty() && empty.sign_ins.is_empty());
         assert!(empty.auto_approve.is_empty() && empty.connector_access.is_empty());
         assert!(empty.keys.is_empty() && empty.trackers.is_empty());
+        assert!(empty.pilots.is_empty() && empty.browser_profiles.is_empty());
 
         // The key first: with a phone paired, unlocking would ask it
         add_key(&state, "github", rules(&["api.github.com"], LockLevel::Ask)).await;
@@ -154,6 +220,14 @@ mod tests {
             mailboxes: Vec::new(),
         };
         state.grants().grant(grant, GrantScope::Local).unwrap();
+        crate::services::pilots::grant_pilot_capability(&state, AGENT, "opendesk", "file_system")
+            .await
+            .unwrap();
+        state
+            .db()
+            .call(|conn| pilot_store::set_browser_profile(conn, AGENT, Some(BrowserKind::Edge)))
+            .await
+            .unwrap();
         trackers::allow(
             &state,
             AGENT.into(),
@@ -178,6 +252,11 @@ mod tests {
         assert_eq!(all.keys[0].hosts, ["api.github.com"]);
         assert_eq!(all.trackers[0].host, "ad.doubleclick.net");
         assert_eq!(all.trackers[0].agent_id, AGENT);
+        assert_eq!(all.pilots.len(), 1);
+        assert_eq!(all.pilots[0].pilot_name, "OpenDesk");
+        assert_eq!(all.pilots[0].capability, "file_system");
+        assert!(all.pilots[0].granted_at.is_some());
+        assert_eq!(all.browser_profiles[0].browser, BrowserKind::Edge);
         let shown = serde_json::to_string(&all).unwrap();
         assert!(!shown.contains(crate::services::lock_box::tests::VALUE));
 
@@ -200,10 +279,34 @@ mod tests {
         trackers::remove(&state, AGENT.into(), "ad.doubleclick.net".into())
             .await
             .unwrap();
+        crate::services::pilots::revoke_pilot_capability(&state, AGENT, "opendesk", "file_system")
+            .await
+            .unwrap();
+        crate::services::pilots::set_agent_browser_profile(&state, AGENT, None)
+            .await
+            .unwrap();
         let left = overview(&state).await.unwrap();
         assert!(left.phones.is_empty() && left.sign_ins.is_empty());
         assert!(left.auto_approve.is_empty() && left.connector_access.is_empty());
         assert!(left.trackers.is_empty());
+        assert!(left.pilots.is_empty() && left.browser_profiles.is_empty());
+        // Each removal is on the record
+        let repo = &state.store().repos().decisions;
+        let decisions: Vec<_> = repo
+            .months()
+            .unwrap()
+            .iter()
+            .flat_map(|month| repo.entries(month).unwrap())
+            .collect();
+        let kinds: Vec<&str> = decisions.iter().map(|d| d.kind.as_str()).collect();
+        assert!(
+            kinds.contains(&crate::services::pilots::PILOT_GRANT_KIND),
+            "{kinds:?}"
+        );
+        assert!(
+            kinds.contains(&crate::services::pilots::PROFILE_GRANT_KIND),
+            "{kinds:?}"
+        );
         assert_eq!(left.keys.len(), 1, "keys are changed in the Lock box");
         state.shutdown();
     }

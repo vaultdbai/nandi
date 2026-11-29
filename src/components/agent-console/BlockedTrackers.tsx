@@ -10,6 +10,7 @@ import {
 import { useAllowBlockedTracker } from '@/hooks/useTrackers'
 import type { RunEventRecord } from '@/lib/bindings'
 import { blockedTrackers } from './blocked-trackers-model'
+import { ReportTrackerLink } from './ReportTrackerLink'
 
 /** Commands reject with the core's error string, not an `Error` */
 function errorText(error: unknown): string {
@@ -66,6 +67,7 @@ export function BlockedTrackers({
               <code dir="ltr" className="min-w-0 flex-1 truncate font-mono">
                 {tracker.host}
               </code>
+              <ReportTrackerLink report="notTracker" host={tracker.host} />
               {tracker.allowed ? (
                 <span className="text-xs text-muted-foreground">
                   {t(`trackers.allowed.${tracker.allowed}`)}

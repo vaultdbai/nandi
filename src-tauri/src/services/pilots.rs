@@ -429,7 +429,27 @@ pub async fn grant_pilot_capability(
         return Err(format!("Agent '{agent_id}' not found"));
     }
     let pilot = catalog::find(pilot_id)?;
-    grant(state.db(), agent_id, &pilot, capability).await
+    grant(state.db(), agent_id, &pilot, capability).await?;
+    record_grant(state, agent_id, &pilot, capability, "granted");
+    Ok(())
+}
+
+/// The decisions file's kind for a pilot capability granted or removed
+pub const PILOT_GRANT_KIND: &str = "pilotGrant";
+
+fn record_grant(
+    state: &AppState,
+    agent_id: &str,
+    pilot: &PilotDefinition,
+    capability: &str,
+    decision: &str,
+) {
+    use crate::services::inbox::audit::{self, Decided};
+    audit::record(
+        state,
+        Decided::new(PILOT_GRANT_KIND, agent_id, decision)
+            .subject(format!("{agent_id}: {} ({capability})", pilot.name)),
+    );
 }
 
 pub(crate) async fn grant(
@@ -461,7 +481,9 @@ pub async fn revoke_pilot_capability(
 ) -> Result<(), String> {
     validate_agent_id(agent_id)?;
     let pilot = catalog::find(pilot_id)?;
-    revoke(state.db(), agent_id, &pilot, capability).await
+    revoke(state.db(), agent_id, &pilot, capability).await?;
+    record_grant(state, agent_id, &pilot, capability, "removed");
+    Ok(())
 }
 
 pub(crate) async fn revoke(

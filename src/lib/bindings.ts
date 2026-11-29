@@ -8330,6 +8330,18 @@ export type PilotSecretStatus = {
  */
 name: string; isSet: boolean }
 export type PilotStatus = { installed: boolean; running: boolean; healthy: boolean; pid: number | null }
+/**
+ * A pilot capability an agent may use (the pilot consent)
+ */
+export type PilotTrust = { agentId: string; pilotId: string; 
+/**
+ * As the catalog names it; the id for a pilot it no longer lists
+ */
+pilotName: string; capability: string; 
+/**
+ * Unknown for a grant from before Nandi 0.3.4
+ */
+grantedAt: number | null }
 export type Placement = 
 /**
  * Its own container, reaching only its hosts through the egress proxy
@@ -8403,6 +8415,10 @@ valid: boolean }
  * Title, department and manager, each only when the directory has it
  */
 export type Profile = { title?: string | null; department?: string | null; manager?: Manager | null }
+/**
+ * An agent's visible browser using My Nandi browser's profile
+ */
+export type ProfileTrust = { agentId: string; browser: BrowserKind; grantedAt: number | null }
 export type ProjectionStats = { agents: number; workflows: number; triggers: number; connectors: number; 
 /**
  * Files that couldn't be loaded and were left out
@@ -10582,7 +10598,7 @@ export type TrustOffer = { deviceId: string; deviceName: string; tool: string }
 /**
  * Every standing yes, by where it is kept
  */
-export type TrustOverview = { phones: PhoneTrust[]; signIns: SignInView[]; autoApprove: AutoApproveRule[]; connectorAccess: GrantInfo[]; keys: KeyTrust[]; trackers: TrackerGrant[] }
+export type TrustOverview = { phones: PhoneTrust[]; signIns: SignInView[]; autoApprove: AutoApproveRule[]; connectorAccess: GrantInfo[]; keys: KeyTrust[]; trackers: TrackerGrant[]; pilots: PilotTrust[]; browserProfiles: ProfileTrust[] }
 export type TrustPolicy = "allow" | "deny" | 
 /**
  * The user approves each call (the default for unknown callers)

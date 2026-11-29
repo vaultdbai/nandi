@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { render, screen, waitFor } from '@/test/test-utils'
+import { client } from '@/lib/client'
 import { commands } from '@/lib/tauri-bindings'
 import type { RunEventRecord } from '@/lib/bindings'
 import { BlockedTrackers } from './BlockedTrackers'
@@ -82,6 +83,28 @@ describe('BlockedTrackers', () => {
         true
       )
     )
+  })
+
+  it('opens a ready-made "not a tracker" issue with only the host', async () => {
+    const user = userEvent.setup()
+    const opened = vi.spyOn(client, 'openExternal').mockResolvedValue()
+    render(
+      <BlockedTrackers agentId="reader" runId="r1" active events={blocked} />
+    )
+    await user.click(screen.getByText('2 trackers blocked'))
+    await user.click(
+      screen.getByRole('button', {
+        name: "Report that ad.doubleclick.net isn't a tracker",
+      })
+    )
+    const url = new URL(opened.mock.calls[0]?.[0] ?? '')
+    expect(url.searchParams.get('host')).toBe('ad.doubleclick.net')
+    expect(url.searchParams.get('title')).toBe(
+      'Not a tracker: ad.doubleclick.net'
+    )
+    expect(url.toString()).not.toContain('reader')
+    expect(url.toString()).not.toContain('r1')
+    opened.mockRestore()
   })
 
   it('offers only Always once the run has ended', async () => {

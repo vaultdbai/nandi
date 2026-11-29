@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { useNow } from '@/components/agents/task-utils'
 import { approvalClock, minutes } from '@/components/inbox/approval-model'
+import { ReportTrackerLink } from '@/components/agent-console/ReportTrackerLink'
 import { useAgents } from '@/hooks/useAgents'
 import { client } from '@/lib/client'
 import type { AccessChoice } from '@/lib/bindings'
@@ -133,6 +134,16 @@ export function AccessRequestCard({
               className="font-mono text-xs break-all text-muted-foreground"
             >
               {t('access.site.raw', { host: rawHost })}
+            </p>
+          )}
+          {site && (
+            <p
+              className="flex flex-wrap gap-x-3 gap-y-1"
+              data-testid="access-site-report"
+            >
+              {[site.host, ...site.also].map(host => (
+                <ReportTrackerLink key={host} report="tracker" host={host} />
+              ))}
             </p>
           )}
           {site?.reason && (
