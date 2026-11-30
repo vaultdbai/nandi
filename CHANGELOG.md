@@ -4,6 +4,11 @@ What changed in each Nandi release, grouped by what you notice. The release note
 
 ## 0.3.6 (unreleased)
 
+### New
+
+- **Ask Nandi why a trigger didn't run.** Nandi can now see each trigger's schedule, when it runs next and its last five firings (ran, failed, skipped or caught up, with the reason), so it can answer "when does it run?" and "why didn't it run?".
+- Nandi's help finds its answers when you ask in Spanish.
+
 ### Changed
 
 - Nandi now speaks Latin American Spanish, next to English, French, Arabic and Japanese.

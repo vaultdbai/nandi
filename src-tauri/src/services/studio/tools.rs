@@ -8,7 +8,9 @@
 //! (`save`), which saves a definition once the user approves it. Results are compact JSON the
 //! model reads (and the UI shows under "Looked at").
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+
+use chrono::{Local, TimeZone};
 
 use serde_json::{json, Value};
 
@@ -17,7 +19,10 @@ use crate::llm::ToolSpec;
 use crate::model::{RunSummary, STUDIO_AGENT_ID};
 use crate::services::ask::ArtifactRef;
 use crate::services::llm_keys::{self, KeyedProvider};
-use crate::services::{network, notes, snapshots, AppState};
+use crate::services::triggers::schema::{
+    FireRunStatus, Trigger, TriggerFire, TriggerFireStatus, TriggerSourceType,
+};
+use crate::services::{network, notes, snapshots, triggers, AppState};
 
 use super::prompt::{CompanionFacts, PromptFacts};
 use super::validate::{self, ValidationFacts};
@@ -143,7 +148,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         spec(
             LIST_TRIGGERS,
-            "Every trigger: id, name, on or off, what fires it, what it runs.",
+            "Every trigger: id, name, on or off, what fires it, what it runs, its schedule (cron and time zone), when it runs next and its last 5 firings (ran, failed, skipped or caught up, with the reason). Answers \"when does it run\" and \"why didn't it run\".",
             json!({}),
             &[],
         ),
@@ -434,18 +439,10 @@ pub async fn call(state: &AppState, name: &str, args: &Value) -> ToolOutcome {
                 None => error(format!("No workflow '{id}'. Call {LIST_WORKFLOWS} for the IDs.")),
             },
         },
-        LIST_TRIGGERS => ok(state.store().read(|repo| {
-            json!(repo
-                .triggers()
-                .map(|trigger| json!({
-                    "id": trigger.id().as_str(),
-                    "name": trigger.name(),
-                    "enabled": trigger.enabled(),
-                    "source": trigger.source().type_name(),
-                    "target": trigger.target().type_name(),
-                }))
-                .collect::<Vec<_>>())
-        })),
+        LIST_TRIGGERS => match list_triggers(state).await {
+            Ok(rows) => ok(json!(rows)),
+            Err(e) => error(e),
+        },
         LIST_TOOLS => match state.tools() {
             Some(tools) => match tools.list_all().await {
                 Ok(entries) => ok(json!(entries
@@ -557,6 +554,93 @@ pub async fn call(state: &AppState, name: &str, args: &Value) -> ToolOutcome {
 }
 
 /// Tool IDs in the catalog (the built-ins when the catalog isn't running)
+/// How many firings `nandi_list_triggers` shows per trigger
+const RECENT_FIRINGS: u32 = 5;
+
+/// Every trigger with its schedule, next run and last firings: what the
+/// model needs to say when a trigger runs and why it didn't. Read from the
+/// stored triggers and firings; secrets are stripped and a firing's payload
+/// (the message or file that set it off) is never included.
+async fn list_triggers(state: &AppState) -> Result<Vec<Value>, String> {
+    let triggers = triggers::list_triggers(state).await?;
+    let next = triggers::next_runs_after(&triggers, Local::now());
+    let ids: Vec<String> = triggers.iter().map(|t| t.id.clone()).collect();
+    let fires = state
+        .db()
+        .call(move |conn| {
+            ids.into_iter()
+                .map(|id| {
+                    let list = triggers::store::list_fires(conn, &id, RECENT_FIRINGS)?;
+                    Ok((id, list))
+                })
+                .collect::<rusqlite::Result<HashMap<String, Vec<TriggerFire>>>>()
+        })
+        .await?;
+    Ok(triggers
+        .iter()
+        .map(|trigger| {
+            let next_at = next
+                .iter()
+                .find(|n| n.trigger_id == trigger.id)
+                .map(|n| n.at);
+            let list = fires
+                .get(&trigger.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            trigger_row(trigger, next_at, list)
+        })
+        .collect())
+}
+
+fn trigger_row(trigger: &Trigger, next_at: Option<f64>, fires: &[TriggerFire]) -> Value {
+    let mut row = json!({
+        "id": trigger.id,
+        "name": trigger.name,
+        "enabled": trigger.enabled,
+        "source": trigger.source_type.as_str(),
+        "target": trigger.target_type.as_str(),
+        "sourceConfig": trigger.source_config,
+        "recentFirings": fires.iter().map(firing_row).collect::<Vec<_>>(),
+    });
+    if trigger.source_type == TriggerSourceType::Cron {
+        row["schedule"] = json!({
+            "cron": trigger.source_config.get("schedule"),
+            "timeZone": format!("this computer's local time (UTC{})", Local::now().format("%:z")),
+        });
+        row["nextRun"] = match next_at {
+            Some(at) if trigger.enabled => json!(local_time(at)),
+            _ => Value::Null,
+        };
+    }
+    row
+}
+
+fn firing_row(fire: &TriggerFire) -> Value {
+    let caught_up = fire.payload.get("caught_up").and_then(Value::as_bool) == Some(true);
+    let outcome = match fire.status {
+        TriggerFireStatus::Error => "failed",
+        TriggerFireStatus::Skipped => "skipped",
+        TriggerFireStatus::RateLimited => "skipped (rate limited)",
+        TriggerFireStatus::Queued if fire.run_status == Some(FireRunStatus::Failed) => "failed",
+        TriggerFireStatus::Queued if caught_up => "caught up after missing",
+        TriggerFireStatus::Queued => "ran",
+    };
+    json!({
+        "at": local_time(fire.fired_at),
+        "outcome": outcome,
+        "reason": fire.error.as_deref().map(excerpt),
+        "runId": fire.run_id,
+    })
+}
+
+fn local_time(ms: f64) -> String {
+    Local
+        .timestamp_millis_opt(ms as i64)
+        .single()
+        .map(|t| t.format("%Y-%m-%d %H:%M %a %:z").to_string())
+        .unwrap_or_default()
+}
+
 async fn tool_ids(state: &AppState) -> Vec<String> {
     let listed = match state.tools() {
         Some(tools) => tools.list_all().await.ok(),
@@ -709,6 +793,106 @@ mod tests {
             parent_run_id: None,
             compaction_summary: None,
         }
+    }
+
+    fn cron_input(name: &str) -> triggers::schema::TriggerInput {
+        triggers::schema::TriggerInput {
+            id: None,
+            name: name.into(),
+            enabled: None,
+            source_type: TriggerSourceType::Cron,
+            source_config: json!({"schedule": "0 9 * * 1-5"}),
+            target_type: triggers::schema::TriggerTargetType::Agent,
+            target_id: "writer".into(),
+            input_template: None,
+            priority: None,
+            rate_limit_seconds: None,
+        }
+    }
+
+    fn fire(
+        trigger_id: &str,
+        at: f64,
+        status: TriggerFireStatus,
+        error: Option<&str>,
+    ) -> TriggerFire {
+        TriggerFire {
+            id: format!("f{at}"),
+            trigger_id: trigger_id.into(),
+            fired_at: at,
+            payload: json!({"caught_up": at == 3.0, "body": "secret words"}),
+            run_id: (status == TriggerFireStatus::Queued).then(|| format!("run{at}")),
+            status,
+            error: error.map(Into::into),
+            run_status: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_triggers_tool_explains_schedules_and_recent_firings() {
+        let state = AppState::for_tests(vec![]);
+        let mail = triggers::create_trigger(&state, cron_input("Mail check"))
+            .await
+            .unwrap();
+        let idle = triggers::create_trigger(&state, cron_input("Never fired"))
+            .await
+            .unwrap();
+        let id = mail.trigger.id.clone();
+        let fires = [
+            fire(&id, 1.0, TriggerFireStatus::Queued, None),
+            fire(
+                &id,
+                2.0,
+                TriggerFireStatus::Skipped,
+                Some("No mailbox is connected"),
+            ),
+            fire(&id, 3.0, TriggerFireStatus::Queued, None),
+            fire(&id, 4.0, TriggerFireStatus::Error, Some("Boom")),
+        ];
+        state
+            .db()
+            .call(move |conn| {
+                fires
+                    .iter()
+                    .try_for_each(|f| triggers::store::insert_fire(conn, f))
+            })
+            .await
+            .unwrap();
+
+        let outcome = call(&state, LIST_TRIGGERS, &json!({})).await;
+        assert!(!outcome.is_error, "{}", outcome.result);
+        assert!(!outcome.result.contains("secret words"), "no payloads");
+        let rows: Vec<Value> = serde_json::from_str(&outcome.result).unwrap();
+        let row = |trigger_id: &str| rows.iter().find(|r| r["id"] == trigger_id).unwrap();
+
+        let mail = row(&id);
+        assert_eq!(mail["schedule"]["cron"], "0 9 * * 1-5");
+        assert!(mail["schedule"]["timeZone"]
+            .as_str()
+            .unwrap()
+            .contains("UTC"));
+        assert!(mail["nextRun"].as_str().is_some_and(|t| !t.is_empty()));
+        let outcomes: Vec<(&str, Option<&str>)> = mail["recentFirings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| (f["outcome"].as_str().unwrap(), f["reason"].as_str()))
+            .collect();
+        // Newest first
+        assert_eq!(
+            outcomes,
+            [
+                ("failed", Some("Boom")),
+                ("caught up after missing", None),
+                ("skipped", Some("No mailbox is connected")),
+                ("ran", None),
+            ]
+        );
+        assert_eq!(mail["recentFirings"][1]["runId"], "run3");
+
+        let never = row(&idle.trigger.id);
+        assert_eq!(never["recentFirings"], json!([]));
+        assert!(never["schedule"]["cron"].is_string());
     }
 
     #[test]

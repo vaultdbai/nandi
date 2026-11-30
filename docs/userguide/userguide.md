@@ -561,7 +561,7 @@ A trigger starts an agent run (or a workflow run) when something happens. Create
 
 Nandi's own **Morning digest** and **Mail check** are in the list from the start (see [What runs on its own, and what doesn't](#what-runs-on-its-own-and-what-doesnt)).
 
-The list shows each trigger with an on/off switch, when it fires in plain words, what it runs, and when it last fired (click the time to open what that firing started). The ⋯ menu has **Test…** and **Delete…**. A trigger's page has two tabs: **Settings** (Revert and Save; leaving with unsaved changes asks first) and **Firings**, where every firing shows its result and what it received, and opens the work it started.
+The list shows each trigger with an on/off switch, when it fires in plain words, what it runs, and when it last fired (click the time to open what that firing started). The ⋯ menu has **Test…** and **Delete…**. A trigger's page has two tabs: **Settings** (Revert and Save; leaving with unsaved changes asks first) and **Firings**, where every firing shows its result and what it received, and opens the work it started. Ask Nandi why a trigger didn't run ("Why didn't the mail check run on Saturday?"): it reads the trigger's schedule, its next run and its last five firings, and tells you the reason it finds.
 
 | Source       | Fires when                                                  |
 | ------------ | ----------------------------------------------------------- |
