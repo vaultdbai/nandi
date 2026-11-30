@@ -26,6 +26,7 @@ use crate::services::relay::BuiltInRelay;
 use crate::services::AppState;
 
 const AGENT: &str = "shopper";
+const ONCE_AGENT: &str = "shopper-once";
 
 /// The agent opens `url`, then answers
 fn script(url: &str) -> Value {
@@ -65,6 +66,15 @@ fn add_agent_named(state: &AppState, id: &str) {
 async fn start(url: &str) -> (AppState, axum::Router) {
     let (state, router) = boot(BuiltInRelay::new(None, None));
     add_agent(&state);
+    canned(&state, script(url)).await;
+    (state, router)
+}
+
+/// Like [`start`] for an agent of its own: run grants are process-global, so
+/// a test that checks them needs an agent no parallel test runs
+async fn start_as(url: &str, agent: &str) -> (AppState, axum::Router) {
+    let (state, router) = boot(BuiltInRelay::new(None, None));
+    add_agent_named(&state, agent);
     canned(&state, script(url)).await;
     (state, router)
 }
@@ -139,19 +149,19 @@ fn allowed_hosts_of(state: &AppState, agent: &str) -> Vec<String> {
         .collect()
 }
 
-fn run_grant_allows(host: &str) -> bool {
-    sites::with_run_sites(AGENT, Capabilities::default()).allows_tunnel(host, 443)
+fn run_grant_allows(agent: &str, host: &str) -> bool {
+    sites::with_run_sites(agent, Capabilities::default()).allows_tunnel(host, 443)
 }
 
 #[tokio::test]
 async fn allow_once_opens_the_site_for_this_run_only() {
-    let (state, router) = start("https://shop.example.org/orders/7").await;
-    let (run_id, detail) = run(&router).await;
+    let (state, router) = start_as("https://shop.example.org/orders/7", ONCE_AGENT).await;
+    let (run_id, detail) = run_as(&router, ONCE_AGENT).await;
     assert_eq!(detail["run"]["status"], "awaitingApproval", "{detail}");
     let request = pending_site(&router).await;
     let args = &request["args"];
     assert_eq!(args["family"], "site", "{args}");
-    assert_eq!(args["agent"], AGENT);
+    assert_eq!(args["agent"], ONCE_AGENT);
     assert_eq!(args["site"]["host"], "shop.example.org");
     assert_eq!(args["site"]["display"], "shop.example.org");
     assert_eq!(args["site"]["pilot"], "browser");
@@ -165,12 +175,12 @@ async fn allow_once_opens_the_site_for_this_run_only() {
         detail.to_string().contains("Page: Your order has shipped"),
         "{detail}"
     );
-    assert_eq!(allowed_hosts(&state), ["example.com"], "nothing saved");
+    assert_eq!(allowed_hosts_of(&state, ONCE_AGENT), ["example.com"], "nothing saved");
     // The run ended: the browser and the proxy can't reach it any more
-    assert!(!run_grant_allows("shop.example.org"));
+    assert!(!run_grant_allows(ONCE_AGENT, "shop.example.org"));
 
     // The next run asks again
-    let (_, detail) = run(&router).await;
+    let (_, detail) = run_as(&router, ONCE_AGENT).await;
     assert_eq!(detail["run"]["status"], "awaitingApproval", "{detail}");
     state.shutdown();
 }
