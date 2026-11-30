@@ -39,10 +39,23 @@
           "サンドボックス",
           "仮想化",
           "dockerをインストール"
+        ],
+        "es": [
+          "docker",
+          "instalar docker",
+          "contenedor",
+          "contenedores",
+          "entorno aislado",
+          "virtualización",
+          "wsl",
+          "docker desktop"
         ]
       },
       "links": [
-        { "target": "settings:computer", "label": "thisComputer" },
+        {
+          "target": "settings:computer",
+          "label": "thisComputer"
+        },
         {
           "target": "url:https://docs.docker.com/get-started/get-docker/",
           "label": "getDocker"
@@ -80,9 +93,24 @@
           "لا يوجد نموذج",
           "النموذج الافتراضي"
         ],
-        "ja": ["モデル", "llm", "モデルを接続", "モデルがない", "既定のモデル"]
+        "ja": ["モデル", "llm", "モデルを接続", "モデルがない", "既定のモデル"],
+        "es": [
+          "modelo",
+          "modelos",
+          "llm",
+          "conectar un modelo",
+          "configurar un modelo",
+          "sin modelo",
+          "modelo predeterminado",
+          "qué modelo"
+        ]
       },
-      "links": [{ "target": "settings:models", "label": "models" }]
+      "links": [
+        {
+          "target": "settings:models",
+          "label": "models"
+        }
+      ]
     },
     {
       "id": "api-key",
@@ -121,9 +149,24 @@
           "openai",
           "deepseek",
           "キーを追加"
+        ],
+        "es": [
+          "clave api",
+          "clave de api",
+          "clave",
+          "claves",
+          "openai",
+          "deepseek",
+          "pegar una clave",
+          "agregar una clave"
         ]
       },
-      "links": [{ "target": "settings:models", "label": "models" }]
+      "links": [
+        {
+          "target": "settings:models",
+          "label": "models"
+        }
+      ]
     },
     {
       "id": "claude-sign-in",
@@ -159,10 +202,20 @@
           "claudeにサインイン",
           "bedrock",
           "サブスクリプション"
+        ],
+        "es": [
+          "claude",
+          "claude code",
+          "iniciar sesión en claude",
+          "bedrock",
+          "suscripción"
         ]
       },
       "links": [
-        { "target": "settings:models:anthropic", "label": "claudeSignIn" }
+        {
+          "target": "settings:models:anthropic",
+          "label": "claudeSignIn"
+        }
       ]
     },
     {
@@ -177,11 +230,24 @@
         ],
         "fr": ["ollama", "modèle local", "modele local", "hors ligne", "llama"],
         "ar": ["ollama", "أولاما", "نموذج محلي", "بدون إنترنت", "llama"],
-        "ja": ["ollama", "オラマ", "ローカルモデル", "オフライン", "llama"]
+        "ja": ["ollama", "オラマ", "ローカルモデル", "オフライン", "llama"],
+        "es": [
+          "ollama",
+          "modelo local",
+          "modelo sin conexión",
+          "ejecutar un modelo localmente",
+          "llama"
+        ]
       },
       "links": [
-        { "target": "settings:models:ollama", "label": "models" },
-        { "target": "url:https://ollama.com/download", "label": "getOllama" }
+        {
+          "target": "settings:models:ollama",
+          "label": "models"
+        },
+        {
+          "target": "url:https://ollama.com/download",
+          "label": "getOllama"
+        }
       ]
     },
     {
@@ -205,9 +271,23 @@
           "無料トークン",
           "トークン",
           "使い切"
+        ],
+        "es": [
+          "prueba",
+          "prueba gratuita",
+          "tokens gratis",
+          "tokens gratuitos",
+          "tokens",
+          "agotados",
+          "tokens restantes"
         ]
       },
-      "links": [{ "target": "settings:models", "label": "freeTokens" }]
+      "links": [
+        {
+          "target": "settings:models",
+          "label": "freeTokens"
+        }
+      ]
     },
     {
       "id": "join-relay",
@@ -251,9 +331,24 @@
           "ネットワーク",
           "同僚",
           "接続"
+        ],
+        "es": [
+          "retransmisor",
+          "unirme a un retransmisor",
+          "código de invitación",
+          "mi equipo",
+          "red",
+          "colegas",
+          "compañeros",
+          "conexión"
         ]
       },
-      "links": [{ "target": "network:connection", "label": "connection" }]
+      "links": [
+        {
+          "target": "network:connection",
+          "label": "connection"
+        }
+      ]
     },
     {
       "id": "public-relay",
@@ -262,9 +357,15 @@
         "en": ["public relay", "no company relay", "join the public relay"],
         "fr": ["relais public", "rejoindre le relais public"],
         "ar": ["المرحّل العام", "الانضمام إلى المرحّل العام"],
-        "ja": ["公開リレー", "公開リレーに参加"]
+        "ja": ["公開リレー", "公開リレーに参加"],
+        "es": ["retransmisor público", "unirme al retransmisor público"]
       },
-      "links": [{ "target": "network:connection", "label": "connection" }]
+      "links": [
+        {
+          "target": "network:connection",
+          "label": "connection"
+        }
+      ]
     },
     {
       "id": "agents",
@@ -307,11 +408,27 @@
           "新しいエージェント",
           "チーフ・オブ・スタッフ",
           "パック"
+        ],
+        "es": [
+          "agente",
+          "agentes",
+          "qué es un agente",
+          "crear un agente",
+          "nuevo agente",
+          "jefe de gabinete",
+          "paquete",
+          "paquetes"
         ]
       },
       "links": [
-        { "target": "agents", "label": "agents" },
-        { "target": "library", "label": "library" }
+        {
+          "target": "agents",
+          "label": "agents"
+        },
+        {
+          "target": "library",
+          "label": "library"
+        }
       ]
     },
     {
@@ -331,9 +448,21 @@
           "créer un groupe"
         ],
         "ar": ["مجموعة", "مجموعات", "ما هي المجموعة", "إنشاء مجموعة"],
-        "ja": ["グループ", "グループとは", "グループを作成"]
+        "ja": ["グループ", "グループとは", "グループを作成"],
+        "es": [
+          "grupo",
+          "grupos",
+          "qué es un grupo",
+          "crear un grupo",
+          "compartir con un grupo"
+        ]
       },
-      "links": [{ "target": "network:groups", "label": "groups" }]
+      "links": [
+        {
+          "target": "network:groups",
+          "label": "groups"
+        }
+      ]
     },
     {
       "id": "inbox",
@@ -363,9 +492,23 @@
           "قرارات",
           "طلبات"
         ],
-        "ja": ["受信トレイ", "インボックス", "承認", "決定", "リクエスト"]
+        "ja": ["受信トレイ", "インボックス", "承認", "決定", "リクエスト"],
+        "es": [
+          "bandeja de entrada",
+          "aprobación",
+          "aprobaciones",
+          "aprobar",
+          "decisiones",
+          "solicitudes",
+          "esperan mi respuesta"
+        ]
       },
-      "links": [{ "target": "inbox", "label": "inbox" }]
+      "links": [
+        {
+          "target": "inbox",
+          "label": "inbox"
+        }
+      ]
     },
     {
       "id": "know-me",
@@ -400,11 +543,26 @@
           "私について",
           "担当",
           "プロフィール"
+        ],
+        "es": [
+          "conocerme",
+          "conocerte",
+          "cuéntale a nandi sobre ti",
+          "sobre mí",
+          "mis responsabilidades",
+          "preguntas de nandi",
+          "perfil"
         ]
       },
       "links": [
-        { "target": "network:sharing", "label": "sharing" },
-        { "target": "settings:models", "label": "models" }
+        {
+          "target": "network:sharing",
+          "label": "sharing"
+        },
+        {
+          "target": "settings:models",
+          "label": "models"
+        }
       ]
     },
     {
@@ -452,16 +610,50 @@
           "メニュー",
           "はじめ",
           "ヘルプ"
+        ],
+        "es": [
+          "dónde está",
+          "dónde están",
+          "dónde encuentro",
+          "cómo encuentro",
+          "encontrar",
+          "configuración",
+          "menú",
+          "navegar",
+          "empezar",
+          "ayuda",
+          "qué puedes hacer"
         ]
       },
       "links": [
-        { "target": "nandi", "label": "nandi" },
-        { "target": "inbox", "label": "inbox" },
-        { "target": "agents", "label": "agents" },
-        { "target": "automations", "label": "automations" },
-        { "target": "library", "label": "library" },
-        { "target": "network:people", "label": "network" },
-        { "target": "settings", "label": "settings" }
+        {
+          "target": "nandi",
+          "label": "nandi"
+        },
+        {
+          "target": "inbox",
+          "label": "inbox"
+        },
+        {
+          "target": "agents",
+          "label": "agents"
+        },
+        {
+          "target": "automations",
+          "label": "automations"
+        },
+        {
+          "target": "library",
+          "label": "library"
+        },
+        {
+          "target": "network:people",
+          "label": "network"
+        },
+        {
+          "target": "settings",
+          "label": "settings"
+        }
       ]
     }
   ]

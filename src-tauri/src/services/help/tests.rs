@@ -31,7 +31,7 @@ fn the_guide_file_is_complete() {
     ids.dedup();
     assert_eq!(ids.len(), topics.len(), "topic IDs are unique");
     for topic in topics {
-        for language in ["en", "fr", "ar", "ja"] {
+        for language in ["en", "fr", "es", "ar", "ja"] {
             assert!(
                 topic.keywords.get(language).is_some_and(|k| !k.is_empty()),
                 "{} has {language} keywords",
@@ -92,6 +92,20 @@ fn questions_in_every_language_match() {
     assert_eq!(
         best("Comment rejoindre un relais ?").as_deref(),
         Some("join-relay")
+    );
+    assert_eq!(
+        best("¿Cómo instalo Docker?").as_deref(),
+        Some("install-docker")
+    );
+    // Accents optional
+    assert_eq!(
+        best("donde agrego mi clave API").as_deref(),
+        Some("api-key")
+    );
+    assert_eq!(best("¿Qué es un grupo?").as_deref(), Some("groups"));
+    assert_eq!(
+        best("¿Qué hay en la bandeja de entrada?").as_deref(),
+        Some("inbox")
     );
     assert_eq!(best("كيف أثبت دوكر؟").as_deref(), Some("install-docker"));
     assert_eq!(best("ما هو الوكيل؟").as_deref(), Some("agents"));

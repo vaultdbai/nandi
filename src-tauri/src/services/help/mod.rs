@@ -7,7 +7,7 @@
 //! It's a small content file ([`guide.json`](guide.json)) and a keyword
 //! matcher, and it stays out of the model path: when a model exists, the
 //! model answers. The file holds each topic's ID, its keywords in every
-//! language the app speaks (en, fr, ar, ja) and its links (navigation
+//! language the app speaks (en, fr, es, ar, ja) and its links (navigation
 //! targets such as `settings:computer`, or `url:` pages). The answers'
 //! words live with the UI's other strings (`locales/*.json`,
 //! `help.topics.<id>`), so they're translated like everything else.
@@ -120,7 +120,7 @@ struct GuideTopic {
     /// The feature the topic is about, when a build may leave it out
     #[serde(default)]
     needs: Option<Feature>,
-    /// Keywords per language (`en`, `fr`, `ar`, `ja`)
+    /// Keywords per language (`en`, `fr`, `es`, `ar`, `ja`)
     keywords: std::collections::BTreeMap<String, Vec<String>>,
     links: Vec<HelpLink>,
     /// Scales the score; generic topics (where things are) weigh less
@@ -179,16 +179,17 @@ fn topics_for(offered: Offered) -> Vec<HelpTopic> {
         .collect()
 }
 
-/// Lowercase, French accents folded, typographic apostrophes plain
+/// Lowercase, French and Spanish accents folded, typographic apostrophes plain
 fn fold(text: &str) -> String {
     text.to_lowercase()
         .chars()
         .map(|c| match c {
-            'à' | 'â' | 'ä' => 'a',
+            'à' | 'â' | 'ä' | 'á' => 'a',
             'é' | 'è' | 'ê' | 'ë' => 'e',
-            'î' | 'ï' => 'i',
-            'ô' | 'ö' => 'o',
-            'ù' | 'û' | 'ü' => 'u',
+            'î' | 'ï' | 'í' => 'i',
+            'ô' | 'ö' | 'ó' => 'o',
+            'ù' | 'û' | 'ü' | 'ú' => 'u',
+            'ñ' => 'n',
             'ç' => 'c',
             '’' | '‘' => '\'',
             other => other,
