@@ -21,7 +21,7 @@ One word per product term in each language. The app (`locales/*.json`) and the w
 | Work        | Trabajo               | Travail             | 作業               | العمل             |
 | Settings    | Configuración         | Réglages            | 設定               | الإعدادات         |
 | My notes    | Mis notas             | Mes notes           | マイノート         | ملاحظاتي          |
-| Connector   | conector              | connecteur          | コネクター         | الموصّل           |
+| Connector   | conector              | connecteur          | コネクタ           | الموصّل           |
 | Pilot       | piloto                | pilote              | パイロット         | الطيّار           |
 | Pack        | paquete               | pack                | パック             | حزمة              |
 | Capability  | capacidad             | capacité            | ケイパビリティ     | القدرة            |
