@@ -145,12 +145,24 @@ export function useTasks(filter: TaskFilter | null) {
   )
 }
 
+/** Tries before a missing task is shown as gone */
+export const TASK_NOT_FOUND_TRIES = 4
+const TASK_NOT_FOUND_RETRY_MS = 400
+
+/**
+ * A task just sent to someone else may not be recorded yet: "not found"
+ * is tried again a few times, other errors are not.
+ */
 export function useTask(taskId: string) {
   useTaskLiveUpdates()
   return useClientQuery(
     taskQueryKeys.detail(taskId),
     () => client.getTask(taskId),
-    { retry: false }
+    {
+      retry: (failures, error) =>
+        isTaskNotFound(error) && failures < TASK_NOT_FOUND_TRIES - 1,
+      retryDelay: TASK_NOT_FOUND_RETRY_MS,
+    }
   )
 }
 
@@ -302,6 +314,11 @@ export function useReassignTask() {
 /** Asks the provider how the task is going (falls back to the local row) */
 export function useQueryTaskStatus() {
   return useClientMutation((taskId: string) => client.queryTaskStatus(taskId))
+}
+
+/** The core's "Task <id> not found" */
+export function isTaskNotFound(error: unknown): boolean {
+  return /^Task \S+ not found$/.test(taskErrorMessage(error))
 }
 
 /** `unwrapResult` throws the error string (or, in tests, the `Result`) */

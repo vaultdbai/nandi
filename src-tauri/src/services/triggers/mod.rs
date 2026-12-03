@@ -320,10 +320,12 @@ impl TriggerEngine {
                     match job {
                         Ok(schedule) => {
                             let catch_up = if sources.caught_up.insert(trigger.id.clone()) {
-                                let last = trigger
-                                    .last_fired_at
-                                    .and_then(|ms| Local.timestamp_millis_opt(ms as i64).single());
-                                cron::missed(&schedule, last, Local::now())
+                                // Never fired: missed times count from its creation
+                                let since = trigger.last_fired_at.unwrap_or(trigger.created_at);
+                                Local
+                                    .timestamp_millis_opt(since as i64)
+                                    .single()
+                                    .and_then(|since| cron::missed(&schedule, since, Local::now()))
                             } else {
                                 None
                             };

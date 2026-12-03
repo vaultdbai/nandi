@@ -687,8 +687,17 @@ pub fn start_scheduler(state: &AppState) {
                 break;
             };
             let due = lock(&state.workspace().next_check).is_some_and(|at| at <= now());
+            // In its own task: a panic in one check is logged and the loop
+            // goes on to the next (the next time is set before it reads)
             if due {
-                check_calendars(&state).await;
+                let checking = state.clone();
+                let pass = state.runtime().spawn(async move {
+                    check_calendars(&checking).await;
+                });
+                if let Err(e) = pass.await {
+                    log::error!("The calendar check failed: {e}");
+                    state.workspace().checking.store(false, Ordering::SeqCst);
+                }
             }
             let service = state.workspace().clone();
             drop(state);

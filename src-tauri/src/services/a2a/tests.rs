@@ -293,6 +293,63 @@ async fn local_delegation_works_without_a_relay() {
 }
 
 #[tokio::test]
+async fn get_task_finds_a_local_delegation_with_no_tasks_row() {
+    let state = AppState::for_tests(vec![]);
+    echo_agents(&state).await;
+    save_agent(
+        &state,
+        "papers",
+        "serves: [{name: summarize}]\naccepts_delegation: true\n",
+    );
+
+    let task_id = delegate_task(&state, "summarize", json!({"text": "hello"}), None)
+        .await
+        .unwrap();
+    // Found right away, before a provider is picked
+    let record = task::get_task(&state, &task_id).await.unwrap();
+    assert_eq!(record.id, task_id);
+    assert_eq!(record.capability, "summarize");
+    assert_eq!(record.input, json!({"text": "hello"}));
+    wait_until("the delegation", || {
+        let state = state.clone();
+        let task_id = task_id.clone();
+        async move { delegation(&state, &task_id).await.status != TaskStatus::Running }
+    })
+    .await;
+    let record = task::get_task(&state, &task_id).await.unwrap();
+    assert_eq!(
+        record.state,
+        task::TaskState::Completed,
+        "{:?}",
+        record.error
+    );
+    assert!(record.result.unwrap().as_str().unwrap().contains("hello"));
+    assert!(record.completed_at.is_some());
+    let me = crate::services::network::local_instance_id(state.db()).unwrap();
+    assert_eq!(record.requester_instance, me);
+    assert_eq!(record.provider_instance, me);
+    // Its events and messages answer too (empty), not "not found"
+    assert!(task::get_task_events(&state, &task_id).await.is_ok());
+
+    // Nobody serves it: no route, still a task the UI can open
+    let task_id = delegate_task(&state, "translate", json!("hi"), None)
+        .await
+        .unwrap();
+    wait_until("the failed delegation", || {
+        let state = state.clone();
+        let task_id = task_id.clone();
+        async move { delegation(&state, &task_id).await.status != TaskStatus::Running }
+    })
+    .await;
+    let record = task::get_task(&state, &task_id).await.unwrap();
+    assert_eq!(record.state, task::TaskState::Failed);
+    assert!(record.error.is_some());
+
+    assert!(task::get_task(&state, "no-such-task").await.is_err());
+    state.shutdown();
+}
+
+#[tokio::test]
 async fn the_delegation_tool_waits_for_approval() {
     let recorder = Arc::new(RecordingSink::default());
     let state = AppState::for_tests(vec![recorder.clone()]);

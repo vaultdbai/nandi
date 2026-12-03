@@ -660,13 +660,13 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 
 ### TR-20 — Firings tab (history)
 
-- **What:** Every fire (columns Fired, Result, Request) with relative time (full time in a tooltip), status badge with its error: once the fire started a run, the run's status (Queued, Running, Waiting for approval, Completed, Failed, Cancelled; for a workflow also Waiting on a person, Paused), otherwise the fire's own (Rate limited, Error, Skipped), and a link "Open <target>" to the run it started; selecting a row shows "What it received" (the payload).
+- **What:** Every fire (columns Fired, Result, Request) with relative time (full time in a tooltip), status badge with its error: once the fire started a run, the run's status (Queued, Running, Waiting for approval, Completed, Failed, Cancelled; for a workflow also Waiting on a person, Paused), otherwise the fire's own (Rate limited, Error, Skipped). An agent run that compacted or failed and was retried is followed to the run that carries on, so a finished fire never stays Running. A link "Open <target>" to the run it started; selecting a row shows "What it received" (the payload).
 - **Where:** Trigger page → Firings; `TriggerDetailView.tsx` (`FiringsTable`, `FiringRow`), `trigger-ui.tsx` (`FireStatusBadge`); command `list_trigger_fires` (default 50); HTTP `POST /api/rpc/list_trigger_fires`.
 - **Preconditions:** A trigger that has fired.
 - **Steps:** Open Firings, select a row, click the link.
 - **Expected:** Payload JSON shown; link opens the agent Run Detail or the workflow run view.
 - **Edge / negative cases:** No fires: "This trigger hasn't fired yet.". Fires without a run show "—".
-- **Automation:** Covered by: `Triggers.test.tsx` ("lists firings with their results and what each received"), `trigger-ui.test.tsx`, `triggers/tests.rs` (`a_webhook_queues_a_run_with_its_source_and_payload`: the fire follows its run to Completed) | Layer: unit | Gap: none.
+- **Automation:** Covered by: `Triggers.test.tsx` ("lists firings with their results and what each received"), `trigger-ui.test.tsx`, `triggers/tests.rs` (`a_webhook_queues_a_run_with_its_source_and_payload`: the fire follows its run to Completed; `a_fire_reads_how_its_run_ended_through_compaction`), `studio/tools.rs` (`a_firing_says_how_its_run_went`: Nandi's triggers tool says ran, failed, cancelled, running or waiting to run) | Layer: unit | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 
@@ -756,13 +756,13 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 
 ### TR-30 — A schedule missed while the app was closed fires at the next start
 
-- **What:** When Nandi starts, a cron trigger whose time came while the app was closed fires once (payload `caught_up: true`): only the latest missed time, only if it was in the last 12 hours, and only for schedules an hour or more apart. A trigger that never fired catches nothing up, and editing a trigger never fires a missed time. A laptop that slept through the time fires within a minute of waking: the cron job waits on the wall clock a minute at a time.
+- **What:** When Nandi starts, a cron trigger whose time came while the app was closed fires once (payload `caught_up: true`): only the latest missed time, and only for schedules an hour or more apart. The window is one schedule period: a daily 16:00 missed while closed fires when the app opens the next morning. A trigger that never fired counts from when it was made, and editing a trigger never fires a missed time. A laptop that slept through the time fires within a minute of waking: the cron job waits on the wall clock a minute at a time.
 - **Where:** `src-tauri/src/services/triggers/cron.rs` (`missed`, `spawn`); `triggers/mod.rs` (`Sources::caught_up`).
 - **Preconditions:** The morning digest fired at least once.
-- **Steps:** 1. Quit Nandi before 8:00. 2. Start it after 8:00 (before 20:00). 3. Separately: put the laptop to sleep before 8:00 with Nandi open, wake it after.
-- **Expected:** (2) The digest runs within seconds of the start. (3) It runs within a minute of waking.
-- **Edge / negative cases:** Started after 20:00: no catch-up, the next one is tomorrow. Closed for three days: one digest, not three. A `*/5 * * * *` schedule never catches up.
-- **Automation:** Covered by: `a_time_missed_while_closed_is_caught_up_once` (`cron.rs`) | Layer: unit | Gap: the sleep and wake are by hand.
+- **Steps:** 1. Quit Nandi before 16:00. 2. Start it the next morning. 3. Separately: put the laptop to sleep before 8:00 with Nandi open, wake it after.
+- **Expected:** (2) The mail check runs within seconds of the start. (3) The digest runs within a minute of waking.
+- **Edge / negative cases:** Closed for three days: one run, not three. A trigger made at 10:00 and closed before its first 16:00 catches up the next morning. A `*/5 * * * *` schedule never catches up.
+- **Automation:** Covered by: `a_time_missed_while_closed_is_caught_up_once`, `a_daily_check_missed_while_closed_fires_the_next_morning`, `a_trigger_that_never_fired_catches_up_from_its_creation` (`cron.rs`) | Layer: unit | Gap: the sleep and wake are by hand.
 - **Needs relay:** no
 - **Status:** Shipped
 

@@ -5,9 +5,9 @@
 //!   that slept through 8:00 fires when it wakes, not hours later.
 //! - A time missed while the app was closed fires once at the next start
 //!   ([`missed`]): the morning digest still comes when the laptop opens at
-//!   9. Only the latest missed time, only within [`CATCH_UP_WINDOW`], and
-//!   only for schedules an hour or more apart (a five-minute one just
-//!   fires next).
+//!   9. Only the latest missed time, and only for schedules an hour or
+//!   more apart (a five-minute one just fires next). A trigger that never
+//!   fired counts from when it was created.
 //!
 //! Schedules use standard POSIX semantics (`0 9 * * 1-5` is 9:00 on
 //! weekdays; day-of-week 0 and 7 are Sunday). An optional leading seconds
@@ -43,31 +43,32 @@ pub fn next_after(cron: &Cron, after: &DateTime<Local>) -> Option<DateTime<Local
 
 /// Next occurrences a preview lists
 pub const PREVIEW_COUNT: usize = 3;
-/// A missed time older than this is left: the next one comes soon enough
-pub const CATCH_UP_WINDOW: chrono::TimeDelta = chrono::TimeDelta::hours(12);
 /// Schedules closer than this aren't caught up
 const CATCH_UP_MIN_GAP: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 /// The longest single sleep: the clock is checked again after it
 const MAX_SLEEP: Duration = Duration::from_secs(60);
 
-/// The latest time the schedule was due after `last_fired` and by `now`,
-/// if one was missed within [`CATCH_UP_WINDOW`]. A trigger that never
-/// fired has nothing to catch up.
+/// The latest time the schedule was due after `since` and by `now`, if
+/// one was missed. `since` is the last fire, or the trigger's creation
+/// when it never fired. The catch-up window is one schedule period: the
+/// latest due time is always less than a period ago, so a daily 16:00
+/// missed while closed fires when the app opens the next morning, and an
+/// older time was replaced by a later one.
 pub fn missed(
     cron: &Cron,
-    last_fired: Option<DateTime<Local>>,
+    since: DateTime<Local>,
     now: DateTime<Local>,
 ) -> Option<DateTime<Local>> {
-    let mut due = next_after(cron, &last_fired?)?;
+    let mut due = next_after(cron, &since)?;
     let gap = next_after(cron, &due)? - due;
     if due > now || gap < CATCH_UP_MIN_GAP {
         return None;
     }
-    // At most a window's worth of steps, as the gap is an hour or more
+    // Steps of an hour or more, from the last fire to now
     while let Some(later) = next_after(cron, &due).filter(|at| *at <= now) {
         due = later;
     }
-    (now - due <= CATCH_UP_WINDOW).then_some(due)
+    Some(due)
 }
 
 /// A schedule checked as the user types: whether it parses and when it
@@ -217,23 +218,43 @@ mod tests {
         let at = |d, h, m| Local.with_ymd_and_hms(2026, 11, d, h, m, 0).unwrap();
         // Fired yesterday at 8, opened today at 9: today's 8:00
         assert_eq!(
-            missed(&daily, Some(at(16, 8, 0)), at(17, 9, 0)),
+            missed(&daily, at(16, 8, 0), at(17, 9, 0)),
             Some(at(17, 8, 0))
         );
         // Closed for three days: only the latest time
         assert_eq!(
-            missed(&daily, Some(at(13, 8, 0)), at(16, 9, 30)),
+            missed(&daily, at(13, 8, 0), at(16, 9, 30)),
             Some(at(16, 8, 0))
         );
         // Already fired today, or not due yet
-        assert_eq!(missed(&daily, Some(at(17, 8, 0)), at(17, 9, 0)), None);
-        assert_eq!(missed(&daily, Some(at(16, 8, 0)), at(17, 7, 0)), None);
-        // Too late to be of use, or never fired
-        assert_eq!(missed(&daily, Some(at(16, 8, 0)), at(17, 21, 0)), None);
-        assert_eq!(missed(&daily, None, at(17, 9, 0)), None);
+        assert_eq!(missed(&daily, at(17, 8, 0), at(17, 9, 0)), None);
+        assert_eq!(missed(&daily, at(16, 8, 0), at(17, 7, 0)), None);
+        // Late the same day still catches up: within one period
+        assert_eq!(
+            missed(&daily, at(16, 8, 0), at(17, 21, 0)),
+            Some(at(17, 8, 0))
+        );
         // Every five minutes: the next one comes soon enough
         let often = parse_schedule("*/5 * * * *").unwrap();
-        assert_eq!(missed(&often, Some(at(17, 7, 0)), at(17, 9, 0)), None);
+        assert_eq!(missed(&often, at(17, 7, 0), at(17, 9, 0)), None);
+    }
+
+    #[test]
+    fn a_daily_check_missed_while_closed_fires_the_next_morning() {
+        let mail = parse_schedule("0 16 * * *").unwrap();
+        let at = |d, h, m| Local.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
+        // Fired Monday 16:00, closed at 15:00 Tuesday, opened Wednesday 9:00
+        assert_eq!(missed(&mail, at(1, 16, 0), at(3, 9, 0)), Some(at(2, 16, 0)));
+    }
+
+    #[test]
+    fn a_trigger_that_never_fired_catches_up_from_its_creation() {
+        let mail = parse_schedule("0 16 * * *").unwrap();
+        let at = |d, h, m| Local.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
+        // Made Monday 10:00, the app closed before 16:00, opened Tuesday 9:00
+        assert_eq!(missed(&mail, at(1, 10, 0), at(2, 9, 0)), Some(at(1, 16, 0)));
+        // Made after Monday's 16:00: nothing missed yet
+        assert_eq!(missed(&mail, at(1, 17, 0), at(2, 9, 0)), None);
     }
 
     #[test]

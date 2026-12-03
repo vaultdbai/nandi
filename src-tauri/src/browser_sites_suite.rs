@@ -468,3 +468,195 @@ async fn always_lets_the_agent_s_later_runs_reach_a_tracker() {
     assert_eq!(blocked_trackers(&detail), ["ad.doubleclick.net"]);
     state.shutdown();
 }
+
+/// An agent of the user's own with the visible browser and no sites
+fn add_bare_agent(state: &AppState, id: &str) {
+    let path = state.store().layout().agent_md_path(id);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "---\nname: Shopper\npilots: [browser]\n---\nShop.\n").unwrap();
+    state.store().commit(EntityKind::Agent, id).unwrap();
+}
+
+/// The agent opens each of `pages` (url, whether it fails, the hosts the
+/// proxy refused the page), then answers
+fn pages(pages: &[(&str, bool, &[&str])]) -> Value {
+    let mut steps: Vec<Value> = pages
+        .iter()
+        .map(|(url, is_error, refused)| {
+            let result = if *is_error {
+                "Error: net::ERR_TUNNEL_CONNECTION_FAILED"
+            } else {
+                "Page: Orders"
+            };
+            json!({
+                "text": "Opening the page.",
+                "toolCalls": [{
+                    "tool": "pilot_browser__browser_navigate",
+                    "args": { "url": url, "reason": "Check the order status" },
+                    "result": result,
+                    "isError": is_error,
+                    "refusedHosts": refused,
+                }]
+            })
+        })
+        .collect();
+    steps.push(json!({ "text": "Done." }));
+    json!({ "agent": steps, "studio": [], "tokenDelayMs": 0 })
+}
+
+/// Saves `network` as the agent's sites, as Settings › Internet access does
+async fn save_sites(router: &axum::Router, agent: &str, network: &[&str]) {
+    let saved = rpc(
+        router,
+        "repo_save_agent",
+        json!({
+            "agentId": agent,
+            "input": {
+                "name": "Shopper",
+                "agentBody": "Shop.",
+                "capabilities": { "pilots": ["browser"], "network": network }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(saved["id"], agent, "{saved}");
+}
+
+/// A site typed in Settings covers its www. twin, as an approval card's
+/// Always allow does: the redirect to www. opens unasked
+#[tokio::test]
+async fn a_site_added_in_settings_covers_its_www_twin() {
+    const SETTLER: &str = "settings-shopper";
+    let (state, router) = boot(BuiltInRelay::new(None, None));
+    add_bare_agent(&state, SETTLER);
+    save_sites(&router, SETTLER, &["example.org"]).await;
+    assert_eq!(
+        allowed_hosts_of(&state, SETTLER),
+        ["example.org", "www.example.org"]
+    );
+    canned(
+        &state,
+        pages(&[("https://www.example.org/orders", false, &[])]),
+    )
+    .await;
+    let (_, detail) = run_as(&router, SETTLER).await;
+    assert_eq!(detail["run"]["status"], "completed", "{detail}");
+
+    // A twin the person removes stays removed; a subdomain has none
+    save_sites(&router, SETTLER, &["example.org", "shop.example.net"]).await;
+    assert_eq!(
+        allowed_hosts_of(&state, SETTLER),
+        ["example.org", "shop.example.net"]
+    );
+    state.shutdown();
+}
+
+/// A card nobody answered in time is not a no: the next page on that
+/// site asks again instead of refusing the agent
+#[tokio::test]
+async fn an_expired_card_asks_again() {
+    const LATE: &str = "late-shopper";
+    let (state, router) = boot(BuiltInRelay::new(None, None));
+    add_agent_named(&state, LATE);
+    canned(
+        &state,
+        pages(&[
+            ("https://shop.example.org/orders", false, &[]),
+            ("https://shop.example.org/orders?page=2", false, &[]),
+        ]),
+    )
+    .await;
+    let (run_id, _) = run_as(&router, LATE).await;
+    let first = pending_site(&router).await;
+    let id = first["id"].as_str().unwrap().to_string();
+    state
+        .db()
+        .call(move |conn| {
+            conn.execute("UPDATE approvals SET expires_at = 1 WHERE id = ?1", [&id])
+                .map(|_| ())
+        })
+        .await
+        .unwrap();
+    crate::services::chat::expire_overdue_approvals(&state)
+        .await
+        .unwrap();
+    // The second page asks again
+    let pending = until(&router, "list_pending_approvals", json!({}), |body| {
+        body.as_array().is_some_and(|list| {
+            list.iter()
+                .any(|a| a["tool"] == "connector_access" && a["id"] != first["id"])
+        })
+    })
+    .await;
+    let second = pending
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["tool"] == "connector_access")
+        .cloned()
+        .unwrap();
+    assert_eq!(second["args"]["site"]["host"], "shop.example.org");
+    answer(&router, &second, "allowOnce", false).await;
+    let detail = finished(&router, &run_id).await;
+    assert_eq!(detail["run"]["status"], "completed", "{detail}");
+    assert!(detail.to_string().contains("Page: Orders"), "{detail}");
+    state.shutdown();
+}
+
+/// A rule limited to GET can't open an https page (a tunnel), so the
+/// browser would refuse it: the person is asked instead
+#[tokio::test]
+async fn a_get_only_rule_on_an_https_page_asks() {
+    const GETTER: &str = "get-shopper";
+    let (state, router) = boot(BuiltInRelay::new(None, None));
+    let path = state.store().layout().agent_md_path(GETTER);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        "---\nname: Shopper\npilots: [browser]\nnetwork:\n  allow:\n    - host: shop.example.org\n      methods: [GET]\n---\nShop.\n",
+    )
+    .unwrap();
+    state.store().commit(EntityKind::Agent, GETTER).unwrap();
+    canned(&state, script("https://shop.example.org/orders")).await;
+    let (_, detail) = run_as(&router, GETTER).await;
+    assert_eq!(detail["run"]["status"], "awaitingApproval", "{detail}");
+    let request = pending_site(&router).await;
+    assert_eq!(request["args"]["site"]["host"], "shop.example.org");
+    state.shutdown();
+}
+
+/// A page that didn't open only because the proxy refused a host it went
+/// to: the card comes in that same call, before any error reaches the
+/// agent, and the call runs again once the person answers
+#[tokio::test]
+async fn a_refused_navigation_raises_a_card_in_the_same_call() {
+    const REDIRECTED: &str = "redirected-shopper";
+    let (state, router) = boot(BuiltInRelay::new(None, None));
+    add_agent_named(&state, REDIRECTED);
+    canned(
+        &state,
+        pages(&[("https://example.com/orders", true, &["login.example.net"])]),
+    )
+    .await;
+    let (run_id, detail) = run_as(&router, REDIRECTED).await;
+    assert_eq!(detail["run"]["status"], "awaitingApproval", "{detail}");
+    assert!(
+        !detail.to_string().contains("ERR_TUNNEL"),
+        "no dead end before the card: {detail}"
+    );
+    let request = pending_site(&router).await;
+    assert_eq!(request["args"]["site"]["host"], "login.example.net");
+    assert_eq!(
+        request["args"]["site"]["reason"],
+        "The page on example.com needs them to load"
+    );
+    answer(&router, &request, "allowOnce", false).await;
+    let detail = finished(&router, &run_id).await;
+    assert_eq!(detail["run"]["status"], "completed", "{detail}");
+    let pending = rpc(&router, "list_pending_approvals", json!({})).await;
+    assert!(
+        pending.as_array().unwrap().is_empty(),
+        "asked once: {pending}"
+    );
+    state.shutdown();
+}

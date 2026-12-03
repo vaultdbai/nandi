@@ -4,7 +4,8 @@
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use super::schema::{
-    Trigger, TriggerFire, TriggerFireStatus, TriggerFireSummary, TriggerStats, TriggerTargetType,
+    FireRunStatus, Trigger, TriggerFire, TriggerFireStatus, TriggerFireSummary, TriggerStats,
+    TriggerTargetType,
 };
 use crate::db::{self, role};
 use crate::model::RunStatus;
@@ -85,6 +86,41 @@ const FIRE_SELECT: &str = "SELECT f.id, f.trigger_id, f.fired_at, f.payload, f.r
         t.name, t.source_type
    FROM trigger_fires f JOIN triggers t ON t.id = f.trigger_id";
 
+/// A fire's run status as the work ended: an agent run that compacted
+/// (the work went on in a child) or failed and was retried is followed to
+/// the run that holds the outcome, so a finished fire never reads
+/// "Running" or a recovered one "Failed".
+fn follow_run(conn: &Connection, mut fire: TriggerFire) -> rusqlite::Result<TriggerFire> {
+    let followable = matches!(
+        fire.run_status,
+        Some(FireRunStatus::Running | FireRunStatus::Failed)
+    );
+    if let (true, Some(run_id)) = (followable, fire.run_id.as_deref()) {
+        if let Some(run) = run_waiter::newest_run(conn, run_id)? {
+            if run.id != run_id {
+                fire.run_status = run.status.as_str().parse().ok();
+            }
+        }
+    }
+    Ok(fire)
+}
+
+/// Every fire row `sql` selects, each fire's run followed ([`follow_run`])
+fn fires_of<T>(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+    read: impl Fn(&Row) -> rusqlite::Result<(TriggerFire, T)>,
+) -> rusqlite::Result<Vec<(TriggerFire, T)>> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt
+        .query_map(params, read)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(fire, extra)| Ok((follow_run(conn, fire)?, extra)))
+        .collect()
+}
+
 fn fire_row(row: &Row) -> rusqlite::Result<TriggerFire> {
     Ok(TriggerFire {
         id: row.get(0)?,
@@ -127,7 +163,9 @@ pub fn finish_fire(
         params![id, status.as_str(), run_id, error],
     )?;
     conn.query_row(&format!("{FIRE_SELECT} WHERE f.id = ?1"), [id], fire_row)
-        .optional()
+        .optional()?
+        .map(|fire| follow_run(conn, fire))
+        .transpose()
 }
 
 /// The latest fire of a calendar duty in `role` (`primary` or `backup`).
@@ -147,7 +185,9 @@ pub fn duty_fire(
         params![trigger_id, duty_id, role],
         fire_row,
     )
-    .optional()
+    .optional()?
+    .map(|fire| follow_run(conn, fire))
+    .transpose()
 }
 
 /// The status of the agent run or workflow run `run_id`, as stored.
@@ -203,27 +243,30 @@ pub fn list_fires(
     trigger_id: &str,
     limit: u32,
 ) -> rusqlite::Result<Vec<TriggerFire>> {
-    let mut stmt = conn.prepare(&format!(
+    let sql = format!(
         "{FIRE_SELECT} WHERE f.trigger_id = ?1
           ORDER BY f.fired_at DESC, f.rowid DESC LIMIT ?2"
-    ))?;
-    let rows = stmt.query_map(params![trigger_id, limit], fire_row)?;
-    rows.collect()
+    );
+    let rows = fires_of(conn, &sql, params![trigger_id, limit], |row| {
+        Ok((fire_row(row)?, ()))
+    })?;
+    Ok(rows.into_iter().map(|(fire, ())| fire).collect())
 }
 
 /// Every trigger's latest fires, newest first, for the dashboard.
 pub fn recent_fires(conn: &Connection, limit: u32) -> rusqlite::Result<Vec<TriggerFireSummary>> {
-    let mut stmt = conn.prepare(&format!(
-        "{FIRE_SELECT} ORDER BY f.fired_at DESC, f.rowid DESC LIMIT ?1"
-    ))?;
-    let rows = stmt.query_map([limit], |row| {
-        Ok(TriggerFireSummary {
-            fire: fire_row(row)?,
-            trigger_name: row.get(8)?,
-            source_type: db::text_enum(row, 9)?,
-        })
+    let sql = format!("{FIRE_SELECT} ORDER BY f.fired_at DESC, f.rowid DESC LIMIT ?1");
+    let rows = fires_of(conn, &sql, [limit], |row| {
+        Ok((fire_row(row)?, (row.get(8)?, db::text_enum(row, 9)?)))
     })?;
-    rows.collect()
+    Ok(rows
+        .into_iter()
+        .map(|(fire, (trigger_name, source_type))| TriggerFireSummary {
+            fire,
+            trigger_name,
+            source_type,
+        })
+        .collect())
 }
 
 /// Fires since `since` (epoch ms) that started an agent run, newest first,
@@ -234,16 +277,17 @@ pub fn agent_fires_since(
     since: i64,
     limit: u32,
 ) -> rusqlite::Result<Vec<(TriggerFire, String)>> {
-    let mut stmt = conn.prepare(&format!(
+    let sql = format!(
         "{FIRE_SELECT}
           WHERE t.target_type = ?1 AND f.run_id IS NOT NULL AND f.fired_at >= ?2
           ORDER BY f.fired_at DESC, f.rowid DESC LIMIT ?3"
-    ))?;
-    let rows = stmt.query_map(
+    );
+    fires_of(
+        conn,
+        &sql,
         params![TriggerTargetType::Agent.as_str(), since, limit],
         |row| Ok((fire_row(row)?, row.get::<_, String>(8)?)),
-    )?;
-    rows.collect()
+    )
 }
 
 pub fn stats(conn: &Connection, day_start: i64) -> rusqlite::Result<TriggerStats> {

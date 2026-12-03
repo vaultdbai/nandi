@@ -446,10 +446,10 @@ Shared preconditions used below:
   | Trigger                           | When               | What Nandi does                                                                |
   | --------------------------------- | ------------------ | ------------------------------------------------------------------------------ |
   | Morning digest (`morning-digest`) | Every day at 08:00 | A short brief for the day: meetings, work waiting, work in progress, deadlines |
-  | Mail check (`mail-check`)         | Weekdays at 16:00  | Looks over the day's mail for asks with no reply and promised replies          |
+  | Mail check (`mail-check`)         | Every day at 16:00 | Looks over the day's mail for asks with no reply and promised replies          |
   | Weekly retro (`weekly-retro`)     | Fridays at 17:00   | Learns from the week's corrections and proposes changes (AG-40)                |
   - They are written once, into a fresh install, in its first commit. An existing install gets a new one with the update that ships it (AG-38). A trigger the person removes stays removed. **Reset to defaults** (AG-36) puts them back as they ship.
-  - The mail check runs only while a mailbox is connected. Without one, each fire is recorded as skipped ("no mailbox is connected") and starts no run. A test fire always runs.
+  - The mail check runs only while a mailbox is connected and Nandi may read one. Without one, each fire is recorded as skipped ("no mailbox is connected", or "Nandi has no read access to this mailbox") and starts no run. A test fire always runs.
   - The email check that hands new mail to Nandi every few minutes is separate (Settings › Email).
 
 - **Where:** `src-tauri/resources/builtin-agents/nandi/triggers/`, `builtin_agents.rs` (`DEFAULT_TRIGGERS`, `seed_triggers`, `reset_default`), `repo_bootstrap.rs` (`bootstrap`), `triggers/mod.rs` (`FireGuard`), `triggers/dispatch.rs` (`process`), `email/mod.rs` (`MailCheckGuard`), `ResetNandiDialog.tsx`.

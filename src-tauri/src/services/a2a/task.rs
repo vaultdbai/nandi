@@ -1682,10 +1682,58 @@ fn service(state: &AppState) -> Result<&Arc<TaskService>, TaskError> {
         .ok_or_else(|| "The task lifecycle is unavailable".to_string())
 }
 
+/// The task's `tasks` row. A delegation that never got one (in-process,
+/// a lasting local assignment, or one that failed before a provider was
+/// picked) answers from its `delegations` row instead.
 pub async fn get_task(state: &AppState, task_id: &str) -> Result<TaskRecord, TaskError> {
-    get_row(state.db(), task_id)
-        .await?
-        .ok_or_else(|| format!("Task {task_id} not found"))
+    if let Some(record) = get_row(state.db(), task_id).await? {
+        return Ok(record);
+    }
+    let Some(delegation) = super::history::get(state.db(), task_id).await? else {
+        return Err(format!("Task {task_id} not found"));
+    };
+    let me = crate::services::network::local_instance_id(state.db())?;
+    Ok(from_delegation(&delegation, &me))
+}
+
+/// A `delegations` row seen as a task. Instances default to `me` when
+/// the row's agent IDs don't name one.
+fn from_delegation(d: &super::TaskResult, me: &str) -> TaskRecord {
+    let instance = |agent: &str| match instance_of(agent) {
+        "" => me.to_string(),
+        other => other.to_string(),
+    };
+    let state = match d.status {
+        TaskStatus::Running => TaskState::Working,
+        TaskStatus::Completed => TaskState::Completed,
+        TaskStatus::Failed => TaskState::Failed,
+        TaskStatus::Cancelled => TaskState::Cancelled,
+        TaskStatus::TimedOut => TaskState::TimedOut,
+    };
+    let updated_at = d.ended_at.unwrap_or(d.started_at);
+    TaskRecord {
+        id: d.task_id.clone(),
+        requester_instance: instance(&d.requester_agent),
+        requester_agent: d.requester_agent.clone(),
+        provider_instance: instance(&d.provider_agent),
+        provider_agent: d.provider_agent.clone(),
+        capability: d.capability.clone(),
+        input: d.input.clone(),
+        state,
+        eta_seconds: None,
+        deadline: None,
+        priority: 0,
+        created_at: d.started_at,
+        updated_at,
+        acknowledged_at: None,
+        completed_at: d.ended_at,
+        error: d.error.clone(),
+        result: (!d.output.is_null()).then(|| d.output.clone()),
+        parent_task_id: None,
+        source_kind: TaskSourceKind::Direct,
+        attempt_number: 1,
+        previous_attempt_id: None,
+    }
 }
 
 pub async fn list_tasks(

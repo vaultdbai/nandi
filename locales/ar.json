@@ -3135,6 +3135,7 @@
   "delegationThread.title": "التفويض",
   "delegationThread.heading": "التفويض: {{capability}}",
   "delegationThread.loadFailed": "تعذّر تحميل هذه المهمة: {{error}}",
+  "delegationThread.notFound": "هذه المهمة غير مسجلة على هذا الكمبيوتر. ربما حُذفت، أو لم تُرسل أبدًا.",
   "delegationThread.partial": "تعذّر تحميل جزء من السلسلة: {{error}}",
   "delegationThread.threadLabel": "سلسلة المهمة",
   "delegationThread.parties": "{{requester}} ← {{provider}}",

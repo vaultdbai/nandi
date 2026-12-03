@@ -280,6 +280,9 @@ pub struct CheckState {
     pub needs_sign_in: bool,
     #[serde(default)]
     pub error: Option<String>,
+    /// The last check read nothing: this email run was still queued
+    #[serde(default)]
+    pub waiting_on_run: Option<String>,
 }
 
 #[cfg(test)]

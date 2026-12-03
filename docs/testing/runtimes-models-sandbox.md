@@ -598,8 +598,8 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Preconditions:** Docker, AWS sign-in, image pullable.
 - **Steps:** 1. Pick a Llama model, Start gateway. 2. `docker ps`. 3. Run a `runtime: claude-code` agent with `runtime_config.gateway: litellm`. 4. Stop.
 - **Expected:** Ready within 90 s; container on `127.0.0.1:4000`; `docker inspect nandi-litellm` lists only `nandi-harness`; agent run goes through it with no model hosts opened on the proxy (SB-15) and no master key in the agent container's env; Stop removes it.
-- **Edge / negative cases:** invalid model id rejected (`valid_model_id`); readiness timeout; agent needing a different model restarts it; a call to a LiteLLM admin route through the proxy gets 404.
-- **Automation:** Covered by: `gateway.rs` tests | Layer: manual | Gap: none.
+- **Edge / negative cases:** invalid model id rejected (`valid_model_id`); readiness timeout; agent needing a different model restarts it; a call to a LiteLLM admin route through the proxy gets 404. A second Nandi with another `NANDI_HOME` starts `nandi-litellm-<tag>` on a free port and leaves the first home's `nandi-litellm` running, with its own AWS identity.
+- **Automation:** Covered by: `gateway.rs` tests (`the_default_home_keeps_its_gateway_and_others_get_their_own`, `a_service_touches_only_its_own_container_and_port`) | Layer: manual | Gap: two homes side by side with Docker are by hand.
 - **Needs relay:** no
 - **Status:** Shipped
 

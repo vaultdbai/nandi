@@ -297,15 +297,40 @@ pub(super) async fn run_call(
         }
         Engine::Canned(canned) => {
             tokio::time::sleep(canned.token_delay() * 4).await;
+            // What the proxy refused the page, as `browser::call` notes it
+            if let Some((pilot, _)) = pilots::sites::requested_page(&call.tool, &call.args) {
+                let refused = canned.refused_hosts(call);
+                if !refused.is_empty() {
+                    let browser = pilots::browser::identity(&pilot, &ctx.agent_id);
+                    pilots::sites::need(&browser, &refused);
+                }
+            }
             canned.execute(call)
         }
         Engine::Llm => execute_tool(deps, ctx, call).await?,
     };
+    // A page that didn't open because the proxy refused hosts it needed:
+    // the card to allow them comes now, in this call, and the call runs
+    // again once the person answers. Never a dead end.
+    if page_needs_sites(ctx, call, &outcome) {
+        if let Verdict::Wait = gate.decide(call).await? {
+            return Ok(false);
+        }
+    }
     bus.tool_result(ctx, call, &outcome).await?;
     if let (Some((_, file)), false) = (&screenshot, outcome.is_error) {
         crate::services::run_plan::tool::link_screenshot(bus, ctx, file).await;
     }
     Ok(true)
+}
+
+/// Whether `call` opened no page and its browser needs hosts nobody was
+/// asked about yet
+fn page_needs_sites(ctx: &RunContext, call: &PlannedCall, outcome: &ToolOutcome) -> bool {
+    outcome.is_error
+        && pilots::sites::requested_page(&call.tool, &call.args).is_some_and(|(pilot, _)| {
+            pilots::sites::has_needed(&pilots::browser::identity(&pilot, &ctx.agent_id))
+        })
 }
 
 /// `call` (the browser's screenshot) saving to `browser/<run>/<step>-<n>.png`

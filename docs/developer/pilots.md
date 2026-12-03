@@ -116,11 +116,18 @@ the proxy refuses browser:<agent> a tunnel ─▶ egress::RefusedSite (sites::Si
   ─▶ sites::note_refused(identity, host): askable hosts only, each once, for 2 minutes
 browser::call returns ─▶ of the hosts refused while it ran (refused_since), those the page asked for
   (its browser_network_requests list; Chrome's own connections never count), not put on a card
-  in the last 10 minutes (was_asked), not allowed yet and admitted by policies (needed_hosts)
+  in the last 10 minutes (was_asked; skipped when the page didn't open), not allowed yet and
+  admitted by policies (needed_hosts)
   ─▶ sites::need(identity, hosts), and the reply: "### Sites this page needs … Open the page again …"
+the page didn't open (an error) and hosts are needed ─▶ the same call is gated again
+  (tool_calls::page_needs_sites): the card comes now, as `<call>#access:<host>`, and the call
+  runs again once the person answers. Never a dead end
 the agent's next browser_navigate / browser_tabs new ─▶ site_decision
   ─▶ the page's own host (if not allowed) + sites::take_needed(identity), each:
        allowed once earlier in the run ─▶ allowed again; refused earlier ─▶ left out (the page's own: refused)
+       a card that expired unanswered ─▶ asked again (only Don't allow is a no)
+       "open" is decided as the browser decides: https needs a tunnel rule (a GET-only rule
+       doesn't open it), http a GET
        past a policy's ceiling ─▶ left out
   ─▶ one card: site.host = the first, site.also = the rest; reason "The page on <host> needs them to load"
 one yes ─▶ SiteAccess::grant_hosts (every host, with *.host if subdomains): once for the run, or all into agent.md

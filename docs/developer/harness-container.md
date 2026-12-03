@@ -144,7 +144,10 @@ and others on Bedrock, Nandi runs the official LiteLLM image
 (`ghcr.io/berriai/litellm:v1.102.0`, `services/harness/gateway.rs`):
 
 - Container `nandi-litellm` on the `nandi-harness` network, published on
-  `127.0.0.1:4000`
+  `127.0.0.1:4000`. Another `NANDI_HOME` gets its own: `nandi-litellm-<instance tag>`
+  on a free loopback port (`GatewayHome`), its config under its own home, its
+  own master key and AWS identity. A home only ever removes its own gateway.
+  The `nandi-harness` network stays shared (created if missing)
 - Config rendered from `litellm-config-template.yaml`. Model aliases
   `nandi-bedrock` and `nandi-bedrock-small` map to `bedrock/<model>`, and the
   file holds no secrets.

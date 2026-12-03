@@ -553,8 +553,8 @@ pub fn connected(state: &AppState) -> Vec<MailboxId> {
         .collect()
 }
 
-/// Holds Nandi's mail check trigger while no mailbox is connected, so it
-/// runs only once there is mail to look at
+/// Holds Nandi's mail check trigger while no mailbox is connected or
+/// Nandi may read none, so it runs only once there is mail to look at
 pub struct MailCheckGuard(WeakAppState);
 
 impl MailCheckGuard {
@@ -569,11 +569,17 @@ impl FireGuard for MailCheckGuard {
             return None;
         }
         let state = self.0.upgrade()?;
-        connected(&state)
+        if connected(&state).is_empty() {
+            return Some("Skipped: no mailbox is connected".to_string());
+        }
+        granted(&state, DEFAULT_AGENT)
             .is_empty()
-            .then(|| "Skipped: no mailbox is connected".to_string())
+            .then(|| format!("Skipped: {NO_READ_ACCESS}"))
     }
 }
+
+/// A connected mailbox's error when Nandi's read grant doesn't cover it
+const NO_READ_ACCESS: &str = "Nandi has no read access to this mailbox";
 
 pub async fn status(state: &AppState) -> EmailStatus {
     let email = state.email();
@@ -629,7 +635,8 @@ pub async fn status(state: &AppState) -> EmailStatus {
             },
         });
     }
-    let any_active = settings.mailboxes().any(|a| !a.paused);
+    // A check reads only what Nandi may read: no grant, no next check
+    let any_active = granted(state, DEFAULT_AGENT).iter().any(|a| !a.paused);
     EmailStatus {
         providers,
         mailboxes,
@@ -1147,7 +1154,16 @@ async fn check_with(state: &AppState, mode: CheckMode) -> CheckOutcome {
         .collect();
     email.schedule_next(settings.interval_minutes);
     if accounts.is_empty() {
+        note_no_read_access(state, &settings).await;
         return CheckOutcome::default();
+    }
+    // The last hand-over still waits in Nandi's queue: another run would
+    // only stack behind it. The cursors stay, so nothing is skipped.
+    if mode == CheckMode::New {
+        if let Some(run_id) = last_run_still_queued(state, &accounts).await {
+            note_waiting(state, &accounts, &run_id).await;
+            return CheckOutcome::default();
+        }
     }
     email.checking.store(true, Ordering::SeqCst);
     emit_changed(state);
@@ -1156,6 +1172,70 @@ async fn check_with(state: &AppState, mode: CheckMode) -> CheckOutcome {
     email.schedule_next(settings.interval_minutes);
     emit_changed(state);
     outcome
+}
+
+/// Connected, unpaused mailboxes Nandi's read grant doesn't cover say so
+async fn note_no_read_access(state: &AppState, settings: &EmailSettings) {
+    let readable: Vec<MailboxId> = granted(state, DEFAULT_AGENT)
+        .iter()
+        .map(EmailAccount::id)
+        .collect();
+    for account in settings.mailboxes().filter(|a| !a.paused) {
+        let id = account.id();
+        if readable.contains(&id) {
+            continue;
+        }
+        let mut check = check_state(state, &id).await;
+        if check.error.as_deref() == Some(NO_READ_ACCESS) {
+            continue;
+        }
+        check.error = Some(NO_READ_ACCESS.to_string());
+        check.last_checked_at = Some(now());
+        if let Err(e) = save_check_state(state, &id, &check).await {
+            log::warn!("Couldn't save the {} check: {e}", id.provider.name());
+        }
+    }
+}
+
+/// The newest email run these mailboxes handed over, if it is still
+/// queued (followed through compaction and retries)
+async fn last_run_still_queued(state: &AppState, accounts: &[EmailAccount]) -> Option<String> {
+    let mut runs = Vec::new();
+    for account in accounts {
+        if let Some(run) = check_state(state, &account.id()).await.last_run_id {
+            runs.push(run);
+        }
+    }
+    state
+        .db()
+        .call(move |conn| {
+            for run_id in runs {
+                if let Some(run) = crate::services::run_waiter::newest_run(conn, &run_id)? {
+                    if run.status == crate::model::RunStatus::Queued {
+                        return Ok(Some(run.id));
+                    }
+                }
+            }
+            Ok(None)
+        })
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!("Couldn't read the last email run: {e}");
+            None
+        })
+}
+
+/// Records that the check waited behind `run_id`
+async fn note_waiting(state: &AppState, accounts: &[EmailAccount], run_id: &str) {
+    log::info!("Email check waits: run {run_id} is still queued");
+    for account in accounts {
+        let id = account.id();
+        let mut check = check_state(state, &id).await;
+        check.waiting_on_run = Some(run_id.to_string());
+        if let Err(e) = save_check_state(state, &id, &check).await {
+            log::warn!("Couldn't save the {} check: {e}", id.provider.name());
+        }
+    }
 }
 
 async fn run_check(
@@ -1241,6 +1321,7 @@ async fn run_check(
             }
         }
         check.last_checked_at = Some(now());
+        check.waiting_on_run = None;
         checked.push((id, check));
     }
 
@@ -1362,11 +1443,26 @@ pub fn start_scheduler(state: &AppState) {
                 break;
             };
             let due = lock(&state.email().next_check).is_some_and(|at| at <= now());
+            // Each pass in its own task: a panic in one is logged and the
+            // loop goes on to the next
             if due {
-                check_all(&state).await;
+                let checking = state.clone();
+                let pass = state.runtime().spawn(async move {
+                    check_all(&checking).await;
+                });
+                if let Err(e) = pass.await {
+                    log::error!("The email check failed: {e}");
+                    state.email().checking.store(false, Ordering::SeqCst);
+                }
             } else if tokio::time::Instant::now() >= next_backfill {
                 next_backfill = tokio::time::Instant::now() + backfill::BACKFILL_EVERY;
-                backfill::pass(&state).await;
+                let reading = state.clone();
+                let pass = state.runtime().spawn(async move {
+                    backfill::pass(&reading).await;
+                });
+                if let Err(e) = pass.await {
+                    log::error!("The background read of older mail failed: {e}");
+                }
             }
             let email = state.email().clone();
             drop(state);
