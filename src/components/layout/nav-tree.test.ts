@@ -39,6 +39,7 @@ const chat = (id: string, updatedAt: number): ChatSummary => ({
   createdAt: 0,
   updatedAt,
   lastMessage: null,
+  state: 'done',
 })
 
 const input = (overrides: Partial<NavTreeInput> = {}): NavTreeInput => ({

@@ -350,6 +350,27 @@ pub struct ChatSummary {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub last_message: Option<String>,
+    /// Where the chat stands, from its runs and approvals (`ChatState`)
+    pub state: ChatState,
+}
+
+/// What a chat is doing, derived from its runs and pending approvals
+/// (`db::list_chats`); never stored. Like an agent thread's status in
+/// Claude Code or LangGraph: busy, interrupted, error, idle.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, EnumString, IntoStaticStr,
+)]
+#[serde(rename_all = "camelCase")]
+#[strum(serialize_all = "snake_case")]
+pub enum ChatState {
+    /// A run waits on an approval
+    Waiting,
+    /// A run is queued or running
+    Working,
+    /// The latest run failed
+    Failed,
+    /// Nothing is going on
+    Done,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]

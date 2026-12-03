@@ -180,19 +180,45 @@ pub fn insert_chat_conversation(
         created_at: ts(now),
         updated_at: ts(now),
         last_message: None,
+        state: ChatState::Done,
     })
 }
 
 /// The person's chats with every agent, latest first: each new chat, and
-/// each agent's long-lived chat once it has a message
+/// each agent's long-lived chat once it has a message. Each carries its
+/// `ChatState`, derived in the same query (two passes over `runs`, none per
+/// chat): waiting if a live run is awaiting approval or has a pending
+/// approval, else working if one is queued or running, else failed if the
+/// latest run failed, else done.
 pub fn list_chats(conn: &Connection) -> rusqlite::Result<Vec<ChatSummary>> {
     let mut stmt = conn.prepare(
-        "SELECT c.id, c.agent_id, COALESCE(c.title, ''), c.created_at,
+        "WITH latest AS (
+             SELECT conversation_id, status FROM (
+                 SELECT conversation_id, status,
+                        ROW_NUMBER() OVER (PARTITION BY conversation_id
+                                           ORDER BY started_at DESC, rowid DESC) AS n
+                   FROM runs)
+              WHERE n = 1),
+         live AS (
+             SELECT r.conversation_id,
+                    MAX(r.status = 'awaiting_approval'
+                        OR EXISTS (SELECT 1 FROM approvals a
+                                    WHERE a.run_id = r.id AND a.status = 'pending')) AS waiting
+               FROM runs r
+              WHERE r.status IN ('queued', 'running', 'awaiting_approval')
+              GROUP BY r.conversation_id)
+         SELECT c.id, c.agent_id, COALESCE(c.title, ''), c.created_at,
                 COALESCE((SELECT MAX(created_at) FROM messages m WHERE m.conversation_id = c.id), c.created_at),
                 (SELECT content FROM messages m
                   WHERE m.conversation_id = c.id AND m.role IN ('user', 'assistant')
-                  ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1)
+                  ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1),
+                CASE WHEN live.waiting = 1 THEN 'waiting'
+                     WHEN live.conversation_id IS NOT NULL THEN 'working'
+                     WHEN latest.status = 'failed' THEN 'failed'
+                     ELSE 'done' END
            FROM conversations c
+           LEFT JOIN latest ON latest.conversation_id = c.id
+           LEFT JOIN live ON live.conversation_id = c.id
           WHERE c.agent_id != ?1
             AND (c.id LIKE 'chat:%' OR c.id LIKE 'phone:%'
                  OR (c.id = 'agent:' || c.agent_id
@@ -207,6 +233,7 @@ pub fn list_chats(conn: &Connection) -> rusqlite::Result<Vec<ChatSummary>> {
             created_at: ts(row.get(3)?),
             updated_at: ts(row.get(4)?),
             last_message: row.get(5)?,
+            state: text_enum(row, 6)?,
         })
     })?;
     rows.collect()

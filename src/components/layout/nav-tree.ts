@@ -13,6 +13,7 @@
 import type {
   AgentInfo,
   AgentStatus,
+  ChatState,
   ChatSummary,
   RunSummary,
 } from '@/lib/bindings'
@@ -110,6 +111,14 @@ function liveNodes(
   }))
 }
 
+/** A chat's dot from its state; a finished chat has none */
+const CHAT_DOTS: Record<ChatState, NavDot | undefined> = {
+  waiting: 'waiting',
+  working: 'busy',
+  failed: 'error',
+  done: undefined,
+}
+
 /** New chat, the live work, the newest chats, then My notes */
 function nandiNodes(
   chats: readonly ChatSummary[],
@@ -139,6 +148,7 @@ function nandiNodes(
       id: `chat:${chat.id}`,
       label: chatLabel(chat, agents),
       view: { kind: 'nandi', conversationId: chat.id } as View,
+      dot: CHAT_DOTS[chat.state],
     })),
   ]
 }

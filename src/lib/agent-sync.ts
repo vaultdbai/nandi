@@ -14,6 +14,7 @@ import { auditQueryKeys } from '@/hooks/useAuditLog'
 import { memberQueryKeys } from '@/hooks/useNetwork'
 import { policiesQueryKeys } from '@/hooks/usePolicies'
 import { runPlanQueryKeys } from '@/hooks/useRunPlan'
+import { chatsQueryKey } from '@/hooks/useChats'
 import { runsQueryKeys } from '@/hooks/useRuns'
 import { sharedQueryKeys } from '@/hooks/useSharedAgents'
 import i18n from '@/i18n/config'
@@ -224,6 +225,13 @@ export function handleEvent(event: StoreEvent) {
       debounce('dashboard', () => void loadDashboard())
       refreshRunHistory()
     }
+  }
+  // An approval asked or decided moves its chat between Waiting and Working
+  if (event.type === 'approvalRequest' || event.type === 'approvalResolved') {
+    debounce(
+      'chats',
+      () => void queryClient.invalidateQueries({ queryKey: chatsQueryKey })
+    )
   }
   // Run Detail follows its run live: every step, not just the end
   const runId = runIdOf(event)

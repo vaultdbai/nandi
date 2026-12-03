@@ -1329,14 +1329,14 @@ Shared preconditions used below:
 
 ### CH-34 — The Nandi home: one place to talk
 
-- **What:** One sidebar item, **Nandi** (the sitting bison), replaces the Nandi item and Ask. Like every chat app, the message box (**What should I do?**) is pinned at the bottom, with the example asks ("Try asking": What's waiting for me?, What did my agents do today?, and two things to build) right above it; tapping one sends it. Above them, scrolling: **Live** (what needs you, then what's working; CH-30), then **Recent**: the last 10 chats with any agent, newest first. A chat can be pinned (the pin button) to stay in Recent; the rest fold under "N older chats". Sending from the composer makes a new chat: its own conversation with Nandi (`chat:<id>`), named by its first message, opened at once. A chat shows its messages as they stream (steps folded), Stop while it works, approval cards decided in place, and a composer for the next turn. Nandi's long-lived conversation from before (`agent:nandi`) is one chat in Recent, "Earlier chats with Nandi", unchanged. **Nandi's settings** opens Nandi's agent page. Home's **Ask Nandi…** and the palette's **New chat** start a Nandi chat too. The sidebar lists New chat, the live work, the five latest chats and My notes under Nandi. Ask's editor stays reachable through **Edit in Ask** on an agent's page; Ask is no longer a sidebar item.
+- **What:** One sidebar item, **Nandi** (the sitting bison), replaces the Nandi item and Ask. Like every chat app, the message box (**What should I do?**) is pinned at the bottom, with the example asks ("Try asking": What's waiting for me?, What did my agents do today?, and two things to build) right above it; tapping one sends it. Above them, scrolling: **Live** (what needs you, then what's working; CH-30), then the person's chats in sections by state (CH-40). The **Done** section shows the last 10 chats with any agent, newest first; a chat can be pinned (the pin button) to stay there, and the rest fold under "N older chats". Sending from the composer makes a new chat: its own conversation with Nandi (`chat:<id>`), named by its first message, opened at once. A chat shows its messages as they stream (steps folded), Stop while it works, approval cards decided in place, and a composer for the next turn. Nandi's long-lived conversation from before (`agent:nandi`) is one chat in Recent, "Earlier chats with Nandi", unchanged. **Nandi's settings** opens Nandi's agent page. Home's **Ask Nandi…** and the palette's **New chat** start a Nandi chat too. The sidebar lists New chat, the live work, the five latest chats and My notes under Nandi. Ask's editor stays reachable through **Edit in Ask** on an agent's page; Ask is no longer a sidebar item.
 - **Where:** `src/components/nandi/` (`NandiView.tsx`, `nandi-home-model.ts`), `src/store/chat-pins-store.ts` (pins, this computer only), `src/hooks/useChats.ts`, the `nandi` view (`navigation-store.ts`), `nav-tree.ts`. Data: `create_chat`, `send_chat_message` (`src-tauri/src/rpc/chat.rs`, `services/chat.rs`, `chat_agent` refuses a conversation that isn't one of the person's chats), `list_chats` (`rpc/snapshots.rs`, `db::list_chats`), `get_conversation` reads chats. No schema change: a chat is a `conversations` row.
 - **Preconditions:** Model key.
 - **Steps:**
   1. Open Nandi; type "What's waiting for me?" and send.
   2. Go back to Nandi; send another message.
   3. Pin the first chat; make 10 more chats.
-- **Expected:** Each send makes its own chat, named by its message, listed under Recent newest first. The pinned chat stays in Recent; the oldest unpinned ones fold under "older chats". Earlier messages with Nandi are in "Earlier chats with Nandi". Each chat's turns run as Nandi with its own grants.
+- **Expected:** Each send makes its own chat, named by its message, listed newest first. The pinned chat stays in Done; the oldest unpinned ones fold under "older chats". Earlier messages with Nandi are in "Earlier chats with Nandi". Each chat's turns run as Nandi with its own grants.
 - **Edge / negative cases:**
   - `send_chat_message` to a task's, a check's or Ask's conversation is refused ("That chat was not found").
   - Pins are kept on this computer only; with storage blocked they last until the app closes.
@@ -1418,6 +1418,20 @@ Shared preconditions used below:
 - **Edge / negative cases:** No relay: the `@` list shows agents only. A group with only the person: "Nobody else is in that group yet". A relay one version back follows the existing ask's rules.
 - **Automation:** Covered by: Rust `services::people_ask::tests` (names, a group but me, no relay keeps nothing, the message reads back with its asks and tells the model); `src/components/ask/mention-model.test.ts` (`mentionables`, people and group targets), `src/components/agent-console/person-ask-model.test.ts` | Layer: unit | Gap: no two-person relay test of the card.
 - **Needs relay:** yes
+
+### CH-40 — Chats grouped by state
+
+- **What:** A chat's state is derived, never stored: **Waiting** (a live run is awaiting approval, or a pending approval belongs to a live run), **Working** (a run is queued or running), **Failed** (the latest run failed), **Done** (everything else, a stopped run included). Waiting wins over Working. The Nandi home lists the chats in sections in that order, hiding empty ones, each chat with a small state pill; pinned chats lead their section, and Done folds past ten as before. The sidebar's latest chats (still the five newest) show a dot: warning for Waiting, pulsing blue for Working, red for Failed, none for Done. The list refreshes on run events, so a chat moves section as its run starts, waits and ends.
+- **Where:** `db::list_chats` (`src-tauri/src/db/conversations.rs`, one query with two CTEs over `runs`), `ChatState` and `ChatSummary.state` (`model.rs`), `src/components/nandi/` (`NandiView.tsx`, `ChatStatePill.tsx`, `groupChatsByState` in `nandi-home-model.ts`), `nav-tree.ts` (`CHAT_DOTS`), `src/hooks/useChats.ts`. No migration.
+- **Preconditions:** Model key; a tool that needs approval.
+- **Steps:**
+  1. Start a chat that asks for an approval; open the Nandi home.
+  2. Approve it and let the run end.
+  3. Start a chat that fails (for example with no usable model).
+- **Expected:** The first chat is under Waiting with a warning pill (and a dot in the sidebar), moves to Working after the approval, then to Done. The failed one is under Failed. Sections with no chats are not shown.
+- **Edge / negative cases:** An approval left pending on a finished run does not keep a chat in Waiting. A chat whose latest run succeeded after an earlier failure is Done. A chat with no runs is Done.
+- **Automation:** Covered by: Rust `db::tests::a_chat_states_waiting_working_failed_or_done_from_its_runs_and_approvals`, `nandi-home-model.test.ts` (`groupChatsByState`) | Layer: unit | Gap: no component test for the sections.
+- **Needs relay:** no
 
 ## Runs, Run Detail and audit
 

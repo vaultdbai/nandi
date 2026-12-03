@@ -3,6 +3,7 @@ import type { AgentInfo, ChatSummary } from '@/lib/bindings'
 import {
   chatAgentId,
   chatLabel,
+  groupChatsByState,
   isLongChat,
   isPhoneChat,
   plainPreview,
@@ -17,6 +18,7 @@ const chat = (id: string, updatedAt: number, over = {}): ChatSummary => ({
   createdAt: 0,
   updatedAt,
   lastMessage: null,
+  state: 'done',
   ...over,
 })
 
@@ -108,5 +110,39 @@ describe('isPhoneChat', () => {
   it('is a chat asked from a paired phone', () => {
     expect(isPhoneChat({ id: 'phone:device.1:abc' })).toBe(true)
     expect(isPhoneChat({ id: 'chat:abc' })).toBe(false)
+  })
+})
+
+describe('groupChatsByState', () => {
+  it('orders the sections waiting, working, failed, done and drops empty ones', () => {
+    const chats = [
+      chat('a', 1, { state: 'done' }),
+      chat('b', 2, { state: 'waiting' }),
+      chat('c', 3, { state: 'failed' }),
+      chat('d', 4, { state: 'done' }),
+    ]
+    const groups = groupChatsByState(chats, [])
+    expect(groups.map(g => g.state)).toEqual(['waiting', 'failed', 'done'])
+    expect(groups.map(g => g.chats.map(c => c.id))).toEqual([
+      ['b'],
+      ['c'],
+      ['d', 'a'],
+    ])
+  })
+
+  it('keeps pinned chats first inside their own section only', () => {
+    const chats = [
+      chat('new', 9, { state: 'working' }),
+      chat('old', 1, { state: 'working' }),
+      chat('pin', 0, { state: 'working' }),
+      chat('other', 5, { state: 'done' }),
+    ]
+    const groups = groupChatsByState(chats, ['pin', 'other'])
+    expect(groups[0]?.chats.map(c => c.id)).toEqual(['pin', 'new', 'old'])
+    expect(groups[1]?.chats.map(c => c.id)).toEqual(['other'])
+  })
+
+  it('has no sections for no chats', () => {
+    expect(groupChatsByState([], [])).toEqual([])
   })
 })

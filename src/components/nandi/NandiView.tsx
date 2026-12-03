@@ -50,10 +50,12 @@ import { useConversation } from '@/store/agent-store'
 import { useChatPinsStore } from '@/store/chat-pins-store'
 import { useNavigationStore } from '@/store/navigation-store'
 import { AgentMark, NandiMark } from './AgentMark'
+import { ChatStatePill } from './ChatStatePill'
 import { Examples } from './Examples'
 import {
   chatAgentId,
   chatLabel,
+  groupChatsByState,
   isPhoneChat,
   plainPreview,
   recentChats,
@@ -205,54 +207,66 @@ function Welcome({ name }: { name: string }) {
   )
 }
 
-/** Recent: pinned chats, then the newest, ten in all; the rest folded */
+/**
+ * The chats in sections by state: Waiting, Working, Failed, then Done
+ * (empty ones hidden). Pinned chats lead their section. Done keeps the
+ * newest ten (pinned ones always stay) and folds the rest.
+ */
 function RecentChats({ agents }: { agents: readonly AgentInfo[] }) {
   const { t } = useTranslation()
   const chats = useChats().data ?? []
   const pinned = useChatPinsStore(state => state.pinned)
-  const { recent, older } = recentChats(chats, pinned)
+  const sections = groupChatsByState(chats, pinned)
   if (chats.length === 0) return null
 
   return (
-    <section aria-labelledby="recent-chats-heading">
-      <h2
-        id="recent-chats-heading"
-        className="px-1 pb-1 text-xs font-medium text-muted-foreground"
-      >
-        {t('nandiHome.recent')}
-      </h2>
-      <ul aria-label={t('nandiHome.recent')} className="flex flex-col gap-1">
-        {recent.map(chat => (
-          <li key={chat.id}>
-            <ChatRow
-              chat={chat}
-              agents={agents}
-              pinned={pinned.includes(chat.id)}
-            />
-          </li>
-        ))}
-      </ul>
-      {older.length > 0 && (
-        <Collapsible className="mt-2">
-          <CollapsibleTrigger className="group flex items-center gap-1 px-1 text-xs text-muted-foreground hover:text-foreground">
-            <ChevronRight
-              aria-hidden
-              className="size-3.5 transition-transform group-data-[state=open]:rotate-90 rtl:rotate-180"
-            />
-            {t('nandiHome.older', { count: older.length })}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <ul className="mt-1 flex flex-col gap-1">
-              {older.map(chat => (
+    <div aria-label={t('nandiHome.states')} className="flex flex-col gap-4">
+      {sections.map(section => {
+        const { recent, older } =
+          section.state === 'done'
+            ? recentChats(section.chats, pinned)
+            : { recent: section.chats, older: [] }
+        const heading = t(`nandiHome.state.${section.state}`)
+        return (
+          <section key={section.state} aria-label={heading}>
+            <h2 className="px-1 pb-1 text-xs font-medium text-muted-foreground">
+              {heading}
+            </h2>
+            <ul className="flex flex-col gap-1">
+              {recent.map(chat => (
                 <li key={chat.id}>
-                  <ChatRow chat={chat} agents={agents} pinned={false} />
+                  <ChatRow
+                    chat={chat}
+                    agents={agents}
+                    pinned={pinned.includes(chat.id)}
+                  />
                 </li>
               ))}
             </ul>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-    </section>
+            {older.length > 0 && (
+              <Collapsible className="mt-2">
+                <CollapsibleTrigger className="group flex items-center gap-1 px-1 text-xs text-muted-foreground hover:text-foreground">
+                  <ChevronRight
+                    aria-hidden
+                    className="size-3.5 transition-transform group-data-[state=open]:rotate-90 rtl:rotate-180"
+                  />
+                  {t('nandiHome.older', { count: older.length })}
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {older.map(chat => (
+                      <li key={chat.id}>
+                        <ChatRow chat={chat} agents={agents} pinned={false} />
+                      </li>
+                    ))}
+                  </ul>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+          </section>
+        )
+      })}
+    </div>
   )
 }
 
@@ -295,6 +309,7 @@ export function ChatRow({
               .join(' · ')}
           </span>
         </span>
+        <ChatStatePill state={chat.state} />
         <span className="shrink-0 text-xs text-muted-foreground">
           {formatRelativeTime(chat.updatedAt, i18n.language)}
         </span>

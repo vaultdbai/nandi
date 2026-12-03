@@ -5923,6 +5923,28 @@ export type ChatMessage = { kind: "user"; id: string; runId: string | null; crea
  */
 { kind: "approval"; id: string; runId: string | null; createdAt: number; tool: string; args: JsonValue; status: ApprovalStatus; expiresAt: number | null } | { kind: "error"; id: string; runId: string | null; createdAt: number; content: string }
 /**
+ * What a chat is doing, derived from its runs and pending approvals
+ * (`db::list_chats`); never stored. Like an agent thread's status in
+ * Claude Code or LangGraph: busy, interrupted, error, idle.
+ */
+export type ChatState = 
+/**
+ * A run waits on an approval
+ */
+"waiting" | 
+/**
+ * A run is queued or running
+ */
+"working" | 
+/**
+ * The latest run failed
+ */
+"failed" | 
+/**
+ * Nothing is going on
+ */
+"done"
+/**
  * One chat with an agent, as the Nandi home lists it: a new chat
  * (`chat:<id>`) or an agent's long-lived one (`agent:<id>`)
  */
@@ -5930,7 +5952,11 @@ export type ChatSummary = { id: string; agentId: string;
 /**
  * Empty until its first message names it
  */
-title: string; createdAt: number; updatedAt: number; lastMessage: string | null }
+title: string; createdAt: number; updatedAt: number; lastMessage: string | null; 
+/**
+ * Where the chat stands, from its runs and approvals (`ChatState`)
+ */
+state: ChatState }
 export type CheckId = "dockerInstalled" | "dockerRunning" | "wsl" | "virtualization" | "disk" | "images"
 /**
  * Why a check is in its state: the UI picks its sentence and steps by it
