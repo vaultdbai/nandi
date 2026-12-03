@@ -45,7 +45,7 @@ pub mod session;
 pub mod store;
 pub mod wire;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 mod tests;
 
 use std::sync::atomic::{AtomicU64, Ordering};

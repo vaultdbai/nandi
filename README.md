@@ -108,18 +108,28 @@ Model calls are the cost that grows. Running every agent, tool and coding CLI in
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org) 20+
-- [pnpm](https://pnpm.io) 9+ (`corepack enable`)
-- [Rust](https://rustup.rs) (latest stable)
-- [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your platform
-- [Docker](https://docs.docker.com/get-docker/) running locally (Docker Desktop on macOS/Windows)
+| Tool                                                                | Version                                                                                                                             |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| [Rust](https://rustup.rs)                                           | 1.98.1, pinned in `rust-toolchain.toml`: rustup installs it itself                                                                  |
+| [Node.js](https://nodejs.org)                                       | The version in `.node-version` (24)                                                                                                 |
+| [pnpm](https://pnpm.io)                                             | 9+ (`corepack enable`)                                                                                                              |
+| [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) | For your OS: WebView2 and the MSVC build tools on Windows, Xcode command line tools on macOS, `webkit2gtk-4.1` and friends on Linux |
+| [Docker](https://docs.docker.com/get-docker/)                       | Running locally, to run agents (not needed to build)                                                                                |
 
-### Run
+### Build and run
+
+Clone this repo alone. No sibling folders and no other repo are needed.
 
 ```bash
+git clone https://github.com/vaultdbai/nandi.git
+cd nandi
 pnpm install
 pnpm run tauri:dev
 ```
+
+To check your build without the app window: `cargo build --manifest-path src-tauri/Cargo.toml`, then `pnpm run test:offline`.
+
+The relay is optional. You don't need it to build or run Nandi. Only the maintainers' relay tests (`pnpm run test:relay`) use it.
 
 ## Development
 
@@ -127,7 +137,8 @@ pnpm run tauri:dev
 | ------------------------ | ------------------------------------------------------ |
 | `pnpm run tauri:dev`     | Run the desktop app in development mode                |
 | `pnpm run test:run`      | Run frontend tests                                     |
-| `pnpm run rust:test`     | Run Rust tests                                         |
+| `pnpm run rust:test`     | Run Rust tests (those that need no relay)              |
+| `pnpm run test:relay`    | Run all Rust tests, with the relay (maintainers)       |
 | `pnpm run rust:bindings` | Regenerate TypeScript bindings for Tauri commands      |
 | `pnpm run check:all`     | Full quality gate (types, lint, format, clippy, tests) |
 

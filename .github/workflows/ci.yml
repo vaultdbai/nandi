@@ -28,10 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # src-tauri/Cargo.toml's [patch] paths expect the sibling repos next to
-      # this one: ../nandi-spec (public) and ../nandi-relay (private; the
-      # app's tests use it as a dev-dependency). Checkout only writes inside
-      # the workspace, so they're moved up one level.
+      # `pnpm run test:relay` expects the sibling repos next to this one:
+      # ../nandi-spec (public) and ../nandi-relay (private), for the tests
+      # that run against the real relay. Checkout only writes inside the
+      # workspace, so they're moved up one level.
       - name: Check out nandi-spec
         uses: actions/checkout@v4
         with:
@@ -126,7 +126,7 @@ jobs:
       # rustc jobs keep peak memory down on the small runner (see "Make room
       # for the Rust build")
       - name: Rust tests
-        run: pnpm run rust:test
+        run: pnpm run test:relay
         env:
           CARGO_BUILD_JOBS: 2
 
@@ -135,6 +135,70 @@ jobs:
       # endpoints answer "not connected" (AGENTS.md, Works Without the Relay)
       - name: Offline suite
         run: pnpm run test:offline
+
+  # The proof that an outsider can build Nandi: this repo alone, no sibling
+  # folders, no deploy key, no access to the private relay
+  clean-clone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # The manifest and lock file must never name the private relay: that
+      # is what keeps an outside clone buildable
+      - name: Cargo files do not name the relay
+        shell: bash
+        run: |
+          if grep -n "nandi-relay" src-tauri/Cargo.toml src-tauri/Cargo.lock; then
+            echo "::error::src-tauri/Cargo.toml and Cargo.lock must not name nandi-relay (see relay-tests.toml)"
+            exit 1
+          fi
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y             build-essential curl wget file pkg-config patchelf             libwebkit2gtk-4.1-dev libxdo-dev libssl-dev             libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+
+      - name: Make room for the Rust build
+        timeout-minutes: 10
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a
+          sudo rm -f /mnt/swapfile
+          sudo fallocate -l 12G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          df -h / /mnt
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+          cache: 'pnpm'
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `tauri::generate_context!` needs `frontendDist` (../dist) to exist
+      - name: Build frontend
+        run: pnpm run build
+
+      - name: Build the app
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml
+        env:
+          CARGO_BUILD_JOBS: 2
+
+      - name: Offline suite
+        run: pnpm run test:offline
+        env:
+          CARGO_BUILD_JOBS: 2
 
   # The container's isolation claims against real Docker and the published
   # sandbox images (`src-tauri/src/sandbox_suite.rs`, docs/testing SB-01,

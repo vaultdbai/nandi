@@ -273,7 +273,7 @@ fn strip_times(
     (capabilities, tools)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 mod tests {
     use std::net::SocketAddr;
 

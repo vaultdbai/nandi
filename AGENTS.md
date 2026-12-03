@@ -12,7 +12,7 @@ Nandi is the desktop agent runner (Apache-2.0): Tauri v2, React 19, Rust, pnpm. 
 - Review `docs/developer/architecture-guide.md` for high-level patterns
 - Check `docs/developer/README.md` for the full documentation index
 - Check git status and project structure
-- Clone nandi-spec and nandi-relay next to this repo (`../`) to build and run the Rust tests. `src-tauri/Cargo.toml` patches them to `../nandi-spec` and `../nandi-relay`
+- This repo builds on its own: no siblings needed. `src-tauri/Cargo.toml` pins nandi-spec to a tag and never names the relay (CI fails if it does). Clone nandi-relay (private) and nandi-spec next to this repo (`../`) only to run the relay tests (`pnpm run test:relay`) or to change the spec together with the app (`src-tauri/.cargo/config.toml` shows the patch)
 
 ### Development Practices
 
@@ -23,7 +23,7 @@ Nandi is the desktop agent runner (Apache-2.0): Tauri v2, React 19, Rust, pnpm. 
 2. **Follow Established Patterns**: Use patterns from this file and `docs/developer`
 3. **Match Code Style**: Follow existing formatting and patterns
 4. **Test Coverage**: Write comprehensive tests for business logic
-5. **Quality Gates**: Run `pnpm run check:all` after significant changes, and `pnpm run test:offline` when relay or startup code changed
+5. **Quality Gates**: Run `pnpm run check:all` after significant changes (it runs the relay tests when `../nandi-relay` exists, and says so when it skips them), and `pnpm run test:offline` when relay or startup code changed
 6. **No Dev Server**: Ask the user to run it and report back
 7. **No Unsolicited Commits**: Only when explicitly requested. Never force-push
 8. **Conventional Commits**: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`, with a scope where it helps (`fix(network): ...`)

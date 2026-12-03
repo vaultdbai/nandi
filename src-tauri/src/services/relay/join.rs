@@ -316,6 +316,6 @@ pub(super) fn enroll_endpoint(relay_url: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 #[path = "join_tests.rs"]
 mod tests;

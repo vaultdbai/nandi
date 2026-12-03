@@ -47,12 +47,13 @@ regex = "1"
 specta = { version = "=2.0.0-rc.22", features = ["derive", "serde_json"] }
 tauri-specta = { version = "=2.0.0-rc.21", features = ["typescript"] }
 specta-typescript = "=0.0.9"
-# The relay wire protocol, shared with the relay (vaultdbai/nandi-spec, MIT);
-# see the `[patch]` below for development builds
-nandi-protocol = { git = "https://github.com/vaultdbai/nandi-spec", branch = "main", features = ["specta"] }
+# The relay wire protocol, shared with the relay (vaultdbai/nandi-spec, MIT),
+# pinned to the tag this app was tested with. To work on the spec at the same
+# time, see `.cargo/config.toml`
+nandi-protocol = { git = "https://github.com/vaultdbai/nandi-spec", tag = "v0.3.0", features = ["specta"] }
 # Per-device keys and the end-to-end seal (nandi-seal-v1, MIT); the relay
 # never links it
-nandi-seal = { git = "https://github.com/vaultdbai/nandi-spec", branch = "main" }
+nandi-seal = { git = "https://github.com/vaultdbai/nandi-spec", tag = "v0.3.0" }
 bollard = "0.21.1"
 serde_yaml = "0.9"
 dirs = "6"
@@ -146,12 +147,12 @@ bip39 = "2"
 # Lock box: passwords imported from a browser's or password manager's CSV
 csv = "1"
 
-# Development builds use a sibling checkout of nandi-spec (clone it next to
-# this repo, at `../nandi-spec`), so a protocol change and its use land
-# together. Without the patch, the git dependency above is used.
-[patch."https://github.com/vaultdbai/nandi-spec"]
-nandi-protocol = { path = "../../nandi-spec/crates/nandi-protocol" }
-nandi-seal = { path = "../../nandi-spec/crates/nandi-seal" }
+# The relay client's integration tests run against the real relay server
+# (private repo). The app never links it and this manifest
+# never names it. `pnpm run test:relay` adds it for one run from
+# `relay-tests.toml` (see docs/developer/rust-architecture.md)
+[features]
+relay-tests = []
 
 [dev-dependencies]
 tempfile = "3"
@@ -159,14 +160,6 @@ tempfile = "3"
 # self-signed certificate and its TLS server
 rcgen = "0.13"
 tokio-rustls = { version = "0.26", default-features = false }
-# The relay server (vaultdbai/nandi-relay, BUSL-1.1), for the relay client's
-# integration tests only: the app never links it (see
-# docs/developer/rust-architecture.md). The `[patch]` below uses a sibling
-# checkout at `../nandi-relay`. `testing`: its fake identity provider
-nandi-relay = { git = "https://github.com/vaultdbai/nandi-relay", branch = "main", features = ["testing"] }
-
-[patch."https://github.com/vaultdbai/nandi-relay"]
-nandi-relay = { path = "../../nandi-relay" }
 
 # The Lock box's Locked keys: Windows Hello, the OS's own prompt
 # (`services::lock_box::unlock`)

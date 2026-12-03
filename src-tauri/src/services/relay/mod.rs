@@ -60,13 +60,13 @@ pub mod token_from_0_1_0;
 pub mod unavailable;
 pub mod version;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 mod keys_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 mod older_relay_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 mod sealed_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 mod tests;
 
 use std::collections::HashSet;

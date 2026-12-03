@@ -1,0 +1,19 @@
+# Added to Cargo.toml for one `pnpm run test:relay` run, then removed again
+# (scripts/relay-tests.mjs). The committed Cargo.toml and Cargo.lock never
+# name the private relay, so an outside clone of this repo builds on its own.
+#
+# `testing`: the relay's fake identity provider and fault injection.
+
+[dev-dependencies.nandi-relay]
+git = "https://github.com/vaultdbai/nandi-relay"
+branch = "main"
+features = ["testing"]
+
+# The relay and the spec come from sibling checkouts (`../../nandi-relay` and
+# `../../nandi-spec` from here), so a change there is tested with this one.
+[patch."https://github.com/vaultdbai/nandi-relay"]
+nandi-relay = { path = "../../nandi-relay" }
+
+[patch."https://github.com/vaultdbai/nandi-spec"]
+nandi-protocol = { path = "../../nandi-spec/crates/nandi-protocol" }
+nandi-seal = { path = "../../nandi-spec/crates/nandi-seal" }

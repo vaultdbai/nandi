@@ -720,5 +720,5 @@ pub fn watch(state: &AppState, client: &Arc<dyn RelayClient>) {
         .spawn(async move { client.on_groups(handler).await });
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 mod tests;

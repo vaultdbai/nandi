@@ -67,27 +67,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # src-tauri/Cargo.toml's [patch] paths expect the sibling repos next to
-      # this one: ../nandi-spec (public) and ../nandi-relay (private; the
-      # app's tests use it as a dev-dependency). Checkout only writes inside
-      # the workspace, so they're moved up one level.
-      - name: Check out nandi-spec
-        uses: actions/checkout@v4
-        with:
-          repository: vaultdbai/nandi-spec
-          path: .siblings/nandi-spec
-
-      - name: Check out nandi-relay
-        uses: actions/checkout@v4
-        with:
-          repository: vaultdbai/nandi-relay
-          ssh-key: ${{ secrets.NANDI_RELAY_DEPLOY_KEY }}
-          path: .siblings/nandi-relay
-
-      - name: Place the sibling repos
-        shell: bash
-        run: mv .siblings/nandi-spec .siblings/nandi-relay .. && rmdir .siblings
-
+      # The release builds from this repo alone: the committed Cargo.toml
+      # pins the spec to a tag and never names the relay
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
 

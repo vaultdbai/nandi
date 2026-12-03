@@ -528,6 +528,6 @@ fn endpoint(relay_url: &str, suffix: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 #[path = "public_tests.rs"]
 mod tests;

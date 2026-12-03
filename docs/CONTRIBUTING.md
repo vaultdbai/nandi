@@ -14,17 +14,17 @@ Thank you for your interest in contributing!
 
 ### Setup
 
-Clone nandi-spec and nandi-relay next to this repo: the Rust build patches them to `../nandi-spec` and `../nandi-relay` (the relay is a test-only dev-dependency).
+Clone this repo alone. It builds and tests without the relay or any sibling folder.
 
 ```bash
 git clone https://github.com/vaultdbai/nandi.git
-git clone https://github.com/vaultdbai/nandi-spec.git
-git clone https://github.com/vaultdbai/nandi-relay.git
 cd nandi
 pnpm install
-pnpm run dev
+pnpm run tauri:dev
 pnpm run check:all
 ```
+
+`check:all` skips the tests that need the private relay server and says so. The maintainers run those with `pnpm run test:relay`, with nandi-relay cloned next to this repo.
 
 ## How to Contribute
 

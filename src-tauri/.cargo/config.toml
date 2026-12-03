@@ -1,4 +1,14 @@
-# Private GitHub repos (vaultdbai/nandi-spec) fetch with the user's own git
-# credentials
+# Git dependencies fetch with the user's own git credentials
 [net]
 git-fetch-with-cli = true
+
+# Working on the wire types (vaultdbai/nandi-spec) together with this app?
+# Put this in an untracked `src-tauri/.cargo/config.local.toml`, or pass it
+# once with `cargo --config <file>`, with nandi-spec cloned at `../../nandi-spec`:
+#
+#   [patch."https://github.com/vaultdbai/nandi-spec"]
+#   nandi-protocol = { path = "../../nandi-spec/crates/nandi-protocol" }
+#   nandi-seal = { path = "../../nandi-spec/crates/nandi-seal" }
+#
+# It changes Cargo.lock. Never commit that change. Push the spec and tag it
+# first, then point `tag = "..."` in Cargo.toml at the new tag.

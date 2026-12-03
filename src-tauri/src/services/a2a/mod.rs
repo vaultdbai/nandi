@@ -47,11 +47,11 @@ pub mod escalation;
 // Supervisor reassignment
 pub mod reassign;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 mod lifecycle_relay_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 mod relay_e2e_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 pub(crate) mod relay_world;
 #[cfg(test)]
 mod tests;

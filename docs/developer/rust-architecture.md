@@ -117,7 +117,7 @@ Everything the relay and its clients exchange lives in the `nandi-protocol` crat
 - The app re-exports each type at its old path (`services::a2a::Task`, `model::Timestamp`, `services::relay::protocol::RelayMessage`), so imports don't change. Nothing else is re-exported or aliased.
 - The crate holds data and pure methods only. App logic on these types is a free function in the app (`domain::agent_card::card_from_agent`).
 - `specta::Type` comes from the crate's `specta` feature, which `src-tauri/Cargo.toml` enables.
-- `src-tauri/Cargo.toml` depends on the git repo and `[patch]`es it to the sibling checkout `../nandi-spec`: clone nandi-spec next to this repo. A wire change is made there first (run its `cargo test` and `cargo clippy`), then used here. `src-tauri/.cargo/config.toml` sets `git-fetch-with-cli` so the private repo fetches with your git credentials.
+- `src-tauri/Cargo.toml` depends on the git repo, pinned to a release tag (`tag = "v0.3.0"`), so an outside clone builds the spec this app was tested with. A wire change is made in nandi-spec first (run its `cargo test` and `cargo clippy`), pushed and tagged, then used here by moving the tag. To work on both at once, clone nandi-spec next to this repo and add the `[patch]` shown in `src-tauri/.cargo/config.toml` (untracked: it changes `Cargo.lock`, which must not be committed). `.cargo/config.toml` also sets `git-fetch-with-cli`.
 - Serde shapes are the wire format: never rename or retype a field without a protocol version bump; add fields with `#[serde(default)]`.
 - The client trait (`RelayClient`, `Handler`) is app code, in `services/relay/client_api.rs`.
 
@@ -125,8 +125,10 @@ Everything the relay and its clients exchange lives in the `nandi-protocol` crat
 
 The relay server, its CLI, Docker image, Helm chart and the 20-user licence cap live in [vaultdbai/nandi-relay](https://github.com/vaultdbai/nandi-relay) (BUSL-1.1). This repo has only the client (`services/relay/client.rs`, `client_api.rs`, `presence.rs`, the client half of `tls.rs`).
 
-- The runner never depends on the relay at build or run time: `nandi-relay` is a `[dev-dependencies]` entry only, so the client's integration tests (`services/relay/tests.rs`, `presence.rs`) can start a real relay (`nandi_relay::{serve, serve_open, serve_with, issue_instance_token}`). `cargo tree -e normal -i nandi-relay` must print nothing.
-- Like nandi-spec, it's a git dependency `[patch]`ed to a sibling checkout, `../nandi-relay`: clone it next to this repo to run the Rust tests.
+- The runner never depends on the relay at build or run time, and neither `Cargo.toml` nor `Cargo.lock` names it (CI's "clean clone" job fails if they do), so an outside clone builds with no private access.
+- The client's integration tests (`services/relay/tests.rs`, `presence.rs`, `join_tests.rs`, `public_tests.rs`, `keys_tests.rs`, `older_relay_tests.rs`, `sealed_tests.rs`, the `a2a` relay tests, `groups/tests.rs`, `own_devices/tests.rs`) start a real relay (`nandi_relay::{serve, serve_open, serve_with, issue_instance_token}`). Each is compiled only with the empty feature `relay-tests`: `#[cfg(all(test, feature = "relay-tests"))]`. New tests that use `nandi_relay` carry the same gate.
+- `pnpm run test:relay` (`scripts/relay-tests.mjs`) runs `cargo test --features relay-tests`. For that one run it appends `src-tauri/relay-tests.toml` to `Cargo.toml` (the `nandi-relay` dev-dependency, patched to `../nandi-relay`, and nandi-spec patched to `../nandi-spec`), then restores `Cargo.toml` and `Cargo.lock`, even on an error or Ctrl+C. It needs both siblings checked out next to this repo. Extra arguments go to `cargo test`.
+- `pnpm run check:all` ends with the same script in `--or-plain` mode: with the siblings it runs the relay tests, without them it prints that it skips them and runs the plain `cargo test`. CI's `check` job runs `test:relay` with the siblings; the `clean-clone` job builds and runs `test:offline` with none.
 - Never add licence checks here; a relay's refusal (for example a full relay) reaches the user as the relay's own message.
 
 ## Platform-Specific Code
