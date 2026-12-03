@@ -41,6 +41,18 @@ export function HelpAnswerCard({
           )}
         </span>
       </p>
+      {answer.problems.length > 0 && (
+        <div className="flex flex-col gap-1" data-testid="help-problems">
+          <span className="text-xs text-muted-foreground">
+            {t('help.problemsNow')}
+          </span>
+          <ul className="list-disc ps-5 text-sm">
+            {answer.problems.map(problem => (
+              <li key={problem.id}>{problem.message}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {shown ? (
         <HelpTopicView topic={shown} onNavigate={onNavigate} />
       ) : (

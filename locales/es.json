@@ -5475,5 +5475,6 @@
   "home.problems.title": "Requiere atención",
   "home.problems.dismiss": "Descartar",
   "home.problems.retryFailed": "No se pudo reintentar: {{error}}",
-  "images.toast.seeHome": "Qué hacer"
+  "images.toast.seeHome": "Qué hacer",
+  "help.problemsNow": "Qué está fallando"
 }

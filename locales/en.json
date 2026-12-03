@@ -5475,5 +5475,6 @@
   "home.problems.title": "Needs attention",
   "home.problems.dismiss": "Dismiss",
   "home.problems.retryFailed": "Couldn't try again: {{error}}",
-  "images.toast.seeHome": "What to do"
+  "images.toast.seeHome": "What to do",
+  "help.problemsNow": "What is wrong now"
 }

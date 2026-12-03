@@ -209,6 +209,11 @@ pub(super) async fn llm_step(
                     &skill.id,
                     run_source(deps, &ctx.run_id).await,
                 ))
+                .chain(problems::tool::offered(
+                    &deps.store,
+                    &skill.id,
+                    run_source(deps, &ctx.run_id).await,
+                ))
             {
                 if !tools.iter().any(|t| t.name == spec.name) {
                     tools.push(spec);

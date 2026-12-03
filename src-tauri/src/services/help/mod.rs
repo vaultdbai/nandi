@@ -28,6 +28,8 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::services::problems::{self, Problem};
+
 /// How many other matching topics an answer suggests
 const MAX_RELATED: usize = 3;
 
@@ -73,6 +75,9 @@ pub struct HelpAnswer {
     pub reason: HelpReason,
     /// The model's error, for `ModelFailed`
     pub detail: Option<String>,
+    /// What is wrong on this computer now (Home lists the same), each with
+    /// its fix in `topic` or `related` when the fix is known
+    pub problems: Vec<Problem>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -234,7 +239,43 @@ fn ranked(question: &str, offered: Offered) -> Vec<&'static GuideTopic> {
 /// The guide's answer to `question`: the best topic and a few others, or
 /// every topic when nothing matches
 pub fn answer(question: &str, reason: HelpReason, detail: Option<String>) -> HelpAnswer {
-    answer_for(question, reason, detail, Offered::here())
+    let offered = Offered::here();
+    let answer = answer_for(question, reason, detail, offered);
+    with_problems(answer, problems::list(), offered)
+}
+
+/// `answer` with what is wrong on this computer: a user whose question
+/// matches nothing is pointed to the fix for the newest problem, and the
+/// fixes for the others come first among the related topics
+fn with_problems(mut answer: HelpAnswer, problems: Vec<Problem>, offered: Offered) -> HelpAnswer {
+    let shown = topics_for(offered);
+    let mut fixes: Vec<HelpTopic> = Vec::new();
+    for problem in &problems {
+        let topic = problem
+            .help_topic
+            .as_ref()
+            .and_then(|id| shown.iter().find(|t| &t.id == id));
+        if let Some(topic) = topic.filter(|t| !fixes.contains(t)) {
+            fixes.push(topic.clone());
+        }
+    }
+    if answer.topic.is_none() && !fixes.is_empty() {
+        answer.topic = Some(fixes.remove(0));
+    }
+    let best = answer.topic.clone();
+    let others = std::mem::take(&mut answer.related);
+    answer.related = fixes
+        .into_iter()
+        .chain(others)
+        .filter(|t| Some(t) != best.as_ref())
+        .fold(Vec::new(), |mut all, topic| {
+            if !all.contains(&topic) {
+                all.push(topic);
+            }
+            all
+        });
+    answer.problems = problems;
+    answer
 }
 
 fn answer_for(
@@ -256,6 +297,7 @@ fn answer_for(
         related,
         reason,
         detail,
+        problems: Vec::new(),
     }
 }
 

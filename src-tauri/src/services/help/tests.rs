@@ -183,3 +183,45 @@ fn a_build_without_a_feature_never_points_to_it() {
     assert!(ids(trial_only).contains(&"free-trial".to_string()));
     assert!(!ids(trial_only).contains(&"public-relay".to_string()));
 }
+
+fn problem(topic: Option<&str>) -> Problem {
+    Problem {
+        id: format!("step:{topic:?}"),
+        source: "step".into(),
+        code: crate::services::problems::ProblemCode::ImagePullFailed,
+        message: "Couldn't download it".into(),
+        help_topic: topic.map(str::to_string),
+        retry: None,
+        first_seen: 1.0,
+        last_seen: 2.0,
+    }
+}
+
+#[test]
+fn a_question_that_matches_nothing_gets_the_fix_for_the_problem() {
+    let plain = answer_for("something broke", HelpReason::NoModel, None, ALL);
+    assert_eq!(plain.topic, None);
+    let answer = with_problems(
+        plain,
+        vec![problem(Some("image-pull-failed")), problem(None)],
+        ALL,
+    );
+    assert_eq!(answer.topic.unwrap().id, "image-pull-failed");
+    assert_eq!(answer.problems.len(), 2);
+    assert!(answer.related.iter().all(|t| t.id != "image-pull-failed"));
+}
+
+#[test]
+fn a_matching_question_keeps_its_topic_and_lists_the_fixes_first() {
+    let plain = answer_for("how do I join a relay", HelpReason::NoModel, None, ALL);
+    let answer = with_problems(plain, vec![problem(Some("port-in-use"))], ALL);
+    assert_eq!(answer.topic.unwrap().id, "join-relay");
+    assert_eq!(answer.related[0].id, "port-in-use");
+}
+
+#[test]
+fn no_problems_changes_nothing() {
+    let plain = answer_for("how do I join a relay", HelpReason::NoModel, None, ALL);
+    let same = with_problems(plain.clone(), Vec::new(), ALL);
+    assert_eq!(same, plain);
+}

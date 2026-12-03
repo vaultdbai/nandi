@@ -247,7 +247,14 @@ pub fn run() {
                 Ok((addr, _)) => {
                     log::info!("Web access on http://{addr} (token in ~/.nandi/web_token)");
                 }
-                Err(e) => log::error!("Web server not started: {e}"),
+                Err(e) => {
+                    log::error!("Web server not started: {e}");
+                    services::problems::report(services::problems::Report::new(
+                        "web:server",
+                        services::problems::ProblemCode::WebServerFailed,
+                        format!("The web access server could not start: {e}"),
+                    ));
+                }
             }
             app.manage(state);
 

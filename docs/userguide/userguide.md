@@ -980,7 +980,7 @@ When something Nandi needs goes wrong on this computer, it shows at the top of *
 
 Each problem shows what really went wrong. When Nandi knows the fix, the steps are right there. **Try again** runs the failed step once more. **Dismiss** hides it until the same step fails again. When the step works, the problem goes away by itself.
 
-A relay that can't be reached is not a problem: Network › Connection shows it calmly.
+Nandi, the default agent, can see the same list. Tell it "something is broken" and it checks the problems, then walks you through the fix. It never runs commands for you. With no model connected, ask in the box and Nandi answers with the problems and the steps for the newest one. A relay that can't be reached is not a problem: Network › Connection shows it calmly.
 
 ### Common failures
 

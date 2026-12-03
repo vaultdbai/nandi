@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use serde_json::Value;
+
 use super::*;
 use crate::db::Db;
 use crate::services::events::tests::RecordingSink;
@@ -157,4 +159,76 @@ fn a_failure_another_step_already_reported_is_not_listed_twice() {
         "Couldn't download it",
     ));
     assert_eq!(problems.list().len(), 1);
+}
+
+#[test]
+fn nandis_tool_shows_each_problem_with_its_known_fix() {
+    let (problems, _sink) = recorded();
+    problems.report(pull_failed("Couldn't download it (timed out)"));
+    problems.report(Report::new(
+        "web:server",
+        ProblemCode::WebServerFailed,
+        "The web access server could not start",
+    ));
+    let now = crate::db::now_ms() as f64;
+    let seen: Vec<Value> = problems
+        .list()
+        .iter()
+        .map(|p| tool::for_model(p, now))
+        .collect();
+    let pull = seen
+        .iter()
+        .find(|p| p["id"] == "image:runtime:ImagePullFailed")
+        .unwrap();
+    assert_eq!(pull["help_topic"], "image-pull-failed");
+    assert_eq!(pull["suggestion_title"], "An image didn't download");
+    assert!(pull["suggestion"].as_str().unwrap().contains("ghcr.io"));
+    assert_eq!(pull["can_retry"], true);
+    let web = seen
+        .iter()
+        .find(|p| p["id"] == "web:server:WebServerFailed")
+        .unwrap();
+    assert!(web["suggestion"].is_null());
+    assert_eq!(web["can_retry"], false);
+}
+
+#[test]
+fn every_known_fix_has_english_words_for_nandi() {
+    for code in [
+        ProblemCode::DockerNotInstalled,
+        ProblemCode::DockerNotRunning,
+        ProblemCode::ImagePullFailed,
+        ProblemCode::NetworkCreateFailed,
+        ProblemCode::PortInUse,
+        ProblemCode::NoDiskSpace,
+    ] {
+        let topic = code.help_topic().unwrap();
+        let fix = suggestions::suggestion(topic).expect("english words");
+        assert!(!fix.answer.is_empty(), "{topic}");
+    }
+}
+
+#[test]
+fn a_step_that_no_longer_exists_is_over() {
+    let (problems, _sink) = recorded();
+    for id in ["a", "b"] {
+        problems.report(Report::new(
+            format!("trigger:{id}"),
+            ProblemCode::TriggerNotScheduled,
+            "bad schedule",
+        ));
+    }
+    problems.report(pull_failed("timed out"));
+    problems.keep_only("trigger:", &["trigger:a".to_string()]);
+    let sources: Vec<String> = problems.list().into_iter().map(|p| p.source).collect();
+    assert!(sources.contains(&"trigger:a".to_string()));
+    assert!(!sources.contains(&"trigger:b".to_string()));
+    assert!(sources.contains(&"image:runtime".to_string()));
+}
+
+#[test]
+fn a_run_for_someone_else_gets_no_problems() {
+    use crate::model::SourceType;
+    assert!(!tool::allowed_in(Some(SourceType::Agent)));
+    assert!(tool::allowed_in(None));
 }

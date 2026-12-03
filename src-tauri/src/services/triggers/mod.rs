@@ -57,6 +57,7 @@ use crate::services::agents;
 use crate::services::domain::{ChangedBy, EntityKind, TriggerId};
 use crate::services::events::{BroadcastSink, EventBus, NandiEvent};
 use crate::services::orchestrator::Orchestrators;
+use crate::services::problems::{self, ProblemCode, Report};
 use crate::services::repo_store::RepoStore;
 use crate::services::repos::Repository;
 use crate::services::secrets::Secrets;
@@ -191,6 +192,22 @@ impl FireGuard for FireGuards {
     }
 }
 
+/// The problems record's sources for triggers start with this
+const PROBLEM_PREFIX: &str = "trigger:";
+
+fn problem_source(trigger_id: &str) -> String {
+    format!("{PROBLEM_PREFIX}{trigger_id}")
+}
+
+/// Records that trigger `id` isn't running, and why
+fn not_scheduled(source: &str, id: &str, error: &str) {
+    problems::report(Report::new(
+        source,
+        ProblemCode::TriggerNotScheduled,
+        format!("The trigger {id} isn't running: {error}"),
+    ));
+}
+
 impl TriggerEngine {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -294,6 +311,8 @@ impl TriggerEngine {
         }
         sources.files.clear();
         for trigger in list.iter().filter(|t| t.enabled) {
+            let source = problem_source(&trigger.id);
+            let before = sources.schedules.len() + sources.files.len();
             match trigger.source_type {
                 TriggerSourceType::Cron => {
                     let job = schema::cron_config(&trigger.source_config)
@@ -317,7 +336,10 @@ impl TriggerEngine {
                             );
                             sources.schedules.insert(trigger.id.clone(), handle);
                         }
-                        Err(e) => log::warn!("Cron trigger '{}' not scheduled: {e}", trigger.id),
+                        Err(e) => {
+                            log::warn!("Cron trigger '{}' not scheduled: {e}", trigger.id);
+                            not_scheduled(&source, &trigger.id, &e);
+                        }
                     }
                 }
                 TriggerSourceType::Calendar => match calendar::parse(&trigger.source_config) {
@@ -331,7 +353,10 @@ impl TriggerEngine {
                         let handle = calendar::spawn(deps, trigger.id.clone(), spec);
                         sources.schedules.insert(trigger.id.clone(), handle);
                     }
-                    Err(e) => log::warn!("Calendar trigger '{}' not scheduled: {e}", trigger.id),
+                    Err(e) => {
+                        log::warn!("Calendar trigger '{}' not scheduled: {e}", trigger.id);
+                        not_scheduled(&source, &trigger.id, &e);
+                    }
                 },
                 TriggerSourceType::File => {
                     let watch = schema::file_config(&trigger.source_config).and_then(|config| {
@@ -342,13 +367,27 @@ impl TriggerEngine {
                             sources.files.insert(trigger.id.clone(), watch);
                         }
                         // E.g. the folder was removed: keep the rule, warn
-                        Err(e) => log::warn!("File trigger '{}' not watching: {e}", trigger.id),
+                        Err(e) => {
+                            log::warn!("File trigger '{}' not watching: {e}", trigger.id);
+                            not_scheduled(&source, &trigger.id, &e);
+                        }
                     }
                 }
                 _ => {}
             }
+            // It's running: whatever was wrong is over
+            if sources.schedules.len() + sources.files.len() > before {
+                problems::clear_source(&source);
+            }
         }
         drop(sources);
+        // A deleted, disabled or rewritten trigger's problem is over too
+        let enabled: Vec<String> = list
+            .iter()
+            .filter(|t| t.enabled)
+            .map(|t| problem_source(&t.id))
+            .collect();
+        problems::keep_only(PROBLEM_PREFIX, &enabled);
         *self.triggers.write().unwrap_or_else(|e| e.into_inner()) =
             list.into_iter().map(|t| (t.id.clone(), t)).collect();
         Ok(())

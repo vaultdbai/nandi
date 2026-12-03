@@ -5475,5 +5475,6 @@
   "home.problems.title": "À régler",
   "home.problems.dismiss": "Ignorer",
   "home.problems.retryFailed": "Impossible de réessayer : {{error}}",
-  "images.toast.seeHome": "Que faire"
+  "images.toast.seeHome": "Que faire",
+  "help.problemsNow": "Ce qui ne va pas"
 }

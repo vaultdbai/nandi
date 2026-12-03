@@ -85,6 +85,7 @@ pub const BUILTIN_AGENTS: &[BuiltinAgent] = &[BuiltinAgent {
         nandi_playbook!("occasions"),
         nandi_playbook!("know-me"),
         nandi_playbook!("weekly-retro"),
+        nandi_playbook!("fix-a-problem"),
     ],
 }];
 
@@ -740,7 +741,7 @@ target:
     #[test]
     fn the_shipped_playbooks_parse_and_stay_short() {
         let playbooks = shipped_playbooks();
-        assert_eq!(playbooks.len(), 11);
+        assert_eq!(playbooks.len(), 12);
         crate::services::domain::playbook::check_unique(&playbooks).unwrap();
         for playbook in &playbooks {
             // The domain caps them at 900; these aim for a short read
@@ -797,6 +798,7 @@ target:
                 || workspace::tool::is_workspace_tool(name)
                 || requests::tool::is_work_tool(name)
                 || crate::services::gateway::todos::tool::is_todo_tool(name)
+                || crate::services::problems::tool::is_problems_tool(name)
                 || a2a::people::is_people_tool(name)
                 || name == a2a::clarification::ASK_REQUESTER_TOOL
                 || crate::services::inbox::tool::is_decision_tool(name)

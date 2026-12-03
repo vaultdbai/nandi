@@ -5475,5 +5475,6 @@
   "home.problems.title": "対応が必要です",
   "home.problems.dismiss": "閉じる",
   "home.problems.retryFailed": "もう一度試せませんでした: {{error}}",
-  "images.toast.seeHome": "対処方法"
+  "images.toast.seeHome": "対処方法",
+  "help.problemsNow": "現在の問題"
 }

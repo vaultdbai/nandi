@@ -178,6 +178,17 @@ pub(super) async fn run_call(
                 },
             }
         }
+        // Nandi reads what is wrong on this computer: on the host, read-only
+        _ if ctx.agent_id == DEFAULT_AGENT && problems::tool::is_problems_tool(&call.tool) => {
+            if problems::tool::allowed_in(run_source(deps, &ctx.run_id).await) {
+                problems::tool::call()
+            } else {
+                ToolOutcome {
+                    result: problems::tool::REFUSED_FOR_OTHERS.to_string(),
+                    is_error: true,
+                }
+            }
+        }
         // The weekly retro's tools: on the host, in that run only
         _ if ctx.agent_id == DEFAULT_AGENT
             && crate::services::retro::tool::is_retro_tool(&call.tool) =>

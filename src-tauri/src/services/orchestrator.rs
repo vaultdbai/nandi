@@ -86,6 +86,7 @@ use crate::services::intake;
 use crate::services::network;
 use crate::services::pilots::{self, tools::PilotToolset, PilotConsentNeeded};
 use crate::services::playbooks;
+use crate::services::problems;
 use crate::services::repo_store::RepoStore;
 use crate::services::requests;
 use crate::services::runtimes::AgentRuntimes;

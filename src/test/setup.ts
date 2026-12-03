@@ -142,6 +142,7 @@ vi.mock('@/lib/tauri-bindings', async importOriginal => {
         related: [],
         reason: 'noModel',
         detail: null,
+        problems: [],
       }),
       setFreeTrial: ok({
         defaultModel: 'deepseek:deepseek-flash',

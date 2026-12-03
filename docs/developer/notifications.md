@@ -146,6 +146,8 @@ A toast disappears. A failure the user must not miss (Docker is off, an image di
 - **Report one line per site, never change what the step returns.** `problems::report(Report::new(source, code, error).retry(...))` on failure, `problems::clear_source(source)` on success. `report_unless_known` for a failure another step already reported.
 - **The words pick the known fix.** `ProblemCode::from_message` maps Docker's own text ("no space left", "address already in use", "error trying to connect") to a more specific code. A new known fix needs a code, a guide topic in `help/guide.json` and the text in every `locales/*.json` (`help.topics.<id>.title` and `.answer`).
 - **Event.** `problems://changed` carries the whole list (newest first). The frontend subscribes in `useProblems`; list, dismiss and retry are `list_problems`, `dismiss_problem` and `retry_problem` (`rpc/problems.rs`).
+- **Nandi reads it too.** `problems_list` (`services/problems/tool.rs`) returns each problem with the English text of its fix (`suggestions.rs` reads `locales/en.json`). It is read-only, listed in Nandi's `allowed-tools`, and refused in a run for someone else. The no-model help answer carries the problems (`services/help/mod.rs`, `with_problems`).
+- **Sites reported so far:** image pull and build, both network creations, container start, the egress proxy, the web server, trigger scheduling (`trigger:<id>`, pruned by `keep_only`) and Docker start on open.
 - **Never report an unreachable relay.** It is the calm "not connected" state (see `unavailable.rs`).
 
 ## Best Practices

@@ -13,8 +13,10 @@
 //! connected" state (see `services/relay/unavailable.rs`).
 
 mod codes;
+mod suggestions;
 #[cfg(test)]
 mod tests;
+pub mod tool;
 
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 
@@ -162,6 +164,12 @@ impl Problems {
         self.remove(|p| p.source == source);
     }
 
+    /// Every problem whose source starts with `prefix` and isn't in `keep`
+    /// is over (its step no longer exists, e.g. a deleted trigger)
+    pub fn keep_only(&self, prefix: &str, keep: &[String]) {
+        self.remove(|p| p.source.starts_with(prefix) && !keep.contains(&p.source));
+    }
+
     /// The user dismissed `id`; whether it was there. It comes back if the
     /// step fails again.
     pub fn dismiss(&self, id: &str) -> bool {
@@ -222,6 +230,12 @@ pub fn report_unless_known(report: Report) {
 /// The step `source` worked
 pub fn clear_source(source: &str) {
     global().clear_source(source);
+}
+
+/// Every problem from a step starting with `prefix` that isn't in `keep`
+/// is over
+pub fn keep_only(prefix: &str, keep: &[String]) {
+    global().keep_only(prefix, keep);
 }
 
 /// Every problem now, newest first

@@ -739,6 +739,45 @@ async fn with_no_model_the_ask_box_answers_from_the_help_guide() {
     assert_eq!(chat["topic"]["id"], "join-relay", "{chat}");
 }
 
+/// No model, and something is wrong (an image didn't download): the ask box
+/// answers with the problem and its stored fix, and Dismiss removes it
+#[tokio::test]
+async fn with_no_model_the_ask_box_explains_what_is_wrong() {
+    use crate::services::problems::{self, ProblemCode, Report};
+    let (_state, router) = boot(BuiltInRelay::default());
+    let source = "image:offline-suite";
+    problems::report(Report::new(
+        source,
+        ProblemCode::ImagePullFailed,
+        "Couldn't download the sandbox image (offline).",
+    ));
+    let answer = rpc(
+        &router,
+        "ask",
+        json!({ "request": { "text": "everything is broken" } }),
+    )
+    .await;
+    assert_eq!(answer["kind"], "help", "{answer}");
+    assert_eq!(
+        answer["data"]["topic"]["id"], "image-pull-failed",
+        "{answer}"
+    );
+    let seen = answer["data"]["problems"].as_array().unwrap();
+    assert!(
+        seen.iter().any(|p| p["source"] == source
+            && p["message"] == "Couldn't download the sandbox image (offline)."),
+        "{answer}"
+    );
+    let listed = rpc(&router, "list_problems", json!({})).await;
+    let id = listed
+        .as_array()
+        .and_then(|all| all.iter().find(|p| p["source"] == source))
+        .map(|p| p["id"].as_str().unwrap().to_string())
+        .expect("listed");
+    rpc(&router, "dismiss_problem", json!({ "id": id })).await;
+    problems::clear_source(source);
+}
+
 /// The free trial's gateway can't be reached (offline): the ask still gets
 /// a help answer, and the next one doesn't wait on the gateway again
 #[tokio::test]

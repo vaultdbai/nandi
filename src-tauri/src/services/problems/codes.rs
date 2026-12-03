@@ -20,6 +20,9 @@ pub enum ProblemCode {
     NoDiskSpace,
     ContainerStartFailed,
     EgressProxyFailed,
+    WebServerFailed,
+    TriggerNotScheduled,
+    DockerStartFailed,
 }
 
 impl ProblemCode {
@@ -32,7 +35,12 @@ impl ProblemCode {
             Self::NetworkCreateFailed => Some("network-create-failed"),
             Self::PortInUse => Some("port-in-use"),
             Self::NoDiskSpace => Some("no-disk-space"),
-            Self::ImageBuildFailed | Self::ContainerStartFailed | Self::EgressProxyFailed => None,
+            Self::ImageBuildFailed
+            | Self::ContainerStartFailed
+            | Self::EgressProxyFailed
+            | Self::WebServerFailed
+            | Self::TriggerNotScheduled
+            | Self::DockerStartFailed => None,
         }
     }
 

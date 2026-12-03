@@ -40,6 +40,7 @@ use specta::Type;
 pub use parse::LinuxDistro;
 pub use ready::ReadyStep;
 
+use crate::services::problems::{self, ProblemCode, Report};
 use crate::services::AppState;
 
 /// About this much free space is needed for Nandi's images
@@ -259,6 +260,9 @@ fn starts_on_open(setting: Option<bool>, report: &MachineReport) -> bool {
             .any(|c| c.id == CheckId::DockerRunning && c.reason == CheckReason::NotRunning)
 }
 
+/// The problems record's source for Docker not starting as Nandi opened
+const DOCKER_START_PROBLEM: &str = "docker:start";
+
 /// At launch, when the user said yes: starts Docker Desktop in the
 /// background if it's stopped. Nothing waits for it.
 pub fn start_docker_on_open(state: &AppState) {
@@ -276,8 +280,18 @@ pub fn start_docker_on_open(state: &AppState) {
             return;
         }
         match start_docker().await {
-            Ok(()) => log::info!("Started Docker, as Nandi opened"),
-            Err(e) => log::warn!("Docker didn't start as Nandi opened: {e}"),
+            Ok(()) => {
+                log::info!("Started Docker, as Nandi opened");
+                problems::clear_source(DOCKER_START_PROBLEM);
+            }
+            Err(e) => {
+                log::warn!("Docker didn't start as Nandi opened: {e}");
+                problems::report(Report::new(
+                    DOCKER_START_PROBLEM,
+                    ProblemCode::DockerStartFailed,
+                    format!("Docker didn't start when Nandi opened: {e}"),
+                ));
+            }
         }
     });
 }

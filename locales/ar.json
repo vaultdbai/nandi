@@ -5475,5 +5475,6 @@
   "home.problems.title": "يحتاج إلى انتباه",
   "home.problems.dismiss": "تجاهل",
   "home.problems.retryFailed": "تعذرت إعادة المحاولة: {{error}}",
-  "images.toast.seeHome": "ما العمل"
+  "images.toast.seeHome": "ما العمل",
+  "help.problemsNow": "ما المشكلة الآن"
 }

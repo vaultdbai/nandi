@@ -50,6 +50,7 @@ const helpAnswer = (overrides: Partial<HelpAnswer> = {}): HelpAnswer => ({
   related: [model],
   reason: 'noModel',
   detail: null,
+  problems: [],
   ...overrides,
 })
 
@@ -95,6 +96,38 @@ describe('the built-in help guide', () => {
       kind: 'settings',
       section: 'computer',
     })
+  })
+
+  it('lists what is wrong on this computer with the answer', async () => {
+    const response: AskResponse = {
+      kind: 'help',
+      data: helpAnswer({
+        problems: [
+          {
+            id: 'image:runtime:imagePullFailed',
+            source: 'image:runtime',
+            code: 'imagePullFailed',
+            message: "Couldn't download the runtime image (offline).",
+            helpTopic: null,
+            retry: null,
+            firstSeen: 1,
+            lastSeen: 2,
+          },
+        ],
+      }),
+    }
+    mockClient.ask.mockResolvedValue({ status: 'ok', data: response })
+    const user = userEvent.setup()
+    render(
+      <AskBox
+        context={{ currentView: 'home', focusedArtifact: null }}
+        placeholder="Ask anything"
+      />
+    )
+    await user.type(screen.getByRole('textbox'), 'it is broken{Enter}')
+    expect(await screen.findByTestId('help-problems')).toHaveTextContent(
+      /runtime image \(offline\)/
+    )
   })
 
   it('opens web pages outside the app and other topics in place', async () => {

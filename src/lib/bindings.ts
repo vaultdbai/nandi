@@ -7223,7 +7223,12 @@ related: HelpTopic[]; reason: HelpReason;
 /**
  * The model's error, for `ModelFailed`
  */
-detail: string | null }
+detail: string | null; 
+/**
+ * What is wrong on this computer now (Home lists the same), each with
+ * its fix in `topic` or `related` when the fix is known
+ */
+problems: Problem[] }
 /**
  * A place in the app (or a page on the web) a topic points to
  */
@@ -8477,7 +8482,7 @@ firstSeen: number; lastSeen: number }
  * What kind of problem it is. Known fixes have a help topic
  * (`help/guide.json`, words in `locales/*`, `help.topics.<id>`).
  */
-export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePullFailed" | "imageBuildFailed" | "networkCreateFailed" | "portInUse" | "noDiskSpace" | "containerStartFailed" | "egressProxyFailed"
+export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePullFailed" | "imageBuildFailed" | "networkCreateFailed" | "portInUse" | "noDiskSpace" | "containerStartFailed" | "egressProxyFailed" | "webServerFailed" | "triggerNotScheduled" | "dockerStartFailed"
 /**
  * Title, department and manager, each only when the directory has it
  */
