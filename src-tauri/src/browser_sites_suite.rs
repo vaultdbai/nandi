@@ -175,7 +175,11 @@ async fn allow_once_opens_the_site_for_this_run_only() {
         detail.to_string().contains("Page: Your order has shipped"),
         "{detail}"
     );
-    assert_eq!(allowed_hosts_of(&state, ONCE_AGENT), ["example.com"], "nothing saved");
+    assert_eq!(
+        allowed_hosts_of(&state, ONCE_AGENT),
+        ["example.com"],
+        "nothing saved"
+    );
     // The run ended: the browser and the proxy can't reach it any more
     assert!(!run_grant_allows(ONCE_AGENT, "shop.example.org"));
 
