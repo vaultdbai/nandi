@@ -3135,6 +3135,7 @@
   "delegationThread.title": "Délégation",
   "delegationThread.heading": "Délégation : {{capability}}",
   "delegationThread.loadFailed": "Impossible de charger cette tâche : {{error}}",
+  "delegationThread.notFound": "Cette tâche n'est pas enregistrée sur cet ordinateur. Elle a peut-être été supprimée, ou elle n'a jamais été envoyée.",
   "delegationThread.partial": "Une partie du fil n'a pas pu être chargée : {{error}}",
   "delegationThread.threadLabel": "Fil de la tâche",
   "delegationThread.parties": "{{requester}} → {{provider}}",

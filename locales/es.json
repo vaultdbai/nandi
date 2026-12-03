@@ -3135,6 +3135,7 @@
   "delegationThread.title": "Delegación",
   "delegationThread.heading": "Delegación: {{capability}}",
   "delegationThread.loadFailed": "No se pudo cargar esta tarea: {{error}}",
+  "delegationThread.notFound": "Esta tarea no está registrada en este equipo. Puede que se haya eliminado o que nunca se enviara.",
   "delegationThread.partial": "No se pudo cargar una parte del hilo: {{error}}",
   "delegationThread.threadLabel": "Hilo de la tarea",
   "delegationThread.parties": "{{requester}} → {{provider}}",

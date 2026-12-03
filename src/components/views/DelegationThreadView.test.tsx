@@ -382,6 +382,45 @@ describe('DelegationThreadView', () => {
     render(<DelegationThreadView taskId="task-1" />)
     expect(await screen.findByRole('alert')).toHaveTextContent('no such task')
   })
+
+  it('tries a missing task again, then shows a calm empty state', async () => {
+    const id = '6f1c2a9e-0000-4000-8000-000000000001'
+    const getTask = vi
+      .fn()
+      .mockResolvedValue({ status: 'error', error: `Task ${id} not found` })
+    Object.assign(commands, {
+      getTask,
+      getTaskEvents: ok([]),
+      getTaskMessages: ok([]),
+    })
+    render(<DelegationThreadView taskId={id} />)
+    expect(
+      await screen.findByTestId('thread-not-found', {}, { timeout: 5_000 })
+    ).toHaveTextContent("This task isn't recorded on this computer")
+    expect(getTask).toHaveBeenCalledTimes(4)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(new RegExp(id))).not.toBeInTheDocument()
+  })
+
+  it('shows a task that appears on a later try', async () => {
+    const getTask = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 'error',
+        error: 'Task task-1 not found',
+      })
+      .mockResolvedValue({ status: 'ok', data: completed })
+    Object.assign(commands, {
+      getTask,
+      getTaskEvents: ok([]),
+      getTaskMessages: ok([]),
+    })
+    render(<DelegationThreadView taskId="task-1" />)
+    expect(
+      await screen.findByText(/Delegation: /, {}, { timeout: 5_000 })
+    ).toBeInTheDocument()
+    expect(getTask).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('thread model', () => {

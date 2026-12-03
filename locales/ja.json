@@ -3135,6 +3135,7 @@
   "delegationThread.title": "委任",
   "delegationThread.heading": "委任: {{capability}}",
   "delegationThread.loadFailed": "このタスクを読み込めませんでした: {{error}}",
+  "delegationThread.notFound": "このタスクはこのコンピューターに記録されていません。削除されたか、送信されなかった可能性があります。",
   "delegationThread.partial": "スレッドの一部を読み込めませんでした: {{error}}",
   "delegationThread.threadLabel": "タスクのスレッド",
   "delegationThread.parties": "{{requester}} → {{provider}}",

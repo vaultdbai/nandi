@@ -32,6 +32,7 @@ import {
   useOfflineProvider,
 } from '@/components/agents/task-utils'
 import {
+  isTaskNotFound,
   isTerminalState,
   taskErrorMessage,
   useTask,
@@ -98,6 +99,20 @@ export function DelegationThreadView({ taskId }: DelegationThreadViewProps) {
       <div className="flex flex-col gap-3 p-4" aria-busy="true">
         <Skeleton className="h-10 w-full" />
         <Skeleton className="h-24 w-full" />
+      </div>
+    )
+  }
+  if (task.isError && isTaskNotFound(task.error)) {
+    return (
+      <div className="flex h-full flex-col">
+        <ViewHeader title={t('delegationThread.title')} />
+        <p
+          role="status"
+          className="p-4 text-sm text-muted-foreground"
+          data-testid="thread-not-found"
+        >
+          {t('delegationThread.notFound')}
+        </p>
       </div>
     )
   }

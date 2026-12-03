@@ -301,7 +301,9 @@ pub async fn delegate_task(
             crate::services::relay::unavailable::configured(state.relay_client())?;
         }
     }
-    // Recorded now, so `get_task` finds it before a provider is picked
+    // A `delegations` row now, so the history and `get_task` (which falls
+    // back to it when no `tasks` row exists) find it before a provider
+    // is picked
     let placeholder = history::placeholder(&task_id, capability, &input, target);
     history::insert(state.db(), &placeholder).await?;
     let request = DelegationRequest {

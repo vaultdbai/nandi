@@ -3135,6 +3135,7 @@
   "delegationThread.title": "Delegation",
   "delegationThread.heading": "Delegation: {{capability}}",
   "delegationThread.loadFailed": "Couldn't load this task: {{error}}",
+  "delegationThread.notFound": "This task isn't recorded on this computer. It may have been removed, or it was never sent.",
   "delegationThread.partial": "Part of the thread couldn't be loaded: {{error}}",
   "delegationThread.threadLabel": "Task thread",
   "delegationThread.parties": "{{requester}} → {{provider}}",

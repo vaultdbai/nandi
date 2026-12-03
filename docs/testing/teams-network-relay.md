@@ -760,10 +760,10 @@ Notes that apply to the whole section:
   - **Open as request** opens the Request page.
 - **Where:** Opened from Ask, Call dialog, the provider or task panels, and Request banners (`{kind:'delegation-thread', taskId}`). Code: `src/components/views/DelegationThreadView.tsx`. HTTP: `POST /api/rpc/get_task`, `/events`, `/messages`, `/status`, `POST /api/rpc/cancel_task`.
 - **Preconditions:** A delegated task exists.
-- **Steps:** 1. Open a thread for a completed remote task. 2. Open one for a reassigned task. 3. Open one for a task to an offline member.
-- **Expected:** The entries render in order. A reassigned task stays one thread (same ID), now naming the new provider. The offline banner says "{name} is offline. The relay keeps the request and gives it to them when they're back."
-- **Edge / negative cases:** An unknown task ID shows `delegationThread.loadFailed`.
-- **Automation:** Covered by: `src/components/views/DelegationThreadView.test.tsx` | Layer: ui-e2e | Gap: none.
+- **Steps:** 1. Open a thread for a completed remote task. 2. Open one for a reassigned task. 3. Open one for a task to an offline member. 4. Open one for a local delegation (to your own agent), and one that failed before a provider was picked (no one serves the capability).
+- **Expected:** The entries render in order. A reassigned task stays one thread (same ID), now naming the new provider. The offline banner says "{name} is offline. The relay keeps the request and gives it to them when they're back." A local or failed-early delegation opens like any other: `get_task` answers from its `delegations` row when it has no `tasks` row (Working, Completed, Failed, Cancelled, Timed out).
+- **Edge / negative cases:** "Task … not found" is tried 4 times (400 ms apart, a task just sent may not be recorded yet), then shows a calm `delegationThread.notFound` ("This task isn't recorded on this computer..."), never the ID in red. Any other load error shows `delegationThread.loadFailed`.
+- **Automation:** Covered by: `src/components/views/DelegationThreadView.test.tsx`, `services::a2a::tests::get_task_finds_a_local_delegation_with_no_tasks_row` | Layer: ui-e2e, integration | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 
