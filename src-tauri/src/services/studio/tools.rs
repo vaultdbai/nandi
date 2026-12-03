@@ -621,9 +621,21 @@ fn firing_row(fire: &TriggerFire) -> Value {
         TriggerFireStatus::Error => "failed",
         TriggerFireStatus::Skipped => "skipped",
         TriggerFireStatus::RateLimited => "skipped (rate limited)",
-        TriggerFireStatus::Queued if fire.run_status == Some(FireRunStatus::Failed) => "failed",
-        TriggerFireStatus::Queued if caught_up => "caught up after missing",
-        TriggerFireStatus::Queued => "ran",
+        // Dispatched: how its run is doing, read from the run
+        TriggerFireStatus::Queued => match fire.run_status {
+            Some(FireRunStatus::Failed) => "failed",
+            Some(FireRunStatus::Cancelled) => "cancelled",
+            Some(FireRunStatus::Queued) => "waiting to run",
+            Some(
+                FireRunStatus::Running
+                | FireRunStatus::AwaitingApproval
+                | FireRunStatus::Waiting
+                | FireRunStatus::Paused,
+            ) => "running",
+            // Completed, or the run is gone
+            Some(FireRunStatus::Completed) | None if caught_up => "caught up after missing",
+            Some(FireRunStatus::Completed) | None => "ran",
+        },
     };
     json!({
         "at": local_time(fire.fired_at),
@@ -893,6 +905,24 @@ mod tests {
         let never = row(&idle.trigger.id);
         assert_eq!(never["recentFirings"], json!([]));
         assert!(never["schedule"]["cron"].is_string());
+    }
+
+    #[test]
+    fn a_firing_says_how_its_run_went() {
+        let cases = [
+            (Some(FireRunStatus::Completed), "ran"),
+            (None, "ran"),
+            (Some(FireRunStatus::Failed), "failed"),
+            (Some(FireRunStatus::Cancelled), "cancelled"),
+            (Some(FireRunStatus::Queued), "waiting to run"),
+            (Some(FireRunStatus::Running), "running"),
+            (Some(FireRunStatus::AwaitingApproval), "running"),
+        ];
+        for (run_status, expected) in cases {
+            let mut queued = fire("t", 1.0, TriggerFireStatus::Queued, None);
+            queued.run_status = run_status;
+            assert_eq!(firing_row(&queued)["outcome"], expected, "{run_status:?}");
+        }
     }
 
     #[test]

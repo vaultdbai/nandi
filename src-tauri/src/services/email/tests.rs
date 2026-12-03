@@ -623,6 +623,128 @@ async fn paused_mailboxes_are_not_read() {
     state.shutdown();
 }
 
+/// Waits up to 10 s for `check`
+async fn settles(what: &str, check: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if check() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("{what} never happened");
+}
+
+/// Leaves run `run_id` (of agent `held`, which no orchestrator runs) in `status`
+async fn leave_run(state: &AppState, run_id: &str, status: crate::model::RunStatus) {
+    let run_id = run_id.to_string();
+    state
+        .db()
+        .call(move |conn| {
+            if db::get_run(conn, &run_id)?.is_none() {
+                db::tests::start_run(conn, "held", &run_id);
+            }
+            db::set_run_status(conn, &run_id, status, None).map(|_| ())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_check_waits_while_the_last_email_run_is_still_queued() {
+    use crate::model::RunStatus;
+    let mock = mock(outlook_api).await;
+    let (state, recorder) = state_with(&mock).await;
+    connected(&state, MailProvider::Outlook).await;
+    assert_eq!(check_all(&state).await.run_id.as_deref(), Some("run-1"));
+    let cursor: Value = load_setting(&state, outlook().cursor_key()).await;
+    leave_run(&state, "run-1", RunStatus::Queued).await;
+
+    // Nandi hasn't started on the last batch: no second run, no new cursor
+    mock.clear();
+    assert_eq!(check_all(&state).await, CheckOutcome::default());
+    assert_eq!(recorder.runs().len(), 1);
+    assert!(mock.api_requests().is_empty(), "nothing read");
+    let after: Value = load_setting(&state, outlook().cursor_key()).await;
+    assert_eq!(cursor, after);
+    let check = check_state(&state, &outlook()).await;
+    assert_eq!(check.waiting_on_run.as_deref(), Some("run-1"));
+    assert_eq!(check.error, None);
+
+    // Once it runs, the next check carries on from the same cursor
+    leave_run(&state, "run-1", RunStatus::Running).await;
+    let next = check_all(&state).await;
+    assert_eq!(next.found, 1);
+    assert!(recorder.runs()[1].1.contains("Budget sign-off by Monday"));
+    assert_eq!(check_state(&state, &outlook()).await.waiting_on_run, None);
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_mailbox_nandi_may_not_read_says_so() {
+    let mock = mock(outlook_api).await;
+    let (state, recorder) = state_with(&mock).await;
+    connected(&state, MailProvider::Outlook).await;
+    state
+        .grants()
+        .revoke_connector(MailProvider::Outlook.id())
+        .unwrap();
+
+    mock.clear();
+    assert_eq!(check_all(&state).await, CheckOutcome::default());
+    assert!(mock.requests().is_empty() && recorder.runs().is_empty());
+    let status = super::status(&state).await;
+    assert_eq!(
+        status.mailboxes[0].error.as_deref(),
+        Some("Nandi has no read access to this mailbox")
+    );
+    assert_eq!(status.mailboxes[0].state, EmailAccountState::Error);
+    assert_eq!(status.next_check_at, None, "no check is coming");
+    assert_eq!(
+        MailCheckGuard::new(&state).hold(MAIL_CHECK).as_deref(),
+        Some("Skipped: Nandi has no read access to this mailbox")
+    );
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_panic_in_one_check_does_not_stop_the_scheduler() {
+    struct PanicsOnce(Mutex<u32>, Recorder);
+    impl BatchSink for PanicsOnce {
+        fn submit<'a>(
+            &'a self,
+            state: &'a AppState,
+            title: String,
+            text: String,
+        ) -> BoxFuture<'a, Result<String, String>> {
+            let first = {
+                let mut calls = self.0.lock().unwrap();
+                *calls += 1;
+                *calls == 1
+            };
+            if first {
+                panic!("a bug in one check");
+            }
+            self.1.submit(state, title, text)
+        }
+    }
+    let mock = mock(outlook_api).await;
+    let (state, _recorder) = state_with(&mock).await;
+    let sink = Arc::new(PanicsOnce(Mutex::new(0), Recorder::default()));
+    state.email().set_sink(sink.clone());
+    connected(&state, MailProvider::Outlook).await;
+    start_scheduler(&state);
+    let email = state.email();
+    for _ in 0..2 {
+        *lock(&email.next_check) = Some(now());
+        email.wake.notify_one();
+        let calls = *sink.0.lock().unwrap();
+        settles("the check", || *sink.0.lock().unwrap() > calls).await;
+    }
+    // The first check panicked; the loop lived on to hand over the second
+    settles("the hand-over", || sink.1.runs().len() == 1).await;
+    state.shutdown();
+}
+
 // ---------------------------------------------------------------------------
 // Gmail, and both together
 // ---------------------------------------------------------------------------

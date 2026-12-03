@@ -274,6 +274,54 @@ fn leave_last_run(
 }
 
 #[tokio::test]
+async fn a_fire_reads_how_its_run_ended_through_compaction() {
+    use crate::services::triggers::schema::FireRunStatus;
+    let (state, _recorder) = app().await;
+    let rule = input(
+        "Yearly",
+        TriggerSourceType::Cron,
+        json!({"schedule": "0 0 1 1 *"}),
+    );
+    let id = create_trigger(&state, rule).await.unwrap().trigger.id;
+    let cases = [
+        (
+            LastRun::Plain(RunStatus::Completed),
+            FireRunStatus::Completed,
+        ),
+        (LastRun::Plain(RunStatus::Queued), FireRunStatus::Queued),
+        // The work went on in a child: the child's outcome, never "Running"
+        (
+            LastRun::Compacted(RunStatus::Completed),
+            FireRunStatus::Completed,
+        ),
+        (LastRun::Compacted(RunStatus::Failed), FireRunStatus::Failed),
+        (
+            LastRun::Compacted(RunStatus::Running),
+            FireRunStatus::Running,
+        ),
+    ];
+    for (case, (last, expected)) in cases.into_iter().enumerate() {
+        let trigger_id = id.clone();
+        state
+            .db()
+            .call(move |conn| leave_last_run(conn, &trigger_id, case, &last))
+            .await
+            .unwrap();
+        let newest = fires(&state, &id).await.remove(0);
+        assert_eq!(newest.run_status, Some(expected), "case {case}");
+        let trigger_id = id.clone();
+        let recent = state
+            .db()
+            .call(move |conn| store::recent_fires(conn, 1))
+            .await
+            .unwrap();
+        assert_eq!(recent[0].fire.trigger_id, trigger_id);
+        assert_eq!(recent[0].fire.run_status, Some(expected), "case {case}");
+    }
+    state.shutdown();
+}
+
+#[tokio::test]
 async fn a_schedule_skips_a_fire_while_its_last_run_is_still_going() {
     let (state, _recorder) = app().await;
     // Once a year, so only the fires sent below happen
