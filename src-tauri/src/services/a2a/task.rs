@@ -1108,7 +1108,7 @@ impl TaskService {
 
     /// Provider side: a `ProgressUpdate` to the requester, when the task
     /// asked for them. Returns whether it was sent.
-#[cfg(all(test, feature = "relay-tests"))]
+    #[cfg(all(test, feature = "relay-tests"))]
     pub async fn send_progress(
         &self,
         task_id: &str,
