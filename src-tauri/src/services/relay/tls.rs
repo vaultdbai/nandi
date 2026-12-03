@@ -95,7 +95,7 @@ pub fn is_unencrypted_remote(url: &str) -> bool {
 }
 
 /// For tests: a client that also trusts `ca`
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 pub fn client_config_trusting(ca: &Path) -> Arc<rustls::ClientConfig> {
     build_client_config(Some(ca))
 }

@@ -74,6 +74,7 @@ pub(super) fn deps(state: &AppState, relay: Option<Arc<dyn RelayClient>>) -> A2a
 
 /// A task service on `relay`, listening and registered for the state's
 /// instance (no background loops: tests call the sweeps)
+#[cfg(all(test, feature = "relay-tests"))]
 pub(crate) async fn lifecycle(
     state: &AppState,
     relay: Arc<dyn RelayClient>,
@@ -138,6 +139,7 @@ pub(crate) fn user_card(instance: &str) -> AgentCard {
     }
 }
 
+#[cfg(all(test, feature = "relay-tests"))]
 pub(super) fn from_writer(capability: &str, input: Value) -> DelegationRequest {
     DelegationRequest {
         requester_agent: Some("writer".into()),
@@ -152,6 +154,7 @@ pub(super) fn from_writer(capability: &str, input: Value) -> DelegationRequest {
 // ---------------------------------------------------------------------------
 
 /// The owner dismisses the first request queued on `provider` (intake)
+#[cfg(all(test, feature = "relay-tests"))]
 pub(super) async fn decline_when_queued(provider: &AppState) {
     let item = eventually("a request in the intake", || async {
         let queued = provider

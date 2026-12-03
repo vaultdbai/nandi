@@ -27,7 +27,7 @@ pub type StoringHandler<T> = Box<dyn Fn(T) -> BoxFuture<'static, bool> + Send + 
 
 /// A [`StoringHandler`] for a test that only watches deliveries: each is
 /// safe as soon as it's seen
-#[cfg(test)]
+#[cfg(all(test, feature = "relay-tests"))]
 pub fn stored_at_once<T>(watch: impl Fn(T) + Send + Sync + 'static) -> StoringHandler<T> {
     Box::new(move |delivery| {
         watch(delivery);
@@ -106,6 +106,7 @@ pub trait RelayClient: Send + Sync {
     fn register(&self, cards: Vec<AgentCard>) -> BoxFuture<'_, Result<(), String>>;
 
     #[cfg(test)]
+    #[cfg_attr(not(feature = "relay-tests"), allow(dead_code))]
     fn heartbeat(
         &self,
         load: std::collections::HashMap<String, u32>,

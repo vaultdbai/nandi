@@ -257,7 +257,7 @@ impl OwnDevices {
     }
 
     /// With sessions that lapse after `idle_ms` (tests)
-    #[cfg(test)]
+    #[cfg(all(test, feature = "relay-tests"))]
     pub fn with_idle(mut self, idle_ms: i64) -> Self {
         self.idle_ms = idle_ms;
         self
