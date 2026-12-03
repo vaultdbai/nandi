@@ -5459,5 +5459,21 @@
   "window.restoreWindow": "Restaurar ventana",
   "window.enterFullscreen": "Entrar en pantalla completa",
   "preferences.saved": "Preferencias guardadas",
-  "preferences.saveFailed": "No se pudieron guardar las preferencias"
+  "preferences.saveFailed": "No se pudieron guardar las preferencias",
+  "help.topics.docker-not-installed.title": "Docker no está instalado",
+  "help.topics.docker-not-installed.answer": "Los agentes solo actúan dentro de un contenedor de Docker, y Nandi no encuentra Docker en esta computadora.\n\n1. Descarga **Docker Desktop** e instálalo.\n2. Ábrelo y espera a que indique que está en ejecución.\n3. Vuelve a Inicio y pulsa **Reintentar**.\n\nEn Windows y macOS, **Adelante** en **Configuración › Esta computadora** puede hacer estos pasos por ti.",
+  "help.topics.docker-not-running.title": "Docker no está en ejecución",
+  "help.topics.docker-not-running.answer": "Docker está instalado pero no está en ejecución, así que los agentes no pueden iniciar.\n\n1. Abre **Docker Desktop** y espera a que indique que está en ejecución. Puede tardar un minuto.\n2. Vuelve a Inicio y pulsa **Reintentar**.\n\nPara que Nandi inicie Docker al abrirse, activa **Iniciar Docker al abrir Nandi** en **Configuración › Esta computadora**.",
+  "help.topics.image-pull-failed.title": "Una imagen no se descargó",
+  "help.topics.image-pull-failed.answer": "Nandi descarga de ghcr.io las imágenes en las que se ejecutan los agentes. La descarga se detuvo. Las causas habituales:\n\n- **Sin internet, o un proxy o una VPN en el camino.** Comprueba que esta computadora tiene conexión y puede abrir ghcr.io.\n- **Acceso denegado (denied o unauthorized).** Cierra sesión en ghcr.io con `docker logout ghcr.io` y vuelve a intentarlo. Las imágenes son públicas y no piden iniciar sesión.\n- **Poco espacio en disco.** Libera espacio en Docker Desktop (Settings › Resources).\n\nLuego vuelve a Inicio y pulsa **Reintentar**.",
+  "help.topics.network-create-failed.title": "No se creó una red de Docker",
+  "help.topics.network-create-failed.answer": "Los agentes se ejecutan en sus propias redes de Docker (`nandi-agents` y `nandi-harness`) para llegar al exterior solo por la puerta de Nandi. Docker no creó una.\n\n1. Comprueba que Docker Desktop está en ejecución.\n2. Si el mensaje dice que la red existe pero no es interna, elimínala con `docker network rm nandi-agents`. Nandi la crea de nuevo.\n3. Si Docker dice que no quedan direcciones, elimina las redes que ya no uses con `docker network prune`.\n\nLuego vuelve a Inicio y pulsa **Reintentar**.",
+  "help.topics.port-in-use.title": "Un puerto ya está en uso",
+  "help.topics.port-in-use.answer": "Otro programa de esta computadora usa un puerto que Nandi necesita, así que uno de los servicios de Nandi no pudo iniciar.\n\n1. Cierra el otro programa. Suele ser una segunda copia de Nandi o una herramienta que iniciaste antes.\n2. Si ejecutas más de un directorio de Nandi en esta computadora, da a cada uno su propio `NANDI_HOME`.\n3. Reinicia Nandi.\n\nEl problema en Inicio dice de qué servicio se trata.",
+  "help.topics.no-disk-space.title": "No queda espacio en disco",
+  "help.topics.no-disk-space.answer": "El disco que usa Docker está lleno, así que Nandi no pudo guardar una imagen ni iniciar un contenedor.\n\n1. Libera espacio en el disco. Vacía la papelera y elimina archivos que ya no necesites.\n2. Elimina lo que Docker ya no usa: ejecuta `docker system prune` (pide confirmación) o usa Clean up en Docker Desktop.\n3. Revisa **Configuración › Esta computadora** para ver el espacio disponible.\n\nLuego vuelve a Inicio y pulsa **Reintentar**.",
+  "home.problems.title": "Requiere atención",
+  "home.problems.dismiss": "Descartar",
+  "home.problems.retryFailed": "No se pudo reintentar: {{error}}",
+  "images.toast.seeHome": "Qué hacer"
 }

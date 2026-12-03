@@ -23,6 +23,7 @@ use crate::sandbox::{self, SandboxSpec, Tmpfs, DEFAULT_CPU, DEFAULT_MEMORY_MB};
 use crate::services::agents::{SkillConfig, AGENT_ID_LABEL, INSTANCE_LABEL};
 use crate::services::egress::relay::{self, RelayImage};
 use crate::services::egress::EgressState;
+use crate::services::problems::{self, ProblemCode, Report};
 use crate::utils::nandi_config;
 
 /// Nandi's own sandbox images, as published to GitHub's container registry
@@ -193,6 +194,23 @@ pub fn image_is_current(labels: Option<&HashMap<String, String>>) -> bool {
 /// Starts a fresh runtime container for `skill`, replacing any previous one
 /// (its tokens died with the previous app session).
 pub async fn start_container(
+    skill: &SkillConfig,
+    proxy_token: &str,
+    egress: &EgressState,
+) -> Result<AgentContainer, String> {
+    let result = create_container(skill, proxy_token, egress).await;
+    let source = format!("container:{}", skill.id);
+    match &result {
+        Ok(_) => problems::clear_source(&source),
+        // A download or network step that failed already said so
+        Err(e) => {
+            problems::report_unless_known(Report::new(source, ProblemCode::ContainerStartFailed, e))
+        }
+    }
+    result
+}
+
+async fn create_container(
     skill: &SkillConfig,
     proxy_token: &str,
     egress: &EgressState,

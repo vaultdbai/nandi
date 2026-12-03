@@ -3983,6 +3983,40 @@ async checkMachine(fresh: boolean) : Promise<Result<MachineReport, string>> {
 }
 },
 /**
+ * What went wrong on this computer, newest first. Live on
+ * `problems://changed`
+ */
+async listProblems() : Promise<Result<Problem[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_problems") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Dismisses a problem; it comes back if the step fails again
+ */
+async dismissProblem(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("dismiss_problem", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Runs the failed step again (a download, a network)
+ */
+async retryProblem(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("retry_problem", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Every topic of the built-in help guide, in order
  */
 async helpTopics() : Promise<Result<HelpTopic[], string>> {
@@ -8412,6 +8446,39 @@ name: string;
  */
 valid: boolean }
 /**
+ * One thing that went wrong
+ */
+export type Problem = { 
+/**
+ * `source:code`, stable while the problem lasts
+ */
+id: string; 
+/**
+ * The step that failed, e.g. `image:runtime` or `network:agents`
+ */
+source: string; code: ProblemCode; 
+/**
+ * What the step said, with secrets removed
+ */
+message: string; 
+/**
+ * The help topic that says how to fix it (`help.topics.<id>`)
+ */
+helpTopic: string | null; 
+/**
+ * What Try again runs, when the step can be repeated
+ */
+retry: RetryAction | null; 
+/**
+ * Epoch milliseconds
+ */
+firstSeen: number; lastSeen: number }
+/**
+ * What kind of problem it is. Known fixes have a help topic
+ * (`help/guide.json`, words in `locales/*`, `help.topics.<id>`).
+ */
+export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePullFailed" | "imageBuildFailed" | "networkCreateFailed" | "portInUse" | "noDiskSpace" | "containerStartFailed" | "egressProxyFailed"
+/**
  * Title, department and manager, each only when the directory has it
  */
 export type Profile = { title?: string | null; department?: string | null; manager?: Manager | null }
@@ -9514,6 +9581,18 @@ export type RetroVerdict =
  * Not enough decisions in four weeks to tell
  */
 "unclear"
+/**
+ * A step the Try again button runs once more
+ */
+export type RetryAction = { kind: "pullImage"; image: SandboxImage } | { kind: "buildImage"; image: SandboxImage } | 
+/**
+ * The internal network agents run on
+ */
+{ kind: "agentNetwork" } | 
+/**
+ * The network the model gateway runs on
+ */
+{ kind: "harnessNetwork" }
 /**
  * How a request came back
  */

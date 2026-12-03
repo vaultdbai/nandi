@@ -8,9 +8,9 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         delegation_clarification, egress, email, gateway, groups, harness_sessions, harnesses,
         help, identity, images, knowme, live, llm_keys, lock_box, machine, manual_steps,
         marketplace, marketplace_search, mascot, memory, network, notes, own_devices, palette,
-        pilots, policies, preferences, queue, reassign, relay, relay_capabilities, remote, repo,
-        requests, retro, runs, shared, snapshots, standing_trust, studio, tasks, tools, trackers,
-        triggers, work, workflow_builder, workflows, workspace,
+        pilots, policies, preferences, problems, queue, reassign, relay, relay_capabilities,
+        remote, repo, requests, retro, runs, shared, snapshots, standing_trust, studio, tasks,
+        tools, trackers, triggers, work, workflow_builder, workflows, workspace,
     };
     use crate::services::a2a::reassign::TaskReassigned;
     use crate::services::a2a::returns::RequestReturned;
@@ -450,6 +450,9 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             images::get_tools_status,
             images::install_tools,
             machine::check_machine,
+            problems::list_problems,
+            problems::dismiss_problem,
+            problems::retry_problem,
             help::help_topics,
             help::help_answer,
             machine::start_docker,

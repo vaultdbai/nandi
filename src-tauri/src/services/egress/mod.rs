@@ -51,6 +51,7 @@ use crate::audit::{self, AuditLog};
 use crate::model::Timestamp;
 use crate::runtime::ProxyTokens;
 use crate::services::agents::SkillConfig;
+use crate::services::problems::{self, ProblemCode, Report};
 use crate::services::secrets::Secrets;
 use crate::services::AppState;
 
@@ -649,6 +650,7 @@ pub fn start_server(state: &AppState) {
         }
         Err(e) => {
             log::error!("Egress proxy could not bind 127.0.0.1: {e}");
+            proxy_failed(format!("Nandi's network gate could not start: {e}"));
             return;
         }
     };
@@ -657,14 +659,28 @@ pub fn start_server(state: &AppState) {
             Ok(listener) => listener,
             Err(e) => {
                 log::error!("Egress proxy could not start: {e}");
+                proxy_failed(format!("Nandi's network gate could not start: {e}"));
                 return;
             }
         };
         log::info!("Egress proxy listening on 127.0.0.1:{}", proxy_port());
+        problems::clear_source(PROXY_PROBLEM_SOURCE);
         if let Err(e) = serve(listener, router, context).await {
             log::error!("Egress proxy stopped: {e}");
+            proxy_failed(format!("Nandi's network gate stopped: {e}"));
         }
     });
+}
+
+const PROXY_PROBLEM_SOURCE: &str = "egress:proxy";
+
+/// Records that agents can't reach the outside, and why
+fn proxy_failed(message: String) {
+    problems::report(Report::new(
+        PROXY_PROBLEM_SOURCE,
+        ProblemCode::EgressProxyFailed,
+        message,
+    ));
 }
 
 /// Serves `router`, plus CONNECT tunnels (which can't be routed by path).

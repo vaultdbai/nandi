@@ -45,6 +45,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::services::events::{self, EventBus, NandiEvent};
+use crate::services::problems::{self, ProblemCode, Report, RetryAction};
 use crate::services::AppState;
 
 /// Lines of output kept per image
@@ -447,6 +448,7 @@ fn start_job(image: SandboxImage, job: Job, bus: Option<EventBus>) -> Result<(),
             entry.job = None;
             entry.error = error.clone();
         }
+        record_outcome(image, job, error.as_deref());
         match (&error, job) {
             (Some(e), _) => log::warn!("Getting {} failed: {e}", image.tag()),
             (None, Job::Build) => log::info!("Built {}", image.tag()),
@@ -462,6 +464,21 @@ fn start_job(image: SandboxImage, job: Job, bus: Option<EventBus>) -> Result<(),
         });
     });
     Ok(())
+}
+
+/// Keeps the record of problems in step with how a job ended
+fn record_outcome(image: SandboxImage, job: Job, error: Option<&str>) {
+    let source = format!("image:{}", image.tag());
+    let Some(error) = error else {
+        return problems::clear_source(&source);
+    };
+    let report = match job {
+        Job::Pull => Report::new(source, ProblemCode::ImagePullFailed, error)
+            .retry(RetryAction::PullImage { image }),
+        Job::Build => Report::new(source, ProblemCode::ImageBuildFailed, error)
+            .retry(RetryAction::BuildImage { image }),
+    };
+    problems::report(report);
 }
 
 /// Docker, when it's running

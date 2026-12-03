@@ -974,6 +974,14 @@ Until then there is an experimental shortcut: if you run [Ollama](https://ollama
 
 ## 12. Troubleshooting
 
+### Problems on Home
+
+When something Nandi needs goes wrong on this computer, it shows at the top of **Home** under **Needs attention**. That covers a sandbox image that didn't download, a Docker network that wasn't created, an agent's container that didn't start, Docker being off or not installed, and the network gate not starting (for example a port already in use or a full disk).
+
+Each problem shows what really went wrong. When Nandi knows the fix, the steps are right there. **Try again** runs the failed step once more. **Dismiss** hides it until the same step fails again. When the step works, the problem goes away by itself.
+
+A relay that can't be reached is not a problem: Network › Connection shows it calmly.
+
 ### Common failures
 
 | Symptom                                                                          | Cause and fix                                                                                                                                                                                                                                              |

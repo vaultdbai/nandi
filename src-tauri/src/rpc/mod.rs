@@ -158,6 +158,7 @@ pub mod palette;
 pub mod pilots;
 pub mod policies;
 pub mod preferences;
+pub mod problems;
 pub mod queue;
 pub mod reassign;
 pub mod relay;
@@ -233,6 +234,7 @@ const TABLES: &[&[(&str, Handler)]] = &[
     pilots::RPC,
     policies::RPC,
     preferences::RPC,
+    problems::RPC,
     queue::RPC,
     reassign::RPC,
     relay::RPC,

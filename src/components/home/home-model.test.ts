@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { WorkItem } from '@/lib/bindings'
+import type { Problem, WorkItem } from '@/lib/bindings'
 import { run } from '@/test/fixtures'
 import { activityRows, delegationRow } from './activity-model'
 import {
   buildHomeFeed,
   isStale,
   MAX_RECENT,
+  problemCards,
   STALE_AFTER_MS,
   workRow,
 } from './home-model'
@@ -179,5 +180,31 @@ describe('buildHomeFeed', () => {
     const row = workRow(item({ updatedAt: NOW - STALE_AFTER_MS - 1 }))
     expect(isStale(row, NOW)).toBe(true)
     expect(isStale(workRow(item({})), NOW)).toBe(false)
+  })
+})
+
+describe('problemCards', () => {
+  const base: Problem = {
+    id: 'image:runtime:imagePullFailed',
+    source: 'image:runtime',
+    code: 'imagePullFailed',
+    message: 'timed out',
+    helpTopic: 'image-pull-failed',
+    retry: { kind: 'pullImage', image: 'runtime' },
+    firstSeen: 1,
+    lastSeen: 2,
+  }
+
+  it('keeps the order and says which can be tried again', () => {
+    const cards = problemCards([
+      base,
+      { ...base, id: 'b', helpTopic: null, retry: null },
+    ])
+    expect(cards.map(card => card.id)).toEqual([base.id, 'b'])
+    expect(cards[0]).toMatchObject({
+      canRetry: true,
+      helpTopic: 'image-pull-failed',
+    })
+    expect(cards[1]).toMatchObject({ canRetry: false, helpTopic: null })
   })
 })

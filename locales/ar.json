@@ -5459,5 +5459,21 @@
   "window.restoreWindow": "استعادة النافذة",
   "window.enterFullscreen": "الدخول في وضع ملء الشاشة",
   "preferences.saved": "تم حفظ التفضيلات",
-  "preferences.saveFailed": "تعذّر حفظ التفضيلات"
+  "preferences.saveFailed": "تعذّر حفظ التفضيلات",
+  "help.topics.docker-not-installed.title": "Docker غير مثبت",
+  "help.topics.docker-not-installed.answer": "لا ينفّذ الوكلاء أي عمل إلا داخل حاوية Docker، ولا يجد Nandi برنامج Docker على هذا الحاسوب.\n\n1. نزّل **Docker Desktop** وثبّته.\n2. شغّله وانتظر حتى يظهر أنه يعمل.\n3. ارجع إلى الرئيسية واضغط **إعادة المحاولة**.\n\nعلى Windows وmacOS يستطيع **تابع** في **الإعدادات › هذا الحاسوب** تنفيذ هذه الخطوات عنك.",
+  "help.topics.docker-not-running.title": "Docker لا يعمل",
+  "help.topics.docker-not-running.answer": "Docker مثبت لكنه لا يعمل، لذا لا يستطيع الوكلاء البدء.\n\n1. افتح **Docker Desktop** وانتظر حتى يظهر أنه يعمل. قد يستغرق ذلك دقيقة.\n2. ارجع إلى الرئيسية واضغط **إعادة المحاولة**.\n\nلكي يشغّل Nandi برنامج Docker عند فتحه، فعّل خيار تشغيل Docker عند فتح Nandi في **الإعدادات › هذا الحاسوب**.",
+  "help.topics.image-pull-failed.title": "تعذّر تنزيل صورة",
+  "help.topics.image-pull-failed.answer": "ينزّل Nandi من ghcr.io الصور التي يعمل فيها الوكلاء، وقد توقف التنزيل. الأسباب المعتادة:\n\n- **لا يوجد اتصال بالإنترنت، أو يعترض بروكسي أو VPN.** تأكد أن الحاسوب متصل ويستطيع فتح ghcr.io.\n- **الوصول مرفوض (denied أو unauthorized).** سجّل الخروج من ghcr.io بالأمر `docker logout ghcr.io` ثم أعد المحاولة. الصور عامة ولا تحتاج إلى تسجيل دخول.\n- **مساحة القرص غير كافية.** حرّر مساحة من Docker Desktop (Settings › Resources).\n\nثم ارجع إلى الرئيسية واضغط **إعادة المحاولة**.",
+  "help.topics.network-create-failed.title": "لم يتم إنشاء شبكة Docker",
+  "help.topics.network-create-failed.answer": "يعمل الوكلاء على شبكات Docker خاصة بهم (`nandi-agents` و`nandi-harness`) حتى لا يصلوا إلى الخارج إلا عبر بوابة Nandi. ولم ينشئ Docker إحداها.\n\n1. تأكد أن Docker Desktop يعمل.\n2. إذا قالت الرسالة إن الشبكة موجودة لكنها ليست داخلية، فاحذفها بالأمر `docker network rm nandi-agents` وسيعيد Nandi إنشاءها.\n3. إذا قال Docker إن العناوين نفدت، فاحذف الشبكات التي لا تحتاجها بالأمر `docker network prune`.\n\nثم ارجع إلى الرئيسية واضغط **إعادة المحاولة**.",
+  "help.topics.port-in-use.title": "منفذ قيد الاستخدام",
+  "help.topics.port-in-use.answer": "برنامج آخر على هذا الحاسوب يستخدم منفذًا يحتاجه Nandi، فلم تبدأ إحدى خدمات Nandi.\n\n1. أغلق البرنامج الآخر. غالبًا يكون نسخة ثانية من Nandi أو أداة بدأتها سابقًا.\n2. إذا شغّلت أكثر من مجلد لـ Nandi على هذا الحاسوب، فأعطِ كل واحد `NANDI_HOME` خاصًا به.\n3. أعد تشغيل Nandi.\n\nتذكر المشكلة المعروضة في الرئيسية أي خدمة كانت.",
+  "help.topics.no-disk-space.title": "لا توجد مساحة على القرص",
+  "help.topics.no-disk-space.answer": "القرص الذي يستخدمه Docker ممتلئ، فلم يستطع Nandi حفظ صورة أو بدء حاوية.\n\n1. حرّر مساحة على القرص. أفرغ سلة المهملات واحذف الملفات التي لا تحتاجها.\n2. احذف ما لم يعد Docker يستخدمه: شغّل `docker system prune` (يطلب التأكيد) أو استخدم Clean up في Docker Desktop.\n3. افتح **الإعدادات › هذا الحاسوب** لترى المساحة المتبقية.\n\nثم ارجع إلى الرئيسية واضغط **إعادة المحاولة**.",
+  "home.problems.title": "يحتاج إلى انتباه",
+  "home.problems.dismiss": "تجاهل",
+  "home.problems.retryFailed": "تعذرت إعادة المحاولة: {{error}}",
+  "images.toast.seeHome": "ما العمل"
 }

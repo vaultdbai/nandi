@@ -138,6 +138,16 @@ Native notifications require the `notification:default` permission in `src-tauri
 }
 ```
 
+## Problems
+
+A toast disappears. A failure the user must not miss (Docker is off, an image didn't download, a network wasn't created, a port is taken) goes into the **problems record** (`src-tauri/src/services/problems/`) instead. Home lists it with the real message, the help guide's fix and Try again.
+
+- **One record, in memory, rebuilt each start.** Keyed by `source + code`. A problem has its message (secrets removed by `audit::redact_text`), a help topic (`help.topics.<id>`) when the fix is known, and a retry action when the step can be repeated.
+- **Report one line per site, never change what the step returns.** `problems::report(Report::new(source, code, error).retry(...))` on failure, `problems::clear_source(source)` on success. `report_unless_known` for a failure another step already reported.
+- **The words pick the known fix.** `ProblemCode::from_message` maps Docker's own text ("no space left", "address already in use", "error trying to connect") to a more specific code. A new known fix needs a code, a guide topic in `help/guide.json` and the text in every `locales/*.json` (`help.topics.<id>.title` and `.answer`).
+- **Event.** `problems://changed` carries the whole list (newest first). The frontend subscribes in `useProblems`; list, dismiss and retry are `list_problems`, `dismiss_problem` and `retry_problem` (`rpc/problems.rs`).
+- **Never report an unreachable relay.** It is the calm "not connected" state (see `unavailable.rs`).
+
 ## Best Practices
 
 1. **Choose the right type**: Use toast for in-app feedback, native for system-level alerts

@@ -21,12 +21,14 @@ import { useDashboard } from '@/store/agent-store'
 import { useNavigationStore, type View } from '@/store/navigation-store'
 import { ViewHeader } from '@/components/views/ViewHeader'
 import { NandiDigest } from './NandiDigest'
+import { ProblemsSection } from './ProblemsSection'
 import { EmailTodo } from './EmailTodo'
 
 const navigate = (view: View) => useNavigationStore.getState().navigate(view)
 
 /**
- * Home: does anything need me? Ask Nandi, Nandi's digest and
+ * Home: does anything need me? Problems on this computer first (a download
+ * that failed, Docker off), then Ask Nandi, Nandi's digest and
  * email to-do, then the Inbox (fix it here) with my to-dos in full,
  * grouped Do now, Check and close, Reminders. Until Docker answers, a calm
  * line says agents can talk but not act, with Set up. Running and finished
@@ -62,6 +64,7 @@ export function HomeView({
       <ViewHeader title={t('nav.inbox')} />
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-6">
+          <ProblemsSection />
           {fresh && <LlmKeyNotice className="m-0" />}
           <MachineHomeItem />
           {welcome && welcome.packIds.length > 0 && (

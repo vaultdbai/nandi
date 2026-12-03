@@ -360,7 +360,7 @@ pub fn redact(value: Value) -> Value {
     }
 }
 
-fn redact_text(text: &str) -> String {
+pub fn redact_text(text: &str) -> String {
     let mut text = text.to_string();
     for (pattern, replacement) in secret_patterns() {
         if pattern.is_match(&text) {

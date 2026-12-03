@@ -35,6 +35,7 @@ use crate::model::Timestamp;
 use crate::sandbox::{self, SandboxSpec};
 use crate::services::egress::model_proxy::{ModelUpstream, Secret, UpstreamAuth};
 use crate::services::events::{self, EventBus, NandiEvent};
+use crate::services::problems::{self, ProblemCode, Report, RetryAction};
 use crate::services::AppState;
 
 /// The official image, pinned (released 2026-09)
@@ -189,8 +190,22 @@ fn docker() -> Result<Docker, String> {
     Docker::connect_with_local_defaults().map_err(|e| format!("Docker is not available: {e}"))
 }
 
-/// Creates the `nandi-harness` network if it's missing
+/// Creates the `nandi-harness` network if it's missing, keeping the
+/// problems record in step
 pub async fn ensure_network() -> Result<(), String> {
+    let result = create_network_if_missing().await;
+    let source = "network:harness";
+    match &result {
+        Ok(()) => problems::clear_source(source),
+        Err(e) => problems::report(
+            Report::new(source, ProblemCode::NetworkCreateFailed, e)
+                .retry(RetryAction::HarnessNetwork),
+        ),
+    }
+    result
+}
+
+async fn create_network_if_missing() -> Result<(), String> {
     let docker = docker()?;
     if docker.inspect_network(NETWORK, None).await.is_ok() {
         return Ok(());

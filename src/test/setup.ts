@@ -136,6 +136,7 @@ vi.mock('@/lib/tauri-bindings', async importOriginal => {
       }),
       getVerifiedIdentity: ok(null),
       helpTopics: ok([]),
+      listProblems: ok([]),
       helpAnswer: ok({
         topic: null,
         related: [],

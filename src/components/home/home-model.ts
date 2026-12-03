@@ -4,7 +4,7 @@
  * delegations). Pure; `useHomeFeed` feeds it, and the companion reuses
  * both. Inbox items (approvals, manual steps) aren't repeated here.
  */
-import type { WorkItem, WorkState } from '@/lib/bindings'
+import type { Problem, WorkItem, WorkState } from '@/lib/bindings'
 import { workItemView } from '@/lib/work'
 import type { View } from '@/store/navigation-store'
 import type { ActivityRow, ActivityStatus } from './activity-model'
@@ -185,4 +185,24 @@ export function buildHomeFeed(input: {
 /** A running row that hasn't moved in a while */
 export function isStale(row: HomeRow, now: number): boolean {
   return !ENDED.has(row.status) && now - row.updatedAt > STALE_AFTER_MS
+}
+
+/** One problem on Home: what Docker (or a step) said, and what can be done */
+export interface ProblemCard {
+  id: string
+  message: string
+  /** The help topic that says how to fix it (`help.topics.<id>`) */
+  helpTopic: string | null
+  /** Try again re-runs the failed step */
+  canRetry: boolean
+}
+
+/** Problems as Home's cards, in the order given (newest first) */
+export function problemCards(problems: Problem[]): ProblemCard[] {
+  return problems.map(problem => ({
+    id: problem.id,
+    message: problem.message,
+    helpTopic: problem.helpTopic,
+    canRetry: problem.retry !== null,
+  }))
 }

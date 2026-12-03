@@ -37,7 +37,7 @@ describe('SandboxProgressToasts', () => {
     )
   })
 
-  it('ends a failed download with Try again', () => {
+  it('ends a failed download pointing to the problem on Home', () => {
     render(<SandboxProgressToasts />)
     act(() => pull({ finished: false, error: 'offline' }))
     expect(toast.error).toHaveBeenCalledWith(
@@ -45,7 +45,7 @@ describe('SandboxProgressToasts', () => {
       expect.objectContaining({
         id: 'image-harness',
         description: 'offline',
-        action: expect.objectContaining({ label: 'Try again' }),
+        action: expect.objectContaining({ label: 'What to do' }),
       })
     )
   })

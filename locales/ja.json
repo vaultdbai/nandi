@@ -5459,5 +5459,21 @@
   "window.restoreWindow": "ウィンドウを元のサイズに戻す",
   "window.enterFullscreen": "全画面表示にする",
   "preferences.saved": "設定を保存しました",
-  "preferences.saveFailed": "設定を保存できませんでした"
+  "preferences.saveFailed": "設定を保存できませんでした",
+  "help.topics.docker-not-installed.title": "Docker がインストールされていません",
+  "help.topics.docker-not-installed.answer": "エージェントは Docker コンテナの中でしか動作しませんが、このコンピューターで Docker が見つかりません。\n\n1. **Docker Desktop** をダウンロードしてインストールします。\n2. 起動し、実行中と表示されるまで待ちます。\n3. ホームに戻り、**もう一度試す**を押します。\n\nWindows と macOS では、**設定 › このコンピューター** の **進める** でこの手順を代行できます。",
+  "help.topics.docker-not-running.title": "Docker が起動していません",
+  "help.topics.docker-not-running.answer": "Docker はインストールされていますが起動していないため、エージェントを開始できません。\n\n1. **Docker Desktop** を開き、実行中と表示されるまで待ちます。1 分ほどかかることがあります。\n2. ホームに戻り、**もう一度試す**を押します。\n\nNandi を開いたときに Docker も起動したい場合は、**設定 › このコンピューター** で Nandi の起動時に Docker を起動する設定をオンにします。",
+  "help.topics.image-pull-failed.title": "イメージをダウンロードできませんでした",
+  "help.topics.image-pull-failed.answer": "Nandi はエージェントが動くイメージを ghcr.io からダウンロードします。ダウンロードが止まりました。よくある原因は次のとおりです。\n\n- **インターネットに接続できない、またはプロキシや VPN が邪魔をしている。** このコンピューターがオンラインで ghcr.io を開けるか確認します。\n- **アクセスが拒否された (denied、unauthorized)。** `docker logout ghcr.io` で ghcr.io からサインアウトして、もう一度試します。イメージは公開されており、サインインは不要です。\n- **ディスクの空きが足りない。** Docker Desktop (Settings › Resources) で空きを作ります。\n\nそのあとホームに戻り、**もう一度試す**を押します。",
+  "help.topics.network-create-failed.title": "Docker ネットワークを作成できませんでした",
+  "help.topics.network-create-failed.answer": "エージェントは専用の Docker ネットワーク (`nandi-agents` と `nandi-harness`) で動き、外部へは Nandi の関門だけを通ります。Docker がそのネットワークを作成できませんでした。\n\n1. Docker Desktop が起動しているか確認します。\n2. ネットワークはあるが内部用ではない、というメッセージなら `docker network rm nandi-agents` で削除します。Nandi が作り直します。\n3. アドレスが足りないと Docker が言う場合は、不要なネットワークを `docker network prune` で削除します。\n\nそのあとホームに戻り、**もう一度試す**を押します。",
+  "help.topics.port-in-use.title": "ポートがすでに使用されています",
+  "help.topics.port-in-use.answer": "このコンピューター上の別のプログラムが Nandi に必要なポートを使っているため、Nandi のサービスのひとつが起動できませんでした。\n\n1. もう一方のプログラムを閉じます。Nandi をもう 1 つ起動していたり、先に起動したツールだったりすることがよくあります。\n2. このコンピューターで Nandi のホームを複数使う場合は、それぞれに別の `NANDI_HOME` を指定します。\n3. Nandi を再起動します。\n\nどのサービスかはホームの問題に表示されます。",
+  "help.topics.no-disk-space.title": "ディスクの空きがありません",
+  "help.topics.no-disk-space.answer": "Docker が使うディスクがいっぱいで、Nandi はイメージを保存したりコンテナを起動したりできませんでした。\n\n1. ディスクの空きを作ります。ごみ箱を空にして、不要なファイルを削除します。\n2. Docker が使っていないものを削除します。`docker system prune` を実行する (確認が出ます) か、Docker Desktop の Clean up を使います。\n3. 空き容量は **設定 › このコンピューター** で確認できます。\n\nそのあとホームに戻り、**もう一度試す**を押します。",
+  "home.problems.title": "対応が必要です",
+  "home.problems.dismiss": "閉じる",
+  "home.problems.retryFailed": "もう一度試せませんでした: {{error}}",
+  "images.toast.seeHome": "対処方法"
 }

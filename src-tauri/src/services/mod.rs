@@ -55,6 +55,7 @@ pub mod own_devices;
 pub mod palette;
 pub mod pilots;
 pub mod playbooks;
+pub mod problems;
 // Policies applied to agents
 pub mod policies;
 pub mod preferences;
@@ -339,6 +340,7 @@ impl AppState {
         state.orchestrators().ensure(STUDIO_AGENT_ID);
         state.watch_repo();
         images::init(state.bus());
+        problems::init(state.bus());
         state.start_background_services();
         // When the user said yes: Docker starts in the background
         machine::start_docker_on_open(&state);

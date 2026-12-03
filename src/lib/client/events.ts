@@ -39,6 +39,7 @@ import type {
   MarketplaceUpdateAvailable,
   PilotChanged,
   PilotConsentNeeded,
+  Problem,
   PullProgress,
   SandboxImage,
   ToolBundle,
@@ -154,6 +155,8 @@ interface NandiEventMap {
   }
   /** "Get your computer ready": how the approved plan is going */
   'machine://ready': ReadyProgress
+  /** What went wrong on this computer changed: the list now, newest first */
+  'problems://changed': { problems: Problem[] }
   /** A first-use tool bundle's install (Claude Code): a line, or its end */
   'images://tools': {
     bundle: ToolBundle
@@ -321,6 +324,7 @@ const CORE_EVENTS: Record<CoreEventName, true> = {
   'images://pull': true,
   'images://tools': true,
   'machine://ready': true,
+  'problems://changed': true,
   'relay://status': true,
   'relay://agent_online': true,
   'relay://agent_offline': true,

@@ -121,23 +121,23 @@ These turned up while building the catalog. In each case the catalog follows the
 
 ## Summary
 
-587 features to test: all 650 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
+591 features to test: all 654 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
 
 | Area                                        | File                                                               | Features |
 | ------------------------------------------- | ------------------------------------------------------------------ | -------- |
 | App shell, onboarding and settings          | [shell-onboarding-settings.md](./shell-onboarding-settings.md)     | 72       |
 | Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 94       |
-| Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 66       |
+| Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 67       |
 | Policies                                    | [policies.md](./policies.md)                                       | 16       |
 | Workflows, triggers, requests and Inbox     | [workflows-triggers-requests.md](./workflows-triggers-requests.md) | 94       |
-| Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 76       |
+| Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 79       |
 | Teams, network, delegation and relay        | [teams-network-relay.md](./teams-network-relay.md)                 | 86       |
 | Instance gateway                            | [gateway.md](./gateway.md)                                         | 20       |
 | Data, platform and quality gates            | [data-platform-quality.md](./data-platform-quality.md)             | 63       |
 
 | Status      | Count |
 | ----------- | ----- |
-| Shipped     | 559   |
+| Shipped     | 563   |
 | Removed     | 20    |
 | Partial     | 15    |
 | ?           | 11    |
@@ -145,14 +145,14 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Best automation layer | Count |
 | --------------------- | ----- |
-| `unit`                | 341   |
+| `unit`                | 345   |
 | `api`                 | 188   |
 | `manual`              | 33    |
 | `ui-e2e`              | 25    |
 
 | Needs relay | Count |
 | ----------- | ----- |
-| no          | 492   |
+| no          | 496   |
 | yes         | 95    |
 
 ## Master index
@@ -385,6 +385,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | RT-15 | Harness session in the container                                                           | Known issue (container turn on subscription token unverified)                              | manual              | no          |               |
 | RT-16 | Host placement retired                                                                     | Removed (2026-10-22, no legacy support)                                                    | —                   | no          |               |
 | RT-17 | Credentials stay on the host; the harness container gets only a proxy token (company id... | Shipped                                                                                    | unit + live         | no          |               |
+| RT-31 | Problems on Home (Docker, images, networks, the network gate)                              | Shipped                                                                                    | unit                | no          |               |
 | RT-30 | ACP permission answers from `allowed-tools`                                                | Shipped                                                                                    | unit                | no          |               |
 | RT-19 | Turn limit for harness runs (`max_turns`)                                                  | Shipped                                                                                    | unit + manual       | no          |               |
 | RT-20 | Harness run steps, usage and evidence                                                      | Shipped                                                                                    | api                 | no          |               |

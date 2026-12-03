@@ -34,6 +34,7 @@ use bollard::query_parameters::{CreateContainerOptions, RemoveContainerOptions};
 use bollard::Docker;
 
 use crate::sandbox::{SandboxSpec, BRIDGE_NETWORK};
+use crate::services::problems::{self, ProblemCode, Report, RetryAction};
 
 /// The relay's host name, as agents reach it on [`agent_network`]: its
 /// container name in the default home, an alias on the network in others
@@ -135,8 +136,7 @@ fn bridge_gateway(config: Vec<bollard::models::IpamConfig>) -> Option<std::net::
         .find(std::net::IpAddr::is_ipv4)
 }
 
-/// Creates [`agent_network`] if it's missing (the sandbox suite)
-#[cfg(test)]
+/// Creates [`agent_network`] if it's missing (also Try again on Home)
 pub(crate) async fn ensure_agent_network() -> Result<(), String> {
     ensure_network(&docker()?, &agent_network()).await
 }
@@ -144,10 +144,24 @@ pub(crate) async fn ensure_agent_network() -> Result<(), String> {
 /// [`ensure_agent_network`] for a network named `name` (the sandbox suite)
 #[cfg(test)]
 pub(crate) async fn ensure_network_named(name: &str) -> Result<(), String> {
-    ensure_network(&docker()?, name).await
+    create_network_if_missing(&docker()?, name).await
 }
 
+/// [`create_network_if_missing`], keeping the problems record in step
 async fn ensure_network(docker: &Docker, name: &str) -> Result<(), String> {
+    let result = create_network_if_missing(docker, name).await;
+    let source = "network:agents";
+    match &result {
+        Ok(()) => problems::clear_source(source),
+        Err(e) => problems::report(
+            Report::new(source, ProblemCode::NetworkCreateFailed, e)
+                .retry(RetryAction::AgentNetwork),
+        ),
+    }
+    result
+}
+
+async fn create_network_if_missing(docker: &Docker, name: &str) -> Result<(), String> {
     if let Ok(network) = docker.inspect_network(name, None).await {
         // A same-named network that isn't internal would let agents out
         return if network.internal == Some(true) {

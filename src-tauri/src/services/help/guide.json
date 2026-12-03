@@ -566,6 +566,211 @@
       ]
     },
     {
+      "id": "docker-not-installed",
+      "keywords": {
+        "en": [
+          "docker is not installed",
+          "docker not installed",
+          "docker is not available",
+          "docker missing",
+          "no docker installed"
+        ],
+        "fr": [
+          "docker n'est pas installé",
+          "docker absent",
+          "docker introuvable"
+        ],
+        "ar": ["دوكر غير مثبت", "دوكر غير موجود"],
+        "ja": [
+          "dockerがインストールされていません",
+          "dockerが見つかりません",
+          "dockerがない"
+        ],
+        "es": [
+          "docker no está instalado",
+          "docker no instalado",
+          "falta docker"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:computer",
+          "label": "thisComputer"
+        },
+        {
+          "target": "url:https://docs.docker.com/get-started/get-docker/",
+          "label": "getDocker"
+        }
+      ]
+    },
+    {
+      "id": "docker-not-running",
+      "keywords": {
+        "en": [
+          "docker is not running",
+          "docker isn't running",
+          "docker not running",
+          "docker daemon",
+          "docker won't start",
+          "start docker desktop",
+          "cannot connect to docker"
+        ],
+        "fr": [
+          "docker ne fonctionne pas",
+          "docker n'est pas lancé",
+          "docker ne démarre pas",
+          "démon docker"
+        ],
+        "ar": ["دوكر لا يعمل", "دوكر متوقف", "تشغيل دوكر"],
+        "ja": [
+          "dockerが起動していません",
+          "dockerが動いていません",
+          "dockerを起動"
+        ],
+        "es": [
+          "docker no está en ejecución",
+          "docker no se está ejecutando",
+          "docker no funciona",
+          "docker no arranca",
+          "iniciar docker"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:computer",
+          "label": "thisComputer"
+        }
+      ]
+    },
+    {
+      "id": "image-pull-failed",
+      "keywords": {
+        "en": [
+          "image pull failed",
+          "pull failed",
+          "couldn't download the image",
+          "can't pull image",
+          "image download failed",
+          "couldn't download nandi",
+          "ghcr.io",
+          "pull access denied"
+        ],
+        "fr": [
+          "échec du téléchargement de l'image",
+          "impossible de télécharger l'image",
+          "image introuvable",
+          "téléchargement de l'image"
+        ],
+        "ar": ["فشل تنزيل الصورة", "تعذر تنزيل الصورة"],
+        "ja": ["イメージのダウンロードに失敗", "イメージを取得できません"],
+        "es": [
+          "falló la descarga de la imagen",
+          "no se pudo descargar la imagen",
+          "descarga de la imagen"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:computer",
+          "label": "thisComputer"
+        }
+      ]
+    },
+    {
+      "id": "network-create-failed",
+      "keywords": {
+        "en": [
+          "could not create the network",
+          "couldn't create the network",
+          "network create failed",
+          "docker network",
+          "nandi-agents",
+          "nandi-harness",
+          "network isn't internal"
+        ],
+        "fr": [
+          "impossible de créer le réseau",
+          "réseau docker",
+          "échec de création du réseau"
+        ],
+        "ar": ["تعذر إنشاء الشبكة", "شبكة دوكر"],
+        "ja": ["ネットワークを作成できません", "dockerネットワーク"],
+        "es": [
+          "no se pudo crear la red",
+          "red de docker",
+          "falló la creación de la red"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:computer",
+          "label": "thisComputer"
+        }
+      ]
+    },
+    {
+      "id": "port-in-use",
+      "keywords": {
+        "en": [
+          "port in use",
+          "port is already in use",
+          "port already in use",
+          "address already in use",
+          "port is already allocated",
+          "port conflict"
+        ],
+        "fr": ["port déjà utilisé", "port occupé", "adresse déjà utilisée"],
+        "ar": ["المنفذ مستخدم", "المنفذ قيد الاستخدام"],
+        "ja": ["ポートが使用中", "ポートは既に使用されています"],
+        "es": [
+          "puerto en uso",
+          "el puerto ya está en uso",
+          "dirección ya en uso"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:computer",
+          "label": "thisComputer"
+        }
+      ]
+    },
+    {
+      "id": "no-disk-space",
+      "keywords": {
+        "en": [
+          "no space left",
+          "out of disk space",
+          "disk is full",
+          "disk full",
+          "not enough disk space",
+          "not enough space"
+        ],
+        "fr": [
+          "plus d'espace disque",
+          "disque plein",
+          "espace disque insuffisant"
+        ],
+        "ar": ["لا توجد مساحة", "القرص ممتلئ", "مساحة القرص غير كافية"],
+        "ja": [
+          "ディスクの空きがありません",
+          "ディスクがいっぱい",
+          "ディスク容量が不足"
+        ],
+        "es": [
+          "sin espacio en disco",
+          "disco lleno",
+          "espacio en disco insuficiente"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:computer",
+          "label": "thisComputer"
+        }
+      ]
+    },
+    {
       "id": "find-your-way",
       "weight": 0.5,
       "keywords": {

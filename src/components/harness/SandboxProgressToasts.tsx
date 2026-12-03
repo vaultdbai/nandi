@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { client } from '@/lib/client'
+import { useNavigationStore } from '@/store/navigation-store'
 import type { PullProgress } from '@/lib/bindings'
 import { formatDownload, progressPercent } from './image-progress'
 
@@ -43,9 +44,11 @@ export function SandboxProgressToasts() {
             id,
             description: error,
             duration: Infinity,
+            // The record on Home is the source of truth: it has Try again
             action: {
-              label: t('images.tryAgain'),
-              onClick: () => void client.pullImage(image),
+              label: t('images.toast.seeHome'),
+              onClick: () =>
+                useNavigationStore.getState().navigate({ kind: 'inbox' }),
             },
           })
         } else if (line !== null || event.payload.progress) {
