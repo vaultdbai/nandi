@@ -1365,14 +1365,18 @@ pub async fn call(
     // Playwright hides the secrets it typed; this is the second lock, and
     // the only one for the passwords the Lock box filled
     let mut content = instance.masks.apply(content);
-    // What the page couldn't reach: named here, asked about in one card on
-    // the next page-opening call (`sites::need`), each host once
+    // What the page couldn't reach: named here, asked about in one card
+    // (`sites::need`), each host once. A page that didn't open is asked
+    // about in this same call (`orchestrator::tool_calls`), and always: a
+    // card that expired is not a no, and the person must get a way in.
     let browser_id = identity(pilot, agent_id);
     let mut refused = sites::refused_since(&browser_id, started);
     if !refused.is_empty() {
         refused = asked_by_the_page(instance, refused).await;
     }
-    refused.retain(|host| !sites::was_asked(&browser_id, host));
+    if !is_error {
+        refused.retain(|host| !sites::was_asked(&browser_id, host));
+    }
     let allowed = trackers::with_grants(
         &host.db,
         &host.store,

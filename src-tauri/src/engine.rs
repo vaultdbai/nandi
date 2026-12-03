@@ -78,6 +78,9 @@ pub struct CannedToolCall {
     pub requires_approval: bool,
     #[serde(default)]
     pub is_error: bool,
+    /// A browser call: the hosts the proxy refused its page while it ran
+    #[serde(default)]
+    pub refused_hosts: Vec<String>,
 }
 
 /// Seeded into `settings` on first run. Exercises streaming, an automatic
@@ -183,6 +186,19 @@ impl TurnEngine for CannedEngine {
 
     fn token_delay(&self) -> Duration {
         Duration::from_millis(self.script.token_delay_ms)
+    }
+}
+
+impl CannedEngine {
+    /// The hosts the script says the proxy refused `call`'s page
+    pub fn refused_hosts(&self, call: &PlannedCall) -> Vec<String> {
+        [&self.script.agent, &self.script.studio]
+            .into_iter()
+            .flatten()
+            .flat_map(|step| &step.tool_calls)
+            .find(|scripted| scripted.tool == call.tool && scripted.args == call.args)
+            .map(|scripted| scripted.refused_hosts.clone())
+            .unwrap_or_default()
     }
 }
 

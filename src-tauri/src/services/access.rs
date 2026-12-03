@@ -557,7 +557,8 @@ fn save_sites(state: &AppState, id: &str, hosts: &[String]) -> Result<(), String
 enum SiteEarlier {
     /// Allowed once: the hosts that grant covers
     Once(Vec<String>),
-    /// Not allowed, or the request expired
+    /// Not allowed. A card nobody answered in time is not a no: it is
+    /// asked again
     Refused,
     Unasked,
 }
@@ -585,7 +586,7 @@ async fn site_earlier(state: &AppState, run_id: &str, host: &str) -> SiteEarlier
             (ApprovalStatus::Approved, Some(AccessChoice::AllowOnce)) => {
                 return SiteEarlier::Once(hosts)
             }
-            (ApprovalStatus::Rejected | ApprovalStatus::Expired, _) => refused = true,
+            (ApprovalStatus::Rejected, _) => refused = true,
             _ => {}
         }
     }
@@ -619,14 +620,19 @@ async fn site_decision(
         agent,
         sites::with_run_sites(agent, caps.clone()),
     );
+    // As the browser decides (`browser::allowed_url`): https is a tunnel,
+    // so a rule limited to some methods (GET only) doesn't open it; plain
+    // http is a GET. The hosts a page needed were refused tunnels.
     let open = |host: &str| {
         caps.allows_tunnel(host, 443)
-            || caps.allows_request(host, None, "GET")
             || (trackers::is_listed(host) && allowed.allows_tunnel(host, 443))
+    };
+    let page_open = |host: &str| {
+        open(host) || (url.trim().starts_with("http:") && caps.allows_request(host, None, "GET"))
     };
     // The page's own site, then the hosts its last load was refused
     let mut wanted = Vec::new();
-    if !open(&page.host) {
+    if !page_open(&page.host) {
         wanted.push(page.clone());
     }
     for host in sites::take_needed(&crate::services::pilots::browser::identity(&pilot, agent)) {

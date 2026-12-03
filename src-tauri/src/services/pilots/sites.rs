@@ -344,6 +344,15 @@ pub fn need(identity: &str, hosts: &[String]) {
     }
 }
 
+/// Whether `identity`'s pages need hosts nobody was asked about yet
+pub fn has_needed(identity: &str) -> bool {
+    let now = Instant::now();
+    browsers().get_mut(identity).is_some_and(|browser| {
+        fresh(&mut browser.needed, now, NEEDED_FOR);
+        !browser.needed.is_empty()
+    })
+}
+
 /// The hosts `identity`'s pages needed lately, to ask about in one card.
 /// They're taken once and remembered as asked.
 pub fn take_needed(identity: &str) -> Vec<String> {

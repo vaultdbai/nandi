@@ -452,6 +452,42 @@ fn repo_relative(path: &str) -> Result<String, String> {
 /// it is.
 const MODEL_KEY: &str = "model";
 const TOOLS_KEY: &str = "allowed-tools";
+/// `rules` with the `www.` twin of each newly added site, as an approval
+/// card's Always allow adds it (`sites::grant_hosts`): `example.com` and
+/// `www.example.com` are one site, and a page often redirects from one to
+/// the other. Only new hosts: a twin the person removed stays removed.
+fn with_www_twins(rules: Vec<HostRule>, previous: &[HostRule]) -> Vec<HostRule> {
+    let known = |rules: &[HostRule], host: &str| {
+        rules
+            .iter()
+            .chain(previous)
+            .any(|rule| rule.host.eq_ignore_ascii_case(host))
+    };
+    let mut out: Vec<HostRule> = Vec::with_capacity(rules.len());
+    for rule in rules {
+        let host = rule.host.trim_end_matches('.').to_ascii_lowercase();
+        let new_site = !host.contains(['*', ':']) && !known(&[], &host);
+        let twins = if new_site {
+            crate::services::pilots::sites::grant_hosts(&host, false)
+        } else {
+            Vec::new()
+        };
+        out.push(rule.clone());
+        for twin in twins {
+            if twin != host && !known(&out, &twin) {
+                out.push(HostRule {
+                    host: twin,
+                    methods: rule.methods.clone(),
+                });
+            }
+        }
+    }
+    // A twin also typed by hand comes once
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|rule| seen.insert(rule.host.to_ascii_lowercase()));
+    out
+}
+
 /// Spellings `Frontmatter` also reads; dropped so the edited value wins
 const ALIASES: [&str; 2] = ["allowed_tools", "memory-mb"];
 
@@ -561,6 +597,7 @@ pub fn definition_agent(
                 })
         })
         .collect();
+    let rules = with_www_twins(rules, &previous_rules);
     let network = (!rules.is_empty())
         .then(|| serde_yaml::to_value(NetworkPolicy { allow: rules }))
         .transpose()
