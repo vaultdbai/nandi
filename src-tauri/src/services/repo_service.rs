@@ -1189,6 +1189,8 @@ pub fn rebuild_cli(force: bool) -> i32 {
 }
 
 fn rebuild_offline(force: bool) -> Result<ProjectionStats, String> {
+    // Never under a running Nandi on the same home
+    let _home_lock = crate::utils::nandi_config::lock_this_home().map_err(|e| e.to_string())?;
     let db = Db::open(&crate::utils::nandi_config::state_db_path()?)?;
     let repos =
         crate::services::repos::Repos::new(crate::services::repo_bootstrap::install_layout()?);

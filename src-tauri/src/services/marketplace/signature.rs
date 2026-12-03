@@ -212,6 +212,8 @@ impl KeyLocation {
 
 /// Runs `nandi keygen` / `nandi sign`. Returns the exit code.
 pub fn run_cli(command: &crate::cli::PublisherCommand) -> i32 {
+    // The publisher key is the person's, not a home's: it stays in the
+    // app's own service whatever NANDI_HOME says (`keyring:publisher`)
     let secrets = Secrets::keychain(crate::services::APP_IDENTIFIER);
     match run(command, &secrets) {
         Ok(output) => {

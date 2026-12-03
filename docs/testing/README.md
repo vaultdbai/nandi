@@ -59,7 +59,7 @@ Inside an area, entries marked `unit` and `api` are already covered by automatio
 
 - **Test one feature:** find its ID in the [master index](#master-index), open its area file and follow **Steps**, then compare with **Expected**. Try the **Edge / negative cases** too. Record the date and the result in the **Last verified** column.
 - **Run a full pass:** go through the files in the order of the table below. Start with entries whose layer is `unit` or `api`, which need no setup. Then do `ui-e2e`, and leave `manual` for last because those need Docker, a real model key, a second machine or an OS dialog.
-- **Use a throwaway profile:** set `NANDI_HOME` to an empty temp folder so tests never touch your real `~/.nandi`. The OS keyring (service `com.nandi.app`) is **not** isolated by `NANDI_HOME` (see DT-34), so provider keys and the backup credential are shared with your real profile.
+- **Use a throwaway profile:** set `NANDI_HOME` to an empty temp folder so tests never touch your real `~/.nandi`. A custom home has its own keychain service (`com.nandi.app.<instance tag>`), its own Docker network and relay, and one process at a time (see DT-34). It starts with no keys.
 
 ## Entry format
 

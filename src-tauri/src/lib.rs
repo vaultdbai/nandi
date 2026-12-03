@@ -91,7 +91,8 @@ pub fn run() {
 
     // Single instance plugin must be registered FIRST
     // When user tries to open a second instance, focus the existing window instead.
-    // Skipped with NANDI_HOME, so instances with separate homes can run side by side
+    // Skipped with NANDI_HOME, so instances with separate homes can run side by side;
+    // the home lock in setup() keeps each home to one process
     #[cfg(desktop)]
     {
         if !utils::nandi_config::has_custom_home() {
@@ -186,6 +187,20 @@ pub fn run() {
                 app.handle().plugin(Builder::new().build())?;
             }
 
+            // One process per home, before the database opens. The default
+            // home's second window was already handed to the first by the
+            // single-instance plugin; this catches a headless Nandi there and
+            // a second process on a custom home.
+            let home_lock = match utils::nandi_config::lock_this_home() {
+                Ok(lock) => lock,
+                Err(e) => {
+                    log::error!("{e}");
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            };
+            app.manage(home_lock);
+
             let app_data_dir = app.path().app_data_dir()?;
 
             // The floating companion: the app's one global hotkey and its
@@ -201,7 +216,9 @@ pub fn run() {
                 sinks: vec![std::sync::Arc::new(desktop::events::TauriSink(
                     app.handle().clone(),
                 ))],
-                secrets: services::secrets::Secrets::keychain(services::APP_IDENTIFIER),
+                secrets: services::secrets::Secrets::keychain(
+                    utils::nandi_config::keyring_service(),
+                ),
                 built_in_relay: services::relay::BuiltInRelay::of_this_build(),
             })?;
 

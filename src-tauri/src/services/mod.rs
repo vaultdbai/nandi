@@ -123,8 +123,9 @@ use secrets::Secrets;
 use triggers::TriggerEngine;
 use workflows::WorkflowEngine;
 
-/// The app identifier from `tauri.conf.json`. Used as the keychain service
-/// and the app data folder name, so desktop and headless share both.
+/// The app identifier from `tauri.conf.json`. Used as the app data folder
+/// name, so desktop and headless share it, and as the default home's
+/// keychain service (`utils::nandi_config::keyring_service`).
 pub const APP_IDENTIFIER: &str = "com.nandi.app";
 
 /// How a transport wants the core started.

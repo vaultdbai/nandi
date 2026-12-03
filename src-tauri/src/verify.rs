@@ -10,7 +10,6 @@ use crate::runtime::{self, DEFAULT_RUNTIME_IMAGE};
 use crate::services::agents::{self, SkillConfig};
 use crate::services::llm_keys;
 use crate::services::secrets::Secrets;
-use crate::services::APP_IDENTIFIER;
 
 #[derive(Default)]
 struct Report {
@@ -158,7 +157,10 @@ fn check_api_key(report: &mut Report, skill: &SkillConfig) {
     if provider == Provider::Ollama {
         return report.pass("Ollama needs no API key");
     }
-    match llm_keys::require_api_key(&Secrets::keychain(APP_IDENTIFIER), provider) {
+    match llm_keys::require_api_key(
+        &Secrets::keychain(crate::utils::nandi_config::keyring_service()),
+        provider,
+    ) {
         Ok(_) => report.pass(format!(
             "API key for {} is stored in the system keychain",
             skill.model

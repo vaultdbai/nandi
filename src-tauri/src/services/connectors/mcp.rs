@@ -372,7 +372,7 @@ fn container_args(
         // `exec`: Docker mounts a tmpfs noexec by default, and uvx runs the
         // server it installs into ~/.cache
         .tmpfs(Tmpfs::home("/home/node", 512).exec())
-        .network(crate::services::egress::relay::AGENT_NETWORK)
+        .network(&crate::services::egress::relay::agent_network())
         .env_names(env.iter().map(|(name, _)| name))
         // Past any entrypoint the image has
         .entrypoint(command)
@@ -618,7 +618,11 @@ pub(crate) mod tests {
             "--read-only",
             "--pids-limit=256",
             "--memory=1024m",
-            "--network=nandi-agents",
+            format!(
+                "--network={}",
+                crate::services::egress::relay::agent_network()
+            )
+            .as_str(),
             "--entrypoint=npx",
         ] {
             assert!(joined.contains(flag), "{flag}: {joined}");
@@ -707,7 +711,7 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(
             String::from_utf8_lossy(&inspect.stdout).trim(),
-            "true nandi-agents"
+            format!("true {}", crate::services::egress::relay::agent_network())
         );
         mcp.shutdown().await;
     }

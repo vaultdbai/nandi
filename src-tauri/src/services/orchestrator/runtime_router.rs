@@ -258,7 +258,7 @@ pub fn plan(agent: &Agent, inputs: RouterInputs) -> RuntimeDecision {
         memory_mb: agent.container().memory_mb().unwrap_or(DEFAULT_MEMORY_MB),
         cpu: agent.container().cpu().unwrap_or(DEFAULT_CPU),
         // Internal: its way out is the egress relay (`HTTPS_PROXY` below)
-        network: crate::services::egress::relay::AGENT_NETWORK.to_string(),
+        network: crate::services::egress::relay::agent_network(),
         folders: inputs.folders.clone(),
         tools,
     };
@@ -1103,7 +1103,7 @@ mod tests {
         assert_eq!(name, &container_name("writer"));
         assert_eq!(host_workdir, &PathBuf::from("/work/writer"));
         // Always the internal network, gateway or not
-        assert_eq!(network, "nandi-agents");
+        assert_eq!(network, &crate::services::egress::relay::agent_network());
     }
 
     #[test]
@@ -1114,7 +1114,11 @@ mod tests {
             inputs.model_access = Some(anthropic_key("sk-ant"));
             let plan = test_session_plan(harness_id, inputs, "0123456789abcdef").unwrap();
             let placement = &plan.config.placement;
-            assert_eq!(placement.network, "nandi-agents", "{harness_id}");
+            assert_eq!(
+                placement.network,
+                crate::services::egress::relay::agent_network(),
+                "{harness_id}"
+            );
             assert_eq!(
                 (placement.memory_mb, placement.cpu),
                 (DEFAULT_MEMORY_MB, DEFAULT_CPU),
@@ -1366,7 +1370,10 @@ cpu: 2.5
             .env
             .values()
             .any(|v| v.contains("sk-nandi-master")));
-        assert_eq!(plan.config.placement.network, "nandi-agents");
+        assert_eq!(
+            plan.config.placement.network,
+            crate::services::egress::relay::agent_network()
+        );
         assert!(plan.egress_hosts.is_empty(), "only the proxy");
     }
 
@@ -1453,7 +1460,10 @@ cpu: 2.5
         keyed.proxy_token = "tok".into();
         keyed.model_access = Some(anthropic_key("sk-ant"));
         let plan = harness_plan(plan(&agent("runtime: claude-code\n"), keyed));
-        assert_eq!(plan.config.placement.network, "nandi-agents");
+        assert_eq!(
+            plan.config.placement.network,
+            crate::services::egress::relay::agent_network()
+        );
         assert_eq!(
             plan.config.env["HTTPS_PROXY"],
             "http://nandi:tok@nandi-egress:11435"

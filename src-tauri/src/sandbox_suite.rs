@@ -30,7 +30,7 @@ use crate::services::agents::SkillConfig;
 use crate::services::config::repo_config::HarnessDefaults;
 use crate::services::connectors::folders::{Access, SharedFolder};
 use crate::services::domain::{Agent, AgentId};
-use crate::services::egress::relay::{self, RelayImage, AGENT_NETWORK, RELAY_NAME};
+use crate::services::egress::relay::{self, RelayImage, RELAY_HOST};
 use crate::services::egress::tests::{allow_hosts, serve_on, set_proxy_port};
 use crate::services::egress::EgressState;
 use crate::services::harness::adapter::{CliProfile, HarnessConfig, HarnessRuntime};
@@ -128,7 +128,7 @@ where
 
 /// The host port the running relay forwards to
 async fn relay_target() -> Option<u16> {
-    let info = inspect(RELAY_NAME).await?;
+    let info = inspect(&relay::relay_container()).await?;
     info["Config"]["Labels"]["org.nandi.egress.target"]
         .as_str()?
         .parse()
@@ -330,7 +330,7 @@ fn assert_hardened(info: &Value, pids_limit: i64, home_tmpfs: &str) {
     );
     assert_eq!(host["PidsLimit"], pids_limit);
     assert_eq!(host["Init"], true, "init reaps leftovers");
-    assert_eq!(host["NetworkMode"], AGENT_NETWORK);
+    assert_eq!(host["NetworkMode"], relay::agent_network());
     assert!(host["Privileged"] != true);
     let tmpfs = host["Tmpfs"].as_object().cloned().unwrap_or_default();
     assert!(
@@ -350,7 +350,11 @@ fn assert_hardened(info: &Value, pids_limit: i64, home_tmpfs: &str) {
         .as_object()
         .map(|n| n.keys().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
-    assert_eq!(networks, [AGENT_NETWORK], "only the internal network");
+    assert_eq!(
+        networks,
+        [relay::agent_network()],
+        "only the internal network"
+    );
 }
 
 /// Each bind mount's container path → whether it's writable
@@ -441,7 +445,7 @@ async fn the_native_container_is_locked_down() {
         let egress = EgressState::new(secrets);
         workdir_of(&skill.id);
         // The relay this container gets is the Python one
-        docker(&["rm", "-f", RELAY_NAME]).await;
+        docker(&["rm", "-f", &relay::relay_container()]).await;
         let token = proxy.tokens.issue(&skill.id);
         let container = runtime::start_container(&skill, &token, &egress)
             .await
@@ -469,7 +473,7 @@ async fn the_native_container_is_locked_down() {
         assert!(env.contains(&"NANDI_AGENT_ID=sandbox-e2e-native".to_string()));
         assert!(
             env.iter().any(|v| v.starts_with("HTTPS_PROXY=")
-                && v.contains(&format!("@{RELAY_NAME}:{}", relay::RELAY_PORT))),
+                && v.contains(&format!("@{RELAY_HOST}:{}", relay::RELAY_PORT))),
             "{env:?}"
         );
         for var in &env {
@@ -587,7 +591,7 @@ async fn the_coding_agent_container_is_locked_down() {
             .await
             .unwrap();
         // The relay a coding agent gets is the Node one
-        docker(&["rm", "-f", RELAY_NAME]).await;
+        docker(&["rm", "-f", &relay::relay_container()]).await;
         relay::ensure_ready(RelayImage::Harness).await.unwrap();
         for runtime in CONTAINER_HARNESSES {
             let id = runtime.id();
@@ -663,7 +667,7 @@ async fn the_coding_agent_container_is_locked_down() {
             assert!(
                 container_env
                     .iter()
-                    .any(|v| v.starts_with("HTTPS_PROXY=") && v.contains(RELAY_NAME)),
+                    .any(|v| v.starts_with("HTTPS_PROXY=") && v.contains(RELAY_HOST)),
                 "{id}: {container_env:?}"
             );
             let found = files_with_the_mark(&name).await;
@@ -746,13 +750,17 @@ async fn the_test_harness_session_runs_on_the_agents_network() {
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
 
-        assert_eq!(info["HostConfig"]["NetworkMode"], AGENT_NETWORK);
+        assert_eq!(info["HostConfig"]["NetworkMode"], relay::agent_network());
         let networks: Vec<&String> = info["NetworkSettings"]["Networks"]
             .as_object()
             .unwrap()
             .keys()
             .collect();
-        assert_eq!(networks, [AGENT_NETWORK], "never Docker's default bridge");
+        assert_eq!(
+            networks,
+            [&relay::agent_network()],
+            "never Docker's default bridge"
+        );
         let mb = |bytes: &Value| bytes.as_i64().unwrap() / (1024 * 1024);
         assert_eq!(
             mb(&info["HostConfig"]["Memory"]),
@@ -762,7 +770,7 @@ async fn the_test_harness_session_runs_on_the_agents_network() {
         assert!(
             container_env
                 .iter()
-                .any(|v| v.starts_with("HTTPS_PROXY=") && v.contains(RELAY_NAME)),
+                .any(|v| v.starts_with("HTTPS_PROXY=") && v.contains(RELAY_HOST)),
             "{container_env:?}"
         );
         let _ = sleeper.child.start_kill();
@@ -776,7 +784,7 @@ async fn the_test_harness_session_runs_on_the_agents_network() {
 #[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
 async fn the_agents_network_is_internal_or_refused() {
     relay::ensure_agent_network().await.unwrap();
-    let real = inspect(AGENT_NETWORK).await.unwrap();
+    let real = inspect(&relay::agent_network()).await.unwrap();
     assert_eq!(real["Internal"], true, "{real}");
 
     let name = format!(
@@ -807,7 +815,7 @@ async fn the_egress_relay_holds_nothing_and_is_replaced_when_wrong() {
             .await
             .unwrap();
         relay::ensure_ready(RelayImage::Runtime).await.unwrap();
-        let info = inspect(RELAY_NAME).await.unwrap();
+        let info = inspect(&relay::relay_container()).await.unwrap();
         let host = &info["HostConfig"];
         assert_eq!(host["ReadonlyRootfs"], true);
         assert_eq!(strings(&host["CapDrop"]), ["ALL"]);
@@ -827,7 +835,7 @@ async fn the_egress_relay_holds_nothing_and_is_replaced_when_wrong() {
             .cloned()
             .collect();
         networks.sort();
-        assert_eq!(networks, ["bridge", AGENT_NETWORK]);
+        assert_eq!(networks, ["bridge".to_string(), relay::agent_network()]);
         // No env beyond its image's: no tokens, no keys
         let image = inspect(info["Image"].as_str().unwrap()).await.unwrap();
         let image_env = strings(&image["Config"]["Env"]);
@@ -838,16 +846,24 @@ async fn the_egress_relay_holds_nothing_and_is_replaced_when_wrong() {
         let relay_id = |info: &Value| info["Id"].as_str().unwrap_or_default().to_string();
         let first = relay_id(&info);
         // Stopped → replaced
-        docker(&["stop", RELAY_NAME]).await;
+        docker(&["stop", &relay::relay_container()]).await;
         relay::ensure_ready(RelayImage::Runtime).await.unwrap();
-        let restarted = inspect(RELAY_NAME).await.unwrap();
+        let restarted = inspect(&relay::relay_container()).await.unwrap();
         assert_eq!(restarted["State"]["Running"], true);
         assert_ne!(relay_id(&restarted), first);
         // Off the agents' network → replaced
-        docker(&["network", "disconnect", AGENT_NETWORK, RELAY_NAME]).await;
+        docker(&[
+            "network",
+            "disconnect",
+            &relay::agent_network(),
+            &relay::relay_container(),
+        ])
+        .await;
         relay::ensure_ready(RelayImage::Runtime).await.unwrap();
-        let reattached = inspect(RELAY_NAME).await.unwrap();
-        assert!(reattached["NetworkSettings"]["Networks"][AGENT_NETWORK].is_object());
+        let reattached = inspect(&relay::relay_container()).await.unwrap();
+        assert!(
+            reattached["NetworkSettings"]["Networks"][relay::agent_network().as_str()].is_object()
+        );
         // Labelled for another proxy port → replaced for this one
         set_proxy_port(proxy.port.wrapping_add(1));
         relay::ensure_ready(RelayImage::Runtime).await.unwrap();
@@ -855,9 +871,12 @@ async fn the_egress_relay_holds_nothing_and_is_replaced_when_wrong() {
         relay::ensure_ready(RelayImage::Runtime).await.unwrap();
         assert_eq!(relay_target().await, Some(proxy.port));
         // Untouched when it's right
-        let settled = relay_id(&inspect(RELAY_NAME).await.unwrap());
+        let settled = relay_id(&inspect(&relay::relay_container()).await.unwrap());
         relay::ensure_ready(RelayImage::Runtime).await.unwrap();
-        assert_eq!(relay_id(&inspect(RELAY_NAME).await.unwrap()), settled);
+        assert_eq!(
+            relay_id(&inspect(&relay::relay_container()).await.unwrap()),
+            settled
+        );
     })
     .await;
 }

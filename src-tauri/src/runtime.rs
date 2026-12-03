@@ -295,7 +295,7 @@ fn container_config(
         .label(INSTANCE_LABEL, nandi_config::instance_tag())
         .user(AgentUser::current())
         // Internal: no route out but the relay, no published ports
-        .network(relay::AGENT_NETWORK)
+        .network(&relay::agent_network())
         // Reaps what the shell tool leaves behind
         .init()
         .bind(
@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(mounts[1].read_only, Some(false));
 
         // Only the internal network, nothing published, no host mapping
-        assert_eq!(host.network_mode.as_deref(), Some("nandi-agents"));
+        assert_eq!(host.network_mode, Some(relay::agent_network()));
         assert!(host.port_bindings.is_none() && config.exposed_ports.is_none());
         assert!(host.extra_hosts.is_none());
         assert_eq!(host.cap_drop.as_deref(), Some(&["ALL".to_string()][..]));

@@ -672,7 +672,7 @@ async fn ensure<'a>(
             (
                 Some(format!(
                     "http://{}:{}",
-                    relay::RELAY_NAME,
+                    relay::RELAY_HOST,
                     relay::RELAY_PORT
                 )),
                 CONTAINER_PROFILE.to_string(),
@@ -998,7 +998,7 @@ fn container_args(
         .memory_mb(2048)
         .cpus(BROWSER_CPUS)
         .shm_size_mb(1024)
-        .network(crate::services::egress::relay::AGENT_NETWORK)
+        .network(&crate::services::egress::relay::agent_network())
         .bind(&path(base), "/config", Access::ReadOnly)
         .bind(&path(profile), CONTAINER_PROFILE, Access::ReadWrite)
         .bind(&path(workdir), CONTAINER_WORKDIR, Access::ReadWrite)
@@ -2081,7 +2081,7 @@ mod tests {
         let joined = args.join(" ");
         assert!(joined.contains(&format!(
             "--network={}",
-            crate::services::egress::relay::AGENT_NETWORK
+            crate::services::egress::relay::agent_network()
         )));
         assert!(joined.contains("--cap-drop=ALL --security-opt=no-new-privileges"));
         assert!(joined.contains("--pids-limit=512 --memory=2048m"));

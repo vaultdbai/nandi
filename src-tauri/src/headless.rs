@@ -40,6 +40,8 @@ pub fn run(options: CliOptions) -> Result<(), String> {
         log::LevelFilter::Info
     });
 
+    // One process per home, held until this returns
+    let _home_lock = nandi_config::lock_this_home().map_err(|e| e.to_string())?;
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
         // Same folder Tauri's app_data_dir() resolves to, so preferences
@@ -51,7 +53,7 @@ pub fn run(options: CliOptions) -> Result<(), String> {
             app_data_dir,
             runtime: tokio::runtime::Handle::current(),
             sinks: Vec::<Arc<dyn crate::services::events::EventSink>>::new(),
-            secrets: Secrets::keychain(APP_IDENTIFIER),
+            secrets: Secrets::keychain(nandi_config::keyring_service()),
             built_in_relay: crate::services::relay::BuiltInRelay::of_this_build(),
         })?;
         crate::services::egress::start_server(&state);

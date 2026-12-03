@@ -177,7 +177,7 @@ impl Placement {
             host_workdir: "/w".into(),
             memory_mb: crate::sandbox::DEFAULT_MEMORY_MB,
             cpu: crate::sandbox::DEFAULT_CPU,
-            network: crate::services::egress::relay::AGENT_NETWORK.into(),
+            network: crate::services::egress::relay::agent_network(),
             folders: Vec::new(),
             tools: Vec::new(),
         }

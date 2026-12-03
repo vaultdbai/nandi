@@ -292,6 +292,20 @@ A path in the repo has to work on another machine, where Nandi may live in anoth
 
 The Nandi home is `NANDI_HOME` when set, else `~/.nandi`. Machine-only state (the database, logs, work folders) stays in `.nandi/local/` and `~/.nandi/local/`, outside the repo.
 
+Each home is one profile (`utils/nandi_config.rs`):
+
+| What             | `~/.nandi`                        | Any other home                             |
+| ---------------- | --------------------------------- | ------------------------------------------ |
+| Process          | one, by the lock on `local/.lock` | one, by the same lock                      |
+| Keychain service | `com.nandi.app`                   | `com.nandi.app.<instance tag>`             |
+| Docker names     | `nandi-agents`, `nandi-egress`    | `nandi-agents-<tag>`, `nandi-egress-<tag>` |
+| Agent containers | `nandi-agent-<tag>-<agent>`       | the same                                   |
+
+- Take the lock with `lock_this_home()` before `Db::open` in any entry point that opens `state.db`. A held lock means another Nandi has this home: exit with its message.
+- Get the keychain service only from `keyring_service()`, and shared Docker names only from `per_home_name()`. Never write `com.nandi.app` or a network name in a call site.
+- The publisher signing key is the one exception: `nandi keygen` and `nandi sign` use `APP_IDENTIFIER` in every home, because the key belongs to the person.
+- A new home starts with no secrets. Nothing copies keys between homes.
+
 ## Backup
 
 The repo is a workspace, not a mirror. Settings › Backup sets a git remote (`services::remote`): **Back up now** commits local changes and pushes them to `<prefix>/<slug>`, never to the default branch; **Restore from remote** pulls. A conflict aborts cleanly and lists the files.

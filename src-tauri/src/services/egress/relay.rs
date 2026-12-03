@@ -12,6 +12,11 @@
 //! agent ──nandi-agents──▶ nandi-egress:11435 ──bridge──▶ host.docker.internal:<proxy port>
 //! ```
 //!
+//! A home other than `~/.nandi` gets its own network and relay, named with
+//! its instance tag (`nandi-agents-<tag>`, `nandi-egress-<tag>`), so two
+//! Nandis on one machine never share a way out. Agents still dial
+//! `nandi-egress`: the relay carries that alias on its home's network.
+//!
 //! On Docker Desktop `host.docker.internal` reaches the host's loopback,
 //! where the proxy listens. On a Linux engine it's the default bridge's
 //! gateway, so the proxy listens on that one address too
@@ -22,17 +27,18 @@
 
 use std::collections::HashMap;
 
-use bollard::models::{ContainerCreateBody, NetworkConnectRequest, NetworkCreateRequest};
+use bollard::models::{
+    ContainerCreateBody, EndpointSettings, NetworkConnectRequest, NetworkCreateRequest,
+};
 use bollard::query_parameters::{CreateContainerOptions, RemoveContainerOptions};
 use bollard::Docker;
 
 use crate::sandbox::{SandboxSpec, BRIDGE_NETWORK};
 
-/// The internal network agents join
-pub const AGENT_NETWORK: &str = "nandi-agents";
-/// The relay container, as agents reach it on [`AGENT_NETWORK`]
-pub const RELAY_NAME: &str = "nandi-egress";
-/// Where the relay listens on [`AGENT_NETWORK`]
+/// The relay's host name, as agents reach it on [`agent_network`]: its
+/// container name in the default home, an alias on the network in others
+pub const RELAY_HOST: &str = "nandi-egress";
+/// Where the relay listens on [`agent_network`]
 pub const RELAY_PORT: u16 = 11435;
 /// Names the host proxy port the relay forwards to, so a relay left from
 /// a run whose proxy took another port is replaced
@@ -77,16 +83,26 @@ impl RelayImage {
     }
 }
 
+/// The internal network this home's agents join
+pub fn agent_network() -> String {
+    crate::utils::nandi_config::per_home_name("nandi-agents")
+}
+
+/// This home's relay container
+pub fn relay_container() -> String {
+    crate::utils::nandi_config::per_home_name(RELAY_HOST)
+}
+
 fn docker() -> Result<Docker, String> {
     Docker::connect_with_local_defaults().map_err(|e| format!("Docker is not available: {e}"))
 }
 
-/// Creates [`AGENT_NETWORK`] (internal) and starts the relay if either is
+/// Creates [`agent_network`] (internal) and starts the relay if either is
 /// missing. Agents must not start without both: they'd have no way out,
 /// or (on a non-internal network) one that skips the proxy.
 pub async fn ensure_ready(image: RelayImage) -> Result<(), String> {
     let docker = docker()?;
-    ensure_network(&docker, AGENT_NETWORK).await?;
+    ensure_network(&docker, &agent_network()).await?;
     reach_the_proxy(&docker).await?;
     ensure_relay(&docker, image).await
 }
@@ -119,10 +135,10 @@ fn bridge_gateway(config: Vec<bollard::models::IpamConfig>) -> Option<std::net::
         .find(std::net::IpAddr::is_ipv4)
 }
 
-/// Creates [`AGENT_NETWORK`] if it's missing (the sandbox suite)
+/// Creates [`agent_network`] if it's missing (the sandbox suite)
 #[cfg(test)]
 pub(crate) async fn ensure_agent_network() -> Result<(), String> {
-    ensure_network(&docker()?, AGENT_NETWORK).await
+    ensure_network(&docker()?, &agent_network()).await
 }
 
 /// [`ensure_agent_network`] for a network named `name` (the sandbox suite)
@@ -163,7 +179,8 @@ async fn ensure_network(docker: &Docker, name: &str) -> Result<(), String> {
 
 async fn ensure_relay(docker: &Docker, image: RelayImage) -> Result<(), String> {
     let target = super::proxy_port();
-    if let Ok(info) = docker.inspect_container(RELAY_NAME, None).await {
+    let (name, network) = (relay_container(), agent_network());
+    if let Ok(info) = docker.inspect_container(&name, None).await {
         let running = info.state.and_then(|s| s.running).unwrap_or(false);
         let same_target = info
             .config
@@ -173,7 +190,7 @@ async fn ensure_relay(docker: &Docker, image: RelayImage) -> Result<(), String> 
         let on_network = info
             .network_settings
             .and_then(|s| s.networks)
-            .is_some_and(|networks| networks.contains_key(AGENT_NETWORK));
+            .is_some_and(|networks| networks.contains_key(&network));
         if running && same_target && on_network {
             return Ok(());
         }
@@ -182,7 +199,7 @@ async fn ensure_relay(docker: &Docker, image: RelayImage) -> Result<(), String> 
     let created = docker
         .create_container(
             Some(CreateContainerOptions {
-                name: Some(RELAY_NAME.to_string()),
+                name: Some(name.clone()),
                 ..Default::default()
             }),
             relay_config(image, target),
@@ -191,13 +208,7 @@ async fn ensure_relay(docker: &Docker, image: RelayImage) -> Result<(), String> 
         .map_err(|e| format!("Could not create the egress relay: {e}"))?;
     let started = async {
         docker
-            .connect_network(
-                AGENT_NETWORK,
-                NetworkConnectRequest {
-                    container: created.id.clone(),
-                    ..Default::default()
-                },
-            )
+            .connect_network(&network, relay_endpoint(created.id.clone()))
             .await
             .map_err(|e| format!("Could not attach the egress relay: {e}"))?;
         docker
@@ -210,8 +221,19 @@ async fn ensure_relay(docker: &Docker, image: RelayImage) -> Result<(), String> 
         remove(docker).await;
     }
     started?;
-    log::info!("Started the egress relay ({RELAY_NAME} → host port {target})");
+    log::info!("Started the egress relay ({name} → host port {target})");
     Ok(())
+}
+
+/// The relay joins its home's agent network under [`RELAY_HOST`]
+fn relay_endpoint(container: String) -> NetworkConnectRequest {
+    NetworkConnectRequest {
+        container,
+        endpoint_config: Some(EndpointSettings {
+            aliases: Some(vec![RELAY_HOST.to_string()]),
+            ..Default::default()
+        }),
+    }
 }
 
 fn relay_config(image: RelayImage, target_port: u16) -> ContainerCreateBody {
@@ -235,7 +257,9 @@ async fn remove(docker: &Docker) {
         force: true,
         ..Default::default()
     };
-    let _ = docker.remove_container(RELAY_NAME, Some(options)).await;
+    let _ = docker
+        .remove_container(&relay_container(), Some(options))
+        .await;
 }
 
 #[cfg(test)]
@@ -265,6 +289,18 @@ mod tests {
 
         let python = relay_config(RelayImage::Runtime, PROXY);
         assert_eq!(python.cmd.unwrap()[..2], ["python", "/opt/nandi/relay.py"]);
+    }
+
+    #[test]
+    fn agents_reach_the_relay_by_one_name_in_every_home() {
+        let endpoint = relay_endpoint("abc".into());
+        assert_eq!(endpoint.container, "abc");
+        assert_eq!(
+            endpoint.endpoint_config.unwrap().aliases.unwrap(),
+            [RELAY_HOST]
+        );
+        assert!(relay_container().starts_with(RELAY_HOST));
+        assert!(agent_network().starts_with("nandi-agents"));
     }
 
     #[test]

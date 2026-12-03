@@ -1,7 +1,9 @@
 //! Paths under `~/.nandi/` and the local config file `~/.nandi/config.json`.
 //!
 //! `NANDI_HOME` replaces `~/.nandi` (e.g. `NANDI_HOME=~/.nandi-b`), so two
-//! instances with separate state can run on one machine.
+//! instances with separate state can run on one machine. Each home has one
+//! process ([`lock_home`]), its own keychain service ([`keyring_service`])
+//! and its own Docker names ([`per_home_name`]).
 //!
 //! The config holds non-secret settings only; credentials live in the OS
 //! keychain.
@@ -64,7 +66,113 @@ pub fn nandi_dir() -> Result<PathBuf, String> {
 
 /// Whether `NANDI_HOME` points somewhere other than `~/.nandi`
 pub fn has_custom_home() -> bool {
-    env::var_os(HOME_ENV).is_some()
+    home_scope().is_some()
+}
+
+/// The instance tag when this home isn't `~/.nandi`, else `None`. Names
+/// that must not cross homes (the keychain service, Docker names) carry
+/// it; the default home keeps the names it always had.
+fn home_scope() -> Option<&'static str> {
+    static SCOPE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SCOPE
+        .get_or_init(|| {
+            let dir = nandi_dir().ok()?;
+            scope_of(
+                &dir,
+                dirs::home_dir().map(|home| home.join(HOME_DIR)).as_deref(),
+            )
+        })
+        .as_deref()
+}
+
+/// `dir`'s tag unless it is the `default` home
+fn scope_of(dir: &Path, default: Option<&Path>) -> Option<String> {
+    (default != Some(dir)).then(|| tag_for(dir))
+}
+
+/// The keychain service holding this home's secrets: the app identifier
+/// for `~/.nandi`, `<identifier>.<instance tag>` for any other home, so a
+/// second profile starts with no keys and never reads the first one's
+pub fn keyring_service() -> String {
+    keyring_service_in(home_scope())
+}
+
+fn keyring_service_in(scope: Option<&str>) -> String {
+    let app = crate::services::APP_IDENTIFIER;
+    match scope {
+        None => app.to_string(),
+        Some(tag) => format!("{app}.{tag}"),
+    }
+}
+
+/// A Docker name shared by this home's containers (the agents' network,
+/// the egress relay): `base` for `~/.nandi`, `base-<instance tag>` for any
+/// other home
+pub fn per_home_name(base: &str) -> String {
+    per_home_name_in(base, home_scope())
+}
+
+fn per_home_name_in(base: &str, scope: Option<&str>) -> String {
+    match scope {
+        None => base.to_string(),
+        Some(tag) => format!("{base}-{tag}"),
+    }
+}
+
+/// An exclusive OS lock on `<home>/local/.lock`, held while this process
+/// runs, so one home has one Nandi. The OS releases it when the process
+/// ends, crash included.
+#[derive(Debug)]
+pub struct HomeLock {
+    _file: fs::File,
+}
+
+/// Why [`lock_home`] failed
+#[derive(Debug, PartialEq, Eq)]
+pub enum HomeLockError {
+    /// Another Nandi holds this home
+    Held(PathBuf),
+    /// The lock file couldn't be opened
+    Io(String),
+}
+
+impl std::fmt::Display for HomeLockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Held(home) => write!(
+                f,
+                "Another Nandi is already running on {}. Close it first, or set NANDI_HOME to another folder.",
+                home.display()
+            ),
+            Self::Io(e) => write!(f, "Could not lock the Nandi home: {e}"),
+        }
+    }
+}
+
+/// Takes the lock on `home`; fails at once if another process holds it
+pub fn lock_home(home: &Path) -> Result<HomeLock, HomeLockError> {
+    let local = home.join("local");
+    fs::create_dir_all(&local)
+        .map_err(|e| HomeLockError::Io(format!("{}: {e}", local.display())))?;
+    let path = local.join(".lock");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| HomeLockError::Io(format!("{}: {e}", path.display())))?;
+    match file.try_lock() {
+        Ok(()) => Ok(HomeLock { _file: file }),
+        Err(fs::TryLockError::WouldBlock) => Err(HomeLockError::Held(home.to_path_buf())),
+        Err(fs::TryLockError::Error(e)) => {
+            Err(HomeLockError::Io(format!("{}: {e}", path.display())))
+        }
+    }
+}
+
+/// [`lock_home`] on this process's home
+pub fn lock_this_home() -> Result<HomeLock, HomeLockError> {
+    lock_home(&nandi_dir().map_err(HomeLockError::Io)?)
 }
 
 /// `nandi_home` (with a leading `~` expanded) if set, else the default
@@ -175,6 +283,55 @@ mod tests {
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(a, tag_for(Path::new("/home/u/.nandi")));
         assert_ne!(a, tag_for(Path::new("/home/u/.nandi-b")));
+    }
+
+    #[test]
+    fn only_a_home_other_than_the_default_is_scoped() {
+        let default = Path::new("/home/u/.nandi");
+        assert_eq!(scope_of(default, Some(default)), None);
+        let other = Path::new("/home/u/.nandi-b");
+        assert_eq!(scope_of(other, Some(default)), Some(tag_for(other)));
+    }
+
+    #[test]
+    fn the_default_home_keeps_its_names_and_others_carry_their_tag() {
+        assert_eq!(keyring_service_in(None), "com.nandi.app");
+        assert_eq!(per_home_name_in("nandi-agents", None), "nandi-agents");
+        assert_eq!(
+            keyring_service_in(Some("ab12cd34")),
+            "com.nandi.app.ab12cd34"
+        );
+        assert_eq!(
+            per_home_name_in("nandi-egress", Some("ab12cd34")),
+            "nandi-egress-ab12cd34"
+        );
+    }
+
+    #[test]
+    fn two_homes_keep_their_secrets_in_different_keychain_services() {
+        let default = Path::new("/home/u/.nandi");
+        let service =
+            |dir: &str| keyring_service_in(scope_of(Path::new(dir), Some(default)).as_deref());
+        let (a, b) = (service("/home/u/.nandi-a"), service("/home/u/.nandi-b"));
+        assert_ne!(a, b);
+        assert_ne!(a, service("/home/u/.nandi"));
+        assert_eq!(service("/home/u/.nandi"), "com.nandi.app");
+    }
+
+    #[test]
+    fn a_home_takes_one_lock_and_another_home_its_own() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let held = lock_home(a.path()).unwrap();
+        assert!(a.path().join("local").join(".lock").exists());
+        assert_eq!(
+            lock_home(a.path()).unwrap_err(),
+            HomeLockError::Held(a.path().to_path_buf())
+        );
+        let other = lock_home(b.path()).unwrap();
+        drop(held);
+        let again = lock_home(a.path()).expect("free once the holder ends");
+        drop((other, again));
     }
 
     #[test]

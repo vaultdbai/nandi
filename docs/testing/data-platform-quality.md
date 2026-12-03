@@ -2,7 +2,7 @@
 
 This section covers where Nandi keeps its data (the gold-copy git repo at `~/.nandi/repo/.nandi/`, the SQLite projection at `~/.nandi/local/state.db`, the OS keyring, and `~/.nandi/config.json`), how the projection stays in step with the files, the optional git backup remote, the home folder and `NANDI_*` environment variables, the enterprise LLM config, the app binary's CLI and headless mode, platform specifics, build/release/updater, and the developer quality gates.
 
-Conventions used below: `HOME` means `~/.nandi` (or `NANDI_HOME`). "Repo" means `HOME/repo`. For a disposable test profile, set `NANDI_HOME` to a temp folder. The OS keyring is NOT isolated by `NANDI_HOME`: it is keyed by the bundle identifier `com.nandi.app` (see DT-35).
+Conventions used below: `HOME` means `~/.nandi` (or `NANDI_HOME`). "Repo" means `HOME/repo`. For a disposable test profile, set `NANDI_HOME` to a temp folder. A custom home has its own keychain service, `com.nandi.app.<instance tag>`, so it starts with no keys (see DT-34).
 
 ## Gold copy: layout and write path
 
@@ -62,7 +62,7 @@ Conventions used below: `HOME` means `~/.nandi` (or `NANDI_HOME`). "Repo" means 
 
 ### DT-04 — Secrets only in the OS keyring
 
-- **What:** LLM keys, AWS keys, trigger secrets, the GitHub token and the backup credential go to the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service) under service `com.nandi.app`; repo files hold references only (`nandi.llm.<provider>`, `nandi.trigger.<id>`, `nandi.github.token`, `nandi.remote.credential`). An unreadable entry reads as missing (logged, never echoed).
+- **What:** LLM keys, AWS keys, trigger secrets, the GitHub token and the backup credential go to the OS keychain (macOS Keychain, Windows Credential Manager, Linux Secret Service) under service `com.nandi.app` (`com.nandi.app.<instance tag>` for a custom `NANDI_HOME`, DT-34); repo files hold references only (`nandi.llm.<provider>`, `nandi.trigger.<id>`, `nandi.github.token`, `nandi.remote.credential`). An unreadable entry reads as missing (logged, never echoed).
 - **Where:** `services/secrets.rs` (`Secrets::keychain`, `get`, `read`, `set`, `delete`), `services/llm_keys.rs`, `services/remote/credentials.rs`.
 - **Preconditions:** Desktop session with a keyring (Linux: Secret Service running).
 - **Steps:**
@@ -450,13 +450,16 @@ Conventions used below: `HOME` means `~/.nandi` (or `NANDI_HOME`). "Repo" means 
 
 ### DT-34 — `NANDI_HOME`
 
-- **What:** `NANDI_HOME` replaces `~/.nandi` (leading `~` expanded) so separate instances can run side by side; single-instance locking is skipped when a custom home is set. An empty value counts as unset.
-- **Where:** `utils/nandi_config.rs` (`HOME_ENV`, `has_custom_home`), `utils/env.rs`, `src-tauri/src/lib.rs` (single-instance guard).
+- **What:** `NANDI_HOME` replaces `~/.nandi` (leading `~` expanded) so separate instances can run side by side. An empty value counts as unset. Each home is its own profile:
+  - **One process per home.** Startup takes an OS lock on `HOME/local/.lock` before the database opens (desktop, `--headless` and `--rebuild`). A second process on the same home exits with "Another Nandi is already running on HOME". On `~/.nandi` a second desktop window still focuses the first (single-instance plugin).
+  - **Own secrets.** `~/.nandi` keeps keychain service `com.nandi.app`. Any other home uses `com.nandi.app.<instance tag>`, so a new home starts with no keys. The publisher signing key (`keyring:publisher`) stays in `com.nandi.app` for every home: it is the person's, not a profile's.
+  - **Own Docker names.** Any other home gets its own agents' network and egress relay: `nandi-agents-<tag>` and `nandi-egress-<tag>` (SB-13, SB-14). `~/.nandi` keeps `nandi-agents` and `nandi-egress`.
+- **Where:** `utils/nandi_config.rs` (`HOME_ENV`, `lock_home`, `keyring_service`, `per_home_name`, `instance_tag`), `utils/env.rs`, `src-tauri/src/lib.rs` and `headless.rs` (lock and keychain at startup), `services/egress/relay.rs` (`agent_network`, `relay_container`).
 - **Preconditions:** None.
-- **Steps:** Start two instances with different `NANDI_HOME` and `--headless --port` values; then start one with `NANDI_HOME=` (empty).
-- **Expected:** Two independent homes and databases; the empty value uses `~/.nandi`.
-- **Edge / negative cases:** Keyring entries are shared across homes (same service name) — keys saved in one home appear in the other.
-- **Automation:** Covered by: `utils/nandi_config.rs` `nandi_home_replaces_the_default`; `utils/env.rs` `an_empty_value_counts_as_unset` | Layer: unit; manual for two instances | Gap: none.
+- **Steps:** 1. Start two instances with different `NANDI_HOME` and `--headless --port` values. 2. Start a third with the same `NANDI_HOME` as the first. 3. Save a model key in one; open Settings in the other. 4. Run an agent in each; `docker network ls` and `docker ps --filter name=nandi-egress`. 5. Start one with `NANDI_HOME=` (empty).
+- **Expected:** 1. Two independent homes and databases. 2. It exits non-zero with the "already running" message; the first keeps running. 3. The key is missing in the other home. 4. One network and one relay per home, each with its own tag; both agents reach out. 5. The empty value uses `~/.nandi` and its names.
+- **Edge / negative cases:** A crashed process leaves no stale lock: the OS frees it. `NANDI_HOME` set to the default folder itself counts as the default home.
+- **Automation:** Covered by: `utils/nandi_config.rs` `nandi_home_replaces_the_default`, `only_a_home_other_than_the_default_is_scoped`, `the_default_home_keeps_its_names_and_others_carry_their_tag`, `two_homes_keep_their_secrets_in_different_keychain_services`, `a_home_takes_one_lock_and_another_home_its_own`; `egress/relay.rs` `agents_reach_the_relay_by_one_name_in_every_home`; `utils/env.rs` `an_empty_value_counts_as_unset` | Layer: unit; manual for two instances | Gap: no test starts two real processes.
 - **Needs relay:** no
 - **Status:** Shipped
 
@@ -897,5 +900,4 @@ Conventions used below: `HOME` means `~/.nandi` (or `NANDI_HOME`). "Repo" means 
 - **Validation failures are silent in the UI.** `repo://validation_failed` is only logged by `src/lib/agent-sync.ts`; users see a count in This computer’s copy but no toast or per-file detail.
 - **Template metadata in the bundle:** `tauri.conf.json` `publisher: "Your Name"`, template short/long descriptions and copyright; `package.json` author "Danny Smith"; download names `VaultDB-Nandi-*`.
 - **Assistant alias** (`docs/tasks-todo/task-x-nandi-alias.md`): only the mascot name is configurable today; the Ask prompt, companion, notifications and backend fallback names still hard-code "Nandi".
-- **Keyring not isolated per `NANDI_HOME`.** Two homes on one machine share LLM keys and the backup credential (same keychain service, `com.nandi.app`); no task tracks this, but test plans that assume isolated homes should account for it.
 - **Schema refusal on the desktop app has no dialog.** A `state.db` from another schema is refused at startup (DT-12), but in the desktop app the error ends startup with a panic ("error while building tauri application"); a Windows release build has no console, so the user just sees the app not open. The message reaches the user only from a terminal or `--headless`.

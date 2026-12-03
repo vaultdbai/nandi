@@ -201,7 +201,7 @@ pub const PROXY_TOKEN_ENV: &str = "NANDI_LLM_PROXY_TOKEN";
 pub fn model_proxy_url(api: model_proxy::ModelApi) -> String {
     format!(
         "http://{}:{}{}",
-        relay::RELAY_NAME,
+        relay::RELAY_HOST,
         relay::RELAY_PORT,
         api.prefix()
     )
@@ -212,7 +212,7 @@ pub fn model_proxy_url(api: model_proxy::ModelApi) -> String {
 /// attributed like other routes. The relay is on the agents' network and
 /// reached directly.
 pub fn proxy_env(proxy_token: &str) -> Vec<String> {
-    let host = relay::RELAY_NAME;
+    let host = relay::RELAY_HOST;
     let port = relay::RELAY_PORT;
     let base = format!("http://{host}:{port}");
     let https_proxy = format!("http://nandi:{proxy_token}@{host}:{port}");
