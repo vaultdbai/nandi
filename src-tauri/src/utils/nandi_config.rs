@@ -105,6 +105,12 @@ fn keyring_service_in(scope: Option<&str>) -> String {
     }
 }
 
+/// Whether this is the default home (`~/.nandi`), which keeps the Docker
+/// names and ports it always had
+pub fn is_default_home() -> bool {
+    home_scope().is_none()
+}
+
 /// A Docker name shared by this home's containers (the agents' network,
 /// the egress relay): `base` for `~/.nandi`, `base-<instance tag>` for any
 /// other home
