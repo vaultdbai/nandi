@@ -14,6 +14,11 @@
 //! `pilot_<id>__setup` ([`SETUP_TOOL`]): the agent calls it, the person
 //! sees one approval card ("Set up the Browser pilot", Install), and
 //! approving runs the install; the browser's tools come on the next step.
+//! A declared browser the person hasn't allowed yet offers
+//! `pilot_<id>__ask_consent` ([`CONSENT_TOOL`]) the same way: only a run
+//! that needs the browser calls it, and only then does the consent dialog
+//! open (`pilot://consent_needed`). Its tools still come only after the
+//! grant, as before.
 //!
 //! The host's orchestrator is the MCP client, so a grant for one pilot
 //! never makes another reachable. Pilot tools reach the model as
@@ -43,6 +48,9 @@ const SEPARATOR: &str = "__";
 /// The tool a declared browser that isn't installed offers in place of its
 /// own: approving it installs the browser
 pub const SETUP_TOOL: &str = "setup";
+/// The tool a declared browser offers while the person hasn't allowed it:
+/// calling it asks them (`pilot://consent_needed`); it grants nothing
+pub const CONSENT_TOOL: &str = "ask_consent";
 
 /// The model-facing name of a pilot's tool.
 pub fn tool_name(pilot_id: &str, tool: &str) -> String {
@@ -165,6 +173,27 @@ pub fn setup_spec(pilot: &PilotDefinition) -> ToolSpec {
         name: tool_name(&pilot.id, SETUP_TOOL),
         description: format!(
             "[{name}] {name} isn't installed on this computer yet, so its tools aren't offered. When the task needs the browser, call this once: the person sees one card to install it, and the browser's tools are yours from your next step. If they decline, don't ask again: say what is left undone.",
+            name = pilot.name
+        ),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "description": "Why the task needs the browser, in a few words"
+                }
+            }
+        }),
+    }
+}
+
+/// The tool a declared browser the person hasn't allowed offers
+/// ([`CONSENT_TOOL`])
+pub fn consent_spec(pilot: &PilotDefinition) -> ToolSpec {
+    ToolSpec {
+        name: tool_name(&pilot.id, CONSENT_TOOL),
+        description: format!(
+            "[{name}] The person hasn't allowed you to use {name} yet, so its tools aren't offered. Only when the task needs the browser, call this once: the person is asked to allow it, and the browser's tools are yours from your next step once they do. If they don't, don't ask again: say what is left undone.",
             name = pilot.name
         ),
         input_schema: serde_json::json!({
@@ -325,6 +354,14 @@ pub(crate) async fn for_agent_with(
                 set.tools.push(setup_spec(&pilot));
                 continue;
             }
+            // Not allowed yet: one tool that asks, so only a run that
+            // needs the browser opens the consent dialog
+            Ok((Access::NeedsConsent(_), _)) if is_browser => {
+                let spec = consent_spec(&pilot);
+                set.read_only.insert(spec.name.clone());
+                set.tools.push(spec);
+                continue;
+            }
             Ok((denied, _)) => {
                 set.warnings.push(denied.reason(&pilot));
                 if let Access::NeedsConsent(missing) = denied {
@@ -474,6 +511,36 @@ async fn run(
         return setup(bus, &super::detect::SystemProbe, &pilot)
             .await
             .map_err(|e| (e, "error"));
+    }
+    if tool == CONSENT_TOOL && browser::is_browser(&pilot.id) {
+        return match check(&bus.db, agent.id().as_str(), &declared, &pilot).await {
+            Ok(Access::NeedsConsent(missing)) => {
+                crate::services::events::emit(
+                    bus,
+                    &super::PilotConsentNeeded {
+                        agent_id: agent.id().as_str().to_string(),
+                        pilot_id: pilot.id.clone(),
+                        capabilities: missing,
+                    },
+                );
+                Ok((
+                    format!(
+                        "Asked the person to allow {}. Its tools are yours from your next step once they do; until then, carry on without the browser.",
+                        pilot.name
+                    ),
+                    false,
+                ))
+            }
+            Ok(Access::Allowed) => Ok((
+                format!(
+                    "{} is allowed. Its tools are offered from your next step.",
+                    pilot.name
+                ),
+                false,
+            )),
+            Ok(denied) => Err((denied.reason(&pilot), "denied")),
+            Err(e) => Err((e, "error")),
+        };
     }
     match check(&bus.db, agent.id().as_str(), &declared, &pilot).await {
         Ok(Access::Allowed) => {}
