@@ -59,9 +59,11 @@ pub const HOME_ENV: &str = "NANDI_HOME";
 /// The data folder in the user's home
 const HOME_DIR: &str = ".nandi";
 
-/// `~/.nandi`, or `NANDI_HOME` when set
+/// `~/.nandi`, or `NANDI_HOME` when set, in its [`canonical_home`] form:
+/// `D:\x`, `D:/x` and `d:\x\` are one home, with one lock, one tag, one
+/// keychain service and one set of Docker names
 pub fn nandi_dir() -> Result<PathBuf, String> {
-    resolve_nandi_dir(env::var_os(HOME_ENV), dirs::home_dir())
+    resolve_nandi_dir(env::var_os(HOME_ENV), dirs::home_dir()).map(|dir| canonical_home(&dir))
 }
 
 /// Whether `NANDI_HOME` points somewhere other than `~/.nandi`
@@ -77,17 +79,15 @@ fn home_scope() -> Option<&'static str> {
     SCOPE
         .get_or_init(|| {
             let dir = nandi_dir().ok()?;
-            scope_of(
-                &dir,
-                dirs::home_dir().map(|home| home.join(HOME_DIR)).as_deref(),
-            )
+            let default = dirs::home_dir().map(|home| home.join(HOME_DIR));
+            scope_of(&dir, default.as_deref())
         })
         .as_deref()
 }
 
-/// `dir`'s tag unless it is the `default` home
+/// `dir`'s tag unless it is the `default` home, however either is spelled
 fn scope_of(dir: &Path, default: Option<&Path>) -> Option<String> {
-    (default != Some(dir)).then(|| tag_for(dir))
+    (default.map(home_key) != Some(home_key(dir))).then(|| tag_for(dir))
 }
 
 /// The keychain service holding this home's secrets: the app identifier
@@ -212,8 +212,73 @@ pub fn instance_tag() -> &'static str {
 
 fn tag_for(dir: &Path) -> String {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(dir.to_string_lossy().as_bytes());
+    let digest = Sha256::digest(home_key(dir).as_bytes());
     digest[..4].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The text a home is known by: its [`canonical_home`] form, case-folded
+/// on Windows, whose paths ignore case
+fn home_key(dir: &Path) -> String {
+    let text = canonical_home(dir).to_string_lossy().into_owned();
+    if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text
+    }
+}
+
+/// One spelling for one folder: absolute, `.` and `..` resolved, the
+/// platform's separators, no trailing separator, and links resolved
+/// through the deepest part that exists (without Windows' `\\?\` prefix).
+/// Resolving only the existing part keeps the form the same before and
+/// after the home is created.
+pub fn canonical_home(dir: &Path) -> PathBuf {
+    use std::path::Component;
+    let absolute = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(dir))
+            .unwrap_or_else(|_| dir.to_path_buf())
+    };
+    let mut lexical = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                lexical.pop();
+            }
+            other => lexical.push(other.as_os_str()),
+        }
+    }
+    let mut missing = Vec::new();
+    let mut existing = lexical.as_path();
+    loop {
+        if let Ok(real) = fs::canonicalize(existing) {
+            let mut out = strip_verbatim(real);
+            out.extend(missing.iter().rev());
+            return out;
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name.to_os_string());
+                existing = parent;
+            }
+            _ => return lexical,
+        }
+    }
+}
+
+/// `\\?\C:\x` as `C:\x`, and `\\?\UNC\host\share` as `\\host\share`
+fn strip_verbatim(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path
+    }
 }
 
 /// `~/.nandi/local` — machine-local state, never in git: the SQLite
@@ -322,6 +387,54 @@ mod tests {
         assert_ne!(a, b);
         assert_ne!(a, service("/home/u/.nandi"));
         assert_eq!(service("/home/u/.nandi"), "com.nandi.app");
+    }
+
+    #[test]
+    fn one_folder_spelled_many_ways_is_one_home() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("nandi-home");
+        let tag = tag_for(&home);
+        // Not created yet, then created: the same
+        let before = canonical_home(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(canonical_home(&home), before);
+        assert_eq!(tag_for(&home), tag);
+        let text = home.to_string_lossy().into_owned();
+        let spellings = [
+            format!("{text}{}", std::path::MAIN_SEPARATOR),
+            format!("{text}/"),
+            text.replace('\\', "/"),
+            format!("{text}/./"),
+            format!("{text}/../nandi-home"),
+            format!("{}/./nandi-home", root.path().display()),
+        ];
+        for spelling in &spellings {
+            let path = Path::new(spelling);
+            assert_eq!(tag_for(path), tag, "{spelling}");
+            assert_eq!(scope_of(path, Some(&home)), None, "{spelling}");
+            assert!(!canonical_home(path).to_string_lossy().starts_with(r"\\?\"));
+        }
+        assert_ne!(tag_for(&root.path().join("other")), tag);
+        // The lock follows: a second spelling finds the first one's lock
+        let held = lock_home(&canonical_home(&home)).unwrap();
+        assert!(matches!(
+            lock_home(&canonical_home(Path::new(&spellings[1]))),
+            Err(HomeLockError::Held(_))
+        ));
+        drop(held);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_homes_ignore_case() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("Nandi-Home");
+        let upper = PathBuf::from(home.to_string_lossy().to_uppercase());
+        let lower = PathBuf::from(home.to_string_lossy().to_lowercase());
+        assert_eq!(tag_for(&upper), tag_for(&lower));
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(tag_for(&upper), tag_for(&home));
+        assert_eq!(scope_of(&lower, Some(&upper)), None);
     }
 
     #[test]
