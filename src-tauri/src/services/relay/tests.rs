@@ -346,6 +346,19 @@ async fn silent_instances_are_evicted() {
         RelayServerConfig::new(SECRET.to_vec()).with_eviction_timeout(Duration::from_millis(300));
     let addr = serve_with(local(), config).await.unwrap();
 
+    // A live instance heartbeating faster than the timeout. Registered first,
+    // so the silent one's timeout only starts right before the first count
+    let live = WsRelayClient::with_options(
+        None,
+        "live",
+        ClientOptions {
+            heartbeat_every: Duration::from_millis(50),
+            ..ClientOptions::default()
+        },
+    );
+    live.connect(&url(addr, "live"), "live").await.unwrap();
+    live.register(vec![card("live", "b", "x")]).await.unwrap();
+
     // A raw instance that registers and then goes silent
     let (mut silent, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/relay"))
         .await
@@ -369,17 +382,6 @@ async fn silent_instances_are_evicted() {
         RelayMessage::Registered { .. }
     ));
 
-    // A live instance heartbeating faster than the timeout
-    let live = WsRelayClient::with_options(
-        None,
-        "live",
-        ClientOptions {
-            heartbeat_every: Duration::from_millis(50),
-            ..ClientOptions::default()
-        },
-    );
-    live.connect(&url(addr, "live"), "live").await.unwrap();
-    live.register(vec![card("live", "b", "x")]).await.unwrap();
     assert_eq!(live.query_capability("x").await.unwrap().len(), 2);
 
     tokio::time::sleep(Duration::from_millis(700)).await;

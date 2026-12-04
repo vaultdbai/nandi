@@ -19,6 +19,8 @@ What changed in each Nandi release, grouped by what you notice. The release note
 
 ### Fixed
 
+- On Windows, Nandi's Claude Code sign-in works again when Claude Code was installed with npm. Nandi now starts the program the `claude.cmd` shim points at, since Node refuses to start a `.cmd` file directly.
+
 - Opening a delegation to one of your own agents, or one that failed before anyone took it, no longer shows "Couldn't load this task" with an ID in red. It opens as a thread. A task that really isn't on this computer says so calmly.
 - **The browser no longer says "site not allowed" with no way in.** A site you add in an agent's Internet access now covers its `www.` twin, so a redirect from `example.com` to `www.example.com` opens. A site card you missed asks again on the next page instead of refusing. A site allowed for reading only now asks before the browser opens it. When a page fails because it needed another site, the card to allow it comes right away.
 - **Two Nandi homes on one computer no longer share the Bedrock gateway.** A second home runs its own gateway container on its own port, with its own AWS sign-in, and never stops the first one's.
