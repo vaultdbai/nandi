@@ -131,6 +131,11 @@ impl OutputFiles {
         }
     }
 
+    /// The folder the browser writes into
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// Masks every text file written or changed since the last check
     pub fn scrub(&mut self, masks: &Masks) {
         if !masks.filled() {
