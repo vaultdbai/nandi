@@ -1070,6 +1070,48 @@ impl EventBus {
         .await
     }
 
+    /// Suspends the run on the child chats its step started, if any is
+    /// still open: `awaiting_children`, which frees its agent. In one
+    /// immediate transaction with the open-children check, so a child
+    /// ending meanwhile (`a2a::children`) either sees the run waiting and
+    /// resumes it, or ended first and the run doesn't wait. Returns whether
+    /// it waits.
+    pub async fn await_children(&self, ctx: &RunContext) -> Result<bool, String> {
+        let ctx = ctx.clone();
+        self.commit(move |conn, outbox| {
+            if crate::services::a2a::children::open_children(conn, &ctx.run_id)?.is_empty() {
+                return Ok(false);
+            }
+            let run = db::set_run_status(conn, &ctx.run_id, RunStatus::AwaitingChildren, None)?;
+            if let Some(run) = run {
+                outbox.record(conn, &ctx.run_id, &run_updated(&ctx, run))?;
+            }
+            outbox.queue_changed(conn, &ctx.agent_id)?;
+            Ok(true)
+        })
+        .await
+    }
+
+    /// Puts a run waiting on its child chats back to `running`. Returns
+    /// `false`, writing nothing, if it no longer waits.
+    pub async fn children_done(&self, ctx: &RunContext) -> Result<bool, String> {
+        let ctx = ctx.clone();
+        self.commit(move |conn, outbox| {
+            let waiting = db::get_run(conn, &ctx.run_id)?
+                .is_some_and(|run| run.status == RunStatus::AwaitingChildren);
+            if !waiting {
+                return Ok(false);
+            }
+            let run = db::set_run_status(conn, &ctx.run_id, RunStatus::Running, None)?;
+            if let Some(run) = run {
+                outbox.record(conn, &ctx.run_id, &run_updated(&ctx, run))?;
+            }
+            outbox.queue_changed(conn, &ctx.agent_id)?;
+            Ok(true)
+        })
+        .await
+    }
+
     /// Ends a run (see [`close_run`]), then the sites and browser pages it
     /// had for its lifetime.
     pub async fn turn_done(

@@ -34,6 +34,10 @@ pub(super) struct Orchestrator {
     pub(super) current: Option<String>,
     /// A2A: for the `delegate_to_agent` tool
     pub(super) delegation: DelegationSlot,
+    /// Runs whose child chats ended while another turn was current: they
+    /// go on before the queue (in memory; `a2a::children::reconcile`
+    /// resumes them after a restart)
+    pub(super) resumable: VecDeque<String>,
 }
 
 impl Orchestrator {
@@ -100,6 +104,9 @@ impl Orchestrator {
                     if let Err(e) = self.cancel(&run_id).await {
                         log::warn!("Cancel {run_id} for '{}' failed: {e}", self.agent_id);
                     }
+                }
+                OrchestratorCommand::ResumeChildren { run_id } => {
+                    self.resume_children(run_id).await;
                 }
                 OrchestratorCommand::CancelQueued { run_id, reply } => {
                     let _ = reply.send(self.cancel_queued(&run_id).await);
@@ -237,10 +244,16 @@ impl Orchestrator {
         Ok(self.current.as_deref() != Some(run_id.as_str()))
     }
 
-    /// While the agent is idle, starts its next queued request.
+    /// While the agent is idle, goes on with a run whose child chats ended,
+    /// else starts its next queued request.
     async fn start_next(&mut self) {
         if self.current.is_some() {
             return;
+        }
+        while let Some(run_id) = self.resumable.pop_front() {
+            if self.resume(&run_id).await {
+                return;
+            }
         }
         let name = display_name(&self.deps.store, &self.agent_id);
         match self.bus.dequeue_next(&self.agent_id, &name).await {
@@ -251,6 +264,49 @@ impl Orchestrator {
             }
             Ok(None) => {}
             Err(e) => log::error!("Failed to start the next run of '{}': {e}", self.agent_id),
+        }
+    }
+
+    /// `run_id`'s child chats all ended. Its own step may still be
+    /// finishing (it's current): `step_finished` then starts it again.
+    async fn resume_children(&mut self, run_id: String) {
+        match &self.current {
+            Some(current) if *current != run_id => {
+                if !self.resumable.contains(&run_id) {
+                    self.resumable.push_back(run_id);
+                }
+            }
+            _ => {
+                self.resume(&run_id).await;
+            }
+        }
+    }
+
+    /// Puts a run waiting on its children back to `running` as the current
+    /// turn. `false` if it no longer waits (stopped, or resumed already).
+    async fn resume(&mut self, run_id: &str) -> bool {
+        let ctx = match self.context(run_id).await {
+            Ok(ctx) => ctx,
+            Err(e) => {
+                log::warn!("Resume {run_id} for '{}': {e}", self.agent_id);
+                return false;
+            }
+        };
+        match self.bus.children_done(&ctx).await {
+            Ok(true) => {
+                log::info!(
+                    "Run {run_id} of '{}' goes on after its child chats",
+                    self.agent_id
+                );
+                self.current = Some(run_id.to_string());
+                self.start_executor(run_id.to_string());
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                log::warn!("Resume {run_id} for '{}' failed: {e}", self.agent_id);
+                false
+            }
         }
     }
 
@@ -320,6 +376,8 @@ impl Orchestrator {
                     None => self.turn_ended(run_id).await,
                     Some(status) if status.is_finished() => self.turn_ended(run_id).await,
                     Some(RunStatus::AwaitingApproval) => {}
+                    // Waiting on its child chats: not the agent's turn
+                    Some(RunStatus::AwaitingChildren) => self.turn_ended(run_id).await,
                     // Running again: its approval was answered while this
                     // step was still finishing, so `close_approval` found
                     // the executor busy and couldn't resume it. It resumes
@@ -398,14 +456,18 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// Stops the current turn. Queued runs aren't active, so they're
-    /// left alone (see `cancel_queued`).
+    /// Stops the current turn, or a run waiting on its child chats (their
+    /// chats stop with it, `a2a::children::settle`). Queued runs aren't
+    /// active, so they're left alone (see `cancel_queued`).
     async fn cancel(&mut self, run_id: &str) -> Result<(), String> {
         let id = run_id.to_string();
         let run = self.bus.db.call(move |conn| db::get_run(conn, &id)).await?;
-        if !run.is_some_and(|r| r.agent_id == self.agent_id && r.status.is_active()) {
+        let stoppable =
+            |status: RunStatus| status.is_active() || status == RunStatus::AwaitingChildren;
+        if !run.is_some_and(|r| r.agent_id == self.agent_id && stoppable(r.status)) {
             return Ok(());
         }
+        self.resumable.retain(|id| id != run_id);
         let in_flight = self.in_flight.lock().take_if(|f| f.run_id == run_id);
         if let Some(in_flight) = in_flight {
             in_flight.abort.abort();

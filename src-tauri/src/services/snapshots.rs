@@ -222,8 +222,10 @@ pub async fn get_run_conversation(
 fn readable(owner: Option<&str>, conversation_id: &str) -> bool {
     match owner {
         Some(STUDIO_AGENT_ID) => true,
-        // The person's chats with an agent
+        // The person's chats with an agent, and the child chats their
+        // agents started (watched, never typed into)
         Some(agent) if db::is_chat(conversation_id, agent) => true,
+        Some(_) if db::is_child_chat(conversation_id) => true,
         Some(crate::services::builtin_agents::DEFAULT_AGENT) => {
             crate::services::inbox::thread::is_thread(conversation_id)
         }
@@ -609,6 +611,7 @@ mod tests {
         assert!(super::readable(Some("papers"), "agent:papers"));
         assert!(!super::readable(Some("papers"), "agent:writer"));
         assert!(!super::readable(Some("papers"), "task:t1"));
+        assert!(super::readable(Some("papers"), "child:call-1"));
         assert!(!super::readable(Some("papers"), "inbox:gatewayHold:t1"));
         assert!(!super::readable(None, "c1"));
     }

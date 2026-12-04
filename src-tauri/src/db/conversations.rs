@@ -76,6 +76,48 @@ pub fn ensure_task_conversation(
     Ok(id)
 }
 
+/// `child:<tool call id>`: the child chat a `delegate_to_agent` call
+/// started (`a2a::children`). Named for the call, so the parent's card
+/// finds its chat with no lookup.
+pub fn child_conversation_id(call_id: &str) -> String {
+    format!("child:{call_id}")
+}
+
+pub fn is_child_chat(conversation_id: &str) -> bool {
+    conversation_id.starts_with("child:")
+}
+
+/// Opens a child chat of `parent_id` for `agent_id`. Idempotent.
+pub fn ensure_child_conversation(
+    conn: &Connection,
+    id: &str,
+    agent_id: &str,
+    parent_id: &str,
+    title: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO conversations (id, agent_id, created_at, title, parent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, agent_id, now_ms(), title, parent_id],
+    )?;
+    Ok(())
+}
+
+/// How many chats up `conversation_id` sits: 0 for the person's own chats,
+/// 1 for their children, and so on
+pub fn chat_depth(conn: &Connection, conversation_id: &str) -> rusqlite::Result<u32> {
+    conn.query_row(
+        "WITH RECURSIVE up(id, depth) AS (
+             SELECT parent_id, 1 FROM conversations WHERE id = ?1 AND parent_id IS NOT NULL
+             UNION ALL
+             SELECT c.parent_id, up.depth + 1 FROM conversations c JOIN up ON c.id = up.id
+              WHERE c.parent_id IS NOT NULL AND up.depth < 100)
+         SELECT COALESCE(MAX(depth), 0) FROM up",
+        [conversation_id],
+        |row| row.get(0),
+    )
+}
+
 pub fn insert_studio_conversation(
     conn: &Connection,
     id: &str,
@@ -181,15 +223,17 @@ pub fn insert_chat_conversation(
         updated_at: ts(now),
         last_message: None,
         state: ChatState::Done,
+        parent_id: None,
     })
 }
 
-/// The person's chats with every agent, latest first: each new chat, and
-/// each agent's long-lived chat once it has a message. Each carries its
-/// `ChatState`, derived in the same query (two passes over `runs`, none per
-/// chat): waiting if a live run is awaiting approval or has a pending
-/// approval, else working if one is queued or running, else failed if the
-/// latest run failed, else done.
+/// The person's chats with every agent, latest first: each new chat, each
+/// agent's long-lived chat once it has a message, and each child chat
+/// (with its `parent_id`; the UI nests it under its parent). Each carries
+/// its `ChatState`, derived in the same query (two passes over `runs`, none
+/// per chat): waiting if a live run is awaiting approval, has a pending
+/// approval or waits on its child chats, else working if one is queued or
+/// running, else failed if the latest run failed, else done.
 pub fn list_chats(conn: &Connection) -> rusqlite::Result<Vec<ChatSummary>> {
     let mut stmt = conn.prepare(
         "WITH latest AS (
@@ -201,11 +245,11 @@ pub fn list_chats(conn: &Connection) -> rusqlite::Result<Vec<ChatSummary>> {
               WHERE n = 1),
          live AS (
              SELECT r.conversation_id,
-                    MAX(r.status = 'awaiting_approval'
+                    MAX(r.status IN ('awaiting_approval', 'awaiting_children')
                         OR EXISTS (SELECT 1 FROM approvals a
                                     WHERE a.run_id = r.id AND a.status = 'pending')) AS waiting
                FROM runs r
-              WHERE r.status IN ('queued', 'running', 'awaiting_approval')
+              WHERE r.status IN ('queued', 'running', 'awaiting_approval', 'awaiting_children')
               GROUP BY r.conversation_id)
          SELECT c.id, c.agent_id, COALESCE(c.title, ''), c.created_at,
                 COALESCE((SELECT MAX(created_at) FROM messages m WHERE m.conversation_id = c.id), c.created_at),
@@ -215,12 +259,13 @@ pub fn list_chats(conn: &Connection) -> rusqlite::Result<Vec<ChatSummary>> {
                 CASE WHEN live.waiting = 1 THEN 'waiting'
                      WHEN live.conversation_id IS NOT NULL THEN 'working'
                      WHEN latest.status = 'failed' THEN 'failed'
-                     ELSE 'done' END
+                     ELSE 'done' END,
+                c.parent_id
            FROM conversations c
            LEFT JOIN latest ON latest.conversation_id = c.id
            LEFT JOIN live ON live.conversation_id = c.id
           WHERE c.agent_id != ?1
-            AND (c.id LIKE 'chat:%' OR c.id LIKE 'phone:%'
+            AND (c.id LIKE 'chat:%' OR c.id LIKE 'phone:%' OR c.id LIKE 'child:%'
                  OR (c.id = 'agent:' || c.agent_id
                      AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)))
           ORDER BY 5 DESC",
@@ -234,6 +279,7 @@ pub fn list_chats(conn: &Connection) -> rusqlite::Result<Vec<ChatSummary>> {
             updated_at: ts(row.get(4)?),
             last_message: row.get(5)?,
             state: text_enum(row, 6)?,
+            parent_id: row.get(7)?,
         })
     })?;
     rows.collect()

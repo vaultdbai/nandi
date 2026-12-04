@@ -25,6 +25,17 @@
 //! A run suspended for approval is still the agent's current turn: queued
 //! requests wait until it's approved, rejected, or stopped.
 //!
+//! A run whose step started child chats (`delegate_to_agent` to this
+//! Nandi's own agents, `a2a::children`) waits as `awaiting_children`. That
+//! is not the agent's turn: the agent takes its next request meanwhile, so
+//! it can even do its own child's work. When every child ended, the run is
+//! resumed (`ResumeChildren`) and each call reads its child's answer:
+//!
+//! ```text
+//! running ─▶ step's delegate calls start child chats ─▶ awaiting_children (agent free)
+//! every child ended ─▶ ResumeChildren ─▶ running (after the agent's current turn)
+//! ```
+//!
 //! Cancelling aborts the child task, which drops the in-flight LLM stream
 //! (closing the HTTP connection) or tool call.
 //!
@@ -57,7 +68,7 @@ pub(crate) use registry::{default_model, display_name};
 // The parts of the run engine see each other as one module did
 use self::{actor::*, executor::*, llm_step::*, run_connectors::*, tool_calls::*};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Duration;
 
@@ -263,8 +274,14 @@ pub enum OrchestratorCommand {
     ExpireApproval {
         approval_id: String,
     },
-    /// Stop the current turn (never a queued run; see `CancelQueued`)
+    /// Stop the current turn, or a run waiting on its child chats (never
+    /// a queued run; see `CancelQueued`)
     Cancel {
+        run_id: String,
+    },
+    /// Every child chat of a run waiting on them ended (`a2a::children`):
+    /// it goes on now if the agent is free, else after the current turn
+    ResumeChildren {
         run_id: String,
     },
     /// Remove a queued run

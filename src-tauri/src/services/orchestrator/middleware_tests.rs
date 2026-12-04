@@ -314,6 +314,7 @@ async fn an_approval_answered_before_its_step_reports_back_still_resumes_the_run
         in_flight: in_flight.clone(),
         current: Some("r1".into()),
         delegation: DelegationSlot::default(),
+        resumable: VecDeque::new(),
     };
     orchestrator
         .close_approval(&approval.id, ApprovalStatus::Approved)

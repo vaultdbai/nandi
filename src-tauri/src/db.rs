@@ -337,6 +337,34 @@ pub(crate) mod tests {
         assert!(!is_chat("task:t1", "reader"));
     }
 
+    #[test]
+    fn child_chats_are_listed_with_their_parent_and_the_parent_waits_on_them() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+        insert_chat_conversation(&conn, "writer", "chat:top").unwrap();
+        let child = child_conversation_id("call-1");
+        ensure_child_conversation(&conn, &child, "papers", "chat:top", "summarize").unwrap();
+        let grandchild = child_conversation_id("call-2");
+        ensure_child_conversation(&conn, &grandchild, "papers", &child, "translate").unwrap();
+        // Idempotent: a second call keeps the first
+        ensure_child_conversation(&conn, &child, "papers", "chat:other", "x").unwrap();
+        chat_run(&conn, "chat:top", "r-top", RunStatus::AwaitingChildren, 10);
+
+        let chats = list_chats(&conn).unwrap();
+        let find = |id: &str| chats.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(find("chat:top").parent_id, None);
+        assert_eq!(find("chat:top").state, ChatState::Waiting);
+        assert_eq!(find(&child).parent_id.as_deref(), Some("chat:top"));
+        assert_eq!(find(&child).title, "summarize");
+        assert_eq!(find(&grandchild).parent_id.as_deref(), Some(child.as_str()));
+        assert_eq!(chat_depth(&conn, "chat:top").unwrap(), 0);
+        assert_eq!(chat_depth(&conn, &child).unwrap(), 1);
+        assert_eq!(chat_depth(&conn, &grandchild).unwrap(), 2);
+        assert!(is_child_chat(&child) && !is_child_chat("chat:top"));
+        // The parent chat takes no new message while it waits
+        assert!(active_run(&conn, "chat:top").unwrap().is_some());
+    }
+
     /// A run in `chat` with `status`, started at `at` ms
     fn chat_run(conn: &Connection, chat: &str, id: &str, status: RunStatus, at: i64) {
         let mut run = RunSummary {

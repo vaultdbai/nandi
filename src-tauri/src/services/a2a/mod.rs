@@ -12,6 +12,8 @@
 //!   JSONL audit log (`~/.nandi/local/logs/delegations.log`)
 //! - `settings`: per-agent delegation settings, kept in agent.md
 //! - `tool`: the `delegate_to_agent` tool the orchestrator offers
+//! - `children`: child chats, the durable wait of a run on the work its
+//!   calls gave this Nandi's own agents
 //!
 //! Decisions (see `docs/developer/a2a-delegation.md`):
 //! - Local providers run in-process, so delegation works without a relay.
@@ -25,6 +27,7 @@
 //!   is never interrupted by a stranger's request.
 
 pub mod assignment;
+pub mod children;
 pub mod delegator;
 pub mod executor;
 pub mod history;
@@ -47,6 +50,8 @@ pub mod escalation;
 // Supervisor reassignment
 pub mod reassign;
 
+#[cfg(test)]
+mod children_tests;
 #[cfg(all(test, feature = "relay-tests"))]
 mod lifecycle_relay_tests;
 #[cfg(all(test, feature = "relay-tests"))]
@@ -117,6 +122,19 @@ pub trait A2ADelegator: Send + Sync {
         &'a self,
         capability: &'a str,
     ) -> BoxFuture<'a, Result<Vec<AgentCard>, String>>;
+
+    /// Starts `request` as a child chat of `parent` when one of this
+    /// Nandi's own agents takes it (`children`); `Ok(None)` when it isn't
+    /// such work and the caller delegates as before. The default starts
+    /// none.
+    fn start_child(
+        &self,
+        request: DelegationRequest,
+        parent: children::ParentCall,
+    ) -> BoxFuture<'_, Result<Option<children::ChildStart>, String>> {
+        let _ = (request, parent);
+        Box::pin(async { Ok(None) })
+    }
 
     /// `delegate` / `delegate_to` with a requester and a preassigned ID.
     /// The default ignores both.
@@ -260,6 +278,7 @@ pub fn start(state: &AppState, delegator: &Arc<Delegator>) {
             .runtime()
             .spawn(async move { registering.register_relay_handlers().await });
     }
+    children::watch(delegator, state.runtime());
     let delegator: Arc<dyn A2ADelegator> = delegator.clone();
     state.orchestrators().set_delegator(&delegator);
 }

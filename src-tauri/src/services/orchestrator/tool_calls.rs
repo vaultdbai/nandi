@@ -2,8 +2,18 @@
 
 use super::*;
 
-/// Runs one planned call if its checks pass (`call_gate`). Returns `false`
-/// if the run is now waiting on a person.
+/// How a planned call stands after [`run_call`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Called {
+    /// It has its result (or was skipped)
+    Done,
+    /// The run now waits on a person (an approval)
+    OnPerson,
+    /// It waits on the child chat it started (`a2a::children`)
+    OnChild,
+}
+
+/// Runs one planned call if its checks pass (`call_gate`).
 pub(super) async fn run_call(
     deps: &RunDeps,
     delegation: &DelegationSlot,
@@ -12,14 +22,25 @@ pub(super) async fn run_call(
     messages: &[MessageRow],
     call: &PlannedCall,
     pipeline: &[Box<dyn TurnMiddleware>],
-) -> Result<bool, String> {
+) -> Result<Called, String> {
     let bus = &deps.bus;
     let existing = messages.iter().find(|m| m.id == call.id);
     let done = existing
         .and_then(|m| serde_json::from_value::<ToolCallMeta>(m.metadata.clone()).ok())
         .is_some_and(|meta| meta.status == ToolCallStatus::Done);
     if done {
-        return Ok(true);
+        return Ok(Called::Done);
+    }
+    // A call whose child chat started already: its answer, once it ended
+    if call.tool == a2a::tool::NAME {
+        match a2a::children::outcome_for_call(&bus.db, &ctx.run_id, &call.id).await? {
+            Some(Some(outcome)) => {
+                bus.tool_result(ctx, call, &outcome).await?;
+                return Ok(Called::Done);
+            }
+            Some(None) => return Ok(Called::OnChild),
+            None => {}
+        }
     }
 
     let gate = CallGate::new(LiveChecks {
@@ -41,11 +62,11 @@ pub(super) async fn run_call(
                 is_error: true,
             };
             bus.tool_result(ctx, call, &outcome).await?;
-            return Ok(true);
+            return Ok(Called::Done);
         }
-        Verdict::Wait => return Ok(false),
+        Verdict::Wait => return Ok(Called::OnPerson),
         // Rejected or expired: skip (the model is told when it replans)
-        Verdict::Declined => return Ok(true),
+        Verdict::Declined => return Ok(Called::Done),
     };
 
     if existing.is_none() {
@@ -268,9 +289,21 @@ pub(super) async fn run_call(
                 },
             }
         }
-        // A2A: runs on the delegator whatever the engine
+        // A2A: runs on the delegator whatever the engine. Work for this
+        // Nandi's own agents is a child chat the run waits for
         _ if call.tool == a2a::tool::NAME => {
-            a2a::tool::call(delegation.get(), &deps.store, &ctx.agent_id, &call.args).await
+            let parent = a2a::children::ParentCall {
+                agent_id: ctx.agent_id.clone(),
+                run_id: ctx.run_id.clone(),
+                call_id: call.id.clone(),
+                conversation_id: ctx.conversation_id.clone(),
+            };
+            match a2a::tool::start(delegation.get(), &deps.store, &bus.db, &parent, &call.args)
+                .await
+            {
+                a2a::tool::Step::Done(outcome) => outcome,
+                a2a::tool::Step::Waiting => return Ok(Called::OnChild),
+            }
         }
         // People tools: read the network and the task log on the host
         _ if ctx.agent_id != STUDIO_AGENT_ID && a2a::people::is_people_tool(&call.tool) => {
@@ -314,14 +347,40 @@ pub(super) async fn run_call(
     // again once the person answers. Never a dead end.
     if page_needs_sites(ctx, call, &outcome) {
         if let Verdict::Wait = gate.decide(call).await? {
-            return Ok(false);
+            return Ok(Called::OnPerson);
         }
     }
     bus.tool_result(ctx, call, &outcome).await?;
     if let (Some((_, file)), false) = (&screenshot, outcome.is_error) {
         crate::services::run_plan::tool::link_screenshot(bus, ctx, file).await;
     }
-    Ok(true)
+    Ok(Called::Done)
+}
+
+/// Answers a planned call with an error without running it (a step's
+/// delegations past `a2a::children::MAX_FAN_OUT`)
+pub(super) async fn refuse_call(
+    bus: &EventBus,
+    ctx: &RunContext,
+    messages: &[MessageRow],
+    call: &PlannedCall,
+    reason: &str,
+) -> Result<(), String> {
+    let existing = messages.iter().find(|m| m.id == call.id);
+    let done = existing
+        .and_then(|m| serde_json::from_value::<ToolCallMeta>(m.metadata.clone()).ok())
+        .is_some_and(|meta| meta.status == ToolCallStatus::Done);
+    if done {
+        return Ok(());
+    }
+    if existing.is_none() {
+        bus.tool_call(ctx, call).await?;
+    }
+    let outcome = ToolOutcome {
+        result: reason.to_string(),
+        is_error: true,
+    };
+    bus.tool_result(ctx, call, &outcome).await
 }
 
 /// Whether `call` opened no page and its browser needs hosts nobody was

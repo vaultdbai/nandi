@@ -1009,7 +1009,7 @@ impl Executor {
                     })
                     .await
             }
-            Some(status) if status.is_active() => {
+            Some(status) if status.is_active() || status == RunStatus::AwaitingChildren => {
                 let run_id = run_id.to_string();
                 orchestrators
                     .send(agent_id, OrchestratorCommand::Cancel { run_id })
@@ -1363,7 +1363,7 @@ fn display<'a>(name: &'a str, fallback: &'a str) -> &'a str {
 }
 
 /// The message the provider agent gets.
-fn prompt(task: &Task) -> String {
+pub(super) fn prompt(task: &Task) -> String {
     let requester = display(&task.requester.name, &task.requester.id);
     let input = match &task.input {
         Value::String(text) => text.clone(),
@@ -1380,7 +1380,7 @@ fn prompt(task: &Task) -> String {
 }
 
 /// JSON replies stay structured; anything else is text.
-fn parse_reply(reply: &str) -> Value {
+pub(super) fn parse_reply(reply: &str) -> Value {
     serde_json::from_str(reply.trim()).unwrap_or_else(|_| Value::String(reply.to_string()))
 }
 

@@ -233,7 +233,10 @@ fn from_agent_run(
 ) -> WorkItem {
     let retrying = run.status == RunStatus::Failed && next_try.is_some();
     let state = match run.status {
-        RunStatus::Queued | RunStatus::Running | RunStatus::Compacted => WorkState::Active,
+        RunStatus::Queued
+        | RunStatus::Running
+        | RunStatus::Compacted
+        | RunStatus::AwaitingChildren => WorkState::Active,
         RunStatus::AwaitingApproval => WorkState::Waiting,
         RunStatus::Completed => WorkState::Done,
         RunStatus::Failed if retrying => WorkState::Waiting,

@@ -5929,7 +5929,7 @@ export type ChatMessage = { kind: "user"; id: string; runId: string | null; crea
  */
 export type ChatState = 
 /**
- * A run waits on an approval
+ * A run waits on an approval, or on its child chats
  */
 "waiting" | 
 /**
@@ -5956,7 +5956,12 @@ title: string; createdAt: number; updatedAt: number; lastMessage: string | null;
 /**
  * Where the chat stands, from its runs and approvals (`ChatState`)
  */
-state: ChatState }
+state: ChatState; 
+/**
+ * A child chat's parent: the chat whose `delegate_to_agent` call
+ * started it (`a2a::children`). `None` for the person's own chats
+ */
+parentId: string | null }
 export type CheckId = "dockerInstalled" | "dockerRunning" | "wsl" | "virtualization" | "disk" | "images"
 /**
  * Why a check is in its state: the UI picks its sentence and steps by it
@@ -9790,7 +9795,13 @@ export type RunStatus =
 /**
  * Waiting in the agent's queue behind its current turn
  */
-"queued" | "running" | "awaitingApproval" | "completed" | "failed" | "cancelled" | 
+"queued" | "running" | "awaitingApproval" | 
+/**
+ * Waiting on the child chats its `delegate_to_agent` calls started.
+ * Not the agent's turn: the agent is free meanwhile, and the run
+ * resumes once every child of the step has ended (`a2a::children`)
+ */
+"awaitingChildren" | "completed" | "failed" | "cancelled" | 
 /**
  * Ended by threshold compaction; a child run continues it
  */

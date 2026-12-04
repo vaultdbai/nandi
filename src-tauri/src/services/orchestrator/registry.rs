@@ -113,6 +113,7 @@ impl Orchestrators {
             in_flight: in_flight.clone(),
             current: None,
             delegation: self.0.delegation.clone(),
+            resumable: VecDeque::new(),
         };
         let (registry, agent_id) = (self.clone(), agent_id.to_string());
 

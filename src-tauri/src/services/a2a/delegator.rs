@@ -42,7 +42,7 @@ use super::queue::{self, TIMEOUT_ETA_FACTOR};
 use super::route::{self, Pick};
 use super::task::{self, ReasonKind, TaskRecord, TaskService, TaskStage, TaskState};
 use super::task_state::{self, Change};
-use super::{assignment, eta, failover};
+use super::{assignment, children, eta, failover};
 use super::{A2ADelegator, DelegationRequest, Task, TaskResult, TaskStatus, DEFAULT_TIMEOUT_SECS};
 use crate::db::{self, Db};
 use crate::services::capability_index::CapabilityIndex;
@@ -237,7 +237,6 @@ impl Delegator {
         &self.deps
     }
 
-    #[cfg(test)]
     pub fn executor(&self) -> &Arc<Executor> {
         &self.executor
     }
@@ -593,6 +592,174 @@ impl Delegator {
         );
         self.recorder.finished(&result).await;
         Ok(result)
+    }
+
+    /// Starts `request` as a child chat of `parent` (see `children`) when
+    /// one of this Nandi's own agents takes it: the named one (by card ID,
+    /// or a bare agent ID; the caller itself too, as a fresh context), else
+    /// the best local provider that admits it. The child chat
+    /// (`child:<call id>`) and the linked history row come first, then the
+    /// target's turn there, so its end is never missed.
+    ///
+    /// `Ok(None)` for anything else: a person or another Nandi, the
+    /// gateway, a workflow, an assignment, my pin on someone else's agent,
+    /// or nobody here serving it. The caller then delegates as before.
+    pub async fn start_child(
+        &self,
+        request: DelegationRequest,
+        parent: children::ParentCall,
+    ) -> Result<Option<children::ChildStart>, String> {
+        let capability = request.capability.trim().to_string();
+        if capability.is_empty() {
+            return Err("Choose a capability to delegate".to_string());
+        }
+        if assignment::is_lasting(&capability) {
+            return Ok(None);
+        }
+        let requester = self.requester_card(request.requester_agent.as_deref())?;
+        let me = self.deps.instance_id.clone();
+        let targets: Vec<String> = match request.target.as_deref() {
+            Some(target) if !target.contains('/') => vec![AgentCard::card_id(&me, target)],
+            Some(target) if instance_of(target) == me => vec![target.to_string()],
+            Some(_) => return Ok(None),
+            None => {
+                let pin = self.deps.store().read(|repo| {
+                    repo.settings()
+                        .preferred_provider(&capability)
+                        .map(str::to_string)
+                });
+                if pin.is_some_and(|pin| instance_of(&pin) != me) {
+                    return Ok(None);
+                }
+                self.local_picks(&capability, &requester.id)
+                    .await
+                    .into_iter()
+                    .map(|pick| pick.target)
+                    .collect()
+            }
+        };
+        let prefix = format!("{me}/");
+        let agent_of = |target: &str| {
+            target
+                .strip_prefix(&prefix)
+                .filter(|id| *id != GATEWAY_AGENT_ID)
+                .filter(|id| self.deps.store().agent(id).is_ok())
+                .map(str::to_string)
+        };
+        // Only agents become child chats; a workflow or the gateway is
+        // delegated as before
+        if targets
+            .first()
+            .is_none_or(|target| agent_of(target).is_none())
+        {
+            return Ok(None);
+        }
+        let now = db::now_ms() as f64;
+        let mut refusals = Vec::new();
+        for target in targets {
+            let Some(agent_id) = agent_of(&target) else {
+                continue;
+            };
+            let task = Task {
+                id: uuid::Uuid::new_v4().to_string(),
+                requester: requester.clone(),
+                target: target.clone(),
+                capability: capability.clone(),
+                input: request.input.clone(),
+                created_at: now,
+                deadline: None,
+            };
+            // Calling itself is a fresh context of its own, with its own
+            // grants: nothing to admit. Any other agent must take it.
+            if target != requester.id {
+                if let Err(refusal) = self.executor.admit(&task) {
+                    refusals.push(refusal.message);
+                    continue;
+                }
+            }
+            return Ok(Some(self.start_child_on(&task, &agent_id, &parent).await));
+        }
+        let reason = refusals.join("; ");
+        let mut result = history::placeholder(
+            &uuid::Uuid::new_v4().to_string(),
+            &capability,
+            &request.input,
+            request.target.as_deref(),
+        );
+        result.requester_agent = requester.id.clone();
+        history::finish(&mut result, TaskStatus::Failed, Some(reason.clone()));
+        self.recorder.finished(&result).await;
+        Ok(Some(children::ChildStart::Refused(reason)))
+    }
+
+    /// The child chat of `task` on local `agent_id`, then its turn
+    async fn start_child_on(
+        &self,
+        task: &Task,
+        agent_id: &str,
+        parent: &children::ParentCall,
+    ) -> children::ChildStart {
+        let conversation_id = db::child_conversation_id(&parent.call_id);
+        let title = children::title(&task.capability, &task.input);
+        let mut result =
+            history::placeholder(&task.id, &task.capability, &task.input, Some(&task.target));
+        result.requester_agent = task.requester.id.clone();
+        result.requester_owner = non_empty(&task.requester.owner.github_handle);
+        result.provider_owner = non_empty(&self.owner().github_handle);
+        let (chat, agent, parent_chat) = (
+            conversation_id.clone(),
+            agent_id.to_string(),
+            parent.conversation_id.clone(),
+        );
+        let opened = self
+            .deps
+            .db
+            .call(move |conn| {
+                db::ensure_child_conversation(conn, &chat, &agent, &parent_chat, &title)
+            })
+            .await;
+        if let Err(e) = opened {
+            return children::ChildStart::Refused(e);
+        }
+        self.recorder.started(&result).await;
+        let (task_id, chat, call) = (task.id.clone(), conversation_id.clone(), parent.clone());
+        let linked = self
+            .deps
+            .db
+            .call(move |conn| children::link(conn, &task_id, &chat, &call))
+            .await;
+        let asker = if task.requester.name.is_empty() {
+            task.requester.id.as_str()
+        } else {
+            task.requester.name.as_str()
+        };
+        let label = format!("Delegated by {asker} · {}", task.capability);
+        let sent = match linked {
+            Ok(()) => {
+                crate::services::chat::submit(
+                    &self.deps.orchestrators,
+                    agent_id,
+                    conversation_id.clone(),
+                    executor::prompt(task),
+                    vec![],
+                    None,
+                    crate::services::orchestrator::RunSource::delegation(&task.requester.id, label),
+                )
+                .await
+            }
+            Err(e) => Err(e),
+        };
+        match sent {
+            Ok(_) => children::ChildStart::Started {
+                task_id: task.id.clone(),
+                conversation_id,
+            },
+            Err(e) => {
+                history::finish(&mut result, TaskStatus::Failed, Some(e.clone()));
+                self.recorder.finished(&result).await;
+                children::ChildStart::Refused(e)
+            }
+        }
     }
 
     /// Work assigned to this Nandi's own owner. Their gateway holds it for
@@ -1141,6 +1308,14 @@ impl A2ADelegator for Delegator {
         request: DelegationRequest,
     ) -> BoxFuture<'_, Result<TaskResult, String>> {
         Box::pin(self.run(request))
+    }
+
+    fn start_child(
+        &self,
+        request: DelegationRequest,
+        parent: children::ParentCall,
+    ) -> BoxFuture<'_, Result<Option<children::ChildStart>, String>> {
+        Box::pin(Delegator::start_child(self, request, parent))
     }
 }
 

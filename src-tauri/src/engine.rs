@@ -51,6 +51,9 @@ pub struct CannedScript {
     pub agent: Vec<CannedStep>,
     /// Steps for Studio conversations
     pub studio: Vec<CannedStep>,
+    /// Steps for one agent, by its ID, in place of `agent`
+    #[serde(default)]
+    pub agents: std::collections::HashMap<String, Vec<CannedStep>>,
     #[serde(default = "default_token_delay")]
     pub token_delay_ms: u64,
 }
@@ -143,7 +146,10 @@ impl CannedEngine {
         if agent_id == STUDIO_AGENT_ID {
             &self.script.studio
         } else {
-            &self.script.agent
+            self.script
+                .agents
+                .get(agent_id)
+                .unwrap_or(&self.script.agent)
         }
     }
 }
@@ -169,6 +175,7 @@ impl TurnEngine for CannedEngine {
     fn execute(&self, call: &PlannedCall) -> ToolOutcome {
         let scripted = [&self.script.agent, &self.script.studio]
             .into_iter()
+            .chain(self.script.agents.values())
             .flatten()
             .flat_map(|step| &step.tool_calls)
             .find(|scripted| scripted.tool == call.tool && scripted.args == call.args);
@@ -194,6 +201,7 @@ impl CannedEngine {
     pub fn refused_hosts(&self, call: &PlannedCall) -> Vec<String> {
         [&self.script.agent, &self.script.studio]
             .into_iter()
+            .chain(self.script.agents.values())
             .flatten()
             .flat_map(|step| &step.tool_calls)
             .find(|scripted| scripted.tool == call.tool && scripted.args == call.args)

@@ -72,7 +72,10 @@ pub fn is_stop(text: &str) -> bool {
 }
 
 fn is_live(run: &RunSummary) -> bool {
-    matches!(run.status, RunStatus::Running | RunStatus::AwaitingApproval)
+    matches!(
+        run.status,
+        RunStatus::Running | RunStatus::AwaitingApproval | RunStatus::AwaitingChildren
+    )
 }
 
 /// The run, the runs it delegated (and theirs) that haven't ended, and the

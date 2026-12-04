@@ -61,6 +61,10 @@ const SHIPPED: &[(&str, &str)] = &[
         "017_tracker_grants.sql",
         "f343271d5f3ac2313f74d221747b118cc2e1672c2cffcee8e351f57f9378a6e3",
     ),
+    (
+        "018_child_chats.sql",
+        "75139733287470889bdbaf1d34e60ccf139953274d054d6f8ce899dd47e9eb90",
+    ),
 ];
 
 /// A person's rows as Nandi 0.1.0 wrote them
@@ -79,9 +83,10 @@ const REMOVED_TABLES: &[&str] = &[
     "capability_registries",
     "circuit_breakers",
 ];
-/// Columns 007 adds to every existing run (a first attempt), and 008 to
-/// every assignment (work to do, from no to-do source)
-fn added_columns() -> [(&'static str, &'static str, Value); 8] {
+/// Columns 007 adds to every existing run (a first attempt), 008 to
+/// every assignment (work to do, from no to-do source), and 018 to every
+/// conversation and delegation (none is a child chat)
+fn added_columns() -> [(&'static str, &'static str, Value); 11] {
     [
         ("runs", "retry_of", Value::Null),
         ("runs", "attempt", Value::Integer(1)),
@@ -91,6 +96,9 @@ fn added_columns() -> [(&'static str, &'static str, Value); 8] {
         ("gateway_assignments", "related_ref", Value::Null),
         ("gateway_assignments", "run_id", Value::Null),
         ("gateway_assignments", "assigned_agent", Value::Null),
+        ("conversations", "parent_id", Value::Null),
+        ("delegations", "child_conversation_id", Value::Null),
+        ("delegations", "parent_call_id", Value::Null),
     ]
 }
 /// Columns nothing reads: dropped
@@ -136,22 +144,23 @@ const AGENT_ID_COLUMNS: &[(&str, &str)] = &[
 
 /// Test-only steps after the shipped chain, the way a real one would look
 const ADD_A_COLUMN: Migration = Migration {
-    version: 18,
-    file: "018_runs_label.sql",
+    version: 19,
+    file: "019_runs_label.sql",
     sql: "ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT '';",
 };
 const REBUILD_CONVERSATIONS: Migration = Migration {
-    version: 19,
-    file: "019_rebuild_conversations.sql",
+    version: 20,
+    file: "020_rebuild_conversations.sql",
     sql: "CREATE TABLE conversations_new (
               id         TEXT PRIMARY KEY,
               agent_id   TEXT NOT NULL,
               created_at INTEGER NOT NULL,
               title      TEXT,
+              parent_id  TEXT,
               pinned     INTEGER NOT NULL DEFAULT 0
           );
-          INSERT INTO conversations_new (id, agent_id, created_at, title)
-              SELECT id, agent_id, created_at, title FROM conversations;
+          INSERT INTO conversations_new (id, agent_id, created_at, title, parent_id)
+              SELECT id, agent_id, created_at, title, parent_id FROM conversations;
           DROP TABLE conversations;
           ALTER TABLE conversations_new RENAME TO conversations;
           CREATE INDEX conversations_agent ON conversations(agent_id);",
@@ -346,8 +355,9 @@ fn each_version_has_its_standing() {
         (14, Standing::Behind),
         (15, Standing::Behind),
         (16, Standing::Behind),
-        (17, Standing::Current),
-        (18, Standing::Newer),
+        (17, Standing::Behind),
+        (18, Standing::Current),
+        (19, Standing::Newer),
     ];
     for (version, expected) in cases {
         assert_eq!(standing(version, MIGRATIONS), expected, "version {version}");
@@ -1012,4 +1022,55 @@ fn a_0_3_4_database_allows_no_tracker_yet_and_keeps_every_row() {
     };
     grant().unwrap();
     assert!(grant().is_err());
+}
+
+#[test]
+fn a_0_3_5_database_has_no_child_chats_yet_and_keeps_every_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let (conn, path) = v0_1_0_file(dir.path());
+    // Where Nandi 0.3.5 left it: a chat and a local delegation
+    let at_017 = MIGRATIONS.iter().position(|m| m.version == 17).unwrap();
+    upgrade(&conn, &MIGRATIONS[..=at_017], Some(&path)).unwrap();
+    conn.execute_batch(
+        "INSERT INTO conversations (id, agent_id, created_at, title)
+         VALUES ('chat:c1', 'nandi', 1, 'Plan the trip');
+         INSERT INTO delegations (id, direction, capability, target_agent, requester_agent,
+                                  input, status, started_at)
+         VALUES ('t1', 'outbound', 'summarize', 'me/papers', 'me/nandi', '{}', 'completed', 1);",
+    )
+    .unwrap();
+    let before = rows(&conn);
+
+    let done = upgrade(&conn, MIGRATIONS, Some(&path)).unwrap();
+    assert!(matches!(
+        done,
+        Upgrade::Upgraded {
+            from: 17,
+            to: SCHEMA_VERSION,
+            ..
+        }
+    ));
+    assert!(dir.path().join("state.db.bak-v17").exists());
+    assert_rows_survived(&before, &rows(&conn));
+    // Every chat is the person's own, and no delegation is a child chat
+    let parents: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM conversations WHERE parent_id IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(parents, 0);
+    let children: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM delegations
+              WHERE child_conversation_id IS NOT NULL OR parent_call_id IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(children, 0);
+    let chats = crate::db::list_chats(&conn).unwrap();
+    let chat = chats.iter().find(|c| c.id == "chat:c1").unwrap();
+    assert_eq!(chat.parent_id, None);
 }
