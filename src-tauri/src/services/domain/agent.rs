@@ -7,7 +7,8 @@
 //! name: Research Agent
 //! description: Finds papers
 //! model: deepseek:deepseek-flash   # omitted: settings.yaml default_model
-//! image: acme/tools:1.4               # omitted: the default runtime image
+//! image: acme/tools:1.4               # a ready Nandi image; omitted: the default runtime image
+//! base_image: corp/python-ml:3.11     # or your own image: Nandi adds its layer on top
 //! memory_mb: 2048
 //! cpu: 1.5
 //! shell_timeout_s: 300           # omitted: 30
@@ -188,8 +189,13 @@ pub mod model_ref_mapping {
 /// Where the agent's tools run.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ContainerSpec {
-    /// `None`: the default runtime image
+    /// `image:`, a ready image that already carries Nandi's sandbox (a
+    /// pack's). Pulled when missing, never built. `None` with no
+    /// `base_image`: the default runtime image
     image: Option<String>,
+    /// `base_image:`, the person's own image: Nandi builds its layer on
+    /// top of it on this machine (`services::images::layer`)
+    base_image: Option<String>,
     memory_mb: Option<u32>,
     cpu: Option<f32>,
     /// How long one `shell` call may run; `None` is the runtime's 30s
@@ -199,24 +205,75 @@ pub struct ContainerSpec {
 /// The longest `shell_timeout_s` agent.md may ask for
 pub const MAX_SHELL_TIMEOUT_S: u32 = 3_600;
 
+/// A Docker image reference as agent.md may name it: `name[:tag]` or
+/// `name@sha256:<64 hex>`, with an optional registry host
+/// (`registry.corp:5000/team/tools:1.4`). Trimmed; empty is `None`. Only
+/// the characters a reference can hold, and never a leading `-`, since the
+/// host's `docker pull` gets it as an argument.
+pub fn image_ref(field: &'static str, value: Option<String>) -> DomainResult<Option<String>> {
+    let Some(value) = value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(None);
+    };
+    let invalid = |reason: &str| Err(DomainError::invalid("container", field, reason));
+    if value.len() > 255 {
+        return invalid("must be at most 255 characters");
+    }
+    if value.chars().any(char::is_whitespace) {
+        return invalid("must not contain spaces");
+    }
+    if value.starts_with(['-', '.', '/', ':', '@']) || value.ends_with(['/', ':', '@']) {
+        return invalid("is not an image reference, e.g. registry.corp/team/tools:1.4");
+    }
+    if !value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._-/:@".contains(c))
+    {
+        return invalid("may hold only letters, digits and . _ - / : @");
+    }
+    let (name, digest) = match value.split_once('@') {
+        Some((name, digest)) => (name, Some(digest)),
+        None => (value.as_str(), None),
+    };
+    if let Some(digest) = digest {
+        let hex = digest.strip_prefix("sha256:").unwrap_or("");
+        if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return invalid("has a digest that isn't sha256:<64 hex digits>");
+        }
+    }
+    // The repository path is lowercase; a tag (after the last `:` past the
+    // last `/`) may hold capitals, and so may a registry host
+    let path = match name.rsplit_once(':') {
+        Some((path, tag)) if !tag.contains('/') => path,
+        _ => name,
+    };
+    let repository = match path.split_once('/') {
+        Some((host, rest)) if host.contains(['.', ':']) || host == "localhost" => rest,
+        _ => path,
+    };
+    if repository.chars().any(|c| c.is_ascii_uppercase()) {
+        return invalid("must use a lowercase image name");
+    }
+    Ok(Some(value))
+}
+
 impl ContainerSpec {
     pub fn new(
         image: Option<String>,
+        base_image: Option<String>,
         memory_mb: Option<u32>,
         cpu: Option<f32>,
         shell_timeout_s: Option<u32>,
     ) -> DomainResult<Self> {
-        let image = image
-            .map(|i| i.trim().to_string())
-            .filter(|i| !i.is_empty());
-        if image
-            .as_deref()
-            .is_some_and(|i| i.chars().any(char::is_whitespace))
-        {
+        let image = image_ref("image", image)?;
+        let base_image = image_ref("base_image", base_image)?;
+        if image.is_some() && base_image.is_some() {
             return Err(DomainError::invalid(
                 "container",
-                "image",
-                "must not contain spaces",
+                "base_image",
+                "choose either image (a ready Nandi image) or base_image (your own image), not both",
             ));
         }
         if memory_mb.is_some_and(|m| !(16..=1_048_576).contains(&m)) {
@@ -242,6 +299,7 @@ impl ContainerSpec {
         }
         Ok(Self {
             image,
+            base_image,
             memory_mb,
             cpu,
             shell_timeout_s,
@@ -250,6 +308,10 @@ impl ContainerSpec {
 
     pub fn image(&self) -> Option<&str> {
         self.image.as_deref()
+    }
+
+    pub fn base_image(&self) -> Option<&str> {
+        self.base_image.as_deref()
     }
 
     pub fn memory_mb(&self) -> Option<u32> {
@@ -581,7 +643,13 @@ impl Agent {
             agent_body: body.trim().to_string(),
             instructions: String::new(),
             model,
-            container: ContainerSpec::new(fm.image, fm.memory_mb, fm.cpu, fm.shell_timeout_s)?,
+            container: ContainerSpec::new(
+                fm.image,
+                fm.base_image,
+                fm.memory_mb,
+                fm.cpu,
+                fm.shell_timeout_s,
+            )?,
             capabilities,
             runtime: fm
                 .runtime
@@ -662,6 +730,7 @@ impl Agent {
             description: (!self.description.is_empty()).then_some(self.description.as_str()),
             model: self.model.as_ref().map(ToString::to_string),
             image: self.container.image(),
+            base_image: self.container.base_image(),
             memory_mb: self.container.memory_mb(),
             cpu: self.container.cpu(),
             shell_timeout_s: self.container.shell_timeout_s(),
@@ -925,6 +994,7 @@ struct Frontmatter {
     description: Option<String>,
     model: Option<String>,
     image: Option<String>,
+    base_image: Option<String>,
     #[serde(alias = "memory-mb")]
     memory_mb: Option<u32>,
     cpu: Option<f32>,
@@ -960,7 +1030,14 @@ pub const AGENT_FRONTMATTER_KEYS: &[(&str, &str)] = &[
         "model",
         "`<provider>:<model>`, e.g. `claude:claude-sonnet-5`; omit to use the default model",
     ),
-    ("image", "container image (default: the Nandi runtime)"),
+    (
+        "image",
+        "a ready container image that already has Nandi's sandbox, e.g. a pack's (default: the Nandi runtime)",
+    ),
+    (
+        "base_image",
+        "your own container image, e.g. `registry.corp/python-ml:3.11`; Nandi adds its layer on top. Not with `image`",
+    ),
     ("memory_mb", "container memory in MB"),
     ("cpu", "container CPUs"),
     (
@@ -1026,6 +1103,8 @@ struct FrontmatterOut<'a> {
     model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base_image: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     memory_mb: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1343,14 +1422,18 @@ Body";
     fn every_frontmatter_key_is_documented() {
         let keys: Vec<&str> = AGENT_FRONTMATTER_KEYS.iter().map(|(k, _)| *k).collect();
         // Every documented key is one the parser reads (none land in `extra`)
-        let yaml = "name: A\ndescription: d\nmodel: claude:claude-sonnet-5\nimage: img\n\
+        let yaml = "name: A\ndescription: d\nmodel: claude:claude-sonnet-5\nimage: img\nbase_image: base\n\
             memory_mb: 512\ncpu: 1\nshell_timeout_s: 120\nallowed-tools: [shell]\nrequires_approval: [shell]\n\
             pilots: []\naws: {services: []}\nnetwork: {allow: []}\n\
             serves: [{name: x, description: y}]\nprovides: [z]\naccepts_delegation: true\n\
             max_delegation_concurrent: 2\nruntime: claude-code\nruntime_config: {model: sonnet}\n\
             connectors: [filesystem]\ntags: [finance]\n";
         let fm: Frontmatter = serde_yaml::from_str(yaml).unwrap();
-        let tagged = Agent::from_agent_md(id("a"), &format!("---\n{yaml}---\nBody\n")).unwrap();
+        // `image` and `base_image` exclude each other: the agents keep one
+        let yaml_image = yaml.replace("base_image: base\n", "");
+        let yaml_base = yaml.replace("image: img\n", "");
+        let tagged =
+            Agent::from_agent_md(id("a"), &format!("---\n{yaml_image}---\nBody\n")).unwrap();
         assert_eq!(tagged.tags(), ["finance"]);
         let undocumented: Vec<&String> = fm
             .extra
@@ -1366,15 +1449,68 @@ Body";
         assert_eq!(written, keys, "the fixture covers every documented key");
 
         // Every key the writer emits is documented
-        let agent = Agent::from_agent_md(id("a"), &format!("---\n{yaml}---\nBody\n")).unwrap();
-        let agent_md = agent.to_agent_md();
-        let (out, _) = split_frontmatter(&agent_md).unwrap();
-        let out: serde_yaml::Mapping = serde_yaml::from_str(out.unwrap()).unwrap();
-        for key in out.keys().filter_map(|k| k.as_str()) {
-            assert!(
-                keys.contains(&key),
-                "'{key}' missing from AGENT_FRONTMATTER_KEYS"
+        for yaml in [&yaml_image, &yaml_base] {
+            let agent = Agent::from_agent_md(id("a"), &format!("---\n{yaml}---\nBody\n")).unwrap();
+            let agent_md = agent.to_agent_md();
+            let (out, _) = split_frontmatter(&agent_md).unwrap();
+            let out: serde_yaml::Mapping = serde_yaml::from_str(out.unwrap()).unwrap();
+            for key in out.keys().filter_map(|k| k.as_str()) {
+                assert!(
+                    keys.contains(&key),
+                    "'{key}' missing from AGENT_FRONTMATTER_KEYS"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn base_image_round_trips_and_excludes_image() {
+        let md =
+            "---\nname: A\nbase_image: registry.corp:5000/team/python-ml:3.11-Slim\n---\nBody\n";
+        let agent = Agent::from_agent_md(id("a"), md).unwrap();
+        assert_eq!(
+            agent.container().base_image(),
+            Some("registry.corp:5000/team/python-ml:3.11-Slim")
+        );
+        assert_eq!(agent.container().image(), None);
+        let again = Agent::from_agent_md(id("a"), &agent.to_agent_md()).unwrap();
+        assert_eq!(again.container(), agent.container());
+
+        let both = "---\nimage: a:1\nbase_image: b:1\n---\n";
+        let err = Agent::from_agent_md(id("a"), both).unwrap_err().to_string();
+        assert!(err.contains("not both"), "{err}");
+    }
+
+    #[test]
+    fn image_references_are_checked() {
+        let digest = format!("python@sha256:{}", "a".repeat(64));
+        for good in [
+            "python:3.12-slim",
+            "ubuntu",
+            "ghcr.io/acme/tools:1.4",
+            "localhost:5000/tools",
+            "Registry.Corp:5000/team/ml:V2",
+            digest.as_str(),
+        ] {
+            assert_eq!(
+                image_ref("base_image", Some(format!("  {good} "))).unwrap(),
+                Some(good.to_string()),
+                "{good}"
             );
+        }
+        assert_eq!(image_ref("base_image", Some("  ".into())).unwrap(), None);
+        for (bad, why) in [
+            ("--privileged", "not an image reference"),
+            ("a b", "spaces"),
+            ("tools;rm", "only letters"),
+            ("Acme/Tools:1", "lowercase"),
+            ("python@sha256:abc", "digest"),
+            ("python:", "not an image reference"),
+        ] {
+            let err = image_ref("base_image", Some(bad.into()))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(why), "{bad}: {err}");
         }
     }
 

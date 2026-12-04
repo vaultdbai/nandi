@@ -15,6 +15,7 @@ const draft = (patch: Partial<EditorDraft> = {}): EditorDraft => ({
   modelProvider: '',
   modelName: '',
   image: '',
+  baseImage: '',
   memoryMb: '',
   cpu: '',
   tools: [],

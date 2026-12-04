@@ -385,6 +385,7 @@ fn skill(id: &str, dir: &Path, folders: Vec<SharedFolder>) -> SkillConfig {
         dir: dir.to_path_buf(),
         model: "ollama:unused".into(),
         image: None,
+        base_image: None,
         memory_mb: None,
         cpu: None,
         shell_timeout_s: None,

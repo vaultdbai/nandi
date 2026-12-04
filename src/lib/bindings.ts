@@ -3970,6 +3970,18 @@ async installTools(bundle: ToolBundle) : Promise<Result<null, string>> {
 }
 },
 /**
+ * The images on this computer an agent may run in (Settings › Image),
+ * newest first
+ */
+async listLocalImages() : Promise<Result<LocalImage[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_local_images") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Is this computer ready for agents to act: Docker, WSL, virtualization,
  * disk space, Nandi's images. Read-only. `fresh` re-runs the slower
  * checks (otherwise they come from the last minute).
@@ -4879,7 +4891,15 @@ instructions?: string;
 /**
  * Routing prefix, e.g. `claude` (see `reserved-conventions.md`)
  */
-modelProvider?: string | null; modelName?: string | null; image?: string | null; memoryMb?: number | null; cpu?: number | null; capabilities?: AgentDefinitionCapabilities; 
+modelProvider?: string | null; modelName?: string | null; 
+/**
+ * A ready Nandi image (`image:`)
+ */
+image?: string | null; 
+/**
+ * The person's own image; Nandi adds its layer on top (`base_image:`)
+ */
+baseImage?: string | null; memoryMb?: number | null; cpu?: number | null; capabilities?: AgentDefinitionCapabilities; 
 /**
  * `native` (or `None`), `claude-code`, `codex`, `gemini-cli`,
  * `custom:<id>`
@@ -6284,7 +6304,15 @@ model?: string | null;
 /**
  * The agent.md body (the agent's instructions)
  */
-instructions?: string | null }
+instructions?: string | null; 
+/**
+ * A ready Nandi image (`image:`); `None`: Nandi's default
+ */
+image?: string | null; 
+/**
+ * The person's own image, with Nandi's layer on top (`base_image:`)
+ */
+baseImage?: string | null }
 /**
  * Imports a workflow file into the agents repo.
  */
@@ -7775,6 +7803,22 @@ endpoint?: string | null;
 model?: string | null }
 export type LlmProviderKind = "bedrock" | "azure" | "litellm" | "anthropic" | "openai" | "ollama"
 /**
+ * An image on this machine, for the agent's image chooser
+ */
+export type LocalImage = { 
+/**
+ * `name:tag`
+ */
+reference: string; sizeBytes: number; 
+/**
+ * Seconds since 1970
+ */
+created: number; 
+/**
+ * Already has Nandi's sandbox: it runs as it is
+ */
+nandiReady: boolean }
+/**
  * The Lock box page
  */
 export type LockBoxOverview = { 
@@ -8518,7 +8562,12 @@ firstSeen: number; lastSeen: number }
  * What kind of problem it is. Known fixes have a help topic
  * (`help/guide.json`, words in `locales/*`, `help.topics.<id>`).
  */
-export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePullFailed" | "imageBuildFailed" | "networkCreateFailed" | "portInUse" | "noDiskSpace" | "containerStartFailed" | "egressProxyFailed" | "webServerFailed" | "triggerNotScheduled" | "dockerStartFailed"
+export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePullFailed" | "imageBuildFailed" | "networkCreateFailed" | "portInUse" | "noDiskSpace" | "containerStartFailed" | "egressProxyFailed" | "webServerFailed" | "triggerNotScheduled" | "dockerStartFailed" | 
+/**
+ * An agent's own image (`image:`, `base_image:`) couldn't be pulled
+ * or layered; the message says what to change
+ */
+"agentImageFailed"
 /**
  * Title, department and manager, each only when the directory has it
  */

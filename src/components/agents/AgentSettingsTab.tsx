@@ -7,6 +7,7 @@ import { ConnectorsPanel } from '@/components/agent-console/ConnectorsPanel'
 import { DelegationPanel } from '@/components/agent-console/DelegationPanel'
 import { PermissionsPanel } from '@/components/agent-console/PermissionsPanel'
 import { AgentPolicies } from './AgentPolicies'
+import { AgentImageChooser } from './AgentImageChooser'
 import { AwsProfileField } from './AwsProfileField'
 import { AgentDelegationTab } from '@/components/agents/AgentDelegationTab'
 import {
@@ -284,6 +285,22 @@ function SettingsForm({
           <AgentConnectorGrants agentId={agent.id} />
         </Section>
 
+        <Section title={t('agentPage.image.title')}>
+          {isCliRuntime(draft.runtime) ? (
+            <p className="text-xs text-muted-foreground">
+              {t('agentPage.image.cliNote')}
+            </p>
+          ) : (
+            <AgentImageChooser
+              key={revision}
+              idPrefix="agent"
+              disabled={readOnly}
+              value={{ image: draft.image, baseImage: draft.baseImage }}
+              onChange={fields => update(fields)}
+            />
+          )}
+        </Section>
+
         <Section title={t('agentPage.settings.sharing')}>
           <div className="rounded-md border">
             <DelegationPanel agentId={agent.id} agentName={agent.name} />
@@ -298,19 +315,6 @@ function SettingsForm({
           </CollapsibleTrigger>
           <CollapsibleContent className="mt-3 flex flex-col gap-4">
             <fieldset disabled={readOnly} className="grid gap-4 sm:grid-cols-3">
-              <Field
-                id="agent-image"
-                label={t('agentPage.settings.image')}
-                error={errors.image && t(errors.image)}
-              >
-                <Input
-                  id="agent-image"
-                  dir="ltr"
-                  value={draft.image}
-                  placeholder={t('agentPage.settings.imageDefault')}
-                  onChange={event => update({ image: event.target.value })}
-                />
-              </Field>
               <Field
                 id="agent-memory"
                 label={t('agentPage.settings.memory')}

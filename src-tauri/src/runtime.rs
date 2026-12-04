@@ -210,29 +210,28 @@ pub async fn start_container(
     result
 }
 
+/// The image `skill` runs in, ready: Nandi's default (pulled when missing
+/// or older, progress on `images://pull`), a ready `image:` (pulled, never
+/// built) or the person's `base_image:` with Nandi's layer built on top
+/// (`services::images::layer`, progress on `images://agent`)
+async fn agent_image(skill: &SkillConfig) -> Result<String, String> {
+    use crate::services::images::{self, layer, SandboxImage};
+    let image = skill.image.as_deref();
+    if skill.base_image.is_none() && image.is_none_or(|i| i == DEFAULT_RUNTIME_IMAGE) {
+        images::ensure(SandboxImage::Runtime).await?;
+        return Ok(DEFAULT_RUNTIME_IMAGE.to_string());
+    }
+    layer::ensure_for_agent(&skill.id, image, skill.base_image.as_deref()).await
+}
+
 async fn create_container(
     skill: &SkillConfig,
     proxy_token: &str,
     egress: &EgressState,
 ) -> Result<AgentContainer, String> {
     let docker = connect_docker()?;
-    let image = skill.image.as_deref().unwrap_or(DEFAULT_RUNTIME_IMAGE);
-    if image == DEFAULT_RUNTIME_IMAGE {
-        // Pulled when missing or older (progress on `images://pull`), and
-        // its sandbox label checked
-        crate::services::images::ensure(crate::services::images::SandboxImage::Runtime).await?;
-    } else {
-        match docker.inspect_image(image).await {
-            Err(_) => return Err(format!("Container image {image} not found locally")),
-            Ok(info) if !image_is_current(info.config.as_ref().and_then(|c| c.labels.as_ref())) => {
-                // Custom images build FROM nandi-runtime and inherit the label
-                return Err(format!(
-                    "Image {image} was built for an older Nandi and lacks its sandbox. Rebuild                      it FROM {DEFAULT_RUNTIME_IMAGE}"
-                ));
-            }
-            Ok(_) => {}
-        }
-    }
+    let image = agent_image(skill).await?;
+    let image = image.as_str();
 
     let name = container_name(&skill.id);
     remove(&docker, &name).await;
@@ -395,6 +394,7 @@ mod tests {
             dir: PathBuf::from("/home/u/.nandi/agents/writer"),
             model: "claude:claude-sonnet-5".into(),
             image: None,
+            base_image: None,
             memory_mb: None,
             cpu: None,
             shell_timeout_s: None,

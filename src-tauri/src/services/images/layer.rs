@@ -1,0 +1,1064 @@
+//! The image an agent runs in when its agent.md names one. Two ways:
+//!
+//! | agent.md      | What it is                                   | What Nandi does                                                   |
+//! | ------------- | -------------------------------------------- | ----------------------------------------------------------------- |
+//! | `image:`      | A ready image with Nandi's sandbox (a pack's) | Pulls it when missing, checks its sandbox label. Never builds it  |
+//! | `base_image:` | The person's own image                       | Pulls it when missing, then builds Nandi's layer on top of it     |
+//!
+//! **Nandi's layer** is what the agent container needs inside: the tool
+//! server (`/opt/nandi/app.py` and its `mcp` package), `python` on the
+//! `PATH`, uid 1000, `/agent/skill` and `/agent/workdir`, git, curl and jq
+//! when the image's package manager can add them, the sandbox label and
+//! the image manifest `/etc/nandi/image.yaml`. The egress address comes
+//! from the environment at run time, so nothing about this machine or a
+//! tenant goes in. No credentials go in either: pip and apt run with only
+//! the proxy variables, which Docker keeps out of the image's history.
+//!
+//! The built image is tagged `nandi-agent-image:<hash>`, the hash of the
+//! base's image ID and of everything the layer adds ([`layered_tag`]). A
+//! new base (pulled again, or rebuilt by the person) or a new layer in a
+//! Nandi update is a new tag, so it's rebuilt then and only then. A base
+//! that already carries Nandi's sandbox runs as it is.
+//!
+//! Pulls go through the host's `docker pull`, so a private registry works
+//! with the person's own `docker login` and no secret is kept in a file.
+//! A build is local, for this machine's architecture; a base for another
+//! architecture is refused before the build with what to do. Progress
+//! streams as `images://agent`; a failure is a problem on Home
+//! ([`ProblemCode::AgentImageFailed`]) that says what to change.
+//!
+//! [`ImageService`] is the Docker seam, so [`resolve_base`] and
+//! [`resolve_ready`] are tested with a fake.
+
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::sync::LazyLock;
+
+use bollard::query_parameters::{BuildImageOptionsBuilder, ListImagesOptions};
+use bollard::Docker;
+use futures_util::StreamExt;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use specta::Type;
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+use crate::runtime::{image_is_current, SANDBOX_LABEL, SANDBOX_VERSION};
+use crate::services::events::{self, NandiEvent};
+use crate::services::problems::{self, ProblemCode, Report};
+
+/// Raised when the layer's recipe changes, so every layered image is
+/// rebuilt (the files it copies are hashed into the tag anyway)
+pub const LAYER_VERSION: u32 = 1;
+/// The repository layered images are tagged in
+pub const LAYER_REPOSITORY: &str = "nandi-agent-image";
+pub const LAYER_LABEL: &str = "org.nandi.layer";
+/// The reference the person chose, as they wrote it
+pub const BASE_LABEL: &str = "org.nandi.base";
+/// The base's image ID the layer was built on
+pub const BASE_ID_LABEL: &str = "org.nandi.base-id";
+
+const APP_PY: &[u8] = include_bytes!("../../../../runtimes/nandi-runtime/app.py");
+const REQUIREMENTS: &[u8] = include_bytes!("../../../../runtimes/nandi-runtime/requirements.txt");
+
+/// What the build prints when the base lacks something the layer needs
+const NEEDS_PYTHON: &str = "NANDI_NEEDS_PYTHON";
+
+/// What Docker says about one local image
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImageFacts {
+    pub id: String,
+    pub os: String,
+    pub architecture: String,
+    pub labels: HashMap<String, String>,
+    /// The image's own `ENTRYPOINT` and `CMD`: recorded in the manifest,
+    /// never run (Nandi's layer starts the container its own way)
+    pub entrypoint: Vec<String>,
+    pub cmd: Vec<String>,
+}
+
+impl ImageFacts {
+    /// Carries Nandi's sandbox at this app's version
+    pub fn nandi_ready(&self) -> bool {
+        image_is_current(Some(&self.labels))
+    }
+}
+
+/// Why an agent's image isn't ready, each with what to do
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayerProblem {
+    /// Docker didn't answer
+    Docker(String),
+    /// The pull failed: no such image, or the registry wants a sign-in
+    NotFound {
+        reference: String,
+        detail: String,
+    },
+    NotSignedIn {
+        reference: String,
+        detail: String,
+    },
+    /// Built for another OS or CPU than this machine's Docker runs
+    WrongPlatform {
+        reference: String,
+        platform: String,
+        host: String,
+    },
+    /// No `/bin/sh`: a distroless or scratch image
+    NoShell {
+        reference: String,
+    },
+    /// No Python 3.10 or later with pip for the tool server
+    NoPython {
+        reference: String,
+    },
+    BuildFailed {
+        reference: String,
+        detail: String,
+    },
+    /// `image:` names an image without Nandi's sandbox
+    NotNandiImage {
+        reference: String,
+    },
+}
+
+impl LayerProblem {
+    /// What went wrong and what to do, in plain words
+    pub fn message(&self) -> String {
+        match self {
+            Self::Docker(detail) => detail.clone(),
+            Self::NotFound { reference, detail } => format!(
+                "Couldn't download {reference} ({detail}). Check the name and tag in the agent's \
+                 Settings › Image. If it's on a private registry, sign in on this computer with \
+                 `docker login <registry>`, then try again."
+            ),
+            Self::NotSignedIn { reference, detail } => format!(
+                "The registry refused {reference} ({detail}). Sign in on this computer with \
+                 `docker login <registry>`, then run the agent again. Nandi uses your Docker \
+                 sign-in and never stores it."
+            ),
+            Self::WrongPlatform {
+                reference,
+                platform,
+                host,
+            } => format!(
+                "{reference} is built for {platform}, and this computer runs {host} images. Use a \
+                 {host} (or multi-arch) build of it, then run the agent again."
+            ),
+            Self::NoShell { reference } => format!(
+                "{reference} has no shell (/bin/sh), so Nandi can't add its layer. Distroless and \
+                 scratch images can't run agents' tools. Use your team's image that has a shell, \
+                 for example its Debian or Ubuntu variant."
+            ),
+            Self::NoPython { reference } => format!(
+                "{reference} has no Python 3.10 or later with pip, which Nandi's tools need. Use an \
+                 image with Python (for example python:3.12-slim, or your image with python3 and \
+                 pip added), then run the agent again."
+            ),
+            Self::BuildFailed { reference, detail } => format!(
+                "Nandi couldn't add its layer to {reference} ({detail}). Check that this computer \
+                 is online (the layer installs Python packages), then try again."
+            ),
+            Self::NotNandiImage { reference } => format!(
+                "{reference} doesn't have Nandi's sandbox, so Nandi won't run it as a ready image. \
+                 In the agent's Settings › Image, choose it as your own image: Nandi then adds its \
+                 layer on top."
+            ),
+        }
+    }
+}
+
+/// The Docker calls the resolvers make. `pull` uses the host's own Docker
+/// login; `build` builds `context` (a tar with a `Dockerfile`) as `tag`.
+pub(crate) trait ImageService {
+    async fn inspect(&self, reference: &str) -> Result<Option<ImageFacts>, String>;
+    /// This machine's Docker architecture, as Docker names it (`x86_64`)
+    async fn host_architecture(&self) -> Result<String, String>;
+    async fn pull(&self, reference: &str) -> Result<(), String>;
+    async fn build(
+        &self,
+        tag: &str,
+        context: Vec<u8>,
+        labels: HashMap<String, String>,
+    ) -> Result<(), String>;
+}
+
+/// `amd64` for `x86_64`, `arm64` for `aarch64`: Docker's two spellings
+pub fn normalize_architecture(arch: &str) -> String {
+    match arch.trim().to_lowercase().as_str() {
+        "x86_64" | "x86-64" | "amd64" => "amd64".to_string(),
+        "aarch64" | "arm64" | "arm64/v8" => "arm64".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// `nandi-agent-image:<16 hex>`: the base's image ID and everything the
+/// layer adds, so a change to either is a new tag
+pub fn layered_tag(base_id: &str) -> String {
+    let mut hash = Sha256::new();
+    for part in [
+        base_id.as_bytes(),
+        LAYER_VERSION.to_string().as_bytes(),
+        SANDBOX_VERSION.to_string().as_bytes(),
+        DOCKERFILE.as_bytes(),
+        APP_PY,
+        REQUIREMENTS,
+    ] {
+        hash.update(part);
+        hash.update([0]);
+    }
+    let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    format!("{LAYER_REPOSITORY}:{}", &hex[..16])
+}
+
+/// The layer, `FROM` the base's image ID (`BASE` build argument) so the
+/// build uses exactly the image that was checked
+const DOCKERFILE: &str = r#"# Nandi's layer on top of your image. Written by Nandi; nothing to edit.
+ARG BASE
+FROM ${BASE}
+USER root
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+COPY requirements.txt app.py image.yaml /opt/nandi/
+# The tool server: python on the PATH and the mcp package
+RUN PY="$(command -v python3 || command -v python || true)"; \
+    if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then \
+        echo "NANDI_NEEDS_PYTHON: Python 3.10 or later"; exit 1; \
+    fi; \
+    command -v python >/dev/null 2>&1 || ln -s "$PY" /usr/local/bin/python; \
+    "$PY" -m pip --version >/dev/null 2>&1 || "$PY" -m ensurepip >/dev/null 2>&1 \
+        || { echo "NANDI_NEEDS_PYTHON: pip"; exit 1; }; \
+    "$PY" -m pip install --no-cache-dir -r /opt/nandi/requirements.txt \
+        || "$PY" -m pip install --no-cache-dir --break-system-packages -r /opt/nandi/requirements.txt
+# What agents expect in the shell, when the image's package manager can add it
+RUN if command -v git >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then exit 0; fi; \
+    ( if command -v apt-get >/dev/null 2>&1; then \
+        apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git jq \
+        && rm -rf /var/lib/apt/lists/*; \
+      elif command -v dnf >/dev/null 2>&1; then dnf install -y ca-certificates curl git jq && dnf clean all; \
+      elif command -v microdnf >/dev/null 2>&1; then microdnf install -y ca-certificates curl git jq && microdnf clean all; \
+      elif command -v yum >/dev/null 2>&1; then yum install -y ca-certificates curl git jq && yum clean all; \
+      elif command -v apk >/dev/null 2>&1; then apk add --no-cache ca-certificates curl git jq; \
+      fi ) || echo "Nandi couldn't add git, curl or jq. Agents use what the image has."
+# The agent user (uid 1000) and the folders the host mounts
+RUN grep -q '^[^:]*:[^:]*:1000:' /etc/passwd \
+        || useradd --uid 1000 --create-home agent 2>/dev/null \
+        || adduser -D -u 1000 agent 2>/dev/null \
+        || echo "agent:x:1000:1000::/home/agent:/bin/sh" >> /etc/passwd; \
+    mkdir -p /agent/skill /agent/workdir /etc/nandi \
+    && mv /opt/nandi/image.yaml /etc/nandi/image.yaml \
+    && chown 1000:1000 /agent/workdir
+USER 1000
+WORKDIR /agent/workdir
+# Nandi's own start, never the base's ENTRYPOINT or CMD (the manifest
+# records those). The tool server runs per connection:
+# docker exec -i … python /opt/nandi/app.py --stdio
+ENTRYPOINT ["sleep", "infinity"]
+CMD []
+"#;
+
+/// The image manifest Nandi writes into the layer: what it added, and on
+/// what. No tenant data: only the reference the person chose. The base's
+/// own entrypoint and command are kept for reference only; Nandi's layer
+/// replaces them and never runs them.
+pub fn image_manifest(base: &str, facts: &ImageFacts) -> String {
+    // JSON strings are YAML strings, quoted and escaped
+    let list = |items: &[String]| serde_json::to_string(items).unwrap_or_else(|_| "[]".into());
+    format!(
+        "# What Nandi added to this image. Written by Nandi.\n\
+         sandbox: {SANDBOX_VERSION}\n\
+         layer: {LAYER_VERSION}\n\
+         base: {base}\n\
+         base_id: {}\n\
+         built_by: nandi {}\n\
+         entrypoint: [sleep, infinity]\n\
+         tools: [shell, read_file, write_file, list_dir]\n\
+         # The base's own start, for reference. Nandi never runs it.\n\
+         base_entrypoint: {}\n\
+         base_cmd: {}\n",
+        facts.id,
+        env!("CARGO_PKG_VERSION"),
+        list(&facts.entrypoint),
+        list(&facts.cmd),
+    )
+}
+
+/// The build context: the Dockerfile, the tool server and the manifest
+pub fn context_tar(base: &str, facts: &ImageFacts) -> Result<Vec<u8>, String> {
+    let manifest = image_manifest(base, facts);
+    let files: [(&str, &[u8]); 4] = [
+        ("Dockerfile", DOCKERFILE.as_bytes()),
+        ("requirements.txt", REQUIREMENTS),
+        ("app.py", APP_PY),
+        ("image.yaml", manifest.as_bytes()),
+    ];
+    let mut archive = tar::Builder::new(Vec::new());
+    for (path, bytes) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_mtime(0);
+        header.set_cksum();
+        archive
+            .append_data(&mut header, path, bytes)
+            .map_err(|e| format!("Couldn't pack {path}: {e}"))?;
+    }
+    archive
+        .into_inner()
+        .map_err(|e| format!("Couldn't pack the layer: {e}"))
+}
+
+/// The labels a layered image gets
+fn layer_labels(base: &str, base_id: &str) -> HashMap<String, String> {
+    HashMap::from([
+        (SANDBOX_LABEL.to_string(), SANDBOX_VERSION.to_string()),
+        (LAYER_LABEL.to_string(), LAYER_VERSION.to_string()),
+        (BASE_LABEL.to_string(), base.to_string()),
+        (BASE_ID_LABEL.to_string(), base_id.to_string()),
+        (
+            super::VERSION_LABEL.to_string(),
+            env!("CARGO_PKG_VERSION").to_string(),
+        ),
+    ])
+}
+
+/// A failed pull, by what the registry said
+fn pull_problem(reference: &str, detail: &str) -> LayerProblem {
+    let text = detail.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    let (reference, detail) = (reference.to_string(), detail.trim().to_string());
+    if has(&[
+        "unauthorized",
+        "authentication required",
+        "denied",
+        "no basic auth",
+        "403 forbidden",
+    ]) {
+        LayerProblem::NotSignedIn { reference, detail }
+    } else {
+        LayerProblem::NotFound { reference, detail }
+    }
+}
+
+/// A failed build, by what it printed
+fn build_problem(reference: &str, detail: &str) -> LayerProblem {
+    let text = detail.to_lowercase();
+    let reference = reference.to_string();
+    if detail.contains(NEEDS_PYTHON) {
+        LayerProblem::NoPython { reference }
+    } else if text.contains("/bin/sh")
+        && (text.contains("no such file") || text.contains("not found"))
+    {
+        LayerProblem::NoShell { reference }
+    } else {
+        LayerProblem::BuildFailed {
+            reference,
+            detail: detail.trim().to_string(),
+        }
+    }
+}
+
+/// The image, pulling it when it isn't here
+async fn present(svc: &impl ImageService, reference: &str) -> Result<ImageFacts, LayerProblem> {
+    if let Some(facts) = svc.inspect(reference).await.map_err(LayerProblem::Docker)? {
+        return Ok(facts);
+    }
+    svc.pull(reference)
+        .await
+        .map_err(|e| pull_problem(reference, &e))?;
+    svc.inspect(reference)
+        .await
+        .map_err(LayerProblem::Docker)?
+        .ok_or_else(|| LayerProblem::NotFound {
+            reference: reference.to_string(),
+            detail: "not on this computer after the download".to_string(),
+        })
+}
+
+/// Refuses an image this machine's Docker can't run
+async fn check_platform(
+    svc: &impl ImageService,
+    reference: &str,
+    facts: &ImageFacts,
+) -> Result<(), LayerProblem> {
+    let host = normalize_architecture(
+        &svc.host_architecture()
+            .await
+            .map_err(LayerProblem::Docker)?,
+    );
+    let arch = normalize_architecture(&facts.architecture);
+    let os = if facts.os.is_empty() {
+        "linux"
+    } else {
+        facts.os.as_str()
+    };
+    if os != "linux" || (!arch.is_empty() && arch != host) {
+        return Err(LayerProblem::WrongPlatform {
+            reference: reference.to_string(),
+            platform: format!("{os}/{arch}"),
+            host: format!("linux/{host}"),
+        });
+    }
+    Ok(())
+}
+
+/// `image:`: the ready image to run. Pulled when missing, never built.
+pub(crate) async fn resolve_ready(
+    svc: &impl ImageService,
+    reference: &str,
+) -> Result<String, LayerProblem> {
+    let facts = present(svc, reference).await?;
+    if !facts.nandi_ready() {
+        return Err(LayerProblem::NotNandiImage {
+            reference: reference.to_string(),
+        });
+    }
+    Ok(reference.to_string())
+}
+
+/// `base_image:`: the image to run, the person's image with Nandi's layer.
+/// Pulls the base when missing, builds the layer when its tag isn't here,
+/// and runs a base that already has Nandi's sandbox as it is.
+pub(crate) async fn resolve_base(
+    svc: &impl ImageService,
+    base: &str,
+) -> Result<String, LayerProblem> {
+    let facts = present(svc, base).await?;
+    check_platform(svc, base, &facts).await?;
+    if facts.nandi_ready() {
+        return Ok(base.to_string());
+    }
+    let tag = layered_tag(&facts.id);
+    let ready = |found: Option<ImageFacts>| found.is_some_and(|f| f.nandi_ready());
+    if ready(svc.inspect(&tag).await.map_err(LayerProblem::Docker)?) {
+        return Ok(tag);
+    }
+    let context = context_tar(base, &facts).map_err(LayerProblem::Docker)?;
+    svc.build(&tag, context, layer_labels(base, &facts.id))
+        .await
+        .map_err(|e| build_problem(base, &e))?;
+    if ready(svc.inspect(&tag).await.map_err(LayerProblem::Docker)?) {
+        Ok(tag)
+    } else {
+        Err(LayerProblem::BuildFailed {
+            reference: base.to_string(),
+            detail: "the built image lacks Nandi's sandbox label".to_string(),
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Docker
+// ---------------------------------------------------------------------------
+
+/// `images://agent`: a line of an agent image's pull or layer build, or its
+/// end (`finished`)
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentImageEvent {
+    /// The reference from agent.md
+    pub reference: String,
+    pub line: Option<String>,
+    pub finished: Option<bool>,
+    pub error: Option<String>,
+}
+
+impl NandiEvent for AgentImageEvent {
+    const NAME: &'static str = "images://agent";
+}
+
+/// The real [`ImageService`], reporting each line as `images://agent`
+struct DockerImages {
+    docker: Docker,
+    reference: String,
+    /// A pull or build said something: the end is worth a toast
+    worked: std::sync::atomic::AtomicBool,
+}
+
+impl DockerImages {
+    fn emit(&self, line: Option<&str>, finished: Option<bool>, error: Option<String>) {
+        if let Some(bus) = super::bus() {
+            events::emit(
+                &bus,
+                &AgentImageEvent {
+                    reference: self.reference.clone(),
+                    line: line.map(str::to_string),
+                    finished,
+                    error,
+                },
+            );
+        }
+    }
+
+    fn line(&self, line: &str) {
+        self.worked
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        for line in line.lines().map(str::trim_end).filter(|l| !l.is_empty()) {
+            self.emit(Some(line), None, None);
+        }
+    }
+}
+
+fn docker_command() -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("docker");
+    #[cfg(windows)]
+    {
+        // No console window flashing up
+        command.creation_flags(0x0800_0000);
+    }
+    command.kill_on_drop(true);
+    command
+}
+
+impl ImageService for DockerImages {
+    async fn inspect(&self, reference: &str) -> Result<Option<ImageFacts>, String> {
+        match self.docker.inspect_image(reference).await {
+            Ok(info) => {
+                let config = info.config.unwrap_or_default();
+                Ok(Some(ImageFacts {
+                    id: info.id.unwrap_or_default(),
+                    os: info.os.unwrap_or_default(),
+                    architecture: info.architecture.unwrap_or_default(),
+                    labels: config.labels.unwrap_or_default(),
+                    entrypoint: config.entrypoint.unwrap_or_default(),
+                    cmd: config.cmd.unwrap_or_default(),
+                }))
+            }
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(None),
+            Err(e) => Err(format!("Docker couldn't look at {reference}: {e}")),
+        }
+    }
+
+    async fn host_architecture(&self) -> Result<String, String> {
+        self.docker
+            .info()
+            .await
+            .map(|info| info.architecture.unwrap_or_default())
+            .map_err(|e| format!("Docker didn't say what it runs: {e}"))
+    }
+
+    /// The host's `docker pull`: it signs in with the person's Docker
+    /// login. The reference is checked (`domain::agent::image_ref`) and
+    /// passed as one argument, after `--`.
+    async fn pull(&self, reference: &str) -> Result<(), String> {
+        self.line(&format!("Downloading {reference}…"));
+        let mut child = docker_command()
+            .args(["pull", "--", reference])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("docker: {e}"))?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let out = async {
+            if let Some(stdout) = stdout {
+                let mut lines = BufReader::new(stdout).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    self.line(&line);
+                }
+            }
+        };
+        let err = async {
+            let mut text = String::new();
+            if let Some(stderr) = stderr {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    self.line(&line);
+                    text = line;
+                }
+            }
+            text
+        };
+        let (_, last_error, status) = tokio::join!(out, err, child.wait());
+        let status = status.map_err(|e| format!("docker: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(last_error.trim().to_string())
+        }
+    }
+
+    async fn build(
+        &self,
+        tag: &str,
+        context: Vec<u8>,
+        labels: HashMap<String, String>,
+    ) -> Result<(), String> {
+        self.line(&format!("Adding Nandi's layer to {}…", self.reference));
+        let base_id = labels.get(BASE_ID_LABEL).cloned().unwrap_or_default();
+        let mut args = super::proxy_env();
+        args.insert("BASE".to_string(), base_id);
+        let options = BuildImageOptionsBuilder::default()
+            .dockerfile("Dockerfile")
+            .t(tag)
+            .rm(true)
+            .forcerm(true)
+            .labels(&labels)
+            .buildargs(&args)
+            .build();
+        let mut stream =
+            self.docker
+                .build_image(options, None, Some(bollard::body_full(context.into())));
+        let mut last = String::new();
+        while let Some(item) = stream.next().await {
+            let info = item.map_err(|e| format!("{last} {e}").trim().to_string())?;
+            if let Some(detail) = info.error_detail {
+                let message = detail.message.unwrap_or_default();
+                return Err(format!("{last} {message}").trim().to_string());
+            }
+            if let Some(text) = info.stream.as_deref().or(info.status.as_deref()) {
+                self.line(text);
+                if let Some(line) = text.lines().rev().find(|l| !l.trim().is_empty()) {
+                    last = line.trim().to_string();
+                }
+            }
+        }
+        self.line(&format!("Nandi's layer is ready ({tag})."));
+        Ok(())
+    }
+}
+
+/// One agent image job at a time: two runs of an agent wait for one build
+static JOB: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(tokio::sync::Mutex::default);
+
+/// The image an agent with `image:` or `base_image:` runs in, made ready:
+/// pulled or layered (progress on `images://agent`). A failure is on Home
+/// with what to do, and cleared when it works.
+pub async fn ensure_for_agent(
+    agent_id: &str,
+    image: Option<&str>,
+    base_image: Option<&str>,
+) -> Result<String, String> {
+    let (reference, layered) = match (base_image, image) {
+        (Some(base), _) => (base, true),
+        (None, Some(image)) => (image, false),
+        (None, None) => return Err("The agent names no image".to_string()),
+    };
+    let docker = super::docker().await?;
+    let svc = DockerImages {
+        docker,
+        reference: reference.to_string(),
+        worked: false.into(),
+    };
+    let result = {
+        let _job = JOB.lock().await;
+        if layered {
+            resolve_base(&svc, reference).await
+        } else {
+            resolve_ready(&svc, reference).await
+        }
+    };
+    let source = format!("agent-image:{agent_id}");
+    match result {
+        Ok(tag) => {
+            problems::clear_source(&source);
+            if svc.worked.load(std::sync::atomic::Ordering::Relaxed) {
+                svc.emit(None, Some(true), None);
+            }
+            Ok(tag)
+        }
+        Err(problem) => {
+            let message = problem.message();
+            log::warn!("Agent '{agent_id}' image {reference}: {message}");
+            problems::report(Report::new(source, ProblemCode::AgentImageFailed, &message));
+            svc.emit(None, Some(false), Some(message.clone()));
+            Err(message)
+        }
+    }
+}
+
+/// An image on this machine, for the agent's image chooser
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalImage {
+    /// `name:tag`
+    pub reference: String,
+    #[specta(type = f64)]
+    pub size_bytes: u64,
+    /// Seconds since 1970
+    #[specta(type = f64)]
+    pub created: i64,
+    /// Already has Nandi's sandbox: it runs as it is
+    pub nandi_ready: bool,
+}
+
+/// The images on this machine that a person may choose, newest first:
+/// tagged ones, without the layered images Nandi made itself
+pub async fn local_images() -> Result<Vec<LocalImage>, String> {
+    let docker = super::docker().await?;
+    let summaries = docker
+        .list_images(None::<ListImagesOptions>)
+        .await
+        .map_err(|e| format!("Docker couldn't list the images: {e}"))?;
+    Ok(choosable(summaries))
+}
+
+fn choosable(summaries: Vec<bollard::models::ImageSummary>) -> Vec<LocalImage> {
+    let mut images: Vec<LocalImage> = summaries
+        .into_iter()
+        .flat_map(|summary| {
+            let ready = image_is_current(Some(&summary.labels));
+            summary
+                .repo_tags
+                .into_iter()
+                .filter(|tag| tag != "<none>:<none>")
+                .filter(|tag| !tag.starts_with(&format!("{LAYER_REPOSITORY}:")))
+                .map(move |reference| LocalImage {
+                    reference,
+                    size_bytes: summary.size.max(0) as u64,
+                    created: summary.created,
+                    nandi_ready: ready,
+                })
+        })
+        .collect();
+    images.sort_by(|a, b| {
+        b.created
+            .cmp(&a.created)
+            .then_with(|| a.reference.cmp(&b.reference))
+    });
+    images
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// Docker in memory: images by reference, what each call did
+    #[derive(Default)]
+    struct FakeImages {
+        images: Mutex<HashMap<String, ImageFacts>>,
+        /// What `pull` adds (or the error it answers)
+        registry: HashMap<String, Result<ImageFacts, String>>,
+        /// What a build prints when it fails
+        build_error: Option<String>,
+        arch: String,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl FakeImages {
+        fn new() -> Self {
+            Self {
+                arch: "x86_64".to_string(),
+                ..Self::default()
+            }
+        }
+
+        fn with_local(self, reference: &str, facts: ImageFacts) -> Self {
+            self.images
+                .lock()
+                .unwrap()
+                .insert(reference.to_string(), facts);
+            self
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl ImageService for FakeImages {
+        async fn inspect(&self, reference: &str) -> Result<Option<ImageFacts>, String> {
+            Ok(self.images.lock().unwrap().get(reference).cloned())
+        }
+
+        async fn host_architecture(&self) -> Result<String, String> {
+            Ok(self.arch.clone())
+        }
+
+        async fn pull(&self, reference: &str) -> Result<(), String> {
+            self.calls.lock().unwrap().push(format!("pull {reference}"));
+            match self.registry.get(reference) {
+                Some(Ok(facts)) => {
+                    self.images
+                        .lock()
+                        .unwrap()
+                        .insert(reference.to_string(), facts.clone());
+                    Ok(())
+                }
+                Some(Err(e)) => Err(e.clone()),
+                None => Err(format!("manifest for {reference} not found")),
+            }
+        }
+
+        async fn build(
+            &self,
+            tag: &str,
+            context: Vec<u8>,
+            labels: HashMap<String, String>,
+        ) -> Result<(), String> {
+            self.calls.lock().unwrap().push(format!("build {tag}"));
+            assert!(!context.is_empty());
+            if let Some(e) = &self.build_error {
+                return Err(e.clone());
+            }
+            self.images.lock().unwrap().insert(
+                tag.to_string(),
+                ImageFacts {
+                    id: format!("sha256:built-{tag}"),
+                    os: "linux".into(),
+                    architecture: "amd64".into(),
+                    labels,
+                    ..ImageFacts::default()
+                },
+            );
+            Ok(())
+        }
+    }
+
+    fn base(id: &str) -> ImageFacts {
+        ImageFacts {
+            id: id.to_string(),
+            os: "linux".into(),
+            architecture: "amd64".into(),
+            labels: HashMap::new(),
+            entrypoint: vec!["/docker-entrypoint.sh".into()],
+            cmd: vec!["serve".into(), "--port=8080".into()],
+        }
+    }
+
+    fn ready(id: &str) -> ImageFacts {
+        ImageFacts {
+            labels: HashMap::from([(SANDBOX_LABEL.to_string(), SANDBOX_VERSION.to_string())]),
+            ..base(id)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_local_base_gets_the_layer_once() {
+        let svc = FakeImages::new().with_local("corp/ml:3.11", base("sha256:aaa"));
+        let tag = resolve_base(&svc, "corp/ml:3.11").await.unwrap();
+        assert_eq!(tag, layered_tag("sha256:aaa"));
+        assert!(tag.starts_with("nandi-agent-image:"));
+        let built = svc.inspect(&tag).await.unwrap().unwrap();
+        assert_eq!(built.labels[BASE_LABEL], "corp/ml:3.11");
+        assert_eq!(built.labels[BASE_ID_LABEL], "sha256:aaa");
+        assert_eq!(built.labels[LAYER_LABEL], LAYER_VERSION.to_string());
+        assert!(built.nandi_ready());
+
+        // The next run finds the layer and builds nothing
+        assert_eq!(resolve_base(&svc, "corp/ml:3.11").await.unwrap(), tag);
+        assert_eq!(svc.calls(), [format!("build {tag}")]);
+    }
+
+    #[tokio::test]
+    async fn a_new_base_is_layered_again() {
+        let svc = FakeImages::new().with_local("corp/ml:3.11", base("sha256:aaa"));
+        let first = resolve_base(&svc, "corp/ml:3.11").await.unwrap();
+        // The person pulled a newer corp/ml:3.11
+        svc.images
+            .lock()
+            .unwrap()
+            .insert("corp/ml:3.11".into(), base("sha256:bbb"));
+        let second = resolve_base(&svc, "corp/ml:3.11").await.unwrap();
+        assert_ne!(first, second);
+        assert_eq!(svc.calls().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_missing_base_is_pulled_then_layered() {
+        let mut svc = FakeImages::new();
+        svc.registry
+            .insert("python:3.12-slim".into(), Ok(base("sha256:py")));
+        let tag = resolve_base(&svc, "python:3.12-slim").await.unwrap();
+        assert_eq!(
+            svc.calls(),
+            ["pull python:3.12-slim".to_string(), format!("build {tag}")]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_base_with_nandi_s_sandbox_runs_as_it_is() {
+        let svc = FakeImages::new().with_local("ghcr.io/acme/agent:1", ready("sha256:r"));
+        assert_eq!(
+            resolve_base(&svc, "ghcr.io/acme/agent:1").await.unwrap(),
+            "ghcr.io/acme/agent:1"
+        );
+        assert!(svc.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn pull_failures_say_what_to_do() {
+        let mut svc = FakeImages::new();
+        svc.registry.insert(
+            "registry.corp/private:1".into(),
+            Err("Error response from daemon: unauthorized: authentication required".into()),
+        );
+        let err = resolve_base(&svc, "registry.corp/private:1")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, LayerProblem::NotSignedIn { .. }), "{err:?}");
+        assert!(err.message().contains("docker login"));
+
+        let err = resolve_base(&svc, "nope:1").await.unwrap_err();
+        assert!(matches!(err, LayerProblem::NotFound { .. }), "{err:?}");
+        assert!(err.message().contains("Check the name and tag"));
+    }
+
+    #[tokio::test]
+    async fn another_architecture_is_refused_before_the_build() {
+        let svc = FakeImages {
+            arch: "aarch64".into(),
+            ..FakeImages::new()
+        }
+        .with_local("corp/ml:3.11", base("sha256:aaa"));
+        let err = resolve_base(&svc, "corp/ml:3.11").await.unwrap_err();
+        assert_eq!(
+            err,
+            LayerProblem::WrongPlatform {
+                reference: "corp/ml:3.11".into(),
+                platform: "linux/amd64".into(),
+                host: "linux/arm64".into(),
+            }
+        );
+        assert!(err.message().contains("multi-arch"));
+        assert!(svc.calls().is_empty());
+        let windows = FakeImages::new().with_local(
+            "mcr/win:1",
+            ImageFacts {
+                os: "windows".into(),
+                ..base("sha256:w")
+            },
+        );
+        assert!(matches!(
+            resolve_base(&windows, "mcr/win:1").await,
+            Err(LayerProblem::WrongPlatform { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn build_failures_name_what_the_base_lacks() {
+        for (printed, expected) in [
+            (
+                "NANDI_NEEDS_PYTHON: Python 3.10 or later The command returned 1",
+                "no Python 3.10",
+            ),
+            (
+                "OCI runtime create failed: exec: \"/bin/sh\": stat /bin/sh: no such file or directory",
+                "has no shell",
+            ),
+            ("Could not resolve host pypi.org", "Check that this computer"),
+        ] {
+            let svc = FakeImages {
+                build_error: Some(printed.into()),
+                ..FakeImages::new()
+            }
+            .with_local("corp/ml:3.11", base("sha256:aaa"));
+            let err = resolve_base(&svc, "corp/ml:3.11").await.unwrap_err();
+            assert!(err.message().contains(expected), "{printed}: {err:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_ready_image_is_pulled_and_never_built() {
+        let mut svc = FakeImages::new();
+        svc.registry
+            .insert("ghcr.io/pack/agent:1".into(), Ok(ready("sha256:p")));
+        assert_eq!(
+            resolve_ready(&svc, "ghcr.io/pack/agent:1").await.unwrap(),
+            "ghcr.io/pack/agent:1"
+        );
+        assert_eq!(svc.calls(), ["pull ghcr.io/pack/agent:1"]);
+
+        let plain = FakeImages::new().with_local("ubuntu:24.04", base("sha256:u"));
+        let err = resolve_ready(&plain, "ubuntu:24.04").await.unwrap_err();
+        assert!(matches!(err, LayerProblem::NotNandiImage { .. }));
+        assert!(err.message().contains("choose it as your own image"));
+        assert!(plain.calls().is_empty(), "never built");
+    }
+
+    #[test]
+    fn the_layer_tag_changes_with_the_base_only() {
+        assert_eq!(layered_tag("sha256:a"), layered_tag("sha256:a"));
+        assert_ne!(layered_tag("sha256:a"), layered_tag("sha256:b"));
+        assert_eq!(
+            layered_tag("sha256:a").len(),
+            LAYER_REPOSITORY.len() + 1 + 16
+        );
+    }
+
+    #[test]
+    fn the_layer_holds_no_secrets_and_no_docker_socket() {
+        let lower = DOCKERFILE.to_lowercase();
+        for word in ["docker.sock", "token", "password", "credentials", "secret"] {
+            assert!(!lower.contains(word), "{word}");
+        }
+        assert!(DOCKERFILE.contains("FROM ${BASE}"));
+        assert!(DOCKERFILE.contains("USER 1000"));
+    }
+
+    #[test]
+    fn the_layer_starts_the_container_its_own_way() {
+        // Nandi's entrypoint replaces the base's, and the base's CMD is cleared
+        let tail: Vec<&str> = DOCKERFILE.trim_end().lines().rev().take(2).collect();
+        assert_eq!(tail, ["CMD []", r#"ENTRYPOINT ["sleep", "infinity"]"#]);
+        // The base's own start is recorded, for reference only
+        let manifest = image_manifest("corp/ml:3.11", &base("sha256:aaa"));
+        let yaml: serde_yaml::Mapping = serde_yaml::from_str(&manifest).unwrap();
+        let list = |k: &str| serde_yaml::from_value::<Vec<String>>(yaml[k].clone()).unwrap();
+        assert_eq!(
+            yaml["sandbox"],
+            serde_yaml::Value::from(u64::from(SANDBOX_VERSION))
+        );
+        assert_eq!(yaml["base"], serde_yaml::Value::from("corp/ml:3.11"));
+        assert_eq!(yaml["base_id"], serde_yaml::Value::from("sha256:aaa"));
+        assert_eq!(list("base_entrypoint"), ["/docker-entrypoint.sh"]);
+        assert_eq!(list("base_cmd"), ["serve", "--port=8080"]);
+        assert_eq!(list("entrypoint"), ["sleep", "infinity"]);
+    }
+
+    #[test]
+    fn the_context_has_what_the_dockerfile_copies() {
+        let tar_bytes = context_tar("corp/ml:3.11", &base("sha256:aaa")).unwrap();
+        let mut archive = tar::Archive::new(tar_bytes.as_slice());
+        let names: Vec<String> = archive
+            .entries()
+            .unwrap()
+            .map(|e| e.unwrap().path().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            ["Dockerfile", "requirements.txt", "app.py", "image.yaml"]
+        );
+        assert!(DOCKERFILE.contains("COPY requirements.txt app.py image.yaml /opt/nandi/"));
+    }
+
+    #[test]
+    fn architectures_compare_across_docker_s_spellings() {
+        assert_eq!(normalize_architecture("x86_64"), "amd64");
+        assert_eq!(normalize_architecture("AMD64"), "amd64");
+        assert_eq!(normalize_architecture("aarch64"), "arm64");
+        assert_eq!(normalize_architecture("riscv64"), "riscv64");
+    }
+
+    #[test]
+    fn the_chooser_lists_tagged_images_newest_first_without_nandi_s_layers() {
+        let summary =
+            |tags: &[&str], created: i64, labels: &[(&str, &str)]| bollard::models::ImageSummary {
+                repo_tags: tags.iter().map(|t| t.to_string()).collect(),
+                created,
+                size: 100,
+                labels: labels
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+                ..Default::default()
+            };
+        let version = SANDBOX_VERSION.to_string();
+        let images = choosable(vec![
+            summary(&["python:3.12-slim"], 1, &[]),
+            summary(&["<none>:<none>"], 5, &[]),
+            summary(&["nandi-agent-image:abc"], 9, &[(SANDBOX_LABEL, &version)]),
+            summary(
+                &["corp/ml:3.11", "corp/ml:latest"],
+                3,
+                &[(SANDBOX_LABEL, &version)],
+            ),
+        ]);
+        let refs: Vec<&str> = images.iter().map(|i| i.reference.as_str()).collect();
+        assert_eq!(refs, ["corp/ml:3.11", "corp/ml:latest", "python:3.12-slim"]);
+        assert!(images[0].nandi_ready && !images[2].nandi_ready);
+    }
+}

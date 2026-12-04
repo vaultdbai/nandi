@@ -42,7 +42,10 @@ export interface EditorDraft {
   /** `''`: the settings default model */
   modelProvider: string
   modelName: string
+  /** `image:`, a ready Nandi image; `''`: none */
   image: string
+  /** `base_image:`, the person's own image Nandi layers; `''`: none */
+  baseImage: string
   /** Kept as typed; validated and converted on save */
   memoryMb: string
   cpu: string
@@ -110,6 +113,7 @@ export function parseAgentDefinition(value: JsonValue): AgentDefinition {
       modelProvider: str(value.modelProvider),
       modelName: str(value.modelName),
       image: str(value.image),
+      baseImage: str(value.baseImage),
       memoryMb: num(value.memoryMb),
       cpu: num(value.cpu),
       tools: strings(capabilities.tools),
@@ -152,6 +156,7 @@ export function toDefinitionInput(draft: EditorDraft): AgentDefinitionInput {
     modelProvider: optional(draft.modelProvider),
     modelName: optional(draft.modelName),
     image: optional(draft.image),
+    baseImage: optional(draft.baseImage),
     memoryMb: draft.memoryMb.trim() ? Number(draft.memoryMb) : null,
     cpu: draft.cpu.trim() ? Number(draft.cpu) : null,
     capabilities: {

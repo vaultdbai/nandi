@@ -95,8 +95,12 @@ pub struct AgentDefinitionInput {
     pub model_provider: Option<String>,
     #[serde(default)]
     pub model_name: Option<String>,
+    /// A ready Nandi image (`image:`)
     #[serde(default)]
     pub image: Option<String>,
+    /// The person's own image; Nandi adds its layer on top (`base_image:`)
+    #[serde(default)]
+    pub base_image: Option<String>,
     #[serde(default)]
     pub memory_mb: Option<u32>,
     #[serde(default)]
@@ -558,6 +562,7 @@ pub fn definition_agent(
     put("description", text(&input.description));
     put(MODEL_KEY, model_value(input)?.map(Value::from));
     put("image", input.image.as_deref().and_then(text));
+    put("base_image", input.base_image.as_deref().and_then(text));
     put("memory_mb", input.memory_mb.map(Value::from));
     put("cpu", input.cpu.map(|cpu| Value::from(f64::from(cpu))));
     put(TOOLS_KEY, list(&input.capabilities.tools));
@@ -692,6 +697,7 @@ fn definition_json(
             .map(|m| m.provider_kind().prefix().to_string()),
         model_name: agent.model().map(|m| m.name().to_string()),
         image: agent.container().image().map(str::to_string),
+        base_image: agent.container().base_image().map(str::to_string),
         memory_mb: agent.container().memory_mb(),
         cpu: agent.container().cpu(),
         capabilities: AgentDefinitionCapabilities {
@@ -1303,6 +1309,7 @@ mod tests {
             model_provider: None,
             model_name: None,
             image: None,
+            base_image: None,
             memory_mb: None,
             cpu: None,
             capabilities: AgentDefinitionCapabilities::default(),

@@ -23,6 +23,9 @@ pub enum ProblemCode {
     WebServerFailed,
     TriggerNotScheduled,
     DockerStartFailed,
+    /// An agent's own image (`image:`, `base_image:`) couldn't be pulled
+    /// or layered; the message says what to change
+    AgentImageFailed,
 }
 
 impl ProblemCode {
@@ -40,7 +43,8 @@ impl ProblemCode {
             | Self::EgressProxyFailed
             | Self::WebServerFailed
             | Self::TriggerNotScheduled
-            | Self::DockerStartFailed => None,
+            | Self::DockerStartFailed
+            | Self::AgentImageFailed => None,
         }
     }
 

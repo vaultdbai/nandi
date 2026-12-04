@@ -73,6 +73,24 @@ export function SandboxProgressToasts() {
           const size = formatDownload(downloadBytes, i18n.language) ?? ''
           toast.loading(t('images.tools.toast.getting', { size }), { id })
         }
+      } else if (event.event === 'images://agent') {
+        // An agent's own image: its download or Nandi's layer build
+        const { reference, finished, error } = event.payload
+        const id = `agent-image-${reference}`
+        if (finished === true) {
+          toast.success(t('agentPage.image.toast.ready', { reference }), { id })
+        } else if (finished === false) {
+          // The record on Home has what to do
+          toast.error(t('agentPage.image.toast.failed', { reference }), {
+            id,
+            description: error,
+            duration: Infinity,
+          })
+        } else {
+          toast.loading(t('agentPage.image.toast.preparing', { reference }), {
+            id,
+          })
+        }
       }
     })
     return () => subscription.unsubscribe()

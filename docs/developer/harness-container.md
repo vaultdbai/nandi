@@ -29,7 +29,25 @@ Users never build an image. Both images are public on GitHub's container registr
 - **Labels:** `org.opencontainers.image.source`, `title`, `description`, `licenses` (`Apache-2.0`; the CLIs in the harness image keep their own Apache-2.0 licences), `vendor=VaultDB.ai`, and `org.nandi.built-by` (the app version).
 - **Platforms:** `linux/amd64` for now. Nandi Cloud (v2) needs arm64 too: add it when a native arm64 runner is available (QEMU makes the harness build slow).
 - **Signing:** neither image is signed yet. Cosign verification and digest pinning are planned in the workspace task `task-x-v1-sandbox-images.md`.
-- A business's own image builds `FROM ghcr.io/vaultdbai/nandi-runtime:sandbox-<N>` and inherits the label.
+- A business's own image needs no Dockerfile: the person chooses it as the agent's `base_image:` and Nandi adds its layer on top. See [An agent's own image](#an-agents-own-image).
+
+## An agent's own image
+
+An agent's tools run in Nandi's runtime image unless its agent.md says otherwise. The person chooses in **Settings › Image** or in **New agent** (`AgentImageChooser`, `agent-image-model.ts`).
+
+| agent.md            | Who sets it              | What Nandi does at container start                                                    |
+| ------------------- | ------------------------ | ------------------------------------------------------------------------------------- |
+| neither             | the default              | `images::ensure(SandboxImage::Runtime)`                                               |
+| `image: <ref>`      | a pack, or a ready image | Pulls it when missing, checks `org.nandi.sandbox`. Never builds it                    |
+| `base_image: <ref>` | the person's own image   | Pulls it when missing, then builds Nandi's layer on top as `nandi-agent-image:<hash>` |
+
+- **One entry point:** `runtime::agent_image` calls `images::layer::ensure_for_agent`, which runs `resolve_ready` or `resolve_base` against `ImageService` (Docker; a fake in the tests). The two keys exclude each other (`domain::agent::ContainerSpec`), and `domain::agent::image_ref` checks a reference before it reaches Docker.
+- **The layer** (`layer::DOCKERFILE`) builds `FROM` the base's image ID. It adds the tool server (`/opt/nandi/app.py`, `mcp`), `python` on the `PATH`, uid 1000, `/agent/skill` and `/agent/workdir`, git, curl and jq when the package manager can, the sandbox label and the manifest `/etc/nandi/image.yaml`. It sets Nandi's own `ENTRYPOINT ["sleep", "infinity"]` and clears `CMD`, so the base's start never runs. The manifest records the base's `entrypoint` and `cmd` for reference only.
+- **Rebuilt only when needed:** the tag hashes the base's image ID, `LAYER_VERSION`, `SANDBOX_VERSION` and the files the layer copies. A new base (pulled again) or a Nandi update with a new layer is a new tag. A base that already carries the sandbox label runs as it is.
+- **Trust:** pulls run the host's `docker pull -- <ref>`, so a private registry uses the person's own `docker login` and Nandi keeps no secret. The build gets only the proxy variables. No Docker socket, no credentials, no tenant data in the image. The build is for this machine's architecture: a base for another OS or CPU is refused before the build.
+- **Problems:** each failure is a `ProblemCode::AgentImageFailed` on Home (source `agent-image:<agent>`) with what to do: not found, not signed in to the registry, wrong platform, no shell, no Python 3.10 with pip, the build failed, or an `image:` without the sandbox. Progress and the end stream as `images://agent` (`{reference, line, finished, error}`), shown as a toast.
+- **The list:** `list_local_images` returns the tagged images on this machine, newest first, without Nandi's own layered tags, each with `nandiReady`.
+- CLI runtimes (`claude-code`, `codex`, `gemini-cli`) still run in the harness image; the chooser says so.
 
 ## What's in the harness image
 

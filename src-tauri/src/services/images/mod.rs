@@ -31,6 +31,7 @@
 //! Code, which the harness image doesn't redistribute). `registry`: an
 //! image's download size, read from its registry before the pull.
 
+pub mod layer;
 pub mod registry;
 pub mod tools;
 

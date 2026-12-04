@@ -153,6 +153,16 @@ interface NandiEventMap {
     finished: boolean | null
     error: string | null
   }
+  /**
+   * An agent's own image (`image:` or `base_image:` in agent.md): a line of
+   * its download or of Nandi's layer build, or its end (`finished`)
+   */
+  'images://agent': {
+    reference: string
+    line: string | null
+    finished: boolean | null
+    error: string | null
+  }
   /** "Get your computer ready": how the approved plan is going */
   'machine://ready': ReadyProgress
   /** What went wrong on this computer changed: the list now, newest first */
@@ -323,6 +333,7 @@ const CORE_EVENTS: Record<CoreEventName, true> = {
   'workspace://changed': true,
   'images://pull': true,
   'images://tools': true,
+  'images://agent': true,
   'machine://ready': true,
   'problems://changed': true,
   'relay://status': true,

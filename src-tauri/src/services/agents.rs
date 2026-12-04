@@ -123,8 +123,12 @@ pub struct SkillConfig {
     /// Absolute path to the agent folder
     pub dir: PathBuf,
     pub model: String,
-    /// Container image; `None` uses the default runtime image
+    /// agent.md `image`: a ready Nandi image (pulled, never built);
+    /// `None` with no `base_image` uses the default runtime image
     pub image: Option<String>,
+    /// agent.md `base_image`: the person's own image, with Nandi's layer
+    /// built on top at container start (`services::images::layer`)
+    pub base_image: Option<String>,
     /// agent.md `memory_mb`; `None` uses `sandbox::DEFAULT_MEMORY_MB`
     pub memory_mb: Option<u32>,
     /// agent.md `cpu` (cores); `None` uses `sandbox::DEFAULT_CPU`
@@ -171,6 +175,7 @@ impl SkillConfig {
             dir,
             model: agent.effective_model(default_model).to_string(),
             image: agent.container().image().map(str::to_string),
+            base_image: agent.container().base_image().map(str::to_string),
             memory_mb: agent.container().memory_mb(),
             cpu: agent.container().cpu(),
             shell_timeout_s: agent.container().shell_timeout_s(),
@@ -483,6 +488,12 @@ pub struct CreateAgentInput {
     /// The agent.md body (the agent's instructions)
     #[serde(default)]
     pub instructions: Option<String>,
+    /// A ready Nandi image (`image:`); `None`: Nandi's default
+    #[serde(default)]
+    pub image: Option<String>,
+    /// The person's own image, with Nandi's layer on top (`base_image:`)
+    #[serde(default)]
+    pub base_image: Option<String>,
 }
 
 const MAX_INSTRUCTIONS_CHARS: usize = 200_000;
@@ -499,6 +510,13 @@ fn new_agent(input: &CreateAgentInput) -> Result<domain::Agent, String> {
         .filter(|m| !m.is_empty())
         .map(ModelRef::parse)
         .transpose()?;
+    draft.container = domain::agent::ContainerSpec::new(
+        input.image.clone(),
+        input.base_image.clone(),
+        None,
+        None,
+        None,
+    )?;
     let agent = domain::Agent::new(draft)?;
     agent.check_new()?;
     Ok(agent)
@@ -904,6 +922,8 @@ Body"#;
             description: Some("  Drafts posts ".into()),
             model: Some("ollama:llama3.2".into()),
             instructions: Some("Write well.".into()),
+            image: None,
+            base_image: None,
         };
         let content = new_agent(&input).unwrap().to_agent_md();
         let skill = parse_skill("writer", PathBuf::from("/a"), &content, None).unwrap();
@@ -959,6 +979,8 @@ Body"#;
             description: Some("Drafts posts".into()),
             model: None,
             instructions: Some("Write.".into()),
+            image: None,
+            base_image: None,
         };
 
         let info = create_agent(&state, input.clone()).await.unwrap();

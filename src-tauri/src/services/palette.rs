@@ -1031,6 +1031,8 @@ mod tests {
                 description: Some("Watches the bond markets".into()),
                 model: None,
                 instructions: None,
+                image: None,
+                base_image: None,
             },
         )
         .await

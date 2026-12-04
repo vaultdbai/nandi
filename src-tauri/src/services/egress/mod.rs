@@ -797,6 +797,7 @@ pub(crate) mod tests {
             dir: "/a/writer".into(),
             model: "ollama:llama3.2".into(),
             image: None,
+            base_image: None,
             memory_mb: None,
             cpu: None,
             shell_timeout_s: None,

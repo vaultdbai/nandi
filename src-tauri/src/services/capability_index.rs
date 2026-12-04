@@ -426,6 +426,8 @@ mod tests {
             description: Some(format!("The {id} agent")),
             model: None,
             instructions: None,
+            image: None,
+            base_image: None,
         }
     }
 

@@ -1731,6 +1731,7 @@ cpu: 2.5
             model_provider: None,
             model_name: None,
             image: None,
+            base_image: None,
             memory_mb: None,
             cpu: None,
             capabilities: Default::default(),

@@ -1,5 +1,6 @@
 //! Sandbox image commands (Tauri adapter for `services::images`).
 
+use crate::services::images::layer::{self, LocalImage};
 use crate::services::images::tools::{self, ToolBundle, ToolsStatus};
 use crate::services::images::{self, ImageStatus, SandboxImage};
 
@@ -23,4 +24,8 @@ super::commands! {
     /// Gets a first-use tool bundle now (or again, after a failure) in the
     /// background; output arrives as `images://tools`
     fn install_tools(bundle: ToolBundle) -> () => tools::start_install(bundle);
+
+    /// The images on this computer an agent may run in (Settings › Image),
+    /// newest first
+    fn list_local_images() -> Vec<LocalImage> => layer::local_images().await;
 }

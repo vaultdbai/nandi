@@ -24,6 +24,10 @@ import {
   agentIdFrom,
   type AgentTemplate,
 } from './agent-page-model'
+import { AgentImageChooser } from './AgentImageChooser'
+import type { ImageFields } from './agent-image-model'
+
+const NO_IMAGE: ImageFields = { image: '', baseImage: '' }
 
 /**
  * "New agent": a name and what it does (required: other agents see only
@@ -45,11 +49,13 @@ export function NewAgentDialog({
   const [description, setDescription] = useState('')
   const [template, setTemplate] = useState<AgentTemplate>('blank')
   const [creating, setCreating] = useState(false)
+  const [image, setImage] = useState<ImageFields>(NO_IMAGE)
 
   const reset = () => {
     setName('')
     setDescription('')
     setTemplate('blank')
+    setImage(NO_IMAGE)
   }
 
   const create = async () => {
@@ -67,6 +73,8 @@ export function NewAgentDialog({
         template === 'blank'
           ? null
           : t(`agentPage.new.templates.${template}.instructions`),
+      image: image.image || null,
+      baseImage: image.baseImage || null,
     })
     setCreating(false)
     if (result.status === 'error') {
@@ -170,6 +178,16 @@ export function NewAgentDialog({
                 </label>
               ))}
             </RadioGroup>
+          </fieldset>
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">
+              {t('agentPage.image.title')}
+            </legend>
+            <AgentImageChooser
+              idPrefix="new-agent"
+              value={image}
+              onChange={setImage}
+            />
           </fieldset>
           <DialogFooter className="flex-wrap gap-2 sm:justify-between">
             <Button

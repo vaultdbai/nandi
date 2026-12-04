@@ -18,6 +18,7 @@ import { harnessQueryKeys } from '@/hooks/useHarnesses'
 
 export const imageQueryKeys = {
   status: (image: SandboxImage) => ['images', image] as const,
+  local: ['images', 'local'] as const,
   tools: (bundle: ToolBundle) => ['images', 'tools', bundle] as const,
 }
 
@@ -169,5 +170,31 @@ export function useInstallTools(bundle: ToolBundle) {
       ),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: imageQueryKeys.tools(bundle) }),
+  })
+}
+
+/**
+ * The images on this computer an agent may run in, newest first. Docker
+ * not running is an error the chooser shows calmly; an agent's image job
+ * ending (`images://agent`) refreshes the list.
+ */
+export function useLocalImages(enabled = true) {
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    const subscription = client.subscribe(event => {
+      if (event.event === 'images://agent' && event.payload.finished !== null)
+        void queryClient.invalidateQueries({ queryKey: imageQueryKeys.local })
+    })
+    return () => subscription.unsubscribe()
+  }, [queryClient])
+  return useQuery({
+    queryKey: imageQueryKeys.local,
+    enabled,
+    retry: false,
+    queryFn: async () => {
+      const result = await client.listLocalImages()
+      if (result.status === 'error') throw new Error(result.error)
+      return result.data
+    },
   })
 }

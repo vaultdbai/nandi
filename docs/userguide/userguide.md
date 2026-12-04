@@ -379,7 +379,7 @@ Each agent's page has four tabs:
 - **Overview**: a health card (runs, failures and cost over the last 7 days, one square per day) with the fix for any problem ("Pick a model", "Add a key"), what waits for you, recent work, and which workflows use it.
 - **Chat**: talk to this agent; it has its own message box.
 - **Runs**: every run with its status, filterable, and what it was part of.
-- **Settings**: **General** (name, description), **Model** (runtime; for Nandi, a provider and model by name, where providers without a key are greyed out; for a CLI runtime, the CLI's model; it always runs in a container), **Permissions** and connectors, **Sharing** ("Accepts requests from other Nandis" asks before turning on), **Advanced** (container image, memory, CPUs, memory notes) and **Delete**, which asks you to type the agent's name. **Save** writes the agent's files.
+- **Settings**: **General** (name, description), **Model** (runtime; for Nandi, a provider and model by name, where providers without a key are greyed out; for a CLI runtime, the CLI's model; it always runs in a container), **Permissions** and connectors, **Sharing** ("Accepts requests from other Nandis" asks before turning on), **Image** (below), **Advanced** (memory, CPUs, memory notes) and **Delete**, which asks you to type the agent's name. **Save** writes the agent's files.
 
 If an agent is set to a model whose provider has no key yet, another model answers it. Its page says so under the header on every tab, Chat included ("No Anthropic key yet, so calls use GPT-5."), and so does **Settings › Model** while you choose. Add the key in **Settings › Models** and the line goes.
 
@@ -392,6 +392,23 @@ Editing the files directly is equally valid. Either way, the change is staged in
 - Every agent's Settings has **Your rules**: its `instructions.md`, standing rules added to every run ("always cite the ticket", "never touch prod").
 - For an agent installed from Library, they're saved as your own copy beside the install. The agent stays installed and updatable, and updates keep your rules. **Reset to default** goes back to the rules it shipped with.
 - You can also ask in Ask: "make PR Reviewer flag every TODO".
+
+### Choose the image an agent runs in
+
+An agent's tools run in a container. In the agent's **Settings › Image**, or when you click **New agent**, choose where it starts from:
+
+| Choice                        | What it means                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Nandi's image**             | Nandi's own image with its tools. Right for most agents. Nandi downloads it when it's needed.          |
+| **An image on this computer** | One of your Docker images. Nandi adds its layer on top, so the agent can use the tools already inside. |
+| **Your own image**            | Type its name, for example `registry.example.com/team/python-ml:3.11`. Nandi asks before it downloads. |
+
+- Nandi downloads your image with your own Docker sign-in. For a private registry, run `docker login <registry>` once. Nandi never stores your sign-in.
+- The first run adds Nandi's layer: its tools, Python packages and the agent's folders. Later runs reuse it. When you pull a newer version of your image, Nandi adds its layer again by itself.
+- Nandi starts the container its own way. Your image's own start command is never run.
+- If your image can't work, Home says why and what to do: no shell, no Python 3.10 or later, built for another kind of computer, or a registry that wants you to sign in.
+- Coding agents (Claude Code, Codex, Gemini CLI) run in Nandi's coding sandbox, so they don't show this choice.
+- Agents from a pack keep the image their publisher chose. Nandi downloads it and never builds it.
 
 ### Turn limits, memory, and self-checks
 
