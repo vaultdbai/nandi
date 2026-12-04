@@ -1652,7 +1652,10 @@ async fn run_tool(
     let result = result
         .map_err(|_| format!("'{tool}' timed out"))?
         .map_err(|e| format!("'{tool}' failed: {e}"))?;
-    Ok(outcome(&serde_json::to_value(&result).unwrap_or_default()))
+    Ok(outcome(
+        &serde_json::to_value(&result).unwrap_or_default(),
+        Some(instance.output.dir()),
+    ))
 }
 
 /// Where the page is and, for a call with a target, what the page calls
@@ -1697,8 +1700,9 @@ pub async fn bring_to_front(agent: &str, pilot: &str) -> Result<(), String> {
     .map(|_| ())
 }
 
-/// The text blocks (images are files, not replies), cut to size
-fn outcome(result: &Value) -> (String, bool) {
+/// The text blocks (images are files, not replies), with a page snapshot
+/// Playwright wrote to `output` put back in its place, cut to size
+fn outcome(result: &Value, output: Option<&Path>) -> (String, bool) {
     let is_error = result["isError"].as_bool().unwrap_or(false);
     let mut content = result["content"]
         .as_array()
@@ -1710,11 +1714,41 @@ fn outcome(result: &Value) -> (String, bool) {
                 .join("\n")
         })
         .unwrap_or_default();
+    if let Some(dir) = output {
+        content = inline_snapshots(&content, dir);
+    }
     if content.chars().count() > MAX_RESULT_CHARS {
         content = content.chars().take(MAX_RESULT_CHARS).collect();
         content.push_str("\n[… cut: take a snapshot of part of the page]");
     }
     (content, is_error)
+}
+
+/// Playwright MCP (0.0.83) writes the page snapshot of every action
+/// (`browser_navigate`, `browser_click`, ...) to a file in its output folder
+/// and replies with only a link, `- [Snapshot](page-….yml)`. The agent
+/// can't open that file, so it never saw the page it opened (example.com's
+/// heading went missing). The link becomes the snapshot itself, as an
+/// explicit `browser_snapshot` replies. Only a file directly in `output`
+/// is read; a link that names anything else stays as it is.
+fn inline_snapshots(content: &str, output: &Path) -> String {
+    const LINK: &str = "- [Snapshot](";
+    content
+        .lines()
+        .map(|line| {
+            let snapshot = line
+                .strip_prefix(LINK)
+                .and_then(|rest| rest.strip_suffix(')'))
+                .and_then(|link| Path::new(link).file_name())
+                .filter(|name| name.to_string_lossy().ends_with(".yml"))
+                .and_then(|name| std::fs::read_to_string(output.join(name)).ok());
+            match snapshot {
+                Some(yaml) => format!("```yaml\n{}\n```", yaml.trim_end()),
+                None => line.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Where each browser's install puts it ([`super::detect`])
@@ -1768,6 +1802,49 @@ mod tests {
             allow: allow.iter().map(|s| s.to_string()).collect(),
             ..Default::default()
         }
+    }
+
+    /// Seen live: "What is example.com's main heading?" got "There is no
+    /// main heading", because the navigate reply held only a link to the
+    /// snapshot file (Playwright MCP 0.0.83), not refs e2 to e6
+    #[test]
+    fn an_action_s_snapshot_file_is_read_back_into_its_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = "- generic [ref=e2]:\n  - heading \"Example Domain\" [level=1] [ref=e3]\n  - paragraph [ref=e4]: This domain is for use in documentation examples.\n  - paragraph [ref=e5]:\n    - link \"Learn more\" [ref=e6] [cursor=pointer]:\n      - /url: https://iana.org/domains/example\n";
+        std::fs::write(dir.path().join("page-2026-12-03T10-00-00-000Z.yml"), page).unwrap();
+        let reply = json!({
+            "content": [{
+                "type": "text",
+                "text": "### Ran Playwright code\n### Page\n- Page URL: https://example.com/\n- Page Title: Example Domain\n### Snapshot\n- [Snapshot](browser/page-2026-12-03T10-00-00-000Z.yml)"
+            }]
+        });
+        let (content, is_error) = outcome(&reply, Some(dir.path()));
+        assert!(!is_error);
+        assert!(!content.contains("[Snapshot]("), "{content}");
+        assert!(
+            content.contains("### Snapshot\n```yaml\n- generic [ref=e2]:"),
+            "{content}"
+        );
+        assert!(content.contains("heading \"Example Domain\" [level=1] [ref=e3]"));
+        assert!(content.contains("[ref=e6]"));
+        assert_eq!(
+            refusal::page_url(&content).as_deref(),
+            Some("https://example.com/")
+        );
+
+        // A link to a file that isn't there, or outside the folder's own
+        // files, stays a link
+        for link in [
+            "- [Snapshot](page-gone.yml)",
+            "- [Snapshot](../secrets.txt)",
+        ] {
+            let reply = json!({ "content": [{ "type": "text", "text": link }] });
+            assert_eq!(outcome(&reply, Some(dir.path())).0, link);
+        }
+        // An explicit snapshot (already inline) is left as it is
+        let text = "### Snapshot\n```yaml\n- heading \"A\" [ref=e1]\n```";
+        let inline = json!({ "content": [{ "type": "text", "text": text }] });
+        assert_eq!(outcome(&inline, Some(dir.path())).0, text);
     }
 
     #[test]

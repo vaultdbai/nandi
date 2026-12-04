@@ -150,11 +150,22 @@ export function runRow(
   }
 }
 
-/** A delegation (either way) as a row; it opens its Request */
-export function delegationRow(row: TaskResult): ActivityRow {
+/**
+ * A delegation (either way) as a row. One that went through the relay opens
+ * its Request. One that stayed on this Nandi (to one of your own agents, or
+ * failed before a provider took it) has no Request: it opens its thread and
+ * names the agent it went to, not you.
+ */
+export function delegationRow(
+  row: TaskResult,
+  agentName: (id: string) => string = id => id,
+  ownInstance: string | null = null
+): ActivityRow {
   const outgoing = row.direction === 'outbound'
   const card = outgoing ? row.providerAgent : row.requesterAgent
   const owner = outgoing ? row.providerOwner : row.requesterOwner
+  const local = outgoing && isLocalDelegation(row, ownInstance)
+  const target = agentPart(row.providerAgent)
   return {
     id: `task:${row.taskId}`,
     title: firstLine(inputText(row.input)) || capabilityLabel(row.capability),
@@ -163,25 +174,47 @@ export function delegationRow(row: TaskResult): ActivityRow {
     direction: outgoing ? 'outgoing' : 'incoming',
     agent: outgoing ? null : agentPart(row.providerAgent),
     agentId: outgoing ? null : agentPart(row.providerAgent),
-    member: owner ?? agentPart(card),
+    member: local
+      ? target
+        ? agentName(target)
+        : capabilityLabel(row.capability)
+      : (owner ?? agentPart(card)),
     startedAt: row.startedAt,
     endedAt: row.endedAt,
     detail: row.error ? firstLine(row.error) : null,
     costUsd: null,
     tokens: row.tokensIn + row.tokensOut,
-    view: { kind: 'request', requestId: row.taskId },
+    view: local
+      ? { kind: 'delegation-thread', taskId: row.taskId }
+      : { kind: 'request', requestId: row.taskId },
   }
+}
+
+/**
+ * An outgoing delegation with no relay Request: its provider is on this
+ * Nandi (a bare agent ID, or this instance's card), or no provider took
+ * it (no owner was ever picked)
+ */
+function isLocalDelegation(row: TaskResult, ownInstance: string | null) {
+  const slash = row.providerAgent.indexOf('/')
+  const instance = slash === -1 ? '' : row.providerAgent.slice(0, slash)
+  return (
+    instance === '' ||
+    instance === ownInstance ||
+    (row.providerOwner === null && row.status !== 'running')
+  )
 }
 
 /** Runs and delegations in one list, newest first */
 export function activityRows(
   runs: RunSummary[],
   delegations: TaskResult[],
-  agentName: (id: string) => string
+  agentName: (id: string) => string,
+  ownInstance: string | null = null
 ): ActivityRow[] {
   const rows = [
     ...runs.flatMap(run => runRow(run, agentName) ?? []),
-    ...delegations.map(delegationRow),
+    ...delegations.map(row => delegationRow(row, agentName, ownInstance)),
   ]
   const seen = new Set<string>()
   return rows

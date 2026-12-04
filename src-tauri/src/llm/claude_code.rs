@@ -191,7 +191,9 @@ fn parse_call(body: &str) -> Result<Value, serde_json::Error> {
 /// as text. Tool results the model writes itself (`<tool_result>`,
 /// `<function_results>`) are dropped: only Nandi sends results. So are
 /// leftovers of the format itself, which the chat would otherwise show: a
-/// closing tag with no opening one, and next to real calls, a fragment of
+/// closing tag with no opening one, `<parameter>` markup outside any
+/// `<invoke>` (whole, cut short, or a lone closer), an `<invoke>` left
+/// open, a tag cut off at the end, and next to real calls, a fragment of
 /// a few letters (the model's "hn" or "ext" before a block).
 fn parse_tool_calls(text: &str) -> (String, Vec<ToolCall>) {
     let text = drop_invented_results(text);
@@ -215,8 +217,8 @@ fn parse_tool_calls(text: &str) -> (String, Vec<ToolCall>) {
                     end + INVOKE_CLOSE.len(),
                     parse_invoke(&block[..end + INVOKE_CLOSE.len()]),
                 ),
+                // Never closed: markup the model cut short, not an answer
                 None => {
-                    content.push_str(block);
                     rest = "";
                     break;
                 }
@@ -261,6 +263,8 @@ fn parse_tool_calls(text: &str) -> (String, Vec<ToolCall>) {
         .replace("<function_calls>", "")
         .replace("</function_calls>", "");
     let content = drop_orphan_closers(&content);
+    let content = drop_stray_parameters(&content);
+    let content = drop_cut_tag(&content);
     let content = content.trim();
     if !calls.is_empty() && is_fragment(content) {
         return (String::new(), calls);
@@ -304,6 +308,49 @@ fn drop_orphan_closers(text: &str) -> String {
         out = kept;
     }
     out
+}
+
+/// `<parameter name="…">…</parameter>` left outside an `<invoke>` (the
+/// calls are parsed out by now), one cut short at the end, and lone
+/// `</parameter>` closers: markup, never words for the chat
+fn drop_stray_parameters(text: &str) -> String {
+    let mut kept = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(PARAM_OPEN) {
+        kept.push_str(&rest[..at]);
+        let after = &rest[at..];
+        rest = match after.find(PARAM_CLOSE) {
+            Some(end) => &after[end + PARAM_CLOSE.len()..],
+            None => "",
+        };
+    }
+    kept.push_str(rest);
+    kept.replace(PARAM_CLOSE, "")
+}
+
+/// The format's tags the text may end in the middle of (`<invo`,
+/// `</parame`, `<tool_c`): a stream cut there is no answer either
+const TAGS: [&str; 8] = [
+    CALL_OPEN,
+    CALL_CLOSE,
+    INVOKE_OPEN,
+    INVOKE_CLOSE,
+    PARAM_OPEN,
+    PARAM_CLOSE,
+    "<function_calls>",
+    "</function_calls>",
+];
+
+/// The text without a tag of the format cut off at its very end
+fn drop_cut_tag(text: &str) -> String {
+    let trimmed = text.trim_end();
+    if let Some(at) = trimmed.rfind('<') {
+        let tail = &trimmed[at..];
+        if !tail.contains('>') && TAGS.iter().any(|tag| tag.starts_with(tail)) {
+            return trimmed[..at].to_string();
+        }
+    }
+    text.to_string()
 }
 
 /// A few letters with no spaces: a scrap of the format, not an answer
@@ -464,6 +511,50 @@ Let me redo that.
             ))
             .0,
             "I'll check."
+        );
+    }
+
+    #[test]
+    fn stray_tool_markup_never_reaches_the_chat() {
+        let call = r#"<tool_call>{"name": "find_people"}</tool_call>"#;
+        // Seen live on Claude Code: a parameter on its own, before the call
+        let (content, calls) =
+            parse_tool_calls(&format!("<parameter name=\"limit\">5</parameter>\n{call}"));
+        assert_eq!((content.as_str(), calls.len()), ("", 1));
+        // And as the whole reply, with no call at all
+        assert_eq!(
+            parse_tool_calls("<parameter name=\"limit\">5</parameter>").0,
+            ""
+        );
+        // Around words: the words stay
+        assert_eq!(
+            parse_tool_calls(
+                "Asking PR Reviewer now.\n<parameter name=\"limit\">5</parameter>\n</parameter>"
+            )
+            .0,
+            "Asking PR Reviewer now."
+        );
+        // Cut short at the end of the reply
+        for cut in [
+            "Done.\n<parameter name=\"limit\">5",
+            "Done.\n<parameter name=\"lim",
+            "Done.\n<invoke name=\"delegate_to_agent\">\n<parameter name=\"text\">Hi",
+            "Done.\n<invo",
+            "Done.\n</parame",
+            "Done.\n<tool_c",
+        ] {
+            assert_eq!(parse_tool_calls(cut).0, "Done.", "{cut}");
+        }
+        // A real call next to a stray closer still parses
+        let (content, calls) = parse_tool_calls(
+            "</parameter>\n<invoke name=\"my_requests\">\n<parameter name=\"limit\">5</parameter>\n</invoke>",
+        );
+        assert_eq!(content, "");
+        assert_eq!(calls[0].arguments, json!({"limit": 5}));
+        // Words that merely mention a tag stay
+        assert_eq!(
+            parse_tool_calls("Use a <b>bold</b> tag, or x < y").0,
+            "Use a <b>bold</b> tag, or x < y"
         );
     }
 

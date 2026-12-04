@@ -29,6 +29,15 @@ beforeEach(() => {
       {
         id: 'image-pull-failed',
         links: [{ target: 'settings:computer', label: 'thisComputer' }],
+        values: {},
+      },
+      {
+        id: 'network-create-failed',
+        links: [{ target: 'settings:computer', label: 'thisComputer' }],
+        values: {
+          agentsNetwork: 'nandi-agents-ab12cd34',
+          harnessNetwork: 'nandi-harness',
+        },
       },
     ]),
     retryProblem: ok(null),
@@ -50,6 +59,22 @@ describe('ProblemsSection', () => {
     expect(
       await screen.findByTestId('help-topic-image-pull-failed')
     ).toBeInTheDocument()
+  })
+
+  it("names this home's own Docker network in the fix", async () => {
+    Object.assign(commands, {
+      listProblems: ok([
+        problem({
+          code: 'networkCreateFailed',
+          helpTopic: 'network-create-failed',
+          message: 'Could not create the network',
+        }),
+      ]),
+    })
+    render(<ProblemsSection />)
+    const fix = await screen.findByTestId('help-topic-network-create-failed')
+    expect(fix).toHaveTextContent('docker network rm nandi-agents-ab12cd34')
+    expect(fix).not.toHaveTextContent('{{')
   })
 
   it('tries again and dismisses by problem id', async () => {

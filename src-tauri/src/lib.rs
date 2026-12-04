@@ -193,11 +193,7 @@ pub fn run() {
             // a second process on a custom home.
             let home_lock = match utils::nandi_config::lock_this_home() {
                 Ok(lock) => lock,
-                Err(e) => {
-                    log::error!("{e}");
-                    eprintln!("{e}");
-                    std::process::exit(1);
-                }
+                Err(e) => exit_home_unavailable(&e.to_string()),
             };
             app.manage(home_lock);
 
@@ -341,4 +337,28 @@ pub fn run() {
 
             _ => {}
         });
+}
+
+/// A desktop launch that can't take its home (another Nandi has it open):
+/// the reason goes to the log and stderr, and on Windows to a message box,
+/// so someone who double-clicked the app sees why nothing opened. Then it
+/// exits 1. Headless Nandi only prints it (`headless.rs`).
+fn exit_home_unavailable(message: &str) -> ! {
+    log::error!("{message}");
+    eprintln!("{message}");
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
+        // SAFETY: two valid, NUL-terminated wide strings and no owner window
+        unsafe {
+            MessageBoxW(
+                None,
+                &HSTRING::from(message),
+                &HSTRING::from("Nandi"),
+                MB_OK | MB_ICONINFORMATION,
+            );
+        }
+    }
+    std::process::exit(1);
 }

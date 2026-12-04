@@ -52,6 +52,26 @@ pub struct HelpLink {
 pub struct HelpTopic {
     pub id: String,
     pub links: Vec<HelpLink>,
+    /// Names the answer quotes that differ per home (`{{agentsNetwork}}`,
+    /// `{{harnessNetwork}}`), so a fix names this Nandi's real ones
+    pub values: std::collections::BTreeMap<String, String>,
+}
+
+/// The per-home names every answer may quote ([`HelpTopic::values`])
+fn home_values() -> std::collections::BTreeMap<String, String> {
+    [
+        (
+            "agentsNetwork",
+            crate::services::egress::relay::agent_network(),
+        ),
+        (
+            "harnessNetwork",
+            crate::services::harness::gateway::NETWORK.to_string(),
+        ),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value))
+    .collect()
 }
 
 /// Why the guide answered instead of a model
@@ -146,6 +166,7 @@ impl GuideTopic {
         HelpTopic {
             id: self.id.clone(),
             links: self.links.clone(),
+            values: home_values(),
         }
     }
 

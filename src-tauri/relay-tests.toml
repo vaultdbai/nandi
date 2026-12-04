@@ -4,15 +4,14 @@
 #
 # `testing`: the relay's fake identity provider and fault injection.
 
-[dev-dependencies.nandi-relay]
-git = "https://github.com/vaultdbai/nandi-relay"
-branch = "main"
-features = ["testing"]
-
 # The relay and the spec come from sibling checkouts (`../../nandi-relay` and
 # `../../nandi-spec` from here), so a change there is tested with this one.
-[patch."https://github.com/vaultdbai/nandi-relay"]
-nandi-relay = { path = "../../nandi-relay" }
+# The relay is a path dependency, never git: Cargo then never fetches the
+# private repo (CI holds only the deploy key for the sibling checkout). Its
+# own git dependency on the spec is patched by the root's patch below.
+[dev-dependencies.nandi-relay]
+path = "../../nandi-relay"
+features = ["testing"]
 
 [patch."https://github.com/vaultdbai/nandi-spec"]
 nandi-protocol = { path = "../../nandi-spec/crates/nandi-protocol" }

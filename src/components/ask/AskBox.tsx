@@ -62,7 +62,8 @@ export interface AskBoxProps {
   chat?: {
     placeholder: string
     disabled?: boolean
-    onSend: (text: string, attachments: AttachmentInfo[]) => void
+    /** `false` (resolved): it failed, and the composer gets the text back */
+    onSend: (text: string, attachments: AttachmentInfo[]) => unknown
     /** Agents an `@` lists while typed (the Nandi home) */
     mentions?: readonly Mentionable[]
   }
@@ -195,9 +196,9 @@ export function AskBox({
         mentions={chatting ? chat.mentions : undefined}
         onSend={(text, attachments) => {
           if (chatting) {
-            chat.onSend(text, attachments)
+            const sending = chat.onSend(text, attachments)
             if (noModel) void helpWithChat(text)
-            return
+            return sending
           }
           void ask.submit(
             text,

@@ -1193,13 +1193,13 @@ Shared preconditions used below:
 
 ### CH-25 — Pilot consent prompt
 
-- **What:** When a run leaves out a declared, running pilot for lack of consent, `pilot://consent_needed` opens a dialog (from anywhere in the app) listing every capability of the pilot, all of which must be ticked to grant. Dismissing keeps it dismissed for the session.
+- **What:** When a run leaves out a declared, running pilot for lack of consent, `pilot://consent_needed` opens a dialog (from anywhere in the app) listing every capability of the pilot, all of which must be ticked to grant. For a browser pilot it opens only when the run calls the browser's `ask_consent` tool, so a chat that doesn't need the browser ("Reply PONG" to Nandi) never asks. Dismissing keeps it dismissed for the session.
 - **Where:** `src/components/agent-console/PilotConsentPrompt.tsx` (mounted in `src/App.tsx`), `PilotConsentDialog.tsx`.
 - **Preconditions:** A pilot running on this OS; an agent declaring it in `pilots:` without consent.
 - **Steps:** Send a message that needs the pilot; grant all; retry.
 - **Expected:** Dialog appears; after granting, the next run gets the pilot tools; the Permissions panel switches are on.
 - **Edge / negative cases:** Dismiss, then trigger again in the same session: no dialog.
-- **Automation:** Covered by: `PilotConsentPrompt.test.tsx` | Layer: unit | Gap: none. Overlaps the pilots section.
+- **Automation:** Covered by: `PilotConsentPrompt.test.tsx`, `a_browser_asks_for_consent_only_when_a_run_needs_it` (`services/pilots/tests.rs`) | Layer: unit | Gap: none. Overlaps the pilots section.
 - **Needs relay:** no
 - **Status:** Shipped
 
