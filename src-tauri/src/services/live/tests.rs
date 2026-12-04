@@ -178,14 +178,20 @@ async fn files_in_a_work_folder_name_the_agent_or_workflow_running() {
         )
         .unwrap();
     }
-    fs::write(work.join("writer").join("draft.md"), "x").unwrap();
-    fs::write(work.join("analyst").join("report.csv"), "x").unwrap();
     let work_change = |agent: &str| {
         changes_of(&state, ChangeArea::Work)
             .into_iter()
             .find(|c| c.target_id.as_deref() == Some(agent))
     };
+    // A new folder is watched a moment after it appears (inotify on Linux), so
+    // a file written into it at once can go unseen: write again until seen
+    let mut tries = 0;
     wait_until("both work folders", || {
+        if tries % 20 == 0 {
+            fs::write(work.join("writer").join("draft.md"), "x").unwrap();
+            fs::write(work.join("analyst").join("report.csv"), "x").unwrap();
+        }
+        tries += 1;
         work_change("writer").is_some() && work_change("analyst").is_some()
     })
     .await;
