@@ -358,7 +358,7 @@ async fn spawn_bridge(
     };
     let script = ensure_bridge(env).await?;
     let config = BridgeConfig {
-        claude_path: claude.display().to_string(),
+        claude_path: shim_target(&claude).display().to_string(),
         ..config
     };
     // The one harness process on the host: Nandi's own tool-less model call
@@ -487,9 +487,82 @@ pub async fn complete(
     result.map_err(|e| format!("Claude Code: {e}"))
 }
 
+/// What an npm `.cmd`/`.bat` shim launches: its `claude.exe` or `cli.js`.
+/// Node refuses to spawn a shim without a shell (EINVAL, CVE-2024-27980),
+/// and npm installs `claude` on Windows as one. Anything else, or a shim we
+/// can't read, is returned as it is
+fn shim_target(path: &Path) -> PathBuf {
+    let is_shim = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    let (true, Some(dir)) = (is_shim, path.parent()) else {
+        return path.to_path_buf();
+    };
+    let Ok(script) = std::fs::read_to_string(path) else {
+        return path.to_path_buf();
+    };
+    script
+        .split('"')
+        .filter_map(|quoted| {
+            let rest = quoted
+                .strip_prefix("%dp0%")
+                .or_else(|| quoted.strip_prefix("%~dp0"))?;
+            let lower = rest.to_ascii_lowercase();
+            // A shim may also name the node.exe it runs the script with
+            let launched =
+                (lower.ends_with(".exe") || lower.ends_with(".js")) && !lower.ends_with("node.exe");
+            launched.then(|| {
+                rest.split(['\\', '/'])
+                    .filter(|part| !part.is_empty())
+                    .fold(dir.to_path_buf(), |path, part| path.join(part))
+            })
+        })
+        .find(|target| target.is_file())
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_npm_shim_resolves_to_what_it_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg = dir
+            .path()
+            .join("node_modules")
+            .join("@anthropic-ai")
+            .join("claude-code");
+        let bin = pkg.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("claude.exe"), "").unwrap();
+        let exe_shim = dir.path().join("claude.cmd");
+        std::fs::write(
+            &exe_shim,
+            "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n",
+        )
+        .unwrap();
+        assert_eq!(shim_target(&exe_shim), bin.join("claude.exe"));
+
+        // An older install runs cli.js with node, maybe a node.exe beside it
+        std::fs::write(pkg.join("cli.js"), "").unwrap();
+        std::fs::write(dir.path().join("node.exe"), "").unwrap();
+        let js_shim = dir.path().join("old.cmd");
+        std::fs::write(
+            &js_shim,
+            "IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n\"%_prog%\"  \"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n",
+        )
+        .unwrap();
+        assert_eq!(shim_target(&js_shim), pkg.join("cli.js"));
+
+        // Not a shim, or a shim pointing at nothing that exists: unchanged
+        let exe = bin.join("claude.exe");
+        assert_eq!(shim_target(&exe), exe);
+        let broken = dir.path().join("broken.cmd");
+        std::fs::write(&broken, "\"%dp0%\\missing\\claude.exe\" %*").unwrap();
+        assert_eq!(shim_target(&broken), broken);
+    }
 
     #[test]
     fn bridge_lines_parse_into_updates() {
