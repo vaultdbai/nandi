@@ -121,6 +121,18 @@ async getAgentPorts(agentId: string) : Promise<Result<PortMapping[], string>> {
 }
 },
 /**
+ * The address of the agent's pages (`pages/index.html` in its work
+ * folder), when it has written one
+ */
+async getAgentPagesUrl(agentId: string) : Promise<Result<string | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_agent_pages_url", { agentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Restarts the agent's runtime container; returns its ID
  */
 async restartAgent(agentId: string) : Promise<Result<string, string>> {

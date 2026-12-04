@@ -124,7 +124,7 @@ pub(super) async fn handle_connect(context: ProxyContext, mut request: Request<B
 
 /// The token from `Proxy-Authorization: Basic base64(user:token)` (or
 /// `Bearer token`).
-fn proxy_token(headers: &HeaderMap) -> Option<String> {
+pub(super) fn proxy_token(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(header::PROXY_AUTHORIZATION)?.to_str().ok()?;
     if let Some(token) = value.strip_prefix("Bearer ") {
         return Some(token.to_string()).filter(|t| !t.is_empty());

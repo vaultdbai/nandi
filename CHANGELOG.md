@@ -10,6 +10,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 - Nandi's help finds its answers when you ask in Spanish.
 - **Choose the image an agent runs in.** When you create an agent, and in its Settings › Image, pick Nandi's image, an image already on this computer, or your own image by name. Nandi downloads your image with your Docker sign-in and adds its layer on top, so agents can use the tools your team already has. You never write a Dockerfile.
 - **Open an agent's ports.** An agent that runs a dev server can open its ports on this computer. Type them under Ports to open, and Settings shows where to go ("Container 3000 → http://127.0.0.1:53124"). Nandi opens them on 127.0.0.1 only and picks a free port when yours is taken.
+- **Show results as a web page.** Ask an agent to show its results as a page. It writes the page and gives you a link on this computer, or opens it in its browser. Pages are read-only and can't reach the internet. Settings › Image has **Open its pages**.
 
 ### Changed
 

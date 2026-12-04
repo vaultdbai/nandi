@@ -1277,7 +1277,11 @@ pub async fn call(
             map.remove("filename");
         }
     }
-    if let Some(url) = url_of(tool, &args) {
+    // The agent's own pages (`agent_pages`) open without asking; nothing
+    // else on this computer does
+    let own_page = url_of(tool, &args)
+        .is_some_and(|url| crate::services::agent_pages::own_page(agent_id, &url).is_some());
+    if let Some(url) = url_of(tool, &args).filter(|_| !own_page) {
         // The agent's sites, plus any a person allowed once in this run or
         // always (a tracker)
         let allowed = trackers::with_grants(

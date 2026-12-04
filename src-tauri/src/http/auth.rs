@@ -109,6 +109,12 @@ fn is_api(path: &str) -> bool {
 
 /// Webhook and device receivers: called by external systems, which hold a
 /// trigger's secret (checked by the route), not the web token.
+/// Agents' pages: each URL carries its agent's page token instead
+/// (`services::agent_pages`), so the agent's own browser can open them
+fn is_agent_page(path: &str) -> bool {
+    path.starts_with(crate::services::agent_pages::ROUTE)
+}
+
 fn is_trigger_receiver(path: &str) -> bool {
     path.starts_with("/api/triggers/webhook/") || path.starts_with("/api/triggers/device/")
 }
@@ -118,7 +124,7 @@ pub async fn require_token(
     request: Request,
     next: Next,
 ) -> Response {
-    if is_trigger_receiver(request.uri().path()) {
+    if is_trigger_receiver(request.uri().path()) || is_agent_page(request.uri().path()) {
         return next.run(request).await;
     }
     let headers = request.headers();

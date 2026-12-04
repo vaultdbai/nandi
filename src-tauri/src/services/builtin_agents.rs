@@ -800,6 +800,7 @@ target:
                 || requests::tool::is_work_tool(name)
                 || crate::services::gateway::todos::tool::is_todo_tool(name)
                 || crate::services::problems::tool::is_problems_tool(name)
+                || crate::services::agent_pages::is_show_page(name)
                 || a2a::people::is_people_tool(name)
                 || name == a2a::clarification::ASK_REQUESTER_TOOL
                 || crate::services::inbox::tool::is_decision_tool(name)

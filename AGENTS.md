@@ -133,7 +133,7 @@ Nandi must be fully usable with no relay configured or reachable. This repo is t
 Declare each command once, in one line with `rpc::commands!` in `src-tauri/src/rpc/<module>.rs`. That line is the Tauri command and the `POST /api/rpc/{name}` route, so desktop and browser can't drift. Validation and access checks live in the service, never in a transport.
 
 - **Desktop-only commands** (they need the `AppHandle`, a window or a typed error) are hand-written in `src-tauri/src/desktop/`. `desktop/mod.rs` says why each is there, and the web client answers them in `src/lib/client/web.ts`.
-- **Hand-written HTTP routes** are only the webhook receivers, emergency data, `/ws` and the frontend (`src-tauri/src/http/`).
+- **Hand-written HTTP routes** are only the webhook receivers, emergency data, `/ws`, agents' pages (`/pages/`, `services/agent_pages.rs`) and the frontend (`src-tauri/src/http/`).
 - A test in `rpc/mod.rs` fails if a generated command is neither RPC nor in `desktop::COMMANDS`.
 
 ```typescript

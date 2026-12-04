@@ -57,6 +57,25 @@ An agent's tools run in Nandi's runtime image unless its agent.md says otherwise
 - The host port is the container port when it's free on 127.0.0.1, else one the OS picks (`choose_host_port`). The mappings live in memory; `get_agent_ports` returns them (`{containerPort, hostPort, url}`), and the Settings field shows "Container 3000 → http://127.0.0.1:53124".
 - A port that can't open is logged and left out; it never fails the run. `runtime::stop_container` removes the relays (`close_for`, by the label `org.nandi.port-for`).
 
+## Agent pages
+
+An agent shows its results as web pages it writes into `pages/` in its work folder (`/agent/workdir/pages` in the container, created at container start). `services::agent_pages` serves them read-only from Nandi's web server:
+
+```text
+http://127.0.0.1:<web port>/pages/<agent>/<page token>/<path>
+```
+
+| Rule                | How                                                                                                                                                                                                                                                |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Token-gated         | `page_token`: SHA-256 over the web token and the agent ID (32 hex). The route skips the web token (`http/auth.rs`, `is_agent_page`) and checks this one instead, in constant time                                                                  |
+| Its own folder only | `resolve`: plain names only (no `..`, drive, backslash or NUL, after `%`-decoding). The real path, symlinks and junctions followed, must stay inside `pages/`                                                                                      |
+| Read-only           | `GET` and `HEAD`; a folder means its `index.html`; 20 MB at most                                                                                                                                                                                   |
+| Nothing reaches out | `CSP`: `sandbox allow-scripts` (an opaque origin: no cookies, no Nandi storage), `default-src 'none'`, scripts, styles and images from the page only, `connect-src 'none'`, no forms, frames or plugins. Plus `nosniff`, `no-referrer`, `no-store` |
+
+- **`show_page { path }`** (host tool, offered to every agent that has `write_file`): checks the page exists and returns its address. Its description is the one place the agent learns where pages go. With a browser pilot the answer says to open it with `browser_navigate`; otherwise to give the person the link.
+- **The agent's own browser** may open its own pages and nothing else on the computer: `browser::call` skips the allowed-sites check only when `agent_pages::own_page` matches (127.0.0.1 or localhost, the web port, this agent's prefix and token). The browser sends loopback through the egress proxy (`<-loopback>`), and the proxy answers those requests itself (`egress::agent_page`), only for the requesting identity's own pages. Another agent's pages, Nandi's API and any other local port stay refused.
+- **The app:** `get_agent_pages_url` returns the index address once `pages/index.html` exists; Settings › Image shows **Open its pages** (`AgentPagesLink`).
+
 ## What's in the harness image
 
 | Package                     | Version | Licence    | ACP command             |

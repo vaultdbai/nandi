@@ -240,6 +240,8 @@ async fn create_container(
     tokio::fs::create_dir_all(&workdir)
         .await
         .map_err(|e| format!("Failed to create workdir {}: {e}", workdir.display()))?;
+    // Where its pages go (`agent_pages`); `show_page` serves them
+    let _ = tokio::fs::create_dir_all(workdir.join(crate::services::agent_pages::FOLDER)).await;
 
     // Before creating anything: an sts-mode agent without AWS access fails here
     let egress_env = egress.container_env(skill, proxy_token).await?;

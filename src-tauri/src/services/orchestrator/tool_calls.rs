@@ -244,6 +244,16 @@ pub(super) async fn run_call(
                 },
             }
         }
+        // The agent's own pages: on the host, read-only
+        _ if ctx.agent_id != STUDIO_AGENT_ID
+            && crate::services::agent_pages::is_show_page(&call.tool) =>
+        {
+            let browser = deps
+                .store
+                .skill(&ctx.agent_id)
+                .is_ok_and(|skill| crate::services::agent_pages::has_browser(&skill.pilots));
+            crate::services::agent_pages::call(&ctx.agent_id, &call.args, browser)
+        }
         // Mail (read-only): on the host, for an agent the user let read it
         _ if ctx.agent_id != STUDIO_AGENT_ID && email::tool::is_mail_tool(&call.tool) => {
             match app_state(deps) {

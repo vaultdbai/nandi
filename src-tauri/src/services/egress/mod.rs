@@ -683,6 +683,39 @@ fn proxy_failed(message: String) {
     ));
 }
 
+/// An agent's browser asking the proxy for a page of Nandi's
+/// (`http://127.0.0.1:<web port>/pages/...`): answered here, and only with
+/// that agent's own pages (`services::agent_pages`). Anything else on the
+/// computer stays refused. `None`: not such a request.
+fn agent_page(context: &ProxyContext, request: &Request<Body>) -> Option<Response> {
+    let uri = request.uri();
+    if uri.scheme().is_none() || !uri.path().starts_with(crate::services::agent_pages::ROUTE) {
+        return None;
+    }
+    let Some(identity) =
+        tunnel::proxy_token(request.headers()).and_then(|token| context.tokens.agent_for(&token))
+    else {
+        return Some(
+            Response::builder()
+                .status(StatusCode::PROXY_AUTHENTICATION_REQUIRED)
+                .header(
+                    axum::http::header::PROXY_AUTHENTICATE,
+                    "Basic realm=\"nandi\"",
+                )
+                .body(Body::empty())
+                .unwrap_or_default(),
+        );
+    };
+    let agent = crate::services::pilots::browser::agent_of_identity(&identity).unwrap_or(&identity);
+    let answer = crate::services::agent_pages::serve_own(agent, request.method(), &uri.to_string());
+    Some(answer.unwrap_or_else(|| {
+        Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .body(Body::from("Only this agent's own pages"))
+            .unwrap_or_default()
+    }))
+}
+
 /// Serves `router`, plus CONNECT tunnels (which can't be routed by path).
 async fn serve(
     listener: tokio::net::TcpListener,
@@ -695,6 +728,8 @@ async fn serve(
         async move {
             if request.method() == Method::CONNECT {
                 Ok::<_, Infallible>(tunnel::handle_connect(context, request).await)
+            } else if let Some(page) = agent_page(&context, &request) {
+                Ok(page)
             } else {
                 router.oneshot(request).await
             }

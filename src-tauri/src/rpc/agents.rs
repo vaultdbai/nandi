@@ -23,6 +23,10 @@ super::commands! {
     /// (`ports:`), each with its URL
     fn get_agent_ports(agent_id: String) -> Vec<PortMapping> => Ok(agent_ports::mappings(&agent_id));
 
+    /// The address of the agent's pages (`pages/index.html` in its work
+    /// folder), when it has written one
+    fn get_agent_pages_url(agent_id: String) -> Option<String> => Ok(crate::services::agent_pages::index_url(&agent_id));
+
     /// Restarts the agent's runtime container; returns its ID
     fn restart_agent(state, agent_id: String) -> String => agents::restart_agent(&state, &agent_id).await;
 

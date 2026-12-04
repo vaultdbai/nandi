@@ -64,6 +64,18 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Needs relay:** no
 - **Status:** Shipped (0.3.6)
 
+### RT-34 — Show results as a web page (agent pages)
+
+- **What:** An agent writes pages into `pages/` in its work folder and calls `show_page`. Nandi serves them read-only at `http://127.0.0.1:<web port>/pages/<agent>/<page token>/...`. The agent's browser pilot may open its own pages; nothing else on the computer. The agent's Settings › Image has **Open its pages** once `pages/index.html` exists.
+- **Where:** `src-tauri/src/services/agent_pages.rs` (`page_token`, `resolve`, `respond`, `CSP`, `own_page`, `show`, `index_url`), `http/mod.rs` (`/pages/{*rest}`), `http/auth.rs` (`is_agent_page`), `services/egress/mod.rs` (`agent_page`), `services/pilots/browser.rs` (`call`), `services/orchestrator/{llm_step,tool_calls}.rs` (`show_page`), `runtime.rs` (the folder), `rpc/agents.rs` (`get_agent_pages_url`), `src/components/agents/AgentPagesLink.tsx`, `src/lib/open-local-page.ts`.
+- **Preconditions:** Docker running; a native agent with `write_file`, and one with the `browser` pilot.
+- **Steps:** 1. Ask the agent to "show the results as a web page". 2. Open the link. 3. Change one letter of the token. 4. Put `../`, `%2e%2e/` or a symlink to a file outside in the path. 5. In the page, add `<script>fetch('https://example.com')</script>` and `<img src="https://example.com/x.png">`. 6. With the browser pilot, ask it to open its page, then to open another agent's page URL and `http://127.0.0.1:<web port>/`. 7. Settings › Image › **Open its pages**.
+- **Expected:** 1. It writes `pages/index.html` and calls `show_page`, which returns the address. 2. The page loads. 3. "No such page" (404). 4. 403 or 404, never the file. 5. The browser console shows both blocked by the CSP. 6. Its own page opens with no question; the others are refused. 7. The page opens in the system browser.
+- **Edge / negative cases:** `POST` is refused (405); a file over 20 MB is refused; an unknown file type downloads as `application/octet-stream`; with the web server off, `show_page` says pages can't be shown right now.
+- **Automation:** Covered by: `services/agent_pages.rs` tests (own pages and their types, traversal and encoded traversal refused, a symlink or junction out refused, a wrong token and another agent's token open nothing, read-only, the strict policy on every answer, only the agent's own URLs count, `show_page` answers), `http/mod.rs` (`agent_pages_answer_by_their_own_token_with_the_strict_policy`) | Layer: unit + api | Gap: no test opens a page in a real browser.
+- **Needs relay:** no
+- **Status:** Shipped (0.3.6)
+
 ### RT-18 — Download the pinned sandbox image from GitHub's container registry
 
 - **What:** Both of Nandi's sandbox images are published to `ghcr.io/vaultdbai/nandi-runtime` and `ghcr.io/vaultdbai/nandi-harness` by `.github/workflows/images.yml`. The app pulls the tag pinned to its sandbox version (`sandbox-6`, from `runtime::SANDBOX_VERSION`), never `latest`. A run, a connector or the harness Test button that needs a missing image starts the download by itself and waits; **Download now** starts it ahead of time. Its size comes from the registry before the pull; progress is bytes of that size.

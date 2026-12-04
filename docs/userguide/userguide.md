@@ -412,6 +412,15 @@ An agent's tools run in a container. In the agent's **Settings › Image**, or w
 
 **Ports to open.** If the agent runs something you want to open, such as a dev server on port 3000, type the port under **Ports to open** (up to 5, for example `3000, 8080`). Nandi opens each on this computer only (127.0.0.1), never on your network. If the port is taken, Nandi picks a free one. While the agent runs, Settings shows where to go: "Container 3000 → http://127.0.0.1:53124", with **Open**.
 
+### Show results as a web page
+
+Ask an agent to "show the results as a web page". It writes the page into a `pages` folder in its work folder and gives you the link, or opens it in its browser if it has one.
+
+- The link opens on this computer only (`http://127.0.0.1:...`). It has a secret part, so another agent or another person can't guess it.
+- Pages are read-only. They can't reach the internet or send anything anywhere: everything they show comes from the agent's folder.
+- An agent's browser may open its own pages, and nothing else on your computer.
+- In the agent's **Settings › Image**, **Open its pages** opens them again later.
+
 ### Turn limits, memory, and self-checks
 
 Recent releases add a few behaviours you control from `agent.md`:

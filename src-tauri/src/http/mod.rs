@@ -1,6 +1,7 @@
 //! Web transport: commands (`POST /api/rpc/{name}`), the trigger receivers,
-//! emergency data, events (`/ws`) and the frontend (`/`), all behind token
-//! auth. A thin adapter over `rpc/` and `services/`. No Tauri types here.
+//! emergency data, events (`/ws`), agents' pages (`/pages/`, gated by each
+//! agent's page token: `services::agent_pages`) and the frontend (`/`), all
+//! behind token auth. A thin adapter over `rpc/` and `services/`. No Tauri types here.
 //!
 //! Binds `127.0.0.1:0` (a random free port) by default; `0.0.0.0` only
 //! with an explicit `--server`.
@@ -15,9 +16,11 @@ pub mod ws;
 use std::net::SocketAddr;
 
 use axum::extract::DefaultBodyLimit;
+use axum::http::{Method, Uri};
 use axum::middleware;
+use axum::response::Response;
 use axum::routing::get;
-use axum::Router;
+use axum::{Extension, Router};
 
 use crate::services::AppState;
 use auth::WebToken;
@@ -33,10 +36,17 @@ pub fn router(state: AppState, token: WebToken) -> Router {
             rpc::api().merge(triggers::api()).merge(recovery::api()),
         )
         .route("/ws", get(ws::handler))
+        .route("/pages/{*rest}", get(pages).head(pages))
         .fallback(static_files::handler)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(Extension(token.clone()))
         .layer(middleware::from_fn_with_state(token, auth::require_token))
         .with_state(state)
+}
+
+/// An agent's page: read-only, checked against its page token
+async fn pages(Extension(token): Extension<WebToken>, method: Method, uri: Uri) -> Response {
+    crate::services::agent_pages::serve_path(token.as_str(), &method, uri.path())
 }
 
 /// Binds and starts serving in the background. Records the bound port in
@@ -51,6 +61,7 @@ pub async fn serve(
         .map_err(|e| format!("Web server could not bind {bind}: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     state.set_http_port(addr.port());
+    crate::services::agent_pages::init(token.as_str(), addr.port());
 
     let app = router(state.clone(), token);
     state.runtime().spawn(async move {
@@ -99,6 +110,33 @@ mod tests {
 
     async fn json(response: axum::response::Response) -> serde_json::Value {
         serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn agent_pages_answer_by_their_own_token_with_the_strict_policy() {
+        let (_, app) = app();
+        // No web token needed, but a wrong page token opens nothing
+        let response = app
+            .clone()
+            .oneshot(get("/pages/writer/00000000000000000000000000000000/"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response.headers()[header::CONTENT_SECURITY_POLICY],
+            crate::services::agent_pages::CSP
+        );
+        // The pages route never leads into the API
+        let token = crate::services::agent_pages::page_token(TOKEN, "writer");
+        let sneaky = format!("/pages/writer/{token}/..%2F..%2F..%2Fapi%2Frpc%2Flist_agents");
+        let response = app.clone().oneshot(get(&sneaky)).await.unwrap();
+        assert_ne!(response.status(), StatusCode::OK);
+        // And writing is refused
+        let post = Request::post(format!("/pages/writer/{token}/index.html"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(post).await.unwrap();
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[tokio::test]

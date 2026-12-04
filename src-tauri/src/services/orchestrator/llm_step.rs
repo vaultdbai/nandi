@@ -223,6 +223,14 @@ pub(super) async fn llm_step(
                     tools.push(spec);
                 }
             }
+            // Its own pages: an agent that writes files can show them
+            if tools.iter().any(|t| t.name == "write_file")
+                && !tools
+                    .iter()
+                    .any(|t| t.name == crate::services::agent_pages::SHOW_PAGE)
+            {
+                tools.push(crate::services::agent_pages::spec());
+            }
             // Mail (read-only, on the host), for an agent the user let read it
             if let Some(state) = app_state(deps) {
                 for spec in email::tool::offered(&state, &skill.id, &skill.connectors) {

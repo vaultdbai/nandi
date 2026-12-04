@@ -2,9 +2,8 @@ import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { openUrl } from '@tauri-apps/plugin-opener'
-import { client, isDesktop } from '@/lib/client'
-import { logger } from '@/lib/logger'
+import { client } from '@/lib/client'
+import { openLocalPage } from '@/lib/open-local-page'
 import { parsePorts } from './agent-ports-model'
 
 /**
@@ -70,13 +69,7 @@ export function AgentPortsField({
             href={mapping.url}
             onClick={event => {
               event.preventDefault()
-              if (!isDesktop()) {
-                window.open(mapping.url, '_blank', 'noopener,noreferrer')
-                return
-              }
-              openUrl(mapping.url).catch((error: unknown) => {
-                logger.warn('Failed to open a port', { error })
-              })
+              openLocalPage(mapping.url)
             }}
           >
             {t('agentPage.ports.open')}
