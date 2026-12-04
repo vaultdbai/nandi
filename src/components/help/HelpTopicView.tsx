@@ -37,7 +37,7 @@ export function HelpTopicView({
     <div className="flex flex-col gap-2" data-testid={`help-topic-${topic.id}`}>
       <h3 className="text-sm font-semibold">{t(keys.title)}</h3>
       <div className="text-sm">
-        <MarkdownContent content={t(keys.answer)} />
+        <MarkdownContent content={t(keys.answer, topic.values)} />
       </div>
       {topic.links.length > 0 && (
         <div className="flex flex-wrap gap-1.5">

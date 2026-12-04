@@ -225,3 +225,27 @@ fn no_problems_changes_nothing() {
     let same = with_problems(plain.clone(), Vec::new(), ALL);
     assert_eq!(same, plain);
 }
+
+#[test]
+fn a_fix_names_this_home_s_own_docker_names() {
+    let topic = topics()
+        .into_iter()
+        .find(|t| t.id == "network-create-failed")
+        .expect("the topic");
+    assert_eq!(
+        topic.values["agentsNetwork"],
+        crate::utils::nandi_config::per_home_name("nandi-agents")
+    );
+    assert_eq!(topic.values["harnessNetwork"], "nandi-harness");
+    // Every locale quotes the names through the values, never hard-coded
+    for language in ["en", "fr", "es", "ar", "ja"] {
+        let path = format!("{}/../locales/{language}.json", env!("CARGO_MANIFEST_DIR"));
+        let words: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let answer = words["help.topics.network-create-failed.answer"]
+            .as_str()
+            .unwrap();
+        assert!(answer.contains("{{agentsNetwork}}"), "{language}");
+        assert!(!answer.contains("`nandi-agents`"), "{language}");
+    }
+}

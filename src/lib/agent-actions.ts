@@ -73,21 +73,26 @@ export async function sendAgentMessage(
   agentId: string,
   text: string,
   attachments: AttachmentInfo[] = []
-): Promise<void> {
+): Promise<boolean> {
   const state = useAgentStore.getState()
   if (!state.agents[agentId]) await loadAgent(agentId)
   const conversationId =
     useAgentStore.getState().agents[agentId]?.conversationId ??
     `agent:${agentId}`
 
-  await sendOptimistically(conversationId, text, attachments, messageId =>
-    client.sendMessage(
-      agentId,
-      text,
-      attachments.map(a => a.id),
-      messageId
-    )
+  const sent = await sendOptimistically(
+    conversationId,
+    text,
+    attachments,
+    messageId =>
+      client.sendMessage(
+        agentId,
+        text,
+        attachments.map(a => a.id),
+        messageId
+      )
   )
+  return sent !== null
 }
 
 /**

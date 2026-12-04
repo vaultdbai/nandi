@@ -3,7 +3,13 @@ import type { HomeRow } from '@/components/home/home-model'
 import type { InboxItem } from '@/components/inbox/inbox-model'
 import type { GatewayAssignment, WorkItem } from '@/lib/bindings'
 import { assignmentItem } from '@/components/inbox/inbox-model'
-import { buildTray, homeTrayRow, inboxTrayRow, TRAY_LIMITS } from './tray-model'
+import {
+  approvalTrayLabel,
+  buildTray,
+  homeTrayRow,
+  inboxTrayRow,
+  TRAY_LIMITS,
+} from './tray-model'
 
 const NOW = 1_000_000_000
 
@@ -63,10 +69,7 @@ describe('inboxTrayRow', () => {
   it('lets a tool approval be decided in place, and opens its chat', () => {
     const row = inboxTrayRow(approval)
     expect(row.tone).toBe('needsYou')
-    expect(row.label).toEqual({
-      key: 'tray.approval',
-      values: { tool: 'shell' },
-    })
+    expect(row.label).toEqual({ key: 'tray.approvalTool.shell' })
     expect(row.meta).toEqual({ text: 'Writer' })
     expect(row.view).toEqual({
       kind: 'inbox-thread',
@@ -79,6 +82,19 @@ describe('inboxTrayRow', () => {
     expect(inboxTrayRow(noModel).view).toEqual({
       kind: 'settings',
       section: 'models',
+    })
+  })
+
+  it('names an approval in words, never by its raw tool name', () => {
+    expect(approvalTrayLabel('connector_access')).toEqual({
+      key: 'tray.approvalTool.connector_access',
+    })
+    expect(approvalTrayLabel('delegate_to_agent')).toEqual({
+      key: 'tray.approvalTool.delegate_to_agent',
+    })
+    expect(approvalTrayLabel('github__get_file')).toEqual({
+      key: 'tray.approval',
+      values: { tool: 'Get file' },
     })
   })
 

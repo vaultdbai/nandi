@@ -72,6 +72,31 @@ const INBOX: View = { kind: 'inbox' }
 const key = (k: string, values?: Record<string, string | number>): NavLabel =>
   values ? { key: k, values } : { key: k }
 
+/** Tools whose approval has its own line (`tray.approvalTool.<tool>`) */
+const APPROVAL_TOOLS = new Set([
+  'connector_access',
+  'delegate_to_agent',
+  'shell',
+  'write_file',
+  'read_file',
+  'list_dir',
+])
+
+/**
+ * "Allow …?" in words, never a raw tool name: a known tool's own line,
+ * else its name as words (`github__get_file` → "Get file")
+ */
+export function approvalTrayLabel(tool: string): NavLabel {
+  if (APPROVAL_TOOLS.has(tool)) return key(`tray.approvalTool.${tool}`)
+  const at = tool.indexOf('__')
+  const name = (at > 0 ? tool.slice(at + 2) : tool)
+    .replace(/[_-]+/g, ' ')
+    .trim()
+  return key('tray.approval', {
+    tool: name.charAt(0).toUpperCase() + name.slice(1),
+  })
+}
+
 const STATUS_TONES: Record<ActivityStatus, TrayTone> = {
   running: 'working',
   waiting: 'needsYou',
@@ -98,7 +123,7 @@ export function inboxTrayRow(item: InboxItem, now = 0): TrayRow {
       return row(key('tray.noModel'))
     case 'approval':
       return {
-        ...row(key('tray.approval', { tool: item.approval.tool })),
+        ...row(approvalTrayLabel(item.approval.tool)),
         meta: { text: item.agentName },
         approval: {
           agentId: item.approval.agentId,
