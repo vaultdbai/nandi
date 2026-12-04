@@ -15,6 +15,7 @@ import { useChats } from '@/hooks/useChats'
 import { useChatPinsStore } from '@/store/chat-pins-store'
 import { useAgentNames } from '@/hooks/useHome'
 import { useDelegation } from '@/hooks/useDelegation'
+import { useOwnInstanceId } from '@/hooks/useRelay'
 import {
   downloadText,
   exportFilename,
@@ -102,7 +103,13 @@ export function AllActivityView({
   const dateFrom = queryStart(filters.range, now)
   const runs = useRuns(dateFrom === undefined ? {} : { dateFrom }, 0, RUNS_READ)
   const delegation = useDelegation()
-  const all = activityRows(runs.data?.rows ?? [], delegation.history, agentName)
+  const ownInstance = useOwnInstanceId()
+  const all = activityRows(
+    runs.data?.rows ?? [],
+    delegation.history,
+    agentName,
+    ownInstance
+  )
   const rows = filterActivity(all, filters, now)
   const facets = activityFacets(all)
   const summary = activitySummary(rows)
@@ -129,7 +136,7 @@ export function AllActivityView({
         dateFrom === undefined ? {} : { dateFrom }
       )
       const exported = filterActivity(
-        activityRows(allRuns, delegation.history, agentName),
+        activityRows(allRuns, delegation.history, agentName, ownInstance),
         filters,
         Date.now()
       )

@@ -14,6 +14,7 @@ import { buildHomeFeed, RECENT_WINDOW_MS } from '@/components/home/home-model'
 import { useAgents } from '@/hooks/useAgents'
 import { useDelegation } from '@/hooks/useDelegation'
 import { useInbox } from '@/hooks/useInbox'
+import { useOwnInstanceId } from '@/hooks/useRelay'
 import { useRuns } from '@/hooks/useRuns'
 import { useWork } from '@/hooks/useWork'
 
@@ -39,8 +40,14 @@ export function useRecentActivity(): {
   const runs = useRuns({ dateFrom: since }, 0, HOME_RUNS)
   const delegation = useDelegation()
   const agentName = useAgentNames()
+  const ownInstance = useOwnInstanceId()
   return {
-    rows: activityRows(runs.data?.rows ?? [], delegation.history, agentName),
+    rows: activityRows(
+      runs.data?.rows ?? [],
+      delegation.history,
+      agentName,
+      ownInstance
+    ),
     isPending: runs.isPending,
   }
 }
