@@ -153,18 +153,13 @@ pub(super) async fn run_call(
                     };
                     let source =
                         thread_source.unwrap_or_else(|| requests::tool::source_of(data_run));
-                    // Doing a step of a plan: what it starts waits for the user
-                    let in_self_step = requests::self_step::is_conversation(&ctx.conversation_id)
-                        || request_step(deps, &ctx.run_id).await.is_some();
-                    requests::tool::call(
-                        &state,
-                        source,
-                        thread,
-                        in_self_step,
-                        &call.tool,
-                        &call.args,
-                    )
-                    .await
+                    // Doing a step of a plan, or started by a trigger (the
+                    // mail check reads mail too): what it starts waits for the user
+                    let unattended = requests::self_step::is_conversation(&ctx.conversation_id)
+                        || request_step(deps, &ctx.run_id).await.is_some()
+                        || requests::tool::unattended(run_source(deps, &ctx.run_id).await);
+                    requests::tool::call(&state, source, thread, unattended, &call.tool, &call.args)
+                        .await
                 }
                 None => ToolOutcome {
                     result: format!("Tool '{}' is not available right now", call.tool),

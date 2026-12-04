@@ -260,7 +260,7 @@ describe('Inbox: the user’s to-dos', () => {
     await user.click(within(jump).getByRole('button', { name: /Reminders/ }))
   })
 
-  it('hands one to an agent and opens its chat', async () => {
+  it('hands one to an agent and opens its child chat', async () => {
     const user = userEvent.setup()
     serve([todo()])
     mocked.listAgents = ok([
@@ -271,7 +271,7 @@ describe('Inbox: the user’s to-dos', () => {
     const hand = ok({
       todo: todo({ runId: 'r1', assignedAgent: 'writer' }),
       agentId: 'writer',
-      conversationId: 'agent:writer',
+      conversationId: 'child:todo-1',
     })
     mocked.handTodoToAgent = hand
     render(<Inbox />)
@@ -287,9 +287,8 @@ describe('Inbox: the user’s to-dos', () => {
     expect(hand).toHaveBeenCalledWith('todo-1', 'writer')
     await vi.waitFor(() =>
       expect(useNavigationStore.getState().current).toEqual({
-        kind: 'agent',
-        agentId: 'writer',
-        tab: 'chat',
+        kind: 'nandi',
+        conversationId: 'child:todo-1',
       })
     )
   })

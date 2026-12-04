@@ -86,9 +86,9 @@ pub fn keep_one(mut plan: ActionPlan) -> ActionPlan {
 
 /// Whether a work tool call waits for the user's approval instead of
 /// acting: work from outside, anything in an intake thread, and anything
-/// from a run doing a Nandi step. Pure.
-pub fn must_queue(source: RequestSource, in_thread: bool, in_self_step: bool) -> bool {
-    super::tool::from_outside(source) || in_thread || in_self_step
+/// from a run the user isn't in (a Nandi step, a trigger). Pure.
+pub fn must_queue(source: RequestSource, in_thread: bool, unattended: bool) -> bool {
+    super::tool::from_outside(source) || in_thread || unattended
 }
 
 /// The step's message: what to do, and the Request it is part of. Pure.

@@ -206,7 +206,8 @@ export function TodoContextDetails({
 
 /**
  * Hand to an agent: Nandi first, then the person's agents that can run.
- * The agent gets "Please do this: …" in its chat, which opens.
+ * Nandi gets "Please do this: …" in the to-do's Ask chat; another agent
+ * in a child chat of it. That chat opens.
  */
 export function HandToAgent({ todo }: { todo: GatewayAssignment }) {
   const { t } = useTranslation()
@@ -224,7 +225,7 @@ export function HandToAgent({ todo }: { todo: GatewayAssignment }) {
           open(
             handed.agentId === DEFAULT_AGENT
               ? { kind: 'inbox-thread', conversationId: handed.conversationId }
-              : { kind: 'agent', agentId: handed.agentId, tab: 'chat' }
+              : { kind: 'nandi', conversationId: handed.conversationId }
           ),
         onError: error => toast.error(rawError(error)),
       }
