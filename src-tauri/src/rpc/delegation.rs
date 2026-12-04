@@ -2,6 +2,7 @@
 
 use crate::services::a2a;
 use crate::services::a2a::{AgentDelegationSettings, TaskResult};
+use crate::services::domain::automation::Automation;
 use crate::services::domain::AgentCard;
 use serde_json::Value;
 
@@ -26,4 +27,13 @@ super::commands! {
     fn get_agent_delegation(state, agent_id: String) -> AgentDelegationSettings => a2a::get_agent_delegation(&state, &agent_id).await;
 
     fn set_agent_delegation(state, agent_id: String, settings: AgentDelegationSettings) -> () => a2a::set_agent_delegation(&state, &agent_id, settings).await;
+
+    /// The person's standing hand-offs ("work like this goes to that agent")
+    fn list_automations(state) -> Vec<Automation> => Ok(a2a::automations::list(state.store()));
+
+    /// The person adds a standing hand-off. No tool the model calls does this.
+    fn add_automation(state, work: String, agent_id: String) -> Automation => a2a::automations::add(&state, work, agent_id).await;
+
+    /// The person removes a standing hand-off
+    fn remove_automation(state, id: String) -> () => a2a::automations::remove(&state, id).await;
 }

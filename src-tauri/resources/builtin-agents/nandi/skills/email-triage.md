@@ -52,7 +52,7 @@ Keep the notes current as you go, like the email check does:
 When an email shows work the user would want done (a bill to pay, a form to send, a colleague's ask):
 
 1. `work_open`: if it's going or queued, add the news with `work_update`.
-2. Otherwise offer to start it. If the user agrees, plan a `delegate` step with `plan_set` and call `work_start` with what, for whom, by when, the `source` ("Lena Park, 2026-11-03, 'Q3 evidence'") and the `message_id`. It's screened for phishing first.
+2. If it matches "Work the user automated", hand it on as that says. Otherwise offer to hand it over or start it. If the user agrees, plan a `delegate` step with `plan_set` and call `work_start` with what, for whom, by when, the `source` ("Lena Park, 2026-11-03, 'Q3 evidence'") and the `message_id`. It's screened for phishing first.
 3. For a bill, read `pay-a-bill`. For something an agent or a person should do, read `delegate-work`.
 
 Never pay, reply or forward on the user's behalf.

@@ -27,6 +27,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { useAgents } from '@/hooks/useAgents'
+import { AlwaysHandDialog } from './AlwaysHand'
 import { useAgentNames } from '@/hooks/useHome'
 import { useAddTodo, useHandTodo, useReopenTodo } from '@/hooks/useInbox'
 import { useViewOpener } from '@/hooks/useViewOpener'
@@ -213,6 +214,7 @@ export function HandToAgent({ todo }: { todo: GatewayAssignment }) {
   const { t } = useTranslation()
   const { open } = useViewOpener()
   const hand = useHandTodo()
+  const [always, setAlways] = useState(false)
   const { data: agents = [] } = useAgents()
   const nandi = agents.find(isDefaultAgent)
   // An agent that failed to load can't take work
@@ -248,7 +250,24 @@ export function HandToAgent({ todo }: { todo: GatewayAssignment }) {
             {agent.name}
           </DropdownMenuItem>
         ))}
+        {others.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setAlways(true)}>
+              {t('inbox.todo.always.open')}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
+      {always && (
+        <AlwaysHandDialog
+          todo={todo}
+          agents={others}
+          open={always}
+          onOpenChange={setAlways}
+          onHand={give}
+        />
+      )}
     </DropdownMenu>
   )
 }

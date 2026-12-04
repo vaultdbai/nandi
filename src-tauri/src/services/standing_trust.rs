@@ -13,6 +13,7 @@
 //! | Trackers always allowed  | `browser_tracker_grants` (state.db)        | `remove_tracker_grant`        |
 //! | Pilot capabilities       | `consent.*` (state.db `local_settings`)    | `revoke_pilot_capability`     |
 //! | My Nandi browser's profile | `consent.<agent>.browser.profile`        | `set_agent_browser_profile` none |
+//! | Work handed on by itself | `settings.yaml` `delegation.automations`   | `remove_automation`           |
 
 use serde::Serialize;
 use specta::Type;
@@ -85,6 +86,8 @@ pub struct TrustOverview {
     pub trackers: Vec<TrackerGrant>,
     pub pilots: Vec<PilotTrust>,
     pub browser_profiles: Vec<ProfileTrust>,
+    /// Work like this goes to that agent without a yes each time
+    pub automations: Vec<crate::services::domain::automation::Automation>,
 }
 
 /// Gathers every standing yes from where it is kept
@@ -154,6 +157,7 @@ pub async fn overview(state: &AppState) -> Result<TrustOverview, String> {
         trackers: trackers::granted(state).await?,
         pilots,
         browser_profiles,
+        automations: crate::services::a2a::automations::list(state.store()),
     })
 }
 

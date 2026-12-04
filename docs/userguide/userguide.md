@@ -322,7 +322,8 @@ Nandi keeps your to-do list. When it reads your mail, your calendar or a chat, i
 On Home, your to-dos sit in three groups: **Do now**, **Check and close** and **Reminders**, soonest first. Red is overdue, amber is due within two days. A reminder has a bell and its date first; it rings in the last three days and only then counts in the Home badge. Each card says where it came from, and links to what Nandi already prepared for it, such as a payment waiting for your approval.
 
 - **Done** marks it done; **Done with a note** lets you say what you did. **Done recently** keeps the last week, with **Undo**.
-- **Hand to an agent** gives it to Nandi or one of your agents: its chat opens with "Please do this: …". While it works, the to-do shows under Working in the tray; when it's finished, it comes back with "finished: mark done?" so you check the result.
+- **Hand to an agent** gives it to Nandi or one of your agents: a chat opens with "Please do this: …" (for another agent, a child chat of the to-do's chat). While it works, the to-do shows under Working in the tray; when it's finished, it comes back with "finished: mark done?" so you check the result.
+- **Always hand work like this…** tells Nandi to hand that kind of work to an agent from now on, without asking. Nandi hands on only work you set up this way; the rest stays a to-do. The agent still asks before it sends, pays or posts. Settings › Trust lists these and removes them. An email can never add one.
 - The tray on the right lists the same to-dos one line each, with a small due chip.
 
 Every add, hand-off, done and undo is in **Decisions**. To-dos need no relay.

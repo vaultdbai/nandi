@@ -11,6 +11,7 @@ use super::*;
 use crate::db;
 use crate::engine::CANNED_SCRIPT_KEY;
 use crate::model::{RunStatus, RunSummary};
+use crate::services::builtin_agents::DEFAULT_AGENT;
 use crate::services::chat;
 use crate::services::orchestrator::OrchestratorCommand;
 
@@ -407,4 +408,257 @@ async fn a_childs_approval_is_its_own_and_leaves_the_parents_agent_free() {
             .is_err()
     );
     state.shutdown();
+}
+
+/// What a trigger or a check read is untrusted: handing work on from
+/// such a run asks first, even for an agent whose agent.md lets it
+/// delegate without asking, and no child starts before the yes
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_delegate_call_from_a_trigger_run_waits_for_approval_and_starts_no_child() {
+    use crate::model::SourceType;
+    use crate::services::orchestrator::{RunSource, PRIORITY_SCHEDULED};
+
+    let state = AppState::for_tests(vec![]);
+    scripts(
+        &state,
+        json!({ "lead": delegating(vec![delegate("summarize", "the paper", None)]) }),
+    )
+    .await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+
+    for source_type in [SourceType::Cron, SourceType::Email] {
+        let conversation = state
+            .db()
+            .call(|conn| db::ensure_agent_conversation(conn, "lead"))
+            .await
+            .unwrap();
+        let sent = chat::submit(
+            state.orchestrators(),
+            "lead",
+            conversation.clone(),
+            format!("Mail check ({source_type:?})"),
+            vec![],
+            None,
+            RunSource {
+                source_type,
+                source_id: Some("mail-check".into()),
+                source_label: Some("Mail check".into()),
+                priority: PRIORITY_SCHEDULED,
+            },
+        )
+        .await
+        .unwrap();
+        until_status(&state, &sent.run_id, RunStatus::AwaitingApproval).await;
+
+        let pending = state
+            .db()
+            .call(|conn| db::pending_approvals(conn, None))
+            .await
+            .unwrap();
+        assert_eq!(pending.len(), 1, "{source_type:?}");
+        assert_eq!(pending[0].tool, "delegate_to_agent");
+        assert!(child_chats(&state, &conversation).await.is_empty());
+        assert!(history::list(state.db(), 10).await.unwrap().is_empty());
+
+        state
+            .orchestrators()
+            .send(
+                "lead",
+                OrchestratorCommand::Cancel {
+                    run_id: sent.run_id.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        until_status(&state, &sent.run_id, RunStatus::Cancelled).await;
+    }
+    state.shutdown();
+}
+
+/// "Hand to <agent>" on a to-do: the person's click is the approval. The
+/// agent works in a child chat of the to-do's Ask chat, and the to-do
+/// follows that run
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn handing_a_todo_to_an_agent_starts_a_child_chat_linked_to_it() {
+    use crate::services::domain::todo::{NewTodo, TodoKind, TodoRefs, TodoSource};
+    use crate::services::gateway::todos;
+    use crate::services::inbox::item::InboxItemRef;
+
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({})).await;
+    save_agent(&state, "writer", &provider("write"));
+    let todo = NewTodo::new(
+        "Reply to Lena about the Q3 evidence",
+        TodoKind::Do,
+        None,
+        TodoSource::Email,
+        TodoRefs {
+            source: Some("m1#1"),
+            related: None,
+        },
+        db::now_ms(),
+        &chrono::Utc,
+    )
+    .unwrap();
+    let added = todos::add(&state, todo, todos::Actor::User).await.unwrap();
+    let id = added.todo.task_id.clone();
+
+    let handed = todos::hand_off(&state, id.clone(), "writer".into())
+        .await
+        .unwrap();
+    assert_eq!(handed.conversation_id, todos::child_chat_id(&id));
+    assert_eq!(handed.conversation_id, format!("child:{id}"));
+    let thread = InboxItemRef::Assignment {
+        task_id: id.clone(),
+    }
+    .conversation_id();
+    assert_eq!(
+        child_chats(&state, &thread).await,
+        [handed.conversation_id.clone()]
+    );
+    let child = child_run(&state, &handed.conversation_id).await;
+    assert_eq!(child.agent_id, "writer");
+    assert_eq!(
+        handed.todo.run_id.as_deref(),
+        Some(child.id.as_str()),
+        "the to-do follows the child's run"
+    );
+    assert_eq!(handed.todo.assigned_agent.as_deref(), Some("writer"));
+    // Watch-only, like every child chat
+    assert!(
+        chat::send_chat_message(&state, handed.conversation_id, "hi".into(), vec![], None)
+            .await
+            .is_err()
+    );
+    state.shutdown();
+}
+
+const NANDI: &str = "delegation_outbound: true\naccepts_delegation: true\nrequires_approval: [delegate_to_agent, write_file]\nmiddlewares: []\n";
+
+/// An email-started run of Nandi's that ran `steps`, once it ended
+async fn email_run(state: &AppState, text: &str) -> RunSummary {
+    use crate::model::SourceType;
+    use crate::services::orchestrator::{RunSource, PRIORITY_SCHEDULED};
+    let conversation = state
+        .db()
+        .call(|conn| db::ensure_agent_conversation(conn, DEFAULT_AGENT))
+        .await
+        .unwrap();
+    let sent = chat::submit(
+        state.orchestrators(),
+        DEFAULT_AGENT,
+        conversation,
+        text.to_string(),
+        vec![],
+        None,
+        RunSource {
+            source_type: SourceType::Email,
+            source_id: Some("email".into()),
+            source_label: Some("New mail".into()),
+            priority: PRIORITY_SCHEDULED,
+        },
+    )
+    .await
+    .unwrap();
+    until_status(state, &sent.run_id, RunStatus::Completed).await;
+    run(state, &sent.run_id).await
+}
+
+/// No automation: what mail asks for becomes the person's to-do, and
+/// nothing is handed on
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mail_with_no_automation_becomes_a_todo_and_no_child() {
+    use crate::services::gateway::todos;
+    let state = AppState::for_tests(vec![]);
+    scripts(
+        &state,
+        json!({ DEFAULT_AGENT: [
+            { "text": "Noting it.", "toolCalls": [{ "tool": "todo_add", "result": "unused", "args": {
+                "text": "Pay the Acme invoice", "kind": "do", "source": "email", "source_ref": "m1#1"
+            } }] },
+            { "text": "One to-do." }
+        ] }),
+    )
+    .await;
+    save_agent(&state, DEFAULT_AGENT, NANDI);
+    save_agent(&state, "bookkeeper", &provider("pay"));
+
+    email_run(&state, "New mail: Acme invoice 42").await;
+    let listed = todos::list(&state).await.unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].request, "Pay the Acme invoice");
+    assert!(
+        child_chats(&state, &db::agent_conversation_id(DEFAULT_AGENT))
+            .await
+            .is_empty()
+    );
+    assert!(history::list(state.db(), 10).await.unwrap().is_empty());
+    state.shutdown();
+}
+
+/// A rule the person set: Nandi hands matching mail on without asking,
+/// and the child is told which rule and which email
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mail_matching_an_automation_is_handed_on_without_asking() {
+    let state = AppState::for_tests(vec![]);
+    save_agent(&state, DEFAULT_AGENT, NANDI);
+    save_agent(&state, "bookkeeper", &provider("pay"));
+    let rule = automations::add(
+        &state,
+        "Supplier invoices to pay".into(),
+        "bookkeeper".into(),
+    )
+    .await
+    .unwrap();
+    let call = json!({ "tool": "delegate_to_agent", "result": "unused", "args": {
+        "capability": "pay", "target": "bookkeeper", "automation": rule.id,
+        "source": "Acme billing, 2026-12-03, 'Invoice 42'",
+        "input": { "text": "Pay Acme invoice 42 by Friday" }
+    } });
+    scripts(&state, json!({ DEFAULT_AGENT: delegating(vec![call]) })).await;
+
+    let parent = email_run(&state, "New mail: Acme invoice 42").await;
+    let pending = state
+        .db()
+        .call(|conn| db::pending_approvals(conn, None))
+        .await
+        .unwrap();
+    assert!(pending.is_empty(), "no approval: {pending:?}");
+    let chats = child_chats(&state, &db::agent_conversation_id(DEFAULT_AGENT)).await;
+    assert_eq!(chats.len(), 1);
+    let child = child_run(&state, &chats[0]).await;
+    assert_eq!(child.agent_id, "bookkeeper");
+    // The child is told the rule and the email; the call keeps the rule
+    assert!(
+        child.input.contains(&format!("[{}]", rule.id)) && child.input.contains("Invoice 42"),
+        "{}",
+        child.input
+    );
+    let results = delegate_results(&state, &parent.id).await;
+    assert!(!results[0].1, "{results:?}");
+    state.shutdown();
+}
+
+/// Only the person's command adds a rule: no tool a model can call does
+#[test]
+fn no_tool_a_model_calls_writes_an_automation() {
+    let mut names: Vec<String> = crate::services::tools::builtin::builtin_tools()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    names.extend(
+        crate::services::requests::tool::offered(DEFAULT_AGENT)
+            .into_iter()
+            .map(|t| t.name),
+    );
+    names.push(tool::spec().name);
+    names.push(tool::ask_requester_spec().name);
+    assert!(
+        names.iter().all(|name| !name.contains("automation")),
+        "{names:?}"
+    );
+    // The delegate tool only names a rule; it can't make one
+    let schema = tool::spec().input_schema.to_string();
+    assert!(schema.contains("automation"));
 }

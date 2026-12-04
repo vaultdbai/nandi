@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   approvalClock,
+  approvalSource,
   approvalSummary,
   delegateWho,
   minutes,
@@ -181,5 +182,14 @@ describe('delegation approvals', () => {
       target: 'i-zed/gateway',
     })
     expect(delegateWho(stranger.values, name, label)).toBe('i-zed')
+  })
+
+  it('say which email or event the work came from', () => {
+    const from = 'Acme billing, 2026-12-03, Invoice 42'
+    expect(approvalSource('delegate_to_agent', { ...args, source: from })).toBe(
+      from
+    )
+    expect(approvalSource('delegate_to_agent', args)).toBeNull()
+    expect(approvalSource('shell', { source: from })).toBeNull()
   })
 })

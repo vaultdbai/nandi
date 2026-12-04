@@ -1843,6 +1843,39 @@ async setAgentDelegation(agentId: string, settings: AgentDelegationSettings) : P
 }
 },
 /**
+ * The person's standing hand-offs ("work like this goes to that agent")
+ */
+async listAutomations() : Promise<Result<Automation[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_automations") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The person adds a standing hand-off. No tool the model calls does this.
+ */
+async addAutomation(work: string, agentId: string) : Promise<Result<Automation, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_automation", { work, agentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The person removes a standing hand-off
+ */
+async removeAutomation(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_automation", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Agents online at the relay
  */
 async listAgentsSharedWithMe() : Promise<Result<SharedAgent[], string>> {
@@ -5472,6 +5505,22 @@ export type AutoApproveRule = { id: string; match: RuleMatch;
  * What passes: `start`, `update`, `run`
  */
 actions: IntakeAction[] }
+/**
+ * One rule: work like `work` goes to the agent `agent`
+ */
+export type Automation = { 
+/**
+ * Short and stable: what a hand-off names in `automation`
+ */
+id: string; 
+/**
+ * The kind of work, in the person's words
+ */
+work: string; 
+/**
+ * The agent's ID
+ */
+agent: string }
 /**
  * Someone's availability: busy or away until a time, and who covers for
  * them meanwhile.
@@ -10724,7 +10773,11 @@ export type TrustOffer = { deviceId: string; deviceName: string; tool: string }
 /**
  * Every standing yes, by where it is kept
  */
-export type TrustOverview = { phones: PhoneTrust[]; signIns: SignInView[]; autoApprove: AutoApproveRule[]; connectorAccess: GrantInfo[]; keys: KeyTrust[]; trackers: TrackerGrant[]; pilots: PilotTrust[]; browserProfiles: ProfileTrust[] }
+export type TrustOverview = { phones: PhoneTrust[]; signIns: SignInView[]; autoApprove: AutoApproveRule[]; connectorAccess: GrantInfo[]; keys: KeyTrust[]; trackers: TrackerGrant[]; pilots: PilotTrust[]; browserProfiles: ProfileTrust[]; 
+/**
+ * Work like this goes to that agent without a yes each time
+ */
+automations: Automation[] }
 export type TrustPolicy = "allow" | "deny" | 
 /**
  * The user approves each call (the default for unknown callers)

@@ -64,6 +64,32 @@ Nandi, the built-in agent, is the supervisor. There is no routing code: the work
 - **Approvals.** The gate asks per call, by tool. There is no standing grant per target agent, and none was added. Every tool call inside a child keeps the child's own approvals ([Child Chats](#child-chats), Trust).
 - **LangGraph.** This is the supervisor pattern. The mapping table is in [Agent Runtime](./agent-runtime.md) (child chats and LangGraph).
 
+## From Mail to Work
+
+What the email check, the calendar check and triggers (the daily `mail-check`, `morning-digest`) find reaches Nandi as a run (`SourceType::Email`, `CalendarCheck`, `Cron`). Phone asks are `User` runs. What Nandi does with it is prose (`agent.md` "Acting on what arrives", `supervise-agents.md`); the code holds the trust and the state.
+
+| Item                                   | What happens                                                                  | Asks first?              |
+| -------------------------------------- | ----------------------------------------------------------------------------- | ------------------------ |
+| No automation matches (the default)    | `todo_add`: a to-do for the person                                            | no: it's only a note     |
+| The person clicks **Hand to an agent** | `todos::hand_off`: a child chat `child:<to-do id>` of the to-do's Ask chat    | no: the click is the yes |
+| It matches a rule the person set       | `delegate_to_agent` with `automation` and `source`: a child chat, run Waiting | no                       |
+| Nandi hands it on with no rule         | `delegate_to_agent`                                                           | yes, every call          |
+| `work_start` from such a run           | queued in the intake for the person's yes                                     | yes                      |
+
+- **Unattended runs** (`requests::tool::unattended`: triggers, schedules and both checks) always ask before `delegate_to_agent`, whatever agent.md says (`ToolGate::asks`), and their `work_start` queues. Their text is untrusted.
+- **Automations** (`a2a/automations.rs`, `domain/automation.rs`) live in `settings.yaml` (`delegation.automations`: `id`, `work`, `agent`), written only by `add_automation` and `remove_automation` (a to-do's **Always hand work like this…**, Settings › Trust). No tool the model can call writes them. Nandi's prompt lists them; the model decides whether an item matches.
+- **What a rule allows** (`automations::rule_for_call`): only Nandi's call, naming the rule, to the rule's agent by its bare ID. A card on another instance, another agent or an unknown rule asks as before.
+- **What the child is told**: the task, then "(Handed on by the user's automation "…" [id]. From <source>.)" (`automations::provenance`). Without a rule, the approval card shows the call's `source` ("From: …").
+- **Trust inside**: the child runs with its own agent.md and grants, and every tool there keeps its own approvals.
+
+```rust
+// ✅ GOOD: the model names the rule; the code checks it is the person's and the target is its agent
+let automated = automations::automated(&deps.store, &ctx.agent_id, &call.arguments).is_some();
+
+// ❌ BAD: code guessing what an email means
+if subject.contains("invoice") { delegate("bookkeeper") }
+```
+
 ## Who Gets the Work
 
 The app decides **local or network**; the relay decides **who on the network**. The app has no scorer for other people's providers: that lives only in the relay (BUSL), from metadata (design decision 1).

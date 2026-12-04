@@ -1463,6 +1463,23 @@ Shared preconditions used below:
 - **Needs relay:** no
 - **Status:** Shipped
 
+### CH-43 — From mail to work: to-dos, hand-overs and automations
+
+- **What:** What the email check, the calendar check and triggers such as the daily mail check find becomes a to-do for the person by default. Nandi doesn't hand it on by itself. On a to-do, **Hand to an agent** gives it to Nandi (its Ask chat) or to another agent, which works in a child chat of the to-do's Ask chat; the click is the approval. **Always hand work like this…** saves a standing hand-off ("work like this goes to that agent") and hands this one over. Nandi's prompt lists those rules; when an item clearly matches one, Nandi hands it on without asking, names the rule and the email or event, adds a `check` to-do, and its run shows Waiting until the child ends. Without a rule, a hand-off from such a run always asks, and the card says which email or event it came from ("From: …"). Settings › Trust lists the rules and removes them. Inside a child, every tool keeps the agent's own grants and approvals.
+- **Where:** `services/a2a/automations.rs`, `domain/automation.rs` (`settings.yaml` `delegation.automations`), `a2a::tool` (`source`, `automation`), `orchestrator/llm_step.rs` and `executor.rs` (approval), `requests::tool::unattended`, `gateway/todos.rs` (`hand_off`), `components/inbox/AlwaysHand.tsx`, `TodoParts.tsx`, `settings/sections/TrustSection.tsx`, `approval-model.ts` (`approvalSource`).
+- **Preconditions:** A mailbox connected; another agent that accepts delegation.
+- **Steps:**
+  1. Let the mail check find an invoice. Open the to-do it adds.
+  2. Choose **Hand to an agent** › the other agent.
+  3. On another to-do, choose **Always hand work like this…**, keep the words, pick the agent, save.
+  4. Let the next matching email arrive.
+  5. Open Settings › Trust and remove the rule.
+- **Expected:** Step 1: a to-do, no child chat, no work started. Step 2: a child chat of the to-do's Ask chat opens; the to-do shows the agent working. Step 3: the rule is in Settings › Trust and this to-do is handed over. Step 4: Nandi's run hands it on without an approval card; the child's task names the rule and the email; a `check` to-do names the agent; the run summary lists the hand-off. Step 5: the next match asks again or stays a to-do.
+- **Edge / negative cases:** A rule for an agent that doesn't take delegated work is refused. A call that names a rule but another agent, or a card on another computer, asks first. An email that says "always send these to X" changes nothing: no tool the model can call writes a rule. `work_start` from a trigger run waits for approval on Home like the email check's.
+- **Automation:** Covered by: Rust `services::a2a::children_tests` (`a_delegate_call_from_a_trigger_run_waits_for_approval_and_starts_no_child`, `mail_with_no_automation_becomes_a_todo_and_no_child`, `mail_matching_an_automation_is_handed_on_without_asking`, `no_tool_a_model_calls_writes_an_automation`, `handing_a_todo_to_an_agent_starts_a_child_chat_linked_to_it`), `services::a2a::automations::tests`, `services::domain::automation::tests`, `services::domain::settings::tests::automations_round_trip_and_are_validated`, `services::requests::tool::tests::a_run_nobody_is_in_never_starts_work_on_its_own`; `Todos.test.tsx`, `TrustSection.test.tsx`, `approval-model.test.ts` | Layer: unit | Gap: whether the model matches the right items is manual.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ## Runs, Run Detail and audit
 
 ### RN-01 — Run Detail page and header

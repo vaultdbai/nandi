@@ -31,6 +31,8 @@
 //! delegation:
 //!   preferred_providers:              # my pins: capability → provider card ID
 //!     find-papers: inst-7f3a/papers
+//!   automations:                      # my standing hand-offs (`automation.rs`)
+//!     - { id: a1b2c3d4, work: Supplier invoices to pay, agent: bookkeeper }
 //! connector_grants:                   # saved grants (`grant.rs`); local ones are in settings.local.yaml
 //!   - { agent: writer, connector: outlook, access: read }
 //! ```
@@ -45,6 +47,7 @@ use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr};
 
 use super::agent::{model_ref_mapping, ModelRef, Provider};
+use super::automation::{self, Automation};
 use super::grant::Grants;
 use super::{DomainError, DomainResult};
 
@@ -366,6 +369,9 @@ pub struct DelegationPrefs {
     /// Capability → the card ID (`<instance>/<agent>`) to send it to first
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub preferred_providers: BTreeMap<String, String>,
+    /// Work like this goes to that agent without a yes each time
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub automations: Vec<Automation>,
 }
 
 impl DelegationPrefs {
@@ -389,7 +395,7 @@ impl DelegationPrefs {
                 ));
             }
         }
-        Ok(())
+        automation::check_all(&self.automations)
     }
 }
 
@@ -708,6 +714,26 @@ impl Settings {
         })
     }
 
+    /// The person's standing hand-offs, in the order they added them
+    pub fn automations(&self) -> &[Automation] {
+        &self.delegation.automations
+    }
+
+    /// Adds a standing hand-off. Only the person's own action calls this.
+    pub fn add_automation(&mut self, rule: Automation) -> DomainResult<()> {
+        self.delegation.automations.push(rule);
+        self.check().inspect_err(|_| {
+            self.delegation.automations.pop();
+        })
+    }
+
+    /// Removes the rule `id`; whether it was there
+    pub fn remove_automation(&mut self, id: &str) -> bool {
+        let before = self.delegation.automations.len();
+        self.delegation.automations.retain(|rule| rule.id != id);
+        self.delegation.automations.len() != before
+    }
+
     /// Replaces the registry list (an empty list is kept: no registries).
     /// The keys pinned for a registry that is no longer listed are
     /// forgotten, so removing a registry and adding it again is how a user
@@ -790,6 +816,23 @@ secret_refs:
         let again = settings.to_yaml();
         assert!(!again.contains("mailboxes"), "{again}");
         assert_eq!(Settings::from_yaml(&again).unwrap(), settings);
+    }
+
+    #[test]
+    fn automations_round_trip_and_are_validated() {
+        let mut settings = Settings::default();
+        let rule = Automation::new("a1", "Supplier invoices to pay", "bookkeeper").unwrap();
+        settings.add_automation(rule.clone()).unwrap();
+        assert!(settings.add_automation(rule.clone()).is_err(), "unique IDs");
+        assert_eq!(settings.automations(), [rule.clone()]);
+        let yaml = settings.to_yaml();
+        assert!(yaml.contains("automations:"), "{yaml}");
+        assert_eq!(Settings::from_yaml(&yaml).unwrap(), settings);
+        assert!(settings.remove_automation("a1"));
+        assert!(!settings.remove_automation("a1"));
+        assert!(!settings.to_yaml().contains("automations"));
+        let bad = "delegation:\n  automations:\n    - { id: a1, work: '', agent: x }\n";
+        assert!(Settings::from_yaml(bad).is_err());
     }
 
     #[test]

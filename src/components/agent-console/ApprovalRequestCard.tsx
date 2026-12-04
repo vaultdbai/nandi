@@ -23,6 +23,7 @@ import { useNow } from '@/components/agents/task-utils'
 import {
   approvalClock,
   approvalPlan,
+  approvalSource,
   approvalSummary,
   delegateWho,
   isHandOver,
@@ -144,6 +145,7 @@ function ToolApprovalCard({
   const pending = message.status === 'pending'
   const now = useNow(pending, 30_000)
   const summary = approvalSummary(message.tool, message.args)
+  const cameFrom = approvalSource(message.tool, message.args)
   // A request to someone on the network: say who, by name
   const network = useNetworkSnapshot(summary.key === 'delegateTo')
   if (summary.key === 'delegateTo') {
@@ -238,6 +240,11 @@ function ToolApprovalCard({
           <p className="text-sm font-medium break-words text-foreground">
             {t(`approval.summary.${summary.key}`, summary.values)}
           </p>
+          {cameFrom && (
+            <p className="text-xs break-words text-muted-foreground">
+              {t('approval.cameFrom', { source: cameFrom })}
+            </p>
+          )}
           {pending && (
             <p className="flex items-center gap-1 text-xs text-muted-foreground">
               <Clock aria-hidden className="size-3" />

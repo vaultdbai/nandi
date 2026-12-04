@@ -301,11 +301,15 @@ pub(super) async fn drive_run(
                 }
                 // A2A: the agent's policy decides the approval
                 let policy = a2a::tool::policy(&deps.store, agent_id);
+                let unattended = requests::tool::unattended(Some(run.source_type));
                 let planned_calls = step
                     .calls
                     .into_iter()
                     .map(|mut call| {
-                        call.requires_approval |= policy.requires_approval_for(&call.tool);
+                        let automated =
+                            a2a::automations::automated(&deps.store, agent_id, &call.args)
+                                .is_some();
+                        call.requires_approval |= policy.asks(&call.tool, unattended, automated);
                         call
                     })
                     .collect();

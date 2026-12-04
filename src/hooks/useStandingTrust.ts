@@ -1,6 +1,7 @@
 /**
  * Settings › Trust: every standing yes in one list, and removing one
- * through the command that owns it. Nothing is granted from here.
+ * through the command that owns it. Nothing is granted from there; an
+ * automation is added from a to-do's "Always hand work like this".
  */
 import { client } from '@/lib/client'
 import type { AutoApproveRule, GrantInfo } from '@/lib/bindings'
@@ -77,4 +78,20 @@ export function useRevokeTrustedAccess() {
     (grant: GrantInfo) => client.revokeConnectorAccess(grant),
     { invalidates: standingTrustKeys.all }
   )
+}
+
+/** The person hands work like this to that agent from now on */
+export function useAddAutomation() {
+  return useClientMutation(
+    (input: { work: string; agentId: string }) =>
+      client.addAutomation(input.work, input.agentId),
+    { invalidates: standingTrustKeys.all }
+  )
+}
+
+/** Work like this asks again before it is handed on */
+export function useRemoveAutomation() {
+  return useClientMutation((id: string) => client.removeAutomation(id), {
+    invalidates: standingTrustKeys.all,
+  })
 }
