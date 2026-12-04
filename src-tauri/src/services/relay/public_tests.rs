@@ -162,12 +162,17 @@ async fn joining_with_the_connected_email_keeps_the_token_and_connects() {
         Some(relay.clone())
     );
     assert!(connected(&state).await, "never connected");
+    // Visibility arrives with the relay's Registered reply, after the socket opens
+    assert!(
+        eventually(async || {
+            get_relay_status(&state).await.unwrap().visibility
+                == Some(crate::services::relay::RelayVisibility::Groups)
+        })
+        .await,
+        "never registered"
+    );
     let status = get_relay_status(&state).await.unwrap();
     assert_eq!(status.relay_url.as_deref(), Some(relay.as_str()));
-    assert_eq!(
-        status.visibility,
-        Some(crate::services::relay::RelayVisibility::Groups)
-    );
 
     // Anyone with an email can join there: relay trust doesn't apply
     assert!(on_public_relay(state.db()));
