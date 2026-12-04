@@ -1448,6 +1448,21 @@ Shared preconditions used below:
 - **Automation:** Covered by: Rust `services::a2a::children_tests` (`a_step_fans_out_to_two_agents_and_goes_on_with_both_answers`, `an_agent_delegates_to_itself_without_a_deadlock_and_three_levels_at_most`, `a_restart_mid_wait_ends_the_child_and_resumes_the_parent`, `stopping_the_parent_stops_its_children`, `stopping_a_child_answers_the_parents_call_as_cancelled`, `a_childs_approval_is_its_own_and_leaves_the_parents_agent_free`), `services::a2a::children::tests`, `db::tests::child_chats_are_listed_with_their_parent_and_the_parent_waits_on_them`, `db::migrations::tests::a_0_3_5_database_has_no_child_chats_yet_and_keeps_every_row`; `nandi-home-model.test.ts` (child chats), `nav-tree.test.ts` (children under their parent), `ChildChats.test.tsx` | Layer: unit | Gap: no ui-e2e run with a real model.
 - **Needs relay:** no
 
+### CH-42 — Nandi as supervisor
+
+- **What:** Nandi can hand work to the user's other agents. It answers simple things itself, gives a clear piece of work to the agent that fits best, fans out independent pieces in one step, hands a long sub-task to itself as a child chat, then checks the answers and reports once with what each child did. It sees the other agents' names, descriptions and what they serve, never their instructions. Each delegation asks for approval; each tool call inside a child asks for its own.
+- **Where:** `resources/builtin-agents/nandi/agent.md` ("Supervising the user's agents"), `skills/supervise-agents.md`, `a2a::tool::local_agents_section`, `orchestrator/llm_step.rs`.
+- **Preconditions:** Model key; two other agents that accept delegation and serve different capabilities.
+- **Steps:**
+  1. In a chat with Nandi, ask a question it can answer itself.
+  2. Ask for two independent pieces of work, one for each agent.
+  3. Approve the delegations. Open one child chat.
+- **Expected:** Step 1 gets a direct answer, no child. Step 2 asks to delegate two calls to the right agents, with self-contained tasks. After both finish, Nandi answers once, naming what each did. It sends no private notes to an agent that doesn't need them.
+- **Edge / negative cases:** With no other agent that accepts delegation, Nandi does the work itself or says what is missing. Rejecting a delegation makes it adjust, not retry.
+- **Automation:** Covered by: Rust `services::builtin_agents::tests::nandi_may_delegate_and_asks_before_each_call`, `services::loaded_when_needed_tests::the_supervisor_prompt_lists_the_other_agents_by_id_name_and_description`; the model's behaviour is manual.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ## Runs, Run Detail and audit
 
 ### RN-01 — Run Detail page and header

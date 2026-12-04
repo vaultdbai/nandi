@@ -453,6 +453,8 @@ An agent can hand parts of a task to your other agents, or to itself, and they w
 
 On the Nandi home and in the sidebar, child chats fold under the chat that started them ("2 child chats"), each with its own state. Open one to watch it work. You can't type into a child chat: it says which chat it works for, with a link back. If a child needs your approval, the card is in that child chat. **Stop** in the parent chat stops its children too; stopping a child tells the parent it was cancelled. Child chats nest three levels deep at most, and one step starts five at most.
 
+**Nandi as supervisor.** Ask Nandi for work with several parts and it can split it across your agents. It answers simple things itself, gives each piece to the agent that fits it best, and can start a child chat for itself on a long task. It checks what comes back and tells you in one short answer what each part did. You approve each hand-over, and each part asks for its own approvals.
+
 ### What runs on its own, and what doesn't
 
 <!-- studio-guide: how-nandi-works -->

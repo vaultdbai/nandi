@@ -81,6 +81,25 @@ async fn nandis_prompt_names_other_agents_and_never_carries_their_bodies() {
 }
 
 #[tokio::test]
+async fn the_supervisor_prompt_lists_the_other_agents_by_id_name_and_description() {
+    let state = state_with_a_writer();
+    let section = a2a::tool::local_agents_section(state.store(), DEFAULT_AGENT);
+    assert!(section.contains("target `writer`"), "{section}");
+    assert!(section.contains("Writer"), "{section}");
+    assert!(
+        section.contains("Drafts posts in the owner's voice"),
+        "{section}"
+    );
+    assert!(section.contains("serves: draft-post"), "{section}");
+    assert!(
+        !section.contains("Nandi - target"),
+        "never itself: {section}"
+    );
+    assert_carries_no_body("the supervisor's agent list", &section);
+    state.shutdown();
+}
+
+#[tokio::test]
 async fn an_agents_body_loads_when_it_runs_and_its_playbooks_on_demand() {
     let state = state_with_a_writer();
     let store = state.store();

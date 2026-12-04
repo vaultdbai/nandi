@@ -54,6 +54,16 @@ if on_children && bus.await_children(&ctx).await? { return Ok(RunEnd::Done); }
 let result = delegator.delegate_request(request).await;
 ```
 
+## Nandi as Supervisor
+
+Nandi, the built-in agent, is the supervisor. There is no routing code: the work is the model's, and Nandi's prompt says how. Code: `resources/builtin-agents/nandi/agent.md` (short rules), `skills/supervise-agents.md` (the playbook), `a2a::tool::local_agents_section`.
+
+- **The tool.** `delegate_to_agent` is in Nandi's `allowed-tools`, so the delegation gate offers it. `requires_approval` lists it, so every call asks the user first.
+- **Who it can see.** `llm_step` adds "The user's other agents" to Nandi's prompt: each agent that accepts delegation, with its ID as the `target`, its name, description and the capabilities it serves. Names and descriptions only; an agent's body and playbooks load when it runs.
+- **The rules.** Answer simple things itself. Hand a clear piece of work to the agent that fits best. Fan out independent pieces in one step, each task self-contained. Name itself as the target for a long independent sub-task. Wait, check the answers, and report once with what each child did. Never pass personal data to an agent that doesn't need it.
+- **Approvals.** The gate asks per call, by tool. There is no standing grant per target agent, and none was added. Every tool call inside a child keeps the child's own approvals ([Child Chats](#child-chats), Trust).
+- **LangGraph.** This is the supervisor pattern. The mapping table is in [Agent Runtime](./agent-runtime.md) (child chats and LangGraph).
+
 ## Who Gets the Work
 
 The app decides **local or network**; the relay decides **who on the network**. The app has no scorer for other people's providers: that lives only in the relay (BUSL), from metadata (design decision 1).

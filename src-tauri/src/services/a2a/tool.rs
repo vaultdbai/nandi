@@ -96,6 +96,43 @@ When the user asks you to get something done by someone on their network (\"ask 
     )
 }
 
+/// What a supervisor's prompt says about the user's other agents: each
+/// one that takes delegated work, with the `target` to use, what it does
+/// and the capabilities it serves. Names and descriptions only: an agent's
+/// own instructions load when it runs.
+pub fn local_agents_section(store: &RepoStore, own_id: &str) -> String {
+    let lines: Vec<String> = store.read(|repo| {
+        repo.agents()
+            .filter(|a| a.id().as_str() != own_id && a.id().as_str() != STUDIO_AGENT_ID)
+            .filter(|a| a.capabilities().accepts_delegation())
+            .map(|a| {
+                let serves: Vec<&str> = a
+                    .capabilities()
+                    .serves()
+                    .iter()
+                    .map(|s| s.name.as_str())
+                    .collect();
+                let mut line = format!("- {} - target `{}`", a.name(), a.id());
+                let description = a.description().trim();
+                if !description.is_empty() {
+                    line.push_str(&format!(": {description}"));
+                }
+                if !serves.is_empty() {
+                    line.push_str(&format!(" (serves: {})", serves.join(", ")));
+                }
+                line
+            })
+            .collect()
+    });
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n## The user's other agents\n\nHand work to one with `{NAME}`: set `target` to its ID and `capability` to one it serves.\n\n{}",
+        lines.join("\n")
+    )
+}
+
 /// The gate for `agent_id` (closed for unknown agents; Studio's is
 /// [`STUDIO_GATE`]).
 pub fn policy(store: &RepoStore, agent_id: &str) -> ToolGate {
