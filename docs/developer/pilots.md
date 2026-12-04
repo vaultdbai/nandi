@@ -45,7 +45,7 @@ Grant and revoke take a `{"capability": "..."}` body over HTTP. A revoke takes e
 
 Consent is asked for in three places:
 
-- **On first use.** A run that leaves out a declared, running pilot only because consent is missing emits `pilot://consent_needed { agentId, pilotId, capabilities }` on its first step, next to the `agent://warning`. `PilotConsentPrompt`, mounted once in `App.tsx`, opens the consent dialog. If the user dismisses it, it stays quiet for that agent and pilot until the app restarts. Without that, an agent on a trigger would ask on every run.
+- **On first use.** A run that leaves out a declared, running pilot only because consent is missing emits `pilot://consent_needed { agentId, pilotId, capabilities }` on its first step, next to the `agent://warning`. A browser pilot is different: the run gets one tool instead, `pilot_<id>__ask_consent` (no approval card), and only a call to it emits `pilot://consent_needed`. So Nandi, which lists the browser, asks only in a run that needs the browser, never in a chat that doesn't. The browser's own tools still come only after the grant. `PilotConsentPrompt`, mounted once in `App.tsx`, opens the consent dialog. If the user dismisses it, it stays quiet for that agent and pilot until the app restarts. Without that, an agent on a trigger would ask on every run.
 - **From the Pilots view**, for any agent.
 - **From the agent's Permissions tab.** Each capability has a switch, which grants or revokes it.
 

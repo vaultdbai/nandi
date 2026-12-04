@@ -112,7 +112,7 @@ Model calls are the cost that grows. Running every agent, tool and coding CLI in
 | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | [Rust](https://rustup.rs)                                           | 1.98.1, pinned in `rust-toolchain.toml`: rustup installs it itself                                                                  |
 | [Node.js](https://nodejs.org)                                       | The version in `.node-version` (24)                                                                                                 |
-| [pnpm](https://pnpm.io)                                             | 9+ (`corepack enable`)                                                                                                              |
+| [pnpm](https://pnpm.io)                                             | 12.6, pinned in `package.json` (`packageManager`): `corepack enable` installs it                                                    |
 | [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/) | For your OS: WebView2 and the MSVC build tools on Windows, Xcode command line tools on macOS, `webkit2gtk-4.1` and friends on Linux |
 | [Docker](https://docs.docker.com/get-docker/)                       | Running locally, to run agents (not needed to build)                                                                                |
 

@@ -7259,7 +7259,12 @@ export type HelpReason =
  * One topic of the guide; its title and answer are
  * `help.topics.<id>.title` and `.answer` in the locales
  */
-export type HelpTopic = { id: string; links: HelpLink[] }
+export type HelpTopic = { id: string; links: HelpLink[]; 
+/**
+ * Names the answer quotes that differ per home (`{{agentsNetwork}}`,
+ * `{{harnessNetwork}}`), so a fix names this Nandi's real ones
+ */
+values: Partial<{ [key in string]: string }> }
 /**
  * Where a hold is
  */

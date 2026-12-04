@@ -104,6 +104,46 @@ describe('rows', () => {
     })
   })
 
+  it('opens a delegation that stayed on this Nandi as its thread, naming the agent', () => {
+    // To one of your own agents: this instance's card, owned by you
+    const own = delegationRow(
+      task({
+        providerAgent: 'me/writer',
+        providerOwner: 'Me',
+        status: 'failed',
+      }),
+      names,
+      'me'
+    )
+    expect(own).toMatchObject({
+      member: 'Writer',
+      view: { kind: 'delegation-thread', taskId: 't1' },
+    })
+    // A bare agent ID: in-process
+    expect(
+      delegationRow(task({ providerAgent: 'reader' }), names, null)
+    ).toMatchObject({
+      member: 'Reader',
+      view: { kind: 'delegation-thread', taskId: 't1' },
+    })
+    // Failed before any provider took it
+    expect(
+      delegationRow(
+        task({ providerAgent: '', providerOwner: null, status: 'failed' }),
+        names,
+        'me'
+      )
+    ).toMatchObject({
+      member: 'Finance risk summary',
+      view: { kind: 'delegation-thread', taskId: 't1' },
+    })
+    // Through the relay to someone else: still its Request
+    expect(delegationRow(task({}), names, 'me')).toMatchObject({
+      member: 'Priya',
+      view: { kind: 'request', requestId: 't1' },
+    })
+  })
+
   it('merges runs and delegations newest first', () => {
     const rows = activityRows(
       [run('old', 'writer', { startedAt: NOW - 5 * HOUR })],

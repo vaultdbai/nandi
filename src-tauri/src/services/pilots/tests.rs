@@ -233,18 +233,81 @@ async fn a_browser_not_installed_offers_one_setup_tool() {
     assert!(!status_of(&bus.db, None, "browser").await.unwrap().installed);
 
     // Found on this computer (installed by hand): recorded and announced,
-    // and the next thing missing is the user's consent
+    // and the next thing missing is the user's consent: one tool that asks
     let set = tools::for_agent_with(&bus, &shopper, &FakeProbe(Some("npm global"))).await;
-    assert!(set.tools.is_empty());
-    let pilot = catalog::find("browser").unwrap();
-    assert_eq!(
-        set.consent_needed,
-        [("browser".to_string(), pilot.capabilities.clone())]
-    );
+    let names: Vec<&str> = set.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["pilot_browser__ask_consent"]);
+    assert!(set.consent_needed.is_empty());
     assert!(status_of(&bus.db, None, "browser").await.unwrap().installed);
     assert!(changes(&sink)
         .iter()
         .any(|c| c["pilotId"] == "browser" && c["status"]["installed"] == true));
+}
+
+/// Seen live: Nandi's agent.md lists the browser, so its first chat
+/// ("Reply PONG") asked for consent. Now only a run that calls the
+/// browser's ask tool does; its tools still need the grant.
+#[tokio::test]
+async fn a_browser_asks_for_consent_only_when_a_run_needs_it() {
+    use super::detect::tests::FakeProbe;
+    let (bus, sink) = bus();
+    let nandi = agent("asker", "browser");
+    let pilot = catalog::find("browser").unwrap();
+    let consent_events = |sink: &RecordingSink| -> Vec<Value> {
+        sink.take()
+            .into_iter()
+            .filter(|(name, _)| *name == "pilot://consent_needed")
+            .map(|(_, payload)| payload)
+            .collect()
+    };
+
+    // Listing the tools (every step of every run) asks nothing
+    let set = tools::for_agent_with(&bus, &nandi, &FakeProbe(Some("npm global"))).await;
+    assert!(set.warnings.is_empty(), "{:?}", set.warnings);
+    assert!(consent_events(&sink).is_empty());
+    // The ask tool needs no approval card: the consent dialog is the gate
+    assert!(!set.requires_approval("pilot_browser__ask_consent", &json!({})));
+
+    // The run that needs the browser asks, once per call
+    let asked = tools::call(
+        &bus,
+        &nandi,
+        "c1",
+        "pilot_browser__ask_consent",
+        &json!({"reason": "Read example.com"}),
+    )
+    .await;
+    assert!(!asked.is_error, "{}", asked.result);
+    assert!(
+        asked.result.contains("Asked the person"),
+        "{}",
+        asked.result
+    );
+    let events = consent_events(&sink);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["agentId"], "asker");
+    assert_eq!(events[0]["pilotId"], "browser");
+    assert_eq!(events[0]["capabilities"], json!(pilot.capabilities));
+
+    // As strict as before: no browser tool runs without the grant
+    let refused = tools::call(
+        &bus,
+        &nandi,
+        "c2",
+        "pilot_browser__browser_navigate",
+        &json!({"url": "https://example.com"}),
+    )
+    .await;
+    assert!(
+        refused.is_error && refused.result.contains("consent"),
+        "{}",
+        refused.result
+    );
+    // An agent that doesn't declare the browser can't ask for it
+    let other = agent("other", "");
+    let denied = tools::call(&bus, &other, "c3", "pilot_browser__ask_consent", &json!({})).await;
+    assert!(denied.is_error);
+    assert!(consent_events(&sink).is_empty());
 }
 
 #[tokio::test]

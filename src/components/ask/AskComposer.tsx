@@ -19,7 +19,11 @@ export interface AskComposerProps {
   disabled?: boolean
   /** Shows a spinner on the send button and blocks sending */
   busy?: boolean
-  onSend: (text: string, attachments: AttachmentInfo[]) => void
+  /**
+   * Sends the message. A promise that resolves `false` means it failed
+   * (the caller says why): the text and attachments come back.
+   */
+  onSend: (text: string, attachments: AttachmentInfo[]) => unknown
   className?: string
   /** Focus the text box when shown (the companion's hotkey) */
   autoFocus?: boolean
@@ -29,7 +33,8 @@ export interface AskComposerProps {
 
 /**
  * The text box under every ask: auto-growing textarea, attachments (desktop
- * only), Enter to send. Clears as soon as it sends.
+ * only), Enter to send. Clears as soon as it sends, and gets the draft back
+ * when the send fails.
  */
 export function AskComposer({
   placeholder,
@@ -59,10 +64,22 @@ export function AskComposer({
 
   const submit = () => {
     if (!canSend) return
-    onSend(draft.trim(), attachments)
+    const sentDraft = draft
+    const sentAttachments = attachments
+    const sending = onSend(draft.trim(), attachments)
     setDraft('')
     setAttachments([])
     requestAnimationFrame(resize)
+    void Promise.resolve(sending).then(sent => {
+      if (sent !== false) return
+      // Never drop what the user wrote: it comes back unless they've
+      // started a new one meanwhile
+      setDraft(current => current || sentDraft)
+      setAttachments(current =>
+        current.length > 0 ? current : sentAttachments
+      )
+      requestAnimationFrame(resize)
+    })
   }
 
   // The file picker runs in Rust, which copies the files and returns IDs

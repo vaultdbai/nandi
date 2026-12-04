@@ -39,10 +39,12 @@ const docker: HelpTopic = {
       label: 'getDocker',
     },
   ],
+  values: {},
 }
 const model: HelpTopic = {
   id: 'connect-model',
   links: [{ target: 'settings:models', label: 'models' }],
+  values: {},
 }
 
 const helpAnswer = (overrides: Partial<HelpAnswer> = {}): HelpAnswer => ({
