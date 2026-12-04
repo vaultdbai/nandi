@@ -41,6 +41,7 @@ describe('SettingsView', () => {
       'Internet access',
       'Browser',
       'Backup',
+      'Profiles',
       'Sources',
       'Logs',
       'Appearance',

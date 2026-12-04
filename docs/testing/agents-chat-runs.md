@@ -13,8 +13,8 @@ Shared preconditions used below:
 
 ### AG-01 — Agents list page
 
-- **What:** Every agent as one row: avatar, name, live status pill, description (or "Its file can't be loaded right now."), runtime and model (or "In a container" for a CLI runtime), 7-day health cells with run counts, a problem line or "Last run …", the Shared column (`From <publisher>`, Relay, or "—") and Accepts requests On/Off. Rows waiting on the user come first, then rows with a problem, then by latest run, then by name.
-- **Where:** Sidebar → Agents. `src/components/views/AgentsListView.tsx`, ordering and labels in `src/components/agents/agent-page-model.ts` (`sortAgents`, `sharedLabel`, `runtimeDetail`, `runtimeName`). Data: `list_agents` and `list_agent_overviews` (`src-tauri/src/rpc/agents.rs`, `src-tauri/src/services/agent_overview.rs`). HTTP `POST /api/rpc/list_agents`, `POST /api/rpc/list_agent_overviews` `{todayStart}`.
+- **What:** Every agent as a tile (the default, like the Library) or a row, chosen with the Tiles/List buttons in the filter bar and remembered per viewer on this computer (`localStorage` key `agents-layout`). A tile has the avatar, name, live status pill, description, runtime and model, 7-day health cells with run counts, a problem line or "Last run …", and the "⋯" menu; the whole tile opens the agent. A row shows: avatar, name, live status pill, description (or "Its file can't be loaded right now."), runtime and model (or "In a container" for a CLI runtime), 7-day health cells with run counts, a problem line or "Last run …", the Shared column (`From <publisher>`, Relay, or "—") and Accepts requests On/Off. Rows waiting on the user come first, then rows with a problem, then by latest run, then by name.
+- **Where:** Sidebar → Agents. `src/components/views/AgentsListView.tsx`, `src/components/agents/AgentCard.tsx` (tile), `src/lib/agents-layout.ts` (the remembered choice), ordering and labels in `src/components/agents/agent-page-model.ts` (`sortAgents`, `sharedLabel`, `runtimeDetail`, `runtimeName`). Data: `list_agents` and `list_agent_overviews` (`src-tauri/src/rpc/agents.rs`, `src-tauri/src/services/agent_overview.rs`). HTTP `POST /api/rpc/list_agents`, `POST /api/rpc/list_agent_overviews` `{todayStart}`.
 - **Preconditions:** At least two agents; one with recent runs.
 - **Steps:**
   1. Open Sidebar → Agents.
@@ -25,8 +25,10 @@ Shared preconditions used below:
   - No agents: "No agents yet." empty state with **Install a starter pack** and **Describe one in Ask**.
   - `list_agents` fails: "Couldn't load agents." with **Try again**.
   - Docker stopped: list still loads; every agent shows idle (`running_agent_ids` treats Docker errors as "no containers").
-  - Right-click a row opens the same menu as its "⋯".
-- **Automation:** Covered by: `src/components/agents/agent-page-model.test.ts` (sorting, labels, runtime detail), Rust `#[cfg(test)]` in `src-tauri/src/services/agent_overview.rs` | Layer: api (overviews), ui-e2e (list) | Gap: no component test for `AgentsListView.tsx`.
+  - Right-click a row or tile opens the same menu as its "⋯".
+  - Press **List**, reload: the list is still chosen. Search, runtime and Accepts filters and the order are the same in both layouts.
+  - Blocked browser storage: tiles show, and the choice holds until the page closes.
+- **Automation:** Covered by: `src/components/agents/agent-page-model.test.ts` (sorting, labels, runtime detail), `src/lib/agents-layout.test.ts` (the Tiles/List choice), `src/components/views/AgentsListView.test.tsx` (tiles by default, the toggle, filters in both layouts), Rust `#[cfg(test)]` in `src-tauri/src/services/agent_overview.rs` | Layer: api (overviews), ui | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 

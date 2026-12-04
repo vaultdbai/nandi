@@ -49,6 +49,11 @@ export async function buildAppMenu(): Promise<Menu> {
           accelerator: 'CmdOrCtrl+,',
           action: handleOpenPreferences,
         }),
+        await MenuItem.new({
+          id: 'switch-profile',
+          text: t('menu.switchProfile'),
+          action: handleSwitchProfile,
+        }),
         await PredefinedMenuItem.new({ item: 'Separator' }),
         await PredefinedMenuItem.new({
           item: 'Hide',
@@ -123,6 +128,11 @@ export function setupMenuLanguageListener(): () => void {
 }
 
 // Menu action handlers
+
+function handleSwitchProfile(): void {
+  logger.info('Switch profile menu item clicked')
+  openSettings('profiles')
+}
 
 async function handleAbout(): Promise<void> {
   logger.info('About menu item clicked')

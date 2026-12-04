@@ -11,6 +11,7 @@
 //! | `events`        | Not a command: emits core events to the webview (`TauriSink`)      |
 //! | `machine`       | `get_computer_ready` starts installers that raise an OS admin prompt; only from the desktop window |
 //! | `notifications` | `send_native_notification` shows an OS notification                |
+//! | `profiles`      | `open_profile` starts another Nandi process; the list is on this computer |
 //! | `recovery`      | Typed errors (`RecoveryError`); the browser has `http/recovery.rs` |
 //! | `run_files`     | `open_run_file` opens a run's file with its app on this computer   |
 //!
@@ -22,6 +23,7 @@ pub mod companion;
 pub mod events;
 pub mod machine;
 pub mod notifications;
+pub mod profiles;
 pub mod recovery;
 pub mod run_files;
 
@@ -42,4 +44,9 @@ pub const COMMANDS: &[&str] = &[
     "cleanup_old_recovery_files",
     "open_run_file",
     "get_computer_ready",
+    "list_profiles",
+    "create_profile",
+    "rename_profile",
+    "remove_profile",
+    "open_profile",
 ];
