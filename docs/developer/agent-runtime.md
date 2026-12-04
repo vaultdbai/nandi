@@ -47,6 +47,8 @@ Triggers add `cron` (80), `file` (70), `webhook` (60), `device` (50), and `event
 - `Approve` and `Cancel` only act on the current turn. `cancel_queued_run` / `reprioritize_queued_run` change the queue; they're orchestrator commands too, so they're ordered with the turns.
 - Every enqueue, start, cancel, reprioritize, and turn end emits `agent://queue_changed` `{ agentId, queue, current }` from the same transaction. It carries the whole state, so the latest event wins and the UI needs no polling.
 - The queue is in SQLite, so it survives restarts: on startup an orchestrator takes any approval-blocked run as its current turn, then drains the queue in order.
+- A run waiting on its child chats (`awaiting_children`) is **not** the current turn: the agent takes its next request meanwhile. When its children end, `ResumeChildren` puts it back as the current turn, at once if the agent is free, else right after the current turn and before the queue (`Orchestrator::resumable`, in memory; `a2a::children::reconcile` resumes it after a restart).
+- One turn per agent still holds for children: two child chats for the same agent run one after the other. Per-chat concurrency, with a cap, is a later slice if needed.
 
 ## Run state machine
 
@@ -57,14 +59,26 @@ queued ─▶ (agent free) ─▶ running ─▶ plan step (assistant message + 
   needs approval, none yet ─▶ approval row + message ─▶ awaiting_approval   (suspend; task stays free)
   approved / no approval   ─▶ tool_call ─▶ execute ─▶ tool_result
   rejected / expired       ─▶ skipped
+  delegate_to_agent to my own agent ─▶ child chat + its turn ─▶ (after the step's calls) awaiting_children   (suspend; agent free)
 no more steps ─▶ completed ─▶ turn_done
 approve_action ─▶ resolve txn ─▶ resume     cancel_turn ─▶ abort child, expire approvals ─▶ turn_done(cancelled)
 expires_at passed (sweep, every 60 s) ─▶ ExpireApproval ─▶ close as expired ─▶ resume
+every child chat of the step ended ─▶ ResumeChildren ─▶ running ─▶ each call reads its child's answer
 ```
+
+**Child chats** are the LangGraph supervisor pattern ("sub-agents as tools", `interrupt()` and a checkpointer), kept in `state.db` with no second store. See [A2A Delegation › Child Chats](./a2a-delegation.md#child-chats).
+
+| LangGraph                          | Nandi                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------ |
+| A sub-agent called as a tool       | `delegate_to_agent`; each call to my own agent is a child chat           |
+| The sub-agent's own context        | A new conversation (`child:<call id>`) for the target agent              |
+| `interrupt()` and the checkpointer | The run's `awaiting_children` status and its `delegations` rows          |
+| `Command(resume=...)`              | `ResumeChildren`; the child's final reply becomes the call's tool result |
+| Thread status: busy, interrupted   | Chat state: working, waiting                                             |
 
 Every tool approval gets `expires_at = created + APPROVAL_TTL_MS` (one hour, `model.rs`; v16 backfilled pending ones). `AppState::start` runs `chat::expire_overdue_approvals` once a minute: each overdue approval is sent to its orchestrator as `OrchestratorCommand::ExpireApproval`, which closes it through the same path as a decision (`EventBus::approval_closed`, status `expired`, `agent://approval_resolved`) and resumes the run; the model reads the expiry when it replans. Escalated clarification questions (`delegation_question`) have no `expires_at`: their clarification's deadline governs them. `list_pending_approvals` feeds the Inbox (`src/components/inbox`).
 
-On startup, runs left `running` are marked failed (their step died with the process); runs `awaiting_approval` survive, and each orchestrator re-announces its pending approvals. A panicking run or orchestrator is logged, the agent is marked `error` in `agent_state`, and the orchestrator restarts (up to 5 times).
+On startup, runs left `running` are marked failed (their step died with the process); runs `awaiting_approval` and `awaiting_children` survive, and each orchestrator re-announces its pending approvals. A child chat whose run was failed that way ends its parent's call with that failure, and a waiting run with nothing open resumes (`a2a::children::reconcile`). A panicking run or orchestrator is logged, the agent is marked `error` in `agent_state`, and the orchestrator restarts (up to 5 times).
 
 ## Engine
 
@@ -197,7 +211,7 @@ An agent's playbooks are skill files next to its `agent.md`: `skills/<name>.md`,
 
 `conversations`, `messages` (+ `run_id`), `runs` (+ summed LLM usage: `input_tokens`, `output_tokens`, `cost_usd`, `model`; + source: `source_type`, `source_id`, `source_label`, `priority`, `queued_at`, `queue_position`), `agent_queue` (waiting runs and their input), `run_events` (every non-token event, for the Activity tab and run detail), `approvals` (+ `message_id`, `tool_call_id`), `workflows`, `workflow_runs`, `settings`, `agent_state`. JSON columns are `TEXT`: a column declared `JSON` gets NUMERIC affinity and would coerce values like `"123"`.
 
-Each agent has one conversation, `agent:<id>`. Studio conversations belong to the pseudo-agent `@studio`.
+Each agent has one conversation, `agent:<id>`. Studio conversations belong to the pseudo-agent `@studio`. A child chat is `child:<tool call id>`, with `conversations.parent_id` set to the chat that started it (migration 018, [data-model.md](./data-model.md#state-database-migrations)).
 
 ## Frontend
 

@@ -50,13 +50,19 @@ import { useConversation } from '@/store/agent-store'
 import { useChatPinsStore } from '@/store/chat-pins-store'
 import { useNavigationStore } from '@/store/navigation-store'
 import { AgentMark, NandiMark } from './AgentMark'
+import { ChatStatePill } from './ChatStatePill'
+import { ChildChats } from './ChildChats'
 import { Examples } from './Examples'
 import {
   chatAgentId,
   chatLabel,
+  groupChatsByState,
+  isChildChat,
   isPhoneChat,
+  parentChat,
   plainPreview,
   recentChats,
+  topLevelChats,
 } from './nandi-home-model'
 
 /**
@@ -205,54 +211,77 @@ function Welcome({ name }: { name: string }) {
   )
 }
 
-/** Recent: pinned chats, then the newest, ten in all; the rest folded */
+/**
+ * The chats in sections by state: Waiting, Working, Failed, then Done
+ * (empty ones hidden). Pinned chats lead their section. Done keeps the
+ * newest ten (pinned ones always stay) and folds the rest. Child chats
+ * fold under the chat that started them, with their own state.
+ */
 function RecentChats({ agents }: { agents: readonly AgentInfo[] }) {
   const { t } = useTranslation()
   const chats = useChats().data ?? []
   const pinned = useChatPinsStore(state => state.pinned)
-  const { recent, older } = recentChats(chats, pinned)
+  const sections = groupChatsByState(topLevelChats(chats), pinned)
   if (chats.length === 0) return null
 
   return (
-    <section aria-labelledby="recent-chats-heading">
-      <h2
-        id="recent-chats-heading"
-        className="px-1 pb-1 text-xs font-medium text-muted-foreground"
-      >
-        {t('nandiHome.recent')}
-      </h2>
-      <ul aria-label={t('nandiHome.recent')} className="flex flex-col gap-1">
-        {recent.map(chat => (
-          <li key={chat.id}>
-            <ChatRow
-              chat={chat}
-              agents={agents}
-              pinned={pinned.includes(chat.id)}
-            />
-          </li>
-        ))}
-      </ul>
-      {older.length > 0 && (
-        <Collapsible className="mt-2">
-          <CollapsibleTrigger className="group flex items-center gap-1 px-1 text-xs text-muted-foreground hover:text-foreground">
-            <ChevronRight
-              aria-hidden
-              className="size-3.5 transition-transform group-data-[state=open]:rotate-90 rtl:rotate-180"
-            />
-            {t('nandiHome.older', { count: older.length })}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <ul className="mt-1 flex flex-col gap-1">
-              {older.map(chat => (
+    <div aria-label={t('nandiHome.states')} className="flex flex-col gap-4">
+      {sections.map(section => {
+        const { recent, older } =
+          section.state === 'done'
+            ? recentChats(section.chats, pinned)
+            : { recent: section.chats, older: [] }
+        const heading = t(`nandiHome.state.${section.state}`)
+        return (
+          <section key={section.state} aria-label={heading}>
+            <h2 className="px-1 pb-1 text-xs font-medium text-muted-foreground">
+              {heading}
+            </h2>
+            <ul className="flex flex-col gap-1">
+              {recent.map(chat => (
                 <li key={chat.id}>
-                  <ChatRow chat={chat} agents={agents} pinned={false} />
+                  <ChatRow
+                    chat={chat}
+                    agents={agents}
+                    pinned={pinned.includes(chat.id)}
+                  />
+                  <ChildChats
+                    parentId={chat.id}
+                    chats={chats}
+                    agents={agents}
+                  />
                 </li>
               ))}
             </ul>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-    </section>
+            {older.length > 0 && (
+              <Collapsible className="mt-2">
+                <CollapsibleTrigger className="group flex items-center gap-1 px-1 text-xs text-muted-foreground hover:text-foreground">
+                  <ChevronRight
+                    aria-hidden
+                    className="size-3.5 transition-transform group-data-[state=open]:rotate-90 rtl:rotate-180"
+                  />
+                  {t('nandiHome.older', { count: older.length })}
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {older.map(chat => (
+                      <li key={chat.id}>
+                        <ChatRow chat={chat} agents={agents} pinned={false} />
+                        <ChildChats
+                          parentId={chat.id}
+                          chats={chats}
+                          agents={agents}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+          </section>
+        )
+      })}
+    </div>
   )
 }
 
@@ -295,6 +324,7 @@ export function ChatRow({
               .join(' · ')}
           </span>
         </span>
+        <ChatStatePill state={chat.state} />
         <span className="shrink-0 text-xs text-muted-foreground">
           {formatRelativeTime(chat.updatedAt, i18n.language)}
         </span>
@@ -316,7 +346,10 @@ export function ChatRow({
   )
 }
 
-/** One chat with an agent: its runs as they stream, Stop, and a composer */
+/**
+ * One chat with an agent: its runs as they stream, Stop, and a composer.
+ * A child chat is watched, not typed into: it says whose work it is.
+ */
 function ChatView({ conversationId }: { conversationId: string }) {
   const { t } = useTranslation()
   const chats = useChats()
@@ -353,6 +386,8 @@ function ChatView({ conversationId }: { conversationId: string }) {
     : t('nandiHome.untitled')
   const current = conversation?.currentRun ?? null
   const messages = conversation?.messages ?? []
+  const child = isChildChat({ id: conversationId })
+  const parent = summary ? parentChat(summary, chats.data ?? []) : null
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -404,21 +439,58 @@ function ChatView({ conversationId }: { conversationId: string }) {
           <Spinner />
         </div>
       )}
-      <div className="shrink-0 space-y-3 border-t p-3">
-        {conversation && messages.length === 0 && (
-          <Examples
-            onPick={text => void sendChatMessage(conversationId, text)}
+      {child ? (
+        <WorkFor parent={parent} agents={agents} />
+      ) : (
+        <div className="shrink-0 space-y-3 border-t p-3">
+          {conversation && messages.length === 0 && (
+            <Examples
+              onPick={text => void sendChatMessage(conversationId, text)}
+            />
+          )}
+          <Composer
+            placeholder={t('liveWork.reply.placeholder', { name: agent.name })}
+            agentId={agentId}
+            conversationId={conversationId}
+            onSend={(text, attachments) =>
+              void sendChatMessage(conversationId, text, attachments)
+            }
           />
-        )}
-        <Composer
-          placeholder={t('liveWork.reply.placeholder', { name: agent.name })}
-          agentId={agentId}
-          conversationId={conversationId}
-          onSend={(text, attachments) =>
-            void sendChatMessage(conversationId, text, attachments)
-          }
-        />
-      </div>
+        </div>
+      )}
     </div>
+  )
+}
+
+/** Where a child chat's composer would be: whose work it is, and the way back */
+function WorkFor({
+  parent,
+  agents,
+}: {
+  parent: ChatSummary | null
+  agents: readonly AgentInfo[]
+}) {
+  const { t } = useTranslation()
+  return (
+    <p className="shrink-0 border-t p-3 text-center text-sm text-muted-foreground">
+      {parent ? (
+        <>
+          {t('nandiHome.workFor')}{' '}
+          <button
+            type="button"
+            className="font-medium text-foreground underline-offset-4 hover:underline"
+            onClick={() =>
+              useNavigationStore
+                .getState()
+                .navigate({ kind: 'nandi', conversationId: parent.id })
+            }
+          >
+            {labelText(chatLabel(parent, agents), t)}
+          </button>
+        </>
+      ) : (
+        t('nandiHome.workForGone')
+      )}
+    </p>
   )
 }

@@ -139,7 +139,8 @@ pub fn add_run_usage(
     Ok(())
 }
 
-/// The conversation's running or approval-blocked run, if any.
+/// The conversation's running, approval-blocked or child-waiting run, if
+/// any: while there is one, the chat takes no new message.
 pub fn active_run(
     conn: &Connection,
     conversation_id: &str,
@@ -147,7 +148,8 @@ pub fn active_run(
     conn.query_row(
         &format!(
             "SELECT {RUN_COLUMNS} FROM runs
-              WHERE conversation_id = ?1 AND status IN ('running', 'awaiting_approval')
+              WHERE conversation_id = ?1
+                AND status IN ('running', 'awaiting_approval', 'awaiting_children')
               ORDER BY started_at DESC LIMIT 1"
         ),
         [conversation_id],
@@ -156,15 +158,16 @@ pub fn active_run(
     .optional()
 }
 
-/// The conversation's unfinished runs (queued, running or waiting for an
-/// approval), oldest first
+/// The conversation's unfinished runs (queued, running, or waiting for an
+/// approval or for child chats), oldest first
 pub fn unfinished_runs(
     conn: &Connection,
     conversation_id: &str,
 ) -> rusqlite::Result<Vec<RunSummary>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {RUN_COLUMNS} FROM runs
-          WHERE conversation_id = ?1 AND status IN ('queued', 'running', 'awaiting_approval')
+          WHERE conversation_id = ?1
+            AND status IN ('queued', 'running', 'awaiting_approval', 'awaiting_children')
           ORDER BY started_at ASC"
     ))?;
     let rows = stmt.query_map([conversation_id], run_row)?;
@@ -195,13 +198,14 @@ pub fn active_runs(conn: &Connection) -> rusqlite::Result<Vec<RunSummary>> {
     rows.collect()
 }
 
-/// Every running or approval-blocked run, and every run that ended at or
-/// after `ended_since` (ms), Studio's left out: Ask's Live section.
+/// Every running, approval-blocked or child-waiting run, and every run
+/// that ended at or after `ended_since` (ms), Studio's left out: Ask's Live
+/// section.
 pub fn live_runs(conn: &Connection, ended_since: i64) -> rusqlite::Result<Vec<RunSummary>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {RUN_COLUMNS} FROM runs
           WHERE agent_id != ?2
-            AND (status IN ('running', 'awaiting_approval')
+            AND (status IN ('running', 'awaiting_approval', 'awaiting_children')
                  OR (status IN ('completed', 'failed', 'cancelled') AND ended_at >= ?1))
           ORDER BY started_at DESC"
     ))?;
@@ -251,6 +255,31 @@ pub fn runs_since(conn: &Connection, since_ms: i64) -> rusqlite::Result<Vec<RunS
           ORDER BY started_at DESC"
     ))?;
     let rows = stmt.query_map(params![since_ms, STUDIO_AGENT_ID], run_row)?;
+    rows.collect()
+}
+
+/// The newest run in `conversation_id`, if it has one
+pub fn newest_conversation_run(
+    conn: &Connection,
+    conversation_id: &str,
+) -> rusqlite::Result<Option<RunSummary>> {
+    conn.query_row(
+        &format!(
+            "SELECT {RUN_COLUMNS} FROM runs WHERE conversation_id = ?1
+              ORDER BY started_at DESC, rowid DESC LIMIT 1"
+        ),
+        [conversation_id],
+        run_row,
+    )
+    .optional()
+}
+
+/// Every run waiting on its child chats
+pub fn runs_awaiting_children(conn: &Connection) -> rusqlite::Result<Vec<RunSummary>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {RUN_COLUMNS} FROM runs WHERE status = 'awaiting_children'"
+    ))?;
+    let rows = stmt.query_map([], run_row)?;
     rows.collect()
 }
 

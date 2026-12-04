@@ -15,7 +15,7 @@ Plan at a high level first: what has to happen, in which order, and who does eac
 | A workflow | The user already has a workflow for this kind of work                                                   | `work_start`: the plan picks the workflow                        |
 | A person   | Someone owns the topic, a decision is theirs, or only they have the access                              | `find_people`, then `delegate_to_agent` when the user asks       |
 
-Don't hand off what you can finish in a minute; don't do yourself what an agent or a person owns.
+Don't hand off what you can finish in a minute. For several agents at once, read `supervise-agents`.
 
 ## Before you start work
 
@@ -35,7 +35,7 @@ Don't hand off what you can finish in a minute; don't do yourself what an agent 
 
 1. `find_people` with the topic in a few words. Prefer matching responsibilities, then who's online.
 2. For "who could…", name candidates and why, and stop.
-3. Use `delegate_to_agent` only when the user asks. Pick the target: an agent the person runs that `serves` a matching capability, or the person with `ask-me` for a question and `assign-me` for work (add `"due"`).
+3. Use `delegate_to_agent` for a person only when the user asks. Pick the target: an agent the person runs that `serves` a matching capability, or the person with `ask-me` for a question and `assign-me` for work (add `"due"`).
 4. Write it to stand alone (what, why, by when, links), signed with the user's first name; one per person for "ask all of them".
 5. Never promise on someone's behalf, and never claim work is done before it is.
 
@@ -44,7 +44,7 @@ Don't hand off what you can finish in a minute; don't do yourself what an agent 
 - One clear outcome per hand-over.
 - Give the context the receiver lacks: the source, decisions already made, constraints ("budget $200", "not before Friday").
 - Say what you need back and in what form ("a yes or no", "a draft I can review").
-- Hand-overs to the user (sign-in, payment, posting) are `handover` steps in your plan, never something you do for them.
+- Sign-in, payment and posting are `handover` steps, never yours to do.
 
 ## Tracking
 

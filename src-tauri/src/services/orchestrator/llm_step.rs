@@ -193,6 +193,10 @@ pub(super) async fn llm_step(
                 if delegation.offered && !tools.iter().any(|t| t.name == a2a::tool::NAME) {
                     tools.push(a2a::tool::spec());
                 }
+                // Nandi supervises: it sees the user's other agents
+                if delegation.offered && skill.id == DEFAULT_AGENT {
+                    system.push_str(&a2a::tool::local_agents_section(&deps.store, &skill.id));
+                }
                 // People tools: who is responsible for what, and open requests
                 for name in a2a::people::offered(&deps.store, &skill.id) {
                     if !tools.iter().any(|t| t.name == name) {

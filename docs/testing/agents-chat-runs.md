@@ -1329,14 +1329,14 @@ Shared preconditions used below:
 
 ### CH-34 — The Nandi home: one place to talk
 
-- **What:** One sidebar item, **Nandi** (the sitting bison), replaces the Nandi item and Ask. Like every chat app, the message box (**What should I do?**) is pinned at the bottom, with the example asks ("Try asking": What's waiting for me?, What did my agents do today?, and two things to build) right above it; tapping one sends it. Above them, scrolling: **Live** (what needs you, then what's working; CH-30), then **Recent**: the last 10 chats with any agent, newest first. A chat can be pinned (the pin button) to stay in Recent; the rest fold under "N older chats". Sending from the composer makes a new chat: its own conversation with Nandi (`chat:<id>`), named by its first message, opened at once. A chat shows its messages as they stream (steps folded), Stop while it works, approval cards decided in place, and a composer for the next turn. Nandi's long-lived conversation from before (`agent:nandi`) is one chat in Recent, "Earlier chats with Nandi", unchanged. **Nandi's settings** opens Nandi's agent page. Home's **Ask Nandi…** and the palette's **New chat** start a Nandi chat too. The sidebar lists New chat, the live work, the five latest chats and My notes under Nandi. Ask's editor stays reachable through **Edit in Ask** on an agent's page; Ask is no longer a sidebar item.
+- **What:** One sidebar item, **Nandi** (the sitting bison), replaces the Nandi item and Ask. Like every chat app, the message box (**What should I do?**) is pinned at the bottom, with the example asks ("Try asking": What's waiting for me?, What did my agents do today?, and two things to build) right above it; tapping one sends it. Above them, scrolling: **Live** (what needs you, then what's working; CH-30), then the person's chats in sections by state (CH-40). The **Done** section shows the last 10 chats with any agent, newest first; a chat can be pinned (the pin button) to stay there, and the rest fold under "N older chats". Sending from the composer makes a new chat: its own conversation with Nandi (`chat:<id>`), named by its first message, opened at once. A chat shows its messages as they stream (steps folded), Stop while it works, approval cards decided in place, and a composer for the next turn. Nandi's long-lived conversation from before (`agent:nandi`) is one chat in Recent, "Earlier chats with Nandi", unchanged. **Nandi's settings** opens Nandi's agent page. Home's **Ask Nandi…** and the palette's **New chat** start a Nandi chat too. The sidebar lists New chat, the live work, the five latest chats and My notes under Nandi. Ask's editor stays reachable through **Edit in Ask** on an agent's page; Ask is no longer a sidebar item.
 - **Where:** `src/components/nandi/` (`NandiView.tsx`, `nandi-home-model.ts`), `src/store/chat-pins-store.ts` (pins, this computer only), `src/hooks/useChats.ts`, the `nandi` view (`navigation-store.ts`), `nav-tree.ts`. Data: `create_chat`, `send_chat_message` (`src-tauri/src/rpc/chat.rs`, `services/chat.rs`, `chat_agent` refuses a conversation that isn't one of the person's chats), `list_chats` (`rpc/snapshots.rs`, `db::list_chats`), `get_conversation` reads chats. No schema change: a chat is a `conversations` row.
 - **Preconditions:** Model key.
 - **Steps:**
   1. Open Nandi; type "What's waiting for me?" and send.
   2. Go back to Nandi; send another message.
   3. Pin the first chat; make 10 more chats.
-- **Expected:** Each send makes its own chat, named by its message, listed under Recent newest first. The pinned chat stays in Recent; the oldest unpinned ones fold under "older chats". Earlier messages with Nandi are in "Earlier chats with Nandi". Each chat's turns run as Nandi with its own grants.
+- **Expected:** Each send makes its own chat, named by its message, listed newest first. The pinned chat stays in Done; the oldest unpinned ones fold under "older chats". Earlier messages with Nandi are in "Earlier chats with Nandi". Each chat's turns run as Nandi with its own grants.
 - **Edge / negative cases:**
   - `send_chat_message` to a task's, a check's or Ask's conversation is refused ("That chat was not found").
   - Pins are kept on this computer only; with storage blocked they last until the app closes.
@@ -1418,6 +1418,50 @@ Shared preconditions used below:
 - **Edge / negative cases:** No relay: the `@` list shows agents only. A group with only the person: "Nobody else is in that group yet". A relay one version back follows the existing ask's rules.
 - **Automation:** Covered by: Rust `services::people_ask::tests` (names, a group but me, no relay keeps nothing, the message reads back with its asks and tells the model); `src/components/ask/mention-model.test.ts` (`mentionables`, people and group targets), `src/components/agent-console/person-ask-model.test.ts` | Layer: unit | Gap: no two-person relay test of the card.
 - **Needs relay:** yes
+
+### CH-40 — Chats grouped by state
+
+- **What:** A chat's state is derived, never stored: **Waiting** (a live run is awaiting approval, or a pending approval belongs to a live run), **Working** (a run is queued or running), **Failed** (the latest run failed), **Done** (everything else, a stopped run included). Waiting wins over Working. The Nandi home lists the chats in sections in that order, hiding empty ones, each chat with a small state pill; pinned chats lead their section, and Done folds past ten as before. The sidebar's latest chats (still the five newest) show a dot: warning for Waiting, pulsing blue for Working, red for Failed, none for Done. The list refreshes on run events, so a chat moves section as its run starts, waits and ends.
+- **Where:** `db::list_chats` (`src-tauri/src/db/conversations.rs`, one query with two CTEs over `runs`), `ChatState` and `ChatSummary.state` (`model.rs`), `src/components/nandi/` (`NandiView.tsx`, `ChatStatePill.tsx`, `groupChatsByState` in `nandi-home-model.ts`), `nav-tree.ts` (`CHAT_DOTS`), `src/hooks/useChats.ts`. No migration.
+- **Preconditions:** Model key; a tool that needs approval.
+- **Steps:**
+  1. Start a chat that asks for an approval; open the Nandi home.
+  2. Approve it and let the run end.
+  3. Start a chat that fails (for example with no usable model).
+- **Expected:** The first chat is under Waiting with a warning pill (and a dot in the sidebar), moves to Working after the approval, then to Done. The failed one is under Failed. Sections with no chats are not shown.
+- **Edge / negative cases:** An approval left pending on a finished run does not keep a chat in Waiting. A chat whose latest run succeeded after an earlier failure is Done. A chat with no runs is Done.
+- **Automation:** Covered by: Rust `db::tests::a_chat_states_waiting_working_failed_or_done_from_its_runs_and_approvals`, `nandi-home-model.test.ts` (`groupChatsByState`) | Layer: unit | Gap: no component test for the sections.
+- **Needs relay:** no
+
+### CH-41 — Child chats, in parallel
+
+- **What:** When an agent's `delegate_to_agent` call goes to one of the person's own agents (itself included), the work runs as a **child chat**: a new chat for that agent, with its own context. Several calls in one step run at once; the calling chat waits (state **Waiting**) with its agent free for other chats, then goes on with each child's answer. In the calling chat each call is a compact card: the agent's icon, the child's title (`<capability>: <ask>`), its live state pill and **Open chat**. On the Nandi home and in the sidebar, child chats fold under their parent ("2 child chats"), each with its own state. A child chat shows its live transcript with no message box, and a line "This chat is work for <parent chat>" that opens the parent. Its approvals are its own and show in that chat. Stopping the parent stops its children; stopping a child answers the parent with "cancelled". A restart keeps the wait: a child left running is failed and the parent goes on with that failure.
+- **Where:** `services/a2a/children.rs` (start, settle, `reconcile`, `watch`), `Delegator::start_child` (`delegator.rs`), `a2a::tool::start` (`tool.rs`), `orchestrator/executor.rs` (`drive_run`: fan-out, `awaiting_children`), `orchestrator/actor.rs` (`ResumeChildren`), `EventBus::await_children` / `children_done` (`events.rs`), `db::list_chats` (`parent_id`, waiting on children), migration `018_child_chats.sql`. UI: `src/components/nandi/ChildChats.tsx`, `NandiView.tsx` (`WorkFor`, nesting), `nandi-home-model.ts` (`topLevelChats`, `childChats`, `parentChat`), `agent-console/DelegationBlock.tsx`, `nav-tree.ts` (`chatNode`).
+- **Preconditions:** Model key; an agent with `delegation_outbound: true` (or Nandi), and another local agent that serves a capability and accepts delegation.
+- **Steps:**
+  1. Ask the delegating agent for two things two other agents serve, in one message.
+  2. Watch the chat; open one child chat from its card.
+  3. In a child that asks for an approval, approve it there.
+  4. Start another child and press Stop in the parent chat.
+- **Expected:** Two child cards appear at once, each Working, then Done; the parent chat is Waiting until both end, then answers with both results. The child chat shows its own steps, no message box, and "This chat is work for …". The approval card is in the child chat, not the parent's. Stop ends the parent and its open children.
+- **Edge / negative cases:** A chat three levels deep can't start another child (the model is told). A step with more than five delegations runs five; the rest are refused. A child for the same agent as another waits its turn. Work for a person, another Nandi, the gateway, a workflow or `assign-me` runs as before, with no child chat. Typing into a child chat is refused ("That chat was not found").
+- **Automation:** Covered by: Rust `services::a2a::children_tests` (`a_step_fans_out_to_two_agents_and_goes_on_with_both_answers`, `an_agent_delegates_to_itself_without_a_deadlock_and_three_levels_at_most`, `a_restart_mid_wait_ends_the_child_and_resumes_the_parent`, `stopping_the_parent_stops_its_children`, `stopping_a_child_answers_the_parents_call_as_cancelled`, `a_childs_approval_is_its_own_and_leaves_the_parents_agent_free`), `services::a2a::children::tests`, `db::tests::child_chats_are_listed_with_their_parent_and_the_parent_waits_on_them`, `db::migrations::tests::a_0_3_5_database_has_no_child_chats_yet_and_keeps_every_row`; `nandi-home-model.test.ts` (child chats), `nav-tree.test.ts` (children under their parent), `ChildChats.test.tsx` | Layer: unit | Gap: no ui-e2e run with a real model.
+- **Needs relay:** no
+
+### CH-42 — Nandi as supervisor
+
+- **What:** Nandi can hand work to the user's other agents. It answers simple things itself, gives a clear piece of work to the agent that fits best, fans out independent pieces in one step, hands a long sub-task to itself as a child chat, then checks the answers and reports once with what each child did. It sees the other agents' names, descriptions and what they serve, never their instructions. Each delegation asks for approval; each tool call inside a child asks for its own.
+- **Where:** `resources/builtin-agents/nandi/agent.md` ("Supervising the user's agents"), `skills/supervise-agents.md`, `a2a::tool::local_agents_section`, `orchestrator/llm_step.rs`.
+- **Preconditions:** Model key; two other agents that accept delegation and serve different capabilities.
+- **Steps:**
+  1. In a chat with Nandi, ask a question it can answer itself.
+  2. Ask for two independent pieces of work, one for each agent.
+  3. Approve the delegations. Open one child chat.
+- **Expected:** Step 1 gets a direct answer, no child. Step 2 asks to delegate two calls to the right agents, with self-contained tasks. After both finish, Nandi answers once, naming what each did. It sends no private notes to an agent that doesn't need them.
+- **Edge / negative cases:** With no other agent that accepts delegation, Nandi does the work itself or says what is missing. Rejecting a delegation makes it adjust, not retry.
+- **Automation:** Covered by: Rust `services::builtin_agents::tests::nandi_may_delegate_and_asks_before_each_call`, `services::loaded_when_needed_tests::the_supervisor_prompt_lists_the_other_agents_by_id_name_and_description`; the model's behaviour is manual.
+- **Needs relay:** no
+- **Status:** Shipped
 
 ## Runs, Run Detail and audit
 

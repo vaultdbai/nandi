@@ -298,6 +298,8 @@ vi.mock('@/lib/tauri-bindings', async importOriginal => {
         createdAt: 0,
         updatedAt: 0,
         lastMessage: null,
+        state: 'done',
+        parentId: null,
       }),
       sendChatMessage: ok({
         runId: 'run-1',

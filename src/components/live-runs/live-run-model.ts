@@ -22,9 +22,16 @@ export function labelText(label: LiveLabel, t: TFunction): string {
   return 'text' in label ? label.text : t(label.key, label.values)
 }
 
-/** Whether a run is live work: going, or held for the person's approval */
+/**
+ * Whether a run is live work: going, held for the person's approval, or
+ * waiting on its child chats
+ */
 export function isLiveStatus(status: RunStatus): boolean {
-  return status === 'running' || status === 'awaitingApproval'
+  return (
+    status === 'running' ||
+    status === 'awaitingApproval' ||
+    status === 'awaitingChildren'
+  )
 }
 
 /** How long a finished run stays in the Live section (`LIVE_FINISHED_MS`) */

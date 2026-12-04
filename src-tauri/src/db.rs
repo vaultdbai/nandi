@@ -28,9 +28,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{
-    ApprovalStatus, AttachmentInfo, ChatMessage, ChatSummary, PendingApproval, QueueEntry,
-    RunEventRecord, RunStatus, RunSummary, SourceType, StudioConversationSummary, Timestamp,
-    ToolCallStatus, WorkflowSummary, STUDIO_AGENT_ID,
+    ApprovalStatus, AttachmentInfo, ChatMessage, ChatState, ChatSummary, PendingApproval,
+    QueueEntry, RunEventRecord, RunStatus, RunSummary, SourceType, StudioConversationSummary,
+    Timestamp, ToolCallStatus, WorkflowSummary, STUDIO_AGENT_ID,
 };
 
 mod approvals;
@@ -335,6 +335,168 @@ pub(crate) mod tests {
         assert!(is_chat("chat:new", "writer"));
         assert!(!is_chat("chat:new", STUDIO_AGENT_ID));
         assert!(!is_chat("task:t1", "reader"));
+    }
+
+    #[test]
+    fn child_chats_are_listed_with_their_parent_and_the_parent_waits_on_them() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+        insert_chat_conversation(&conn, "writer", "chat:top").unwrap();
+        let child = child_conversation_id("call-1");
+        ensure_child_conversation(&conn, &child, "papers", "chat:top", "summarize").unwrap();
+        let grandchild = child_conversation_id("call-2");
+        ensure_child_conversation(&conn, &grandchild, "papers", &child, "translate").unwrap();
+        // Idempotent: a second call keeps the first
+        ensure_child_conversation(&conn, &child, "papers", "chat:other", "x").unwrap();
+        chat_run(&conn, "chat:top", "r-top", RunStatus::AwaitingChildren, 10);
+
+        let chats = list_chats(&conn).unwrap();
+        let find = |id: &str| chats.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(find("chat:top").parent_id, None);
+        assert_eq!(find("chat:top").state, ChatState::Waiting);
+        assert_eq!(find(&child).parent_id.as_deref(), Some("chat:top"));
+        assert_eq!(find(&child).title, "summarize");
+        assert_eq!(find(&grandchild).parent_id.as_deref(), Some(child.as_str()));
+        assert_eq!(chat_depth(&conn, "chat:top").unwrap(), 0);
+        assert_eq!(chat_depth(&conn, &child).unwrap(), 1);
+        assert_eq!(chat_depth(&conn, &grandchild).unwrap(), 2);
+        assert!(is_child_chat(&child) && !is_child_chat("chat:top"));
+        // The parent chat takes no new message while it waits
+        assert!(active_run(&conn, "chat:top").unwrap().is_some());
+    }
+
+    /// A run in `chat` with `status`, started at `at` ms
+    fn chat_run(conn: &Connection, chat: &str, id: &str, status: RunStatus, at: i64) {
+        let mut run = RunSummary {
+            id: id.into(),
+            agent_id: "writer".into(),
+            conversation_id: chat.into(),
+            status,
+            input: "hi".into(),
+            summary: None,
+            started_at: ts(at),
+            ended_at: None,
+            input_tokens: 0,
+            output_tokens: 0,
+            cost_usd: None,
+            model: None,
+            source_type: SourceType::User,
+            source_id: None,
+            source_label: None,
+            priority: 100,
+            queued_at: None,
+            parent_run_id: None,
+            compaction_summary: None,
+        };
+        run.ended_at = status.is_finished().then(|| ts(at + 1));
+        insert_run(conn, &run).unwrap();
+    }
+
+    fn pending_approval(conn: &Connection, id: &str, run_id: &str, status: ApprovalStatus) {
+        insert_approval(
+            conn,
+            &ApprovalRow {
+                id: id.into(),
+                agent_id: "writer".into(),
+                run_id: run_id.into(),
+                message_id: format!("m-{id}"),
+                tool_call_id: format!("call-{id}"),
+                tool: "shell".into(),
+                args: json!({}),
+                status,
+                created_at: 1,
+                expires_at: None,
+                decided_by: None,
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_chat_states_waiting_working_failed_or_done_from_its_runs_and_approvals() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+        let states = |conn: &Connection| -> Vec<(String, ChatState)> {
+            let mut all: Vec<_> = list_chats(conn)
+                .unwrap()
+                .into_iter()
+                .map(|c| (c.id, c.state))
+                .collect();
+            all.sort_by(|a, b| a.0.cmp(&b.0));
+            all
+        };
+        for id in [
+            "chat:new",
+            "chat:ask",
+            "chat:wait",
+            "chat:gate",
+            "chat:run",
+            "chat:queue",
+            "chat:fail",
+            "chat:retry",
+            "chat:stale",
+            "chat:stop",
+            "chat:done",
+        ] {
+            insert_chat_conversation(&conn, "writer", id).unwrap();
+        }
+        // A chat with no run, and one that ended well or was stopped
+        chat_run(&conn, "chat:done", "r-done", RunStatus::Completed, 10);
+        chat_run(&conn, "chat:stop", "r-stop", RunStatus::Cancelled, 10);
+        // Running and queued are working; awaiting approval is waiting
+        chat_run(&conn, "chat:run", "r-run", RunStatus::Running, 10);
+        chat_run(&conn, "chat:queue", "r-queue", RunStatus::Queued, 10);
+        chat_run(
+            &conn,
+            "chat:wait",
+            "r-wait",
+            RunStatus::AwaitingApproval,
+            10,
+        );
+        // A pending approval waits even while its run still reads running
+        chat_run(&conn, "chat:gate", "r-gate", RunStatus::Running, 10);
+        pending_approval(&conn, "a-gate", "r-gate", ApprovalStatus::Pending);
+        // Waiting wins over a queued run in the same chat
+        chat_run(&conn, "chat:ask", "r-ask1", RunStatus::AwaitingApproval, 10);
+        chat_run(&conn, "chat:ask", "r-ask2", RunStatus::Queued, 11);
+        // Failed only while the latest run is the failed one
+        chat_run(&conn, "chat:fail", "r-fail", RunStatus::Failed, 10);
+        chat_run(&conn, "chat:retry", "r-retry1", RunStatus::Failed, 10);
+        chat_run(&conn, "chat:retry", "r-retry2", RunStatus::Completed, 20);
+        // An approval left pending on a finished run does not hold the chat
+        chat_run(&conn, "chat:stale", "r-stale", RunStatus::Failed, 10);
+        pending_approval(&conn, "a-stale", "r-stale", ApprovalStatus::Pending);
+
+        use ChatState::*;
+        let expected = [
+            ("chat:ask", Waiting),
+            ("chat:done", Done),
+            ("chat:fail", Failed),
+            ("chat:gate", Waiting),
+            ("chat:new", Done),
+            ("chat:queue", Working),
+            ("chat:retry", Done),
+            ("chat:run", Working),
+            ("chat:stale", Failed),
+            ("chat:stop", Done),
+            ("chat:wait", Waiting),
+        ];
+        let expected: Vec<_> = expected.map(|(id, s)| (id.to_string(), s)).into();
+        assert_eq!(states(&conn), expected);
+
+        // It moves with the runs: the approval is decided, the run ends
+        conn.execute("UPDATE approvals SET status = 'approved'", [])
+            .unwrap();
+        conn.execute(
+            "UPDATE runs SET status = 'completed' WHERE id = 'r-gate'",
+            [],
+        )
+        .unwrap();
+        let after = states(&conn);
+        assert_eq!(
+            after.iter().find(|(id, _)| id == "chat:gate").unwrap().1,
+            Done
+        );
     }
 
     pub fn start_run(conn: &Connection, agent_id: &str, run_id: &str) -> String {

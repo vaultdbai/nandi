@@ -30,6 +30,40 @@ Every request to another Nandi has a due date (`Task.deadline`, `assignment::req
 - **The relay ends it at its due date** (relay design step 11): one nobody took up as `Abandoned`, one taken up as `TimedOut`, for both sides (`TaskEvent::Ended`); `TaskService::on_event` ends the row and the `delegations` row ("…by its due date"). An assignment never expires.
 - **The receiver's side:** a request held for approval, or waiting for a free slot, waits until the task's deadline (`gateway/router.rs` `wait_deadline`), not 1 h or 10 minutes.
 
+## Child Chats
+
+Like Claude Code's sub-agents, a chat can start several pieces of work at once and show each as a child chat the person can open. Code: `services/a2a/children.rs`, `Delegator::start_child`, `a2a::tool::start`, `orchestrator/executor.rs` (`drive_run`), `orchestrator/actor.rs` (`ResumeChildren`).
+
+- **Which calls.** A `delegate_to_agent` call from a run (not Studio's) whose work one of this Nandi's own agents takes: a named one (a card ID, or a bare agent ID), the caller itself included, or the best local provider that admits it (`Executor::admit`, so `accepts_delegation` and `serves` still apply; calling yourself skips them). Everything else keeps the flow above and waits in the call: a person or another Nandi, the gateway, a workflow provider, `assign-me`, or my pin on someone else's agent.
+- **Start.** The child chat `child:<call id>` (`conversations.parent_id` = the caller's chat, titled `<capability>: <ask>`), the outbound `delegations` row linked to the call (`child_conversation_id`, `parent_run_id`, `parent_call_id`), then the target's turn in that chat (`SourceType::Agent`). Row first, then the turn, so its end is never missed.
+- **Wait, durably.** Once the step's calls ran, a run with an open child moves to `awaiting_children` (`EventBus::await_children`, one immediate transaction with the open-children check) and frees its agent. Several calls in one step fan out at once.
+- **Resume.** `children::watch` hears every `agent://turn_done`. A child chat's run ending ends its row (`completed` with the parsed final reply, `failed` with the run's summary, `cancelled`); when a waiting run has no open child left, its agent gets `ResumeChildren`. Each call then reads its child's row (`outcome_for_call`) as its tool result, the same shape as before plus `chat`. The parent gets only the child's answer, never its steps.
+- **Restart.** `children::reconcile` runs at start and when the events lag: a child whose run ended (failed by `fail_interrupted_runs`) ends its row, a row whose chat has no run never started (failed), the children of a run that ended are stopped, and a waiting run with nothing open resumes.
+- **Stop.** A run that ends with open children stops them (`Executor::stop`, which also stops a child that waits on its own children). Stopping a child answers its parent's call with "cancelled", and the parent goes on. The Stop button (`stop.rs`) treats `awaiting_children` as live.
+- **Trust.** A child runs on its target's orchestrator with the target's own agent.md and grants, never the caller's. Its approvals are its own: the card is in the child's chat, and the parent's chat shows the child waiting.
+- **Limits.** At most 3 levels (`MAX_DEPTH`; `db::chat_depth`) and 5 delegations per step (`MAX_FAN_OUT`); past them the call is refused with a tool error the model reads. No timeout: a child lasts until it ends or is stopped. Same-agent children run one after the other (one turn per agent).
+- **Watch-only.** A child chat is not one of the person's chats (`db::is_chat`), so `send_chat_message` refuses it; `get_conversation` reads it (`snapshots::readable`). The UI has no composer there, only "This chat is work for <parent>".
+
+```rust
+// ✅ GOOD: the run waits as a row; the agent is free, and the wait survives a restart
+Called::OnChild => on_children = true,
+// ...
+if on_children && bus.await_children(&ctx).await? { return Ok(RunEnd::Done); }
+
+// ❌ BAD: the call holds the caller's turn until the child ends (deadlocks on itself)
+let result = delegator.delegate_request(request).await;
+```
+
+## Nandi as Supervisor
+
+Nandi, the built-in agent, is the supervisor. There is no routing code: the work is the model's, and Nandi's prompt says how. Code: `resources/builtin-agents/nandi/agent.md` (short rules), `skills/supervise-agents.md` (the playbook), `a2a::tool::local_agents_section`.
+
+- **The tool.** `delegate_to_agent` is in Nandi's `allowed-tools`, so the delegation gate offers it. `requires_approval` lists it, so every call asks the user first.
+- **Who it can see.** `llm_step` adds "The user's other agents" to Nandi's prompt: each agent that accepts delegation, with its ID as the `target`, its name, description and the capabilities it serves. Names and descriptions only; an agent's body and playbooks load when it runs.
+- **The rules.** Answer simple things itself. Hand a clear piece of work to the agent that fits best. Fan out independent pieces in one step, each task self-contained. Name itself as the target for a long independent sub-task. Wait, check the answers, and report once with what each child did. Never pass personal data to an agent that doesn't need it.
+- **Approvals.** The gate asks per call, by tool. There is no standing grant per target agent, and none was added. Every tool call inside a child keeps the child's own approvals ([Child Chats](#child-chats), Trust).
+- **LangGraph.** This is the supervisor pattern. The mapping table is in [Agent Runtime](./agent-runtime.md) (child chats and LangGraph).
+
 ## Who Gets the Work
 
 The app decides **local or network**; the relay decides **who on the network**. The app has no scorer for other people's providers: that lives only in the relay (BUSL), from metadata (design decision 1).
@@ -172,4 +206,4 @@ tasks.transition(&id, TaskState::Rejected, Some("gateway is busy".into())).await
 
 ## Testing
 
-`services/a2a/tests.rs` has a mock relay hub that links two in-process `AppState`s, plus tests for approval, timeouts, rejections, overrides, and fallback. The hub seals and opens through each instance's `Sealer`, so every a2a test runs with sealing on. Against a real relay, `relay/sealed_tests.rs` records every frame through a WebSocket tap and checks no content crosses in the clear (nor lands in the relay's database), plus reassignment, missing keys and a replaced device; `relay/sealing_tests.rs` covers the `Sealer` itself. The ranking's tables are the relay's (`nandi-relay/src/routing/tests.rs`); here, `route.rs` (the query and the picks), `delegator.rs` (local order, retries), `shared.rs` (the overview and my stats), and `relay/tests.rs` (`the_relay_plans_who_gets_a_request`, against a real relay).
+`services/a2a/children_tests.rs` covers child chats: fan-out to two agents, delegating to yourself with the depth limit, a restart mid-wait, stopping the parent or a child, and a child's approval leaving the parent's agent free. `services/a2a/tests.rs` has a mock relay hub that links two in-process `AppState`s, plus tests for approval, timeouts, rejections, overrides, and fallback. The hub seals and opens through each instance's `Sealer`, so every a2a test runs with sealing on. Against a real relay, `relay/sealed_tests.rs` records every frame through a WebSocket tap and checks no content crosses in the clear (nor lands in the relay's database), plus reassignment, missing keys and a replaced device; `relay/sealing_tests.rs` covers the `Sealer` itself. The ranking's tables are the relay's (`nandi-relay/src/routing/tests.rs`); here, `route.rs` (the query and the picks), `delegator.rs` (local order, retries), `shared.rs` (the overview and my stats), and `relay/tests.rs` (`the_relay_plans_who_gets_a_request`, against a real relay).

@@ -5,6 +5,8 @@
 //!   call is persisted, the user approves or rejects it, the run resumes),
 //!   unless agent.md declares `requires_approval` without it.
 //! - Runs on the delegator whatever the engine, so canned runs exercise it.
+//! - From a run, work for this Nandi's own agents starts a child chat the
+//!   run waits for ([`start`], see `children`); the rest waits in the call.
 //!
 //! Also `ask_requester`: `{questions: [{question,
 //! topic, requires_human?}]}`, offered only during a delegated turn
@@ -17,8 +19,10 @@ use std::sync::{Arc, RwLock, Weak};
 
 use serde_json::{json, Value};
 
+use super::children::{self, ChildStart, ParentCall};
 use super::clarification::{AskedQuestion, ClarificationService, ASK_REQUESTER_TOOL};
-use super::{settings, A2ADelegator, DelegationRequest, TaskStatus};
+use super::{settings, A2ADelegator, DelegationRequest, TaskResult, TaskStatus};
+use crate::db::Db;
 use crate::engine::ToolOutcome;
 use crate::llm::ToolSpec;
 use crate::model::STUDIO_AGENT_ID;
@@ -92,6 +96,43 @@ When the user asks you to get something done by someone on their network (\"ask 
     )
 }
 
+/// What a supervisor's prompt says about the user's other agents: each
+/// one that takes delegated work, with the `target` to use, what it does
+/// and the capabilities it serves. Names and descriptions only: an agent's
+/// own instructions load when it runs.
+pub fn local_agents_section(store: &RepoStore, own_id: &str) -> String {
+    let lines: Vec<String> = store.read(|repo| {
+        repo.agents()
+            .filter(|a| a.id().as_str() != own_id && a.id().as_str() != STUDIO_AGENT_ID)
+            .filter(|a| a.capabilities().accepts_delegation())
+            .map(|a| {
+                let serves: Vec<&str> = a
+                    .capabilities()
+                    .serves()
+                    .iter()
+                    .map(|s| s.name.as_str())
+                    .collect();
+                let mut line = format!("- {} - target `{}`", a.name(), a.id());
+                let description = a.description().trim();
+                if !description.is_empty() {
+                    line.push_str(&format!(": {description}"));
+                }
+                if !serves.is_empty() {
+                    line.push_str(&format!(" (serves: {})", serves.join(", ")));
+                }
+                line
+            })
+            .collect()
+    });
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n## The user's other agents\n\nHand work to one with `{NAME}`: set `target` to its ID and `capability` to one it serves.\n\n{}",
+        lines.join("\n")
+    )
+}
+
 /// The gate for `agent_id` (closed for unknown agents; Studio's is
 /// [`STUDIO_GATE`]).
 pub fn policy(store: &RepoStore, agent_id: &str) -> ToolGate {
@@ -117,7 +158,7 @@ pub fn spec() -> ToolSpec {
         name: NAME.to_string(),
         description: "Ask another agent (yours or a teammate's) to do a task for you. \
 Name the capability you need, e.g. `summarize-paper`; Nandi picks an agent that serves it \
-and returns that agent's answer. The user may have to approve the call first. `assign-me` assigns work to a person, you included (input `{text, due?: YYYY-MM-DD, links?: [{url, name?}]}`, due in 7 days by default; `links` are http(s) links shown on their card, so share a file as a link to where it lives): it returns `status: assigned` at once and stays on their list until they mark it done or decline it; `my_requests` shows how it stands."
+and returns that agent's answer. Work for this Nandi's own agents runs as a child chat with its own context: several calls in one step run in parallel (at most 5), and you get each answer when all of them are done. To split a big task into parts, you may name yourself or another of your agents as `target` by its agent ID. The user may have to approve the call first. `assign-me` assigns work to a person, you included (input `{text, due?: YYYY-MM-DD, links?: [{url, name?}]}`, due in 7 days by default; `links` are http(s) links shown on their card, so share a file as a link to where it lives): it returns `status: assigned` at once and stays on their list until they mark it done or decline it; `my_requests` shows how it stands."
             .to_string(),
         input_schema: json!({
             "type": "object",
@@ -132,7 +173,7 @@ and returns that agent's answer. The user may have to approve the call first. `a
                 },
                 "target": {
                     "type": "string",
-                    "description": "Optional: a specific agent card ID (<instance>/<agent>)"
+                    "description": "Optional: a specific agent: a card ID (<instance>/<agent>), or one of this Nandi's agent IDs"
                 }
             },
             "required": ["capability", "input"]
@@ -147,21 +188,28 @@ fn error(message: impl Into<String>) -> ToolOutcome {
     }
 }
 
-/// Runs one call for `agent_id`, once approved.
-pub async fn call(
-    delegator: Option<Arc<dyn A2ADelegator>>,
+/// How one call went: answered now, or waiting on the child chat it
+/// started (`children`)
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    Done(ToolOutcome),
+    Waiting,
+}
+
+/// The request one call makes for `agent_id`, or why it can't
+fn request_of(
     store: &RepoStore,
     agent_id: &str,
     args: &Value,
-) -> ToolOutcome {
+) -> Result<DelegationRequest, ToolOutcome> {
     // Studio asks on the user's behalf (as the user, `<instance>/_user`)
     let studio = agent_id == STUDIO_AGENT_ID;
     if !studio {
         match store.agent(agent_id) {
             Ok(agent) if settings::outbound_allowed(&agent) => {}
-            _ => return error(
+            _ => return Err(error(
                 "This agent may not delegate: turn on outbound delegation in its Delegation                  settings",
-            ),
+            )),
         }
     }
     let Some(capability) = args
@@ -170,12 +218,9 @@ pub async fn call(
         .map(str::trim)
         .filter(|c| !c.is_empty())
     else {
-        return error("'capability' is required");
+        return Err(error("'capability' is required"));
     };
-    let Some(delegator) = delegator else {
-        return error("Delegation is unavailable right now");
-    };
-    let request = DelegationRequest {
+    Ok(DelegationRequest {
         task_id: None,
         requester_agent: (!studio).then(|| agent_id.to_string()),
         capability: capability.to_string(),
@@ -186,8 +231,70 @@ pub async fn call(
             .map(str::trim)
             .filter(|t| !t.is_empty())
             .map(str::to_string),
+    })
+}
+
+/// Runs one call for `agent_id`, once approved, and waits for its answer.
+pub async fn call(
+    delegator: Option<Arc<dyn A2ADelegator>>,
+    store: &RepoStore,
+    agent_id: &str,
+    args: &Value,
+) -> ToolOutcome {
+    let request = match request_of(store, agent_id, args) {
+        Ok(request) => request,
+        Err(refused) => return refused,
     };
-    match delegator.delegate_request(request).await {
+    let Some(delegator) = delegator else {
+        return error("Delegation is unavailable right now");
+    };
+    outcome_of(delegator.delegate_request(request).await)
+}
+
+/// Starts one call of the run `parent` names, once approved: work one of
+/// this Nandi's own agents takes becomes a child chat the run waits for
+/// ([`Step::Waiting`]); anything else (a person, the gateway, a workflow,
+/// an assignment, Studio's calls) is delegated and answered as before.
+/// A chat [`children::MAX_DEPTH`] deep starts no more children.
+pub async fn start(
+    delegator: Option<Arc<dyn A2ADelegator>>,
+    store: &RepoStore,
+    db: &Db,
+    parent: &ParentCall,
+    args: &Value,
+) -> Step {
+    if parent.agent_id == STUDIO_AGENT_ID {
+        return Step::Done(call(delegator, store, &parent.agent_id, args).await);
+    }
+    let request = match request_of(store, &parent.agent_id, args) {
+        Ok(request) => request,
+        Err(refused) => return Step::Done(refused),
+    };
+    let chat = parent.conversation_id.clone();
+    match db
+        .call(move |conn| crate::db::chat_depth(conn, &chat))
+        .await
+    {
+        Ok(depth) if depth >= children::MAX_DEPTH => return Step::Done(error(children::TOO_DEEP)),
+        Ok(_) => {}
+        Err(e) => return Step::Done(error(format!("Delegation failed: {e}"))),
+    }
+    let Some(delegator) = delegator else {
+        return Step::Done(error("Delegation is unavailable right now"));
+    };
+    match delegator.start_child(request.clone(), parent.clone()).await {
+        Ok(Some(ChildStart::Started { .. })) => Step::Waiting,
+        Ok(Some(ChildStart::Refused(reason))) => {
+            Step::Done(error(format!("The delegated task failed: {reason}")))
+        }
+        Ok(None) => Step::Done(outcome_of(delegator.delegate_request(request).await)),
+        Err(e) => Step::Done(error(format!("Delegation failed: {e}"))),
+    }
+}
+
+/// A delegation's result as the calling model reads it
+pub fn outcome_of(delegated: Result<TaskResult, String>) -> ToolOutcome {
+    match delegated {
         Ok(result) if result.status == TaskStatus::Completed => ToolOutcome {
             result: json!({
                 "provider": result.provider_agent,

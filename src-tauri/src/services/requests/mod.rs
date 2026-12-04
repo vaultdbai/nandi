@@ -437,7 +437,9 @@ fn step_status_of(state: TaskState) -> StepStatus {
 fn run_step_status(run: &RunSummary) -> StepStatus {
     match run.status {
         RunStatus::Queued => StepStatus::Pending,
-        RunStatus::Running | RunStatus::Compacted => StepStatus::Running,
+        RunStatus::Running | RunStatus::Compacted | RunStatus::AwaitingChildren => {
+            StepStatus::Running
+        }
         RunStatus::AwaitingApproval => StepStatus::Waiting,
         RunStatus::Completed => StepStatus::Done,
         RunStatus::Failed => StepStatus::Failed,

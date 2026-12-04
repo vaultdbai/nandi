@@ -202,11 +202,31 @@ pub(super) async fn drive_run(
                 (run, messages)
             }
             Some(step) => {
+                // Delegations fan out: each starts its child chat, then the
+                // run waits for all of them at once
+                let too_many = a2a::children::over_fan_out(&step.planned_calls);
+                let mut on_children = false;
                 for call in &step.planned_calls {
-                    if !run_call(deps, delegation, &engine, &ctx, &messages, call, pipeline).await?
-                    {
-                        return Ok(RunEnd::Done); // suspended for approval
+                    if too_many.contains(&call.id) {
+                        let reason = a2a::children::TOO_MANY;
+                        refuse_call(bus, &ctx, &messages, call, reason).await?;
+                        continue;
                     }
+                    match run_call(deps, delegation, &engine, &ctx, &messages, call, pipeline)
+                        .await?
+                    {
+                        Called::Done => {}
+                        Called::OnPerson => return Ok(RunEnd::Done), // suspended for approval
+                        Called::OnChild => on_children = true,
+                    }
+                }
+                if on_children {
+                    // Suspended until its children end, the agent freed;
+                    // if they all ended already, their answers go in now
+                    if bus.await_children(&ctx).await? {
+                        return Ok(RunEnd::Done);
+                    }
+                    continue;
                 }
                 // The middlewares see the results (and cost) so far
                 let id = run_id.to_string();

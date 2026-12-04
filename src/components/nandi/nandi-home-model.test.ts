@@ -3,11 +3,17 @@ import type { AgentInfo, ChatSummary } from '@/lib/bindings'
 import {
   chatAgentId,
   chatLabel,
+  childChatId,
+  childChats,
+  groupChatsByState,
+  isChildChat,
   isLongChat,
   isPhoneChat,
+  parentChat,
   plainPreview,
   recentChats,
   searchChats,
+  topLevelChats,
 } from './nandi-home-model'
 
 const chat = (id: string, updatedAt: number, over = {}): ChatSummary => ({
@@ -17,6 +23,8 @@ const chat = (id: string, updatedAt: number, over = {}): ChatSummary => ({
   createdAt: 0,
   updatedAt,
   lastMessage: null,
+  state: 'done',
+  parentId: null,
   ...over,
 })
 
@@ -108,5 +116,91 @@ describe('isPhoneChat', () => {
   it('is a chat asked from a paired phone', () => {
     expect(isPhoneChat({ id: 'phone:device.1:abc' })).toBe(true)
     expect(isPhoneChat({ id: 'chat:abc' })).toBe(false)
+  })
+})
+
+describe('groupChatsByState', () => {
+  it('orders the sections waiting, working, failed, done and drops empty ones', () => {
+    const chats = [
+      chat('a', 1, { state: 'done' }),
+      chat('b', 2, { state: 'waiting' }),
+      chat('c', 3, { state: 'failed' }),
+      chat('d', 4, { state: 'done' }),
+    ]
+    const groups = groupChatsByState(chats, [])
+    expect(groups.map(g => g.state)).toEqual(['waiting', 'failed', 'done'])
+    expect(groups.map(g => g.chats.map(c => c.id))).toEqual([
+      ['b'],
+      ['c'],
+      ['d', 'a'],
+    ])
+  })
+
+  it('keeps pinned chats first inside their own section only', () => {
+    const chats = [
+      chat('new', 9, { state: 'working' }),
+      chat('old', 1, { state: 'working' }),
+      chat('pin', 0, { state: 'working' }),
+      chat('other', 5, { state: 'done' }),
+    ]
+    const groups = groupChatsByState(chats, ['pin', 'other'])
+    expect(groups[0]?.chats.map(c => c.id)).toEqual(['pin', 'new', 'old'])
+    expect(groups[1]?.chats.map(c => c.id)).toEqual(['other'])
+  })
+
+  it('has no sections for no chats', () => {
+    expect(groupChatsByState([], [])).toEqual([])
+  })
+})
+
+describe('child chats', () => {
+  const child = (
+    id: string,
+    parentId: string | null,
+    createdAt: number
+  ): ChatSummary => ({
+    id,
+    agentId: 'nandi',
+    title: id,
+    createdAt,
+    updatedAt: createdAt,
+    lastMessage: null,
+    state: 'done',
+    parentId,
+  })
+  const top = child('chat:top', null, 1)
+  const b = child('child:b', 'chat:top', 3)
+  const orphan = child('child:orphan', 'chat:gone', 5)
+  const chats = [
+    top,
+    b,
+    child('child:a', 'chat:top', 2),
+    child('child:deep', 'child:a', 4),
+    orphan,
+  ]
+
+  it('lists the person’s own chats on top, and orphans with them', () => {
+    expect(topLevelChats(chats).map(c => c.id)).toEqual([
+      'chat:top',
+      'child:orphan',
+    ])
+  })
+
+  it('nests children under their parent in the order they were asked', () => {
+    expect(childChats(chats, 'chat:top').map(c => c.id)).toEqual([
+      'child:a',
+      'child:b',
+    ])
+    expect(childChats(chats, 'child:a').map(c => c.id)).toEqual(['child:deep'])
+    expect(childChats(chats, 'child:deep')).toEqual([])
+  })
+
+  it('finds a child’s parent and names a call’s child chat', () => {
+    expect(parentChat(b, chats)?.id).toBe('chat:top')
+    expect(parentChat(top, chats)).toBeNull()
+    expect(parentChat(orphan, chats)).toBeNull()
+    expect(childChatId('call-1')).toBe('child:call-1')
+    expect(isChildChat({ id: 'child:call-1' })).toBe(true)
+    expect(isChildChat({ id: 'chat:x' })).toBe(false)
   })
 })

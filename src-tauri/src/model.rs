@@ -23,6 +23,10 @@ pub enum RunStatus {
     Queued,
     Running,
     AwaitingApproval,
+    /// Waiting on the child chats its `delegate_to_agent` calls started.
+    /// Not the agent's turn: the agent is free meanwhile, and the run
+    /// resumes once every child of the step has ended (`a2a::children`)
+    AwaitingChildren,
     Completed,
     Failed,
     Cancelled,
@@ -43,7 +47,7 @@ impl RunStatus {
     }
 
     pub fn is_finished(self) -> bool {
-        !self.is_active() && self != RunStatus::Queued
+        !self.is_active() && !matches!(self, RunStatus::Queued | RunStatus::AwaitingChildren)
     }
 }
 
@@ -350,6 +354,30 @@ pub struct ChatSummary {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub last_message: Option<String>,
+    /// Where the chat stands, from its runs and approvals (`ChatState`)
+    pub state: ChatState,
+    /// A child chat's parent: the chat whose `delegate_to_agent` call
+    /// started it (`a2a::children`). `None` for the person's own chats
+    pub parent_id: Option<String>,
+}
+
+/// What a chat is doing, derived from its runs and pending approvals
+/// (`db::list_chats`); never stored. Like an agent thread's status in
+/// Claude Code or LangGraph: busy, interrupted, error, idle.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, EnumString, IntoStaticStr,
+)]
+#[serde(rename_all = "camelCase")]
+#[strum(serialize_all = "snake_case")]
+pub enum ChatState {
+    /// A run waits on an approval, or on its child chats
+    Waiting,
+    /// A run is queued or running
+    Working,
+    /// The latest run failed
+    Failed,
+    /// Nothing is going on
+    Done,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -395,8 +423,15 @@ mod tests {
     }
 
     #[test]
+    fn a_run_waiting_on_children_is_neither_the_turn_nor_finished() {
+        let waiting = RunStatus::AwaitingChildren;
+        assert!(!waiting.is_active() && !waiting.is_finished());
+    }
+
+    #[test]
     fn unknown_enum_text_is_an_error_not_a_fallback() {
         assert!("finished".parse::<RunStatus>().is_err());
+        assert_eq!(RunStatus::AwaitingChildren.as_str(), "awaiting_children");
         assert!("robot".parse::<SourceType>().is_err());
         assert!("maybe".parse::<ApprovalStatus>().is_err());
     }

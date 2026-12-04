@@ -3,7 +3,7 @@
  * (pinned ones stay, then the newest, ten in all; the rest are older) and
  * how a chat is named. Pure; `NandiHomeView` renders it.
  */
-import type { AgentInfo, ChatSummary } from '@/lib/bindings'
+import type { AgentInfo, ChatState, ChatSummary } from '@/lib/bindings'
 import type { LiveLabel } from '@/components/live-runs/live-run-model'
 
 /** Chats under Recent; the rest are in History */
@@ -97,4 +97,71 @@ export function plainPreview(markdown: string | null): string {
 /** A chat asked from the person's paired phone (`phone:<device>:<id>`) */
 export function isPhoneChat(chat: Pick<ChatSummary, 'id'>): boolean {
   return chat.id.startsWith('phone:')
+}
+
+/** The sections a chat list is grouped in, what needs the person first */
+export const CHAT_STATE_ORDER: readonly ChatState[] = [
+  'waiting',
+  'working',
+  'failed',
+  'done',
+]
+
+/**
+ * `chats` in one section per state, `CHAT_STATE_ORDER`, empty ones left
+ * out. Inside a section the pinned chats come first, then the newest.
+ */
+export function groupChatsByState(
+  chats: readonly ChatSummary[],
+  pinned: readonly string[]
+): { state: ChatState; chats: ChatSummary[] }[] {
+  const newest = [...chats].sort((a, b) => b.updatedAt - a.updatedAt)
+  return CHAT_STATE_ORDER.map(state => {
+    const own = newest.filter(chat => chat.state === state)
+    return {
+      state,
+      chats: [
+        ...own.filter(chat => pinned.includes(chat.id)),
+        ...own.filter(chat => !pinned.includes(chat.id)),
+      ],
+    }
+  }).filter(section => section.chats.length > 0)
+}
+
+/** The child chat a `delegate_to_agent` call started (`child:<call id>`) */
+export function childChatId(callId: string): string {
+  return `child:${callId}`
+}
+
+/** A chat one of the person's agents started for a task (watch-only) */
+export function isChildChat(chat: Pick<ChatSummary, 'id'>): boolean {
+  return chat.id.startsWith('child:')
+}
+
+/**
+ * The chats a list starts from: the person's own, and a child whose
+ * parent isn't listed any more (so it never disappears)
+ */
+export function topLevelChats(chats: readonly ChatSummary[]): ChatSummary[] {
+  const ids = new Set(chats.map(chat => chat.id))
+  return chats.filter(chat => !chat.parentId || !ids.has(chat.parentId))
+}
+
+/** `parentId`'s child chats, oldest first (the order they were asked) */
+export function childChats(
+  chats: readonly ChatSummary[],
+  parentId: string
+): ChatSummary[] {
+  return chats
+    .filter(chat => chat.parentId === parentId)
+    .sort((a, b) => a.createdAt - b.createdAt)
+}
+
+/** The chat `chat` works for, when it's a child and its parent is listed */
+export function parentChat(
+  chat: Pick<ChatSummary, 'parentId'>,
+  chats: readonly ChatSummary[]
+): ChatSummary | null {
+  if (!chat.parentId) return null
+  return chats.find(other => other.id === chat.parentId) ?? null
 }

@@ -79,6 +79,7 @@ pub const BUILTIN_AGENTS: &[BuiltinAgent] = &[BuiltinAgent {
         nandi_playbook!("pay-a-bill"),
         nandi_playbook!("sign-in-and-accounts"),
         nandi_playbook!("delegate-work"),
+        nandi_playbook!("supervise-agents"),
         nandi_playbook!("build-a-workflow"),
         nandi_playbook!("email-triage"),
         nandi_playbook!("meeting-prep"),
@@ -741,7 +742,7 @@ target:
     #[test]
     fn the_shipped_playbooks_parse_and_stay_short() {
         let playbooks = shipped_playbooks();
-        assert_eq!(playbooks.len(), 12);
+        assert_eq!(playbooks.len(), 13);
         crate::services::domain::playbook::check_unique(&playbooks).unwrap();
         for playbook in &playbooks {
             // The domain caps them at 900; these aim for a short read
@@ -840,6 +841,28 @@ target:
                 agent.id
             );
         }
+    }
+
+    #[test]
+    fn nandi_may_delegate_and_asks_before_each_call() {
+        let agent = shipped(DEFAULT_AGENT);
+        let tools = agent.capabilities().tools();
+        assert!(
+            tools
+                .allowed()
+                .is_some_and(|t| t.iter().any(|t| t == "delegate_to_agent")),
+            "Nandi's tool list includes delegate_to_agent"
+        );
+        assert!(crate::services::a2a::settings::outbound_allowed(&agent));
+        assert!(tools
+            .declared_approvals()
+            .is_some_and(|t| t.iter().any(|t| t == "delegate_to_agent")));
+        // The supervisor playbook ships beside the others
+        assert!(shipped_playbooks()
+            .iter()
+            .any(|p| p.name() == "supervise-agents"));
+        let body = body_words(file(builtin(DEFAULT_AGENT), AGENT_FILE));
+        assert!(body <= 900, "{body} words");
     }
 
     #[test]

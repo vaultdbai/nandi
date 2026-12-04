@@ -54,6 +54,8 @@ describe('NandiView', () => {
           createdAt: 0,
           updatedAt: 1,
           lastMessage: '**Do now:** pay the _gas_ bill',
+          state: 'done',
+          parentId: null,
         },
       ],
     })

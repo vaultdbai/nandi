@@ -39,6 +39,8 @@ const chat = (id: string, updatedAt: number): ChatSummary => ({
   createdAt: 0,
   updatedAt,
   lastMessage: null,
+  state: 'done',
+  parentId: null,
 })
 
 const input = (overrides: Partial<NavTreeInput> = {}): NavTreeInput => ({
@@ -108,6 +110,26 @@ describe('buildNavTree', () => {
       'nandi:inbox',
       'nandi:notes',
       'nandi:new',
+    ])
+  })
+
+  it('folds child chats under the chat that started them, with their state', () => {
+    const chats: ChatSummary[] = [
+      chat('c1', 1),
+      { ...chat('child:a', 5), parentId: 'c1', state: 'working' },
+      { ...chat('child:b', 6), parentId: 'child:a', state: 'waiting' },
+    ]
+    const nandi = findNode(buildNavTree(input({ chats })), 'nandi')?.children
+    const ids = nandi?.map(n => n.id) ?? []
+    // Only the person's own chat is listed at the top
+    expect(ids).toContain('chat:c1')
+    expect(ids).not.toContain('chat:child:a')
+    const parent = nandi?.find(n => n.id === 'chat:c1')
+    expect(parent?.children?.map(n => [n.id, n.dot])).toEqual([
+      ['chat:child:a', 'busy'],
+    ])
+    expect(parent?.children?.[0]?.children?.map(n => [n.id, n.dot])).toEqual([
+      ['chat:child:b', 'waiting'],
     ])
   })
 

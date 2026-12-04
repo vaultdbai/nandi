@@ -6,7 +6,10 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { ChildChatCard } from '@/components/nandi/ChildChats'
+import { childChatId } from '@/components/nandi/nandi-home-model'
 import { useAgents } from '@/hooks/useAgents'
+import { useChats } from '@/hooks/useChats'
 import { useDelegatedRuns } from '@/hooks/useRuns'
 import { useRunDetail } from '@/hooks/useSnapshots'
 import { decideApproval } from '@/lib/agent-actions'
@@ -27,11 +30,13 @@ import { ToolCallCard } from './ToolCallCard'
 type ToolCallMessage = Extract<UiMessage, { kind: 'toolCall' }>
 
 /**
- * A `delegate_to_agent` call in the parent chat, read like a person in a
- * group chat: "<Agent> is working on it", its steps folded, its waiting
- * approvals open so the person decides right here (through the same
- * `decideApproval` as everywhere). Before the other agent starts (or for
- * another Nandi's agent), the call's own card.
+ * A `delegate_to_agent` call in the parent chat. A call that started a
+ * child chat is a compact card of it (its agent, title, live state, and
+ * the way in): its approvals wait in that chat. Otherwise it reads like a
+ * person in a group chat: "<Agent> is working on it", its steps folded,
+ * its waiting approvals open so the person decides right here (through
+ * the same `decideApproval` as everywhere). Before the other agent starts
+ * (or for another Nandi's agent), the call's own card.
  */
 export function DelegationBlock({
   message,
@@ -41,7 +46,11 @@ export function DelegationBlock({
   /** When the run's next delegation started, if any */
   until: number | null
 }) {
+  const chats = useChats().data ?? []
+  const agents = useAgents().data ?? []
   const { data } = useDelegatedRuns(message.runId)
+  const chat = chats.find(c => c.id === childChatId(message.id))
+  if (chat) return <ChildChatCard chat={chat} agents={agents} />
   const children = runsOfCall(data ?? [], message.createdAt, until)
   if (children.length === 0) return <ToolCallCard message={message} />
   return (

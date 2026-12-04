@@ -579,10 +579,12 @@ async fn observe(state: &AppState, step: &LocalStep) -> Option<(StepStatus, Opti
             .await
             .ok()??;
         return Some(match run.status {
-            // Compacted with no child yet: it goes on in one
-            RunStatus::Queued | RunStatus::Running | RunStatus::Compacted => {
-                (StepStatus::Running, None)
-            }
+            // Compacted with no child yet: it goes on in one. Waiting on
+            // child chats is still its own work going on
+            RunStatus::Queued
+            | RunStatus::Running
+            | RunStatus::Compacted
+            | RunStatus::AwaitingChildren => (StepStatus::Running, None),
             RunStatus::AwaitingApproval => (StepStatus::Waiting, None),
             RunStatus::Completed => (StepStatus::Done, None),
             RunStatus::Failed => (
