@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useAgents } from '@/hooks/useAgents'
 import {
   useRemoveAutoApproveRule,
+  useRemoveAutomation,
   useRemoveBrowserProfile,
   useRemovePhoneTrust,
   useRemovePilotGrant,
@@ -42,6 +43,7 @@ export function TrustSection() {
   const removeTracker = useRemoveTrackerGrant()
   const removePilot = useRemovePilotGrant()
   const removeProfile = useRemoveBrowserProfile()
+  const removeAutomation = useRemoveAutomation()
   const nameOf = (id: string) => agents.find(a => a.id === id)?.name ?? id
   const since = (at: number) =>
     t('standingTrust.since', { when: new Date(at).toLocaleDateString() })
@@ -171,6 +173,22 @@ export function TrustSection() {
               detail={sinceIfKnown(grant.grantedAt)}
               onRemove={() =>
                 removeProfile.mutate(grant.agentId, { onError: failed })
+              }
+            />
+          ))}
+        </Group>
+      )}
+      {data && data.automations.length > 0 && (
+        <Group title={t('standingTrust.automations')}>
+          {data.automations.map(rule => (
+            <Row
+              key={rule.id}
+              text={t('standingTrust.automation', {
+                work: rule.work,
+                agent: nameOf(rule.agent),
+              })}
+              onRemove={() =>
+                removeAutomation.mutate(rule.id, { onError: failed })
               }
             />
           ))}

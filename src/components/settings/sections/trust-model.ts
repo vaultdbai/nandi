@@ -13,6 +13,7 @@ export function isTrustEmpty(trust: TrustOverview): boolean {
     trust.keys.length === 0 &&
     trust.trackers.length === 0 &&
     trust.pilots.length === 0 &&
-    trust.browserProfiles.length === 0
+    trust.browserProfiles.length === 0 &&
+    trust.automations.length === 0
   )
 }

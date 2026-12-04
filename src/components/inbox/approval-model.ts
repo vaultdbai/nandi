@@ -321,6 +321,17 @@ function delegateSummary(args: Args, capability: string): ApprovalSummary {
 }
 
 /**
+ * Where the work a `delegate_to_agent` call hands on came from (an email's
+ * sender, date and subject, an event), when the call says: shown on the
+ * card, so a hand-off from mail or the calendar names what started it
+ */
+export function approvalSource(tool: string, args: Args): string | null {
+  if (tool !== 'delegate_to_agent') return null
+  const source = field(args, 'source')?.trim()
+  return source ? short(source) : null
+}
+
+/**
  * The person a delegation goes to, by name when they're a known network
  * member: their gateway is them, any other agent is "<name>'s <agent>"
  */

@@ -605,6 +605,63 @@ async openRunFile(runId: string, path: string, reveal: boolean) : Promise<Result
 }
 },
 /**
+ * Every profile, `Default` first
+ */
+async listProfiles() : Promise<Result<ProfileInfo[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_profiles") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lists a new profile on `path` (created if it doesn't exist). It starts
+ * with no secrets: the keychain service follows the folder.
+ */
+async createProfile(name: string, path: string) : Promise<Result<ProfileInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_profile", { name, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Renames a profile (not `Default`)
+ */
+async renameProfile(path: string, name: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_profile", { path, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Takes a profile off the list (not `Default`); its folder stays
+ */
+async removeProfile(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_profile", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Starts a new Nandi on a listed profile. If one is already open on it,
+ * the new process exits at the home lock.
+ */
+async openProfile(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_profile", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The one go-ahead: runs the report's `plan` (`steps`, as the user saw
  * them) in the background; progress arrives as `machine://ready`. The
  * installers ask the OS for admin rights themselves
@@ -1861,6 +1918,39 @@ async getAgentDelegation(agentId: string) : Promise<Result<AgentDelegationSettin
 async setAgentDelegation(agentId: string, settings: AgentDelegationSettings) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_agent_delegation", { agentId, settings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The person's standing hand-offs ("work like this goes to that agent")
+ */
+async listAutomations() : Promise<Result<Automation[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_automations") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The person adds a standing hand-off. No tool the model calls does this.
+ */
+async addAutomation(work: string, agentId: string) : Promise<Result<Automation, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_automation", { work, agentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The person removes a standing hand-off
+ */
+async removeAutomation(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_automation", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -5521,6 +5611,22 @@ export type AutoApproveRule = { id: string; match: RuleMatch;
  */
 actions: IntakeAction[] }
 /**
+ * One rule: work like `work` goes to the agent `agent`
+ */
+export type Automation = { 
+/**
+ * Short and stable: what a hand-off names in `automation`
+ */
+id: string; 
+/**
+ * The kind of work, in the person's words
+ */
+work: string; 
+/**
+ * The agent's ID
+ */
+agent: string }
+/**
  * Someone's availability: busy or away until a time, and who covers for
  * them meanwhile.
  */
@@ -8613,6 +8719,18 @@ export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePull
  */
 export type Profile = { title?: string | null; department?: string | null; manager?: Manager | null }
 /**
+ * One profile, as the UI shows it
+ */
+export type ProfileInfo = { name: string; path: string; 
+/**
+ * When a Nandi last started on it (RFC 3339)
+ */
+lastUsed: string | null; isDefault: boolean; 
+/**
+ * This window's profile
+ */
+isCurrent: boolean }
+/**
  * An agent's visible browser using My Nandi browser's profile
  */
 export type ProfileTrust = { agentId: string; browser: BrowserKind; grantedAt: number | null }
@@ -10813,7 +10931,11 @@ export type TrustOffer = { deviceId: string; deviceName: string; tool: string }
 /**
  * Every standing yes, by where it is kept
  */
-export type TrustOverview = { phones: PhoneTrust[]; signIns: SignInView[]; autoApprove: AutoApproveRule[]; connectorAccess: GrantInfo[]; keys: KeyTrust[]; trackers: TrackerGrant[]; pilots: PilotTrust[]; browserProfiles: ProfileTrust[] }
+export type TrustOverview = { phones: PhoneTrust[]; signIns: SignInView[]; autoApprove: AutoApproveRule[]; connectorAccess: GrantInfo[]; keys: KeyTrust[]; trackers: TrackerGrant[]; pilots: PilotTrust[]; browserProfiles: ProfileTrust[]; 
+/**
+ * Work like this goes to that agent without a yes each time
+ */
+automations: Automation[] }
 export type TrustPolicy = "allow" | "deny" | 
 /**
  * The user approves each call (the default for unknown callers)

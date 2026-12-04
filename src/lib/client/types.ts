@@ -24,6 +24,11 @@ export type HandWrittenCommands = Pick<
   Commands,
   | 'pickAttachments'
   | 'openRunFile'
+  | 'listProfiles'
+  | 'createProfile'
+  | 'renameProfile'
+  | 'removeProfile'
+  | 'openProfile'
   | 'getComputerReady'
   | 'toggleCompanionWindow'
   | 'quitNandi'

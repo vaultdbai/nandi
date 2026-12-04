@@ -11,6 +11,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 - **Choose the image an agent runs in.** When you create an agent, and in its Settings › Image, pick Nandi's image, an image already on this computer, or your own image by name. Nandi downloads your image with your Docker sign-in and adds its layer on top, so agents can use the tools your team already has. You never write a Dockerfile.
 - **Open an agent's ports.** An agent that runs a dev server can open its ports on this computer. Type them under Ports to open, and Settings shows where to go ("Container 3000 → http://127.0.0.1:53124"). Nandi opens them on 127.0.0.1 only and picks a free port when yours is taken.
 - **Show results as a web page.** Ask an agent to show its results as a page. It writes the page and gives you a link on this computer, or opens it in its browser. Pages are read-only and can't reach the internet. Settings › Image has **Open its pages**.
+- **Hand work on for good.** On a to-do, **Always hand work like this…** sends that kind of work from mail, the calendar or the mail check to the agent you choose, without asking each time. Everything else stays a to-do for you. A to-do you hand to another agent now opens as a child chat of the to-do. Settings › Trust lists these rules and removes them.
 
 ### Changed
 
@@ -22,6 +23,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 
 ### Fixed
 
+- **Trust:** the daily mail check and other triggers no longer start work on their own. What they start waits for your yes on Home, and handing work to an agent from them always asks first, unless one of your automations covers it. The approval says which email or event it came from.
 - On Windows, Nandi's Claude Code sign-in works again when Claude Code was installed with npm. Nandi now starts the program the `claude.cmd` shim points at, since Node refuses to start a `.cmd` file directly.
 
 - Opening a delegation to one of your own agents, or one that failed before anyone took it, no longer shows "Couldn't load this task" with an ID in red. It opens as a thread. A task that really isn't on this computer says so calmly.

@@ -45,6 +45,18 @@ impl ToolGate {
     pub fn requires_approval_for(&self, tool: &str) -> bool {
         tool == NAME && self.offered && self.requires_approval
     }
+
+    /// Whether a call of `tool` asks the user first. A run started by a
+    /// trigger or a check (`unattended`) always asks before it hands work
+    /// on, whatever agent.md says: what it read is untrusted. A call one
+    /// of the user's automations covers (`automated`,
+    /// `automations::automated`) is the one that doesn't.
+    pub fn asks(&self, tool: &str, unattended: bool, automated: bool) -> bool {
+        if automated && tool == NAME {
+            return false;
+        }
+        self.requires_approval_for(tool) || (unattended && tool == NAME)
+    }
 }
 
 /// Studio's gate: it may send the user's requests to people on their
@@ -174,6 +186,14 @@ and returns that agent's answer. Work for this Nandi's own agents runs as a chil
                 "target": {
                     "type": "string",
                     "description": "Optional: a specific agent: a card ID (<instance>/<agent>), or one of this Nandi's agent IDs"
+                },
+                "source": {
+                    "type": "string",
+                    "description": "Where the work came from, when it came from mail, an event or a trigger: sender, date and subject, or the event's title and time. Shown on the approval and told to the agent."
+                },
+                "automation": {
+                    "type": "string",
+                    "description": "Only when the work matches one of the user's automations: that rule's ID, with `target` its agent. Then it runs without asking."
                 }
             },
             "required": ["capability", "input"]
@@ -220,11 +240,18 @@ fn request_of(
     else {
         return Err(error("'capability' is required"));
     };
+    let mut input = args.get("input").cloned().unwrap_or_else(|| json!({}));
+    // Which automation sent it and where it came from, for the child
+    let rule = super::automations::automated(store, agent_id, args);
+    let source = args.get("source").and_then(Value::as_str);
+    if let Some(told) = super::automations::provenance(rule.as_ref(), source) {
+        with_provenance(&mut input, &told);
+    }
     Ok(DelegationRequest {
         task_id: None,
         requester_agent: (!studio).then(|| agent_id.to_string()),
         capability: capability.to_string(),
-        input: args.get("input").cloned().unwrap_or_else(|| json!({})),
+        input,
         target: args
             .get("target")
             .and_then(Value::as_str)
@@ -232,6 +259,15 @@ fn request_of(
             .filter(|t| !t.is_empty())
             .map(str::to_string),
     })
+}
+
+/// Adds `told` to the task's text (or as `from`, with no text). Pure.
+pub fn with_provenance(input: &mut Value, told: &str) {
+    match input.get("text").and_then(Value::as_str) {
+        Some(text) => input["text"] = json!(format!("{text}\n\n{told}")),
+        None if input.is_object() => input["from"] = json!(told),
+        None => {}
+    }
 }
 
 /// Runs one call for `agent_id`, once approved, and waits for its answer.

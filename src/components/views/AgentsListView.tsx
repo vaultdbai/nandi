@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Bot, Plus, Search, TriangleAlert } from 'lucide-react'
+import { Bot, LayoutGrid, List, Plus, Search } from 'lucide-react'
 import { AgentHealthCells } from '@/components/agents/AgentHealthCells'
+import { AgentCard } from '@/components/agents/AgentCard'
 import { DeleteAgentDialog } from '@/components/agents/DeleteAgentDialog'
 import { NewAgentDialog } from '@/components/agents/NewAgentDialog'
+import { ProblemLine } from '@/components/agents/ProblemLine'
 import {
   agentProblem,
   runtimeAuthMissing,
@@ -39,9 +41,14 @@ import { useHarnesses } from '@/hooks/useHarnesses'
 import { useDefaultModel } from '@/hooks/useLlmKeyStatus'
 import { useSharedByMe } from '@/hooks/useSharedAgents'
 import { ownAgents } from '@/lib/agent-identity'
+import {
+  AGENTS_LAYOUTS,
+  loadAgentsLayout,
+  saveAgentsLayout,
+  type AgentsLayout,
+} from '@/lib/agents-layout'
 import { formatRelativeTime } from '@/lib/format-time'
 import type { AgentOverview } from '@/lib/bindings'
-import { cn } from '@/lib/utils'
 import { useAgentStore, useCurrentTurn } from '@/store/agent-store'
 import { useNavigationStore, type View } from '@/store/navigation-store'
 import type { AgentInfo } from '@/types/agent'
@@ -60,7 +67,8 @@ interface Row {
 /**
  * The person's own and installed agents (never Nandi): what it does, where it runs, how its week went
  * and whether others can use it. Agents waiting on me come first, then
- * ones with a problem. A row opens the agent; its "⋯" is always visible.
+ * ones with a problem. Tiles (like the Library) or rows, as the viewer
+ * chose; either opens the agent, and its menu is always visible.
  */
 export function AgentsListView() {
   const { t } = useTranslation()
@@ -73,6 +81,11 @@ export function AgentsListView() {
   const [runtime, setRuntime] = useState('all')
   const [acceptsOnly, setAcceptsOnly] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [layout, setLayout] = useState<AgentsLayout>(loadAgentsLayout)
+  const chooseLayout = (next: AgentsLayout) => {
+    setLayout(next)
+    saveAgentsLayout(next)
+  }
 
   const noModel = defaultModel?.effectiveModel === null
   const rows: Row[] = ownAgents(agents.data ?? []).map(agent => {
@@ -102,6 +115,8 @@ export function AgentsListView() {
   const runtimes = [
     ...new Set(rows.map(row => row.overview?.runtime ?? 'native')),
   ]
+  const modelName =
+    defaultModel?.effectiveModel ?? defaultModel?.defaultModel ?? null
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -163,6 +178,31 @@ export function AgentsListView() {
             <Label htmlFor="agents-accepts-only" className="text-sm">
               {t('agentPage.list.acceptsOnly')}
             </Label>
+          </div>
+          <div
+            role="group"
+            aria-label={t('agentPage.list.layoutLabel')}
+            className="ms-auto flex items-center gap-1"
+          >
+            {AGENTS_LAYOUTS.map(id => {
+              const label =
+                id === 'tiles'
+                  ? t('agentPage.list.layoutTiles')
+                  : t('agentPage.list.layoutList')
+              return (
+                <Button
+                  key={id}
+                  size="icon-sm"
+                  variant={layout === id ? 'secondary' : 'ghost'}
+                  aria-pressed={layout === id}
+                  aria-label={label}
+                  title={label}
+                  onClick={() => chooseLayout(id)}
+                >
+                  {id === 'tiles' ? <LayoutGrid /> : <List />}
+                </Button>
+              )
+            })}
           </div>
         </div>
       )}
@@ -227,21 +267,29 @@ export function AgentsListView() {
               </Button>
             </EmptyContent>
           </Empty>
+        ) : layout === 'tiles' ? (
+          <ul
+            aria-label={t('nav.agents')}
+            className="mx-auto grid w-full max-w-6xl grid-cols-1 gap-3 p-6 pt-4 sm:grid-cols-2 xl:grid-cols-3"
+          >
+            {shown.map(row => (
+              <li key={row.agent.id} className="contents">
+                <AgentCard
+                  agent={row.agent}
+                  overview={row.overview}
+                  problem={row.problem}
+                  defaultModel={modelName}
+                />
+              </li>
+            ))}
+          </ul>
         ) : (
           <ul
             aria-label={t('nav.agents')}
             className="mx-auto flex w-full max-w-6xl flex-col divide-y p-6 pt-3"
           >
             {shown.map(row => (
-              <AgentRow
-                key={row.agent.id}
-                row={row}
-                defaultModel={
-                  defaultModel?.effectiveModel ??
-                  defaultModel?.defaultModel ??
-                  null
-                }
-              />
+              <AgentRow key={row.agent.id} row={row} defaultModel={modelName} />
             ))}
           </ul>
         )}
@@ -367,25 +415,5 @@ function AgentRow({
         onOpenChange={setDeleting}
       />
     </li>
-  )
-}
-
-/** One problem, as a sentence that names its fix */
-function ProblemLine({ problem }: { problem: AgentProblem }) {
-  const { t } = useTranslation()
-  const text =
-    problem.kind === 'waiting'
-      ? t('agentPage.problem.waiting', { count: problem.count })
-      : t(`agentPage.problem.${problem.kind}`)
-  return (
-    <span
-      className={cn(
-        'flex items-center gap-1 truncate text-xs',
-        problem.kind === 'waiting' ? 'text-warning' : 'text-destructive'
-      )}
-    >
-      <TriangleAlert aria-hidden className="size-3 shrink-0" />
-      {text}
-    </span>
   )
 }

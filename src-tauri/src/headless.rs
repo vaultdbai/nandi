@@ -46,9 +46,11 @@ pub fn run(options: CliOptions) -> Result<(), String> {
     runtime.block_on(async {
         // Same folder Tauri's app_data_dir() resolves to, so preferences
         // are shared with the desktop app
-        let app_data_dir = dirs::data_dir()
-            .ok_or("Could not resolve the data directory")?
-            .join(APP_IDENTIFIER);
+        let app_data_dir = nandi_config::app_data_dir_for(
+            dirs::data_dir()
+                .ok_or("Could not resolve the data directory")?
+                .join(APP_IDENTIFIER),
+        );
         let state = AppState::start(Config {
             app_data_dir,
             runtime: tokio::runtime::Handle::current(),

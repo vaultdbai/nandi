@@ -26,6 +26,7 @@ export const SETTINGS_SECTIONS = [
   'internet',
   'browser',
   'backup',
+  'profiles',
   'sources',
   'logs',
   'appearance',

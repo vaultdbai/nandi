@@ -45,6 +45,7 @@ const KEYS = [
   'reopenTodo',
   'handTodoToAgent',
   'addTodo',
+  'addAutomation',
 ] as const
 
 describe('Inbox: the user’s to-dos', () => {
@@ -260,7 +261,7 @@ describe('Inbox: the user’s to-dos', () => {
     await user.click(within(jump).getByRole('button', { name: /Reminders/ }))
   })
 
-  it('hands one to an agent and opens its chat', async () => {
+  it('hands one to an agent and opens its child chat', async () => {
     const user = userEvent.setup()
     serve([todo()])
     mocked.listAgents = ok([
@@ -271,7 +272,7 @@ describe('Inbox: the user’s to-dos', () => {
     const hand = ok({
       todo: todo({ runId: 'r1', assignedAgent: 'writer' }),
       agentId: 'writer',
-      conversationId: 'agent:writer',
+      conversationId: 'child:todo-1',
     })
     mocked.handTodoToAgent = hand
     render(<Inbox />)
@@ -287,10 +288,48 @@ describe('Inbox: the user’s to-dos', () => {
     expect(hand).toHaveBeenCalledWith('todo-1', 'writer')
     await vi.waitFor(() =>
       expect(useNavigationStore.getState().current).toEqual({
-        kind: 'agent',
-        agentId: 'writer',
-        tab: 'chat',
+        kind: 'nandi',
+        conversationId: 'child:todo-1',
       })
+    )
+  })
+
+  it('always hands work like it to an agent, then hands this one over', async () => {
+    const user = userEvent.setup()
+    serve([todo()])
+    mocked.listAgents = ok([
+      agentInfo('nandi', 'Nandi', { kind: 'default' }),
+      agentInfo('writer', 'Writer', { kind: 'local' }),
+    ])
+    const add = ok({ id: 'a1', work: 'Supplier invoices', agent: 'writer' })
+    mocked.addAutomation = add
+    const hand = ok({
+      todo: todo({ runId: 'r1', assignedAgent: 'writer' }),
+      agentId: 'writer',
+      conversationId: 'child:todo-1',
+    })
+    mocked.handTodoToAgent = hand
+    render(<Inbox />)
+    const card = await screen.findByTestId('inbox-todo')
+    await user.click(
+      within(card).getByRole('button', { name: /Hand to an agent/ })
+    )
+    await user.click(
+      await screen.findByRole('menuitem', {
+        name: 'Always hand work like this…',
+      })
+    )
+    const work = await screen.findByRole('textbox', { name: 'Work like' })
+    await user.clear(work)
+    await user.type(work, 'Supplier invoices')
+    await user.click(
+      screen.getByRole('button', { name: 'Save and hand this over' })
+    )
+    await vi.waitFor(() =>
+      expect(add).toHaveBeenCalledWith('Supplier invoices', 'writer')
+    )
+    await vi.waitFor(() =>
+      expect(hand).toHaveBeenCalledWith('todo-1', 'writer')
     )
   })
 

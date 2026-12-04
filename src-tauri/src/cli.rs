@@ -5,6 +5,8 @@
 //!   port 17463 unless `--port` is given, and print the access link
 //! - `--port <n>`: web port to use
 //! - `--headless`: no window; run only the core and the web server
+//! - `--home <path>` / `--profile <name>`: run on that Nandi home (a profile
+//!   is a named home, see `utils::profiles`)
 //! - `-h` / `--help`: print usage and exit
 //! - `verify --agent <id>`: check an agent's end-to-end prerequisites and
 //!   exit (see `verify.rs`)
@@ -35,6 +37,9 @@ Options:
   --headless    Run without a window: only the core and the web server
                 (127.0.0.1:17463 unless --server or --port)
   --port <N>    Web server port (also --port=N)
+  --home <PATH>      Use this folder as the Nandi home (wins over NANDI_HOME)
+  --profile <NAME>   Use the home of this profile (Settings > Profiles; the
+                     last used profile opens when neither flag is given)
   -h, --help    Print this help and exit
 
 Commands:
@@ -73,6 +78,10 @@ pub struct CliOptions {
     pub headless: bool,
     pub port: Option<u16>,
     pub help: bool,
+    /// `--home <path>`: the Nandi home to use
+    pub home: Option<String>,
+    /// `--profile <name>`: the profile whose home to use
+    pub profile: Option<String>,
     /// `verify --agent <id>`: the agent to check
     pub verify: Option<String>,
     /// `rebuild [--force]`: whether to skip invalid files
@@ -185,6 +194,10 @@ impl CliOptions {
                 "--force" => force = true,
                 "--server" => options.server = true,
                 "--headless" => options.headless = true,
+                "--home" => options.home = Some(args.next().ok_or("--home needs a value")?),
+                "--profile" => {
+                    options.profile = Some(args.next().ok_or("--profile needs a value")?);
+                }
                 "-h" | "--help" => options.help = true,
                 "--port" => {
                     let value = args.next().ok_or("--port needs a value")?;
@@ -193,6 +206,10 @@ impl CliOptions {
                 other => {
                     if let Some(value) = other.strip_prefix("--port=") {
                         options.port = Some(parse_port(value)?);
+                    } else if let Some(value) = other.strip_prefix("--home=") {
+                        options.home = Some(value.to_string());
+                    } else if let Some(value) = other.strip_prefix("--profile=") {
+                        options.profile = Some(value.to_string());
                     } else if let Some(value) = other.strip_prefix("--agent=") {
                         agent = Some(value.to_string());
                     } else if other.starts_with('-') && !other.starts_with("-psn_") {
@@ -214,7 +231,19 @@ impl CliOptions {
             (false, true) => return Err("--force is only valid with rebuild".to_string()),
             (false, false) => {}
         }
+        if options.home.as_deref().is_some_and(str::is_empty) {
+            return Err("--home needs a value".to_string());
+        }
         Ok(options)
+    }
+
+    /// What this launch asked of the home it runs on
+    pub fn startup_request(&self) -> crate::utils::profiles::StartupRequest {
+        crate::utils::profiles::StartupRequest {
+            home: self.home.as_ref().map(std::path::PathBuf::from),
+            profile: self.profile.clone(),
+            env_home: crate::utils::env::var_os(crate::utils::nandi_config::HOME_ENV).is_some(),
+        }
     }
 
     /// Where the web server binds. Only `--server` exposes it beyond this
@@ -448,6 +477,17 @@ mod tests {
         let error = CliOptions::parse(["--force".to_string()]).unwrap_err();
         assert!(error.contains("only valid with rebuild"));
         assert!(USAGE.contains("rebuild [--force]"));
+    }
+
+    #[test]
+    fn parses_home_and_profile() {
+        let options = parse(&["--home", "D:/work", "--profile=Work"]);
+        assert_eq!(options.home.as_deref(), Some("D:/work"));
+        assert_eq!(options.profile.as_deref(), Some("Work"));
+        assert_eq!(parse(&["--home=x"]).home.as_deref(), Some("x"));
+        assert!(parse_err(&["--home"]).contains("needs a value"));
+        assert!(parse_err(&["--home="]).contains("needs a value"));
+        assert!(USAGE.contains("--home") && USAGE.contains("--profile"));
     }
 
     #[test]

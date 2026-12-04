@@ -235,10 +235,18 @@ pub fn hand_off_text(text: &str) -> String {
     format!("Please do this: {text}")
 }
 
+/// The child chat a to-do handed to another agent runs in. Pure.
+pub fn child_chat_id(task_id: &str) -> String {
+    crate::db::child_conversation_id(task_id)
+}
+
 /// Hands an open to-do to `agent_id`: a turn in Nandi's chat about it
-/// (its Ask chat, with Done), or in another agent's chat. The to-do
-/// remembers the run, so it shows as that agent's work while it goes; the
-/// agent doesn't close it (only Nandi may, with `todo_done`).
+/// (its Ask chat, with Done), or, for another agent, a child chat of that
+/// Ask chat (`child:<to-do id>`), with its own context, like a
+/// `delegate_to_agent` call's. The person's click is the approval for the
+/// hand-off; inside, the agent keeps its own grants and approvals. The
+/// to-do remembers the run, so it shows as that agent's work while it
+/// goes; the agent doesn't close it (only Nandi may, with `todo_done`).
 pub async fn hand_off(
     state: &AppState,
     task_id: String,
@@ -249,24 +257,36 @@ pub async fn hand_off(
         return Err("That to-do is done already".to_string());
     }
     let text = hand_off_text(&todo.request);
+    let thread = InboxItemRef::Assignment {
+        task_id: task_id.clone(),
+    }
+    .conversation_id();
+    crate::services::inbox::thread::open(state, thread.clone()).await?;
     let (conversation_id, sent) = if agent_id == DEFAULT_AGENT {
-        let thread = InboxItemRef::Assignment {
-            task_id: task_id.clone(),
-        }
-        .conversation_id();
-        crate::services::inbox::thread::open(state, thread.clone()).await?;
         let sent = crate::services::inbox::thread::send(state, thread.clone(), text, None).await?;
         (thread, sent)
     } else {
-        let sent =
-            crate::services::chat::send_message(state, agent_id.clone(), text, Vec::new(), None)
-                .await?;
-        let id = agent_id.clone();
-        let conversation = state
+        state.store().require_agent(&agent_id)?;
+        let chat = child_chat_id(&task_id);
+        let (id, agent, parent) = (chat.clone(), agent_id.clone(), thread);
+        let title: String = todo.request.chars().take(80).collect();
+        state
             .db()
-            .call(move |conn| crate::db::ensure_agent_conversation(conn, &id))
+            .call(move |conn| {
+                crate::db::ensure_child_conversation(conn, &id, &agent, &parent, &title)
+            })
             .await?;
-        (conversation, sent)
+        let sent = crate::services::chat::submit(
+            state.orchestrators(),
+            &agent_id,
+            chat.clone(),
+            text,
+            Vec::new(),
+            None,
+            crate::services::orchestrator::RunSource::user(),
+        )
+        .await?;
+        (chat, sent)
     };
     let todo = handed(state, task_id, agent_id.clone(), sent.run_id).await?;
     Ok(HandedTodo {

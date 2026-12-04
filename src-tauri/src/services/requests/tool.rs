@@ -60,6 +60,28 @@ pub fn source_of(run: Option<SourceType>) -> RequestSource {
     }
 }
 
+/// Whether a run started with nobody in the chat, on what arrived: a
+/// trigger (cron, calendar, file, webhook, device, event), a schedule, or
+/// the email and calendar checks. Its content is untrusted, so what it
+/// starts waits for the user's yes and its `delegate_to_agent` calls always
+/// ask first. Pure, for tests.
+pub fn unattended(run: Option<SourceType>) -> bool {
+    matches!(
+        run,
+        Some(
+            SourceType::Cron
+                | SourceType::Calendar
+                | SourceType::File
+                | SourceType::Webhook
+                | SourceType::Device
+                | SourceType::Event
+                | SourceType::Scheduled
+                | SourceType::Email
+                | SourceType::CalendarCheck
+        )
+    )
+}
+
 fn spec(name: &str) -> Option<ToolSpec> {
     let (description, schema) = match name {
         OPEN => (
@@ -155,17 +177,18 @@ pub fn for_the_user(plan: ActionPlan, title: &str) -> ActionPlan {
 }
 
 /// Runs a work tool. `thread`: the call came from an intake thread;
-/// `in_self_step`: from a run doing a Nandi step of a plan.
+/// `unattended`: from a run the user isn't in (a Nandi step of a plan, or
+/// a trigger, see [`unattended`]).
 /// Either way, whatever it starts or adds is queued for approval too.
 pub async fn call(
     state: &AppState,
     source: RequestSource,
     thread: Option<String>,
-    in_self_step: bool,
+    unattended: bool,
     tool: &str,
     args: &Value,
 ) -> ToolOutcome {
-    let queued = self_step::must_queue(source, thread.is_some(), in_self_step);
+    let queued = self_step::must_queue(source, thread.is_some(), unattended);
     match tool {
         OPEN => open(state).await,
         START => {
@@ -342,6 +365,29 @@ mod tests {
         assert!(from_outside(RequestSource::Calendar));
         assert!(!from_outside(RequestSource::Nandi));
         assert!(!from_outside(RequestSource::Me));
+    }
+
+    /// The mail check is a cron trigger that reads mail: what it starts
+    /// waits for the user, like the email check's
+    #[test]
+    fn a_run_nobody_is_in_never_starts_work_on_its_own() {
+        for run in [
+            SourceType::Cron,
+            SourceType::Calendar,
+            SourceType::Webhook,
+            SourceType::File,
+            SourceType::Device,
+            SourceType::Event,
+            SourceType::Scheduled,
+            SourceType::Email,
+            SourceType::CalendarCheck,
+        ] {
+            assert!(unattended(Some(run)), "{run:?}");
+        }
+        for run in [SourceType::User, SourceType::Agent, SourceType::Request] {
+            assert!(!unattended(Some(run)), "{run:?}");
+        }
+        assert!(!unattended(None));
     }
 
     #[test]

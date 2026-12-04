@@ -27,6 +27,7 @@
 //!   is never interrupted by a stranger's request.
 
 pub mod assignment;
+pub mod automations;
 pub mod children;
 pub mod delegator;
 pub mod executor;

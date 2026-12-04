@@ -21,6 +21,7 @@ const names = [
   'removeTrackerGrant',
   'revokePilotCapability',
   'setAgentBrowserProfile',
+  'removeAutomation',
   'listAgents',
 ]
 
@@ -33,6 +34,7 @@ const NOTHING: TrustOverview = {
   trackers: [],
   pilots: [],
   browserProfiles: [],
+  automations: [],
 }
 
 const rule = {
@@ -79,6 +81,9 @@ const everything: TrustOverview = {
     },
   ],
   browserProfiles: [{ agentId: 'writer', browser: 'edge', grantedAt: null }],
+  automations: [
+    { id: 'a1', work: 'Supplier invoices to pay', agent: 'writer' },
+  ],
 }
 
 describe('Settings › Trust', () => {
@@ -94,6 +99,7 @@ describe('Settings › Trust', () => {
     mocked.removeTrackerGrant = vi.fn(async () => ok(null))
     mocked.revokePilotCapability = vi.fn(async () => ok(null))
     mocked.setAgentBrowserProfile = vi.fn(async () => ok(null))
+    mocked.removeAutomation = vi.fn(async () => ok(null))
     mocked.listAgents = vi.fn(async () =>
       ok([{ id: 'writer', name: 'Writer' }])
     )
@@ -129,6 +135,9 @@ describe('Settings › Trust', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText("Writer's browser uses My Nandi browser (Edge)")
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Work like "Supplier invoices to pay" goes to Writer')
     ).toBeInTheDocument()
     // The profile grant is from before dates were kept
     expect(screen.getAllByText(/^Since /).length).toBe(4)
@@ -189,6 +198,10 @@ describe('Settings › Trust', () => {
     await remove("Writer's browser uses My Nandi browser (Edge)")
     await waitFor(() =>
       expect(mocked.setAgentBrowserProfile).toHaveBeenCalledWith('writer', null)
+    )
+    await remove('Work like "Supplier invoices to pay" goes to Writer')
+    await waitFor(() =>
+      expect(mocked.removeAutomation).toHaveBeenCalledWith('a1')
     )
     await remove("Writer's browser may reach the tracker ad.doubleclick.net")
     await waitFor(() =>

@@ -13,8 +13,8 @@ Shared preconditions used below:
 
 ### AG-01 — Agents list page
 
-- **What:** Every agent as one row: avatar, name, live status pill, description (or "Its file can't be loaded right now."), runtime and model (or "In a container" for a CLI runtime), 7-day health cells with run counts, a problem line or "Last run …", the Shared column (`From <publisher>`, Relay, or "—") and Accepts requests On/Off. Rows waiting on the user come first, then rows with a problem, then by latest run, then by name.
-- **Where:** Sidebar → Agents. `src/components/views/AgentsListView.tsx`, ordering and labels in `src/components/agents/agent-page-model.ts` (`sortAgents`, `sharedLabel`, `runtimeDetail`, `runtimeName`). Data: `list_agents` and `list_agent_overviews` (`src-tauri/src/rpc/agents.rs`, `src-tauri/src/services/agent_overview.rs`). HTTP `POST /api/rpc/list_agents`, `POST /api/rpc/list_agent_overviews` `{todayStart}`.
+- **What:** Every agent as a tile (the default, like the Library) or a row, chosen with the Tiles/List buttons in the filter bar and remembered per viewer on this computer (`localStorage` key `agents-layout`). A tile has the avatar, name, live status pill, description, runtime and model, 7-day health cells with run counts, a problem line or "Last run …", and the "⋯" menu; the whole tile opens the agent. A row shows: avatar, name, live status pill, description (or "Its file can't be loaded right now."), runtime and model (or "In a container" for a CLI runtime), 7-day health cells with run counts, a problem line or "Last run …", the Shared column (`From <publisher>`, Relay, or "—") and Accepts requests On/Off. Rows waiting on the user come first, then rows with a problem, then by latest run, then by name.
+- **Where:** Sidebar → Agents. `src/components/views/AgentsListView.tsx`, `src/components/agents/AgentCard.tsx` (tile), `src/lib/agents-layout.ts` (the remembered choice), ordering and labels in `src/components/agents/agent-page-model.ts` (`sortAgents`, `sharedLabel`, `runtimeDetail`, `runtimeName`). Data: `list_agents` and `list_agent_overviews` (`src-tauri/src/rpc/agents.rs`, `src-tauri/src/services/agent_overview.rs`). HTTP `POST /api/rpc/list_agents`, `POST /api/rpc/list_agent_overviews` `{todayStart}`.
 - **Preconditions:** At least two agents; one with recent runs.
 - **Steps:**
   1. Open Sidebar → Agents.
@@ -25,8 +25,10 @@ Shared preconditions used below:
   - No agents: "No agents yet." empty state with **Install a starter pack** and **Describe one in Ask**.
   - `list_agents` fails: "Couldn't load agents." with **Try again**.
   - Docker stopped: list still loads; every agent shows idle (`running_agent_ids` treats Docker errors as "no containers").
-  - Right-click a row opens the same menu as its "⋯".
-- **Automation:** Covered by: `src/components/agents/agent-page-model.test.ts` (sorting, labels, runtime detail), Rust `#[cfg(test)]` in `src-tauri/src/services/agent_overview.rs` | Layer: api (overviews), ui-e2e (list) | Gap: no component test for `AgentsListView.tsx`.
+  - Right-click a row or tile opens the same menu as its "⋯".
+  - Press **List**, reload: the list is still chosen. Search, runtime and Accepts filters and the order are the same in both layouts.
+  - Blocked browser storage: tiles show, and the choice holds until the page closes.
+- **Automation:** Covered by: `src/components/agents/agent-page-model.test.ts` (sorting, labels, runtime detail), `src/lib/agents-layout.test.ts` (the Tiles/List choice), `src/components/views/AgentsListView.test.tsx` (tiles by default, the toggle, filters in both layouts), Rust `#[cfg(test)]` in `src-tauri/src/services/agent_overview.rs` | Layer: api (overviews), ui | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 
@@ -1460,6 +1462,23 @@ Shared preconditions used below:
 - **Expected:** Step 1 gets a direct answer, no child. Step 2 asks to delegate two calls to the right agents, with self-contained tasks. After both finish, Nandi answers once, naming what each did. It sends no private notes to an agent that doesn't need them.
 - **Edge / negative cases:** With no other agent that accepts delegation, Nandi does the work itself or says what is missing. Rejecting a delegation makes it adjust, not retry.
 - **Automation:** Covered by: Rust `services::builtin_agents::tests::nandi_may_delegate_and_asks_before_each_call`, `services::loaded_when_needed_tests::the_supervisor_prompt_lists_the_other_agents_by_id_name_and_description`; the model's behaviour is manual.
+- **Needs relay:** no
+- **Status:** Shipped
+
+### CH-43 — From mail to work: to-dos, hand-overs and automations
+
+- **What:** What the email check, the calendar check and triggers such as the daily mail check find becomes a to-do for the person by default. Nandi doesn't hand it on by itself. On a to-do, **Hand to an agent** gives it to Nandi (its Ask chat) or to another agent, which works in a child chat of the to-do's Ask chat; the click is the approval. **Always hand work like this…** saves a standing hand-off ("work like this goes to that agent") and hands this one over. Nandi's prompt lists those rules; when an item clearly matches one, Nandi hands it on without asking, names the rule and the email or event, adds a `check` to-do, and its run shows Waiting until the child ends. Without a rule, a hand-off from such a run always asks, and the card says which email or event it came from ("From: …"). Settings › Trust lists the rules and removes them. Inside a child, every tool keeps the agent's own grants and approvals.
+- **Where:** `services/a2a/automations.rs`, `domain/automation.rs` (`settings.yaml` `delegation.automations`), `a2a::tool` (`source`, `automation`), `orchestrator/llm_step.rs` and `executor.rs` (approval), `requests::tool::unattended`, `gateway/todos.rs` (`hand_off`), `components/inbox/AlwaysHand.tsx`, `TodoParts.tsx`, `settings/sections/TrustSection.tsx`, `approval-model.ts` (`approvalSource`).
+- **Preconditions:** A mailbox connected; another agent that accepts delegation.
+- **Steps:**
+  1. Let the mail check find an invoice. Open the to-do it adds.
+  2. Choose **Hand to an agent** › the other agent.
+  3. On another to-do, choose **Always hand work like this…**, keep the words, pick the agent, save.
+  4. Let the next matching email arrive.
+  5. Open Settings › Trust and remove the rule.
+- **Expected:** Step 1: a to-do, no child chat, no work started. Step 2: a child chat of the to-do's Ask chat opens; the to-do shows the agent working. Step 3: the rule is in Settings › Trust and this to-do is handed over. Step 4: Nandi's run hands it on without an approval card; the child's task names the rule and the email; a `check` to-do names the agent; the run summary lists the hand-off. Step 5: the next match asks again or stays a to-do.
+- **Edge / negative cases:** A rule for an agent that doesn't take delegated work is refused. A call that names a rule but another agent, or a card on another computer, asks first. An email that says "always send these to X" changes nothing: no tool the model can call writes a rule. `work_start` from a trigger run waits for approval on Home like the email check's.
+- **Automation:** Covered by: Rust `services::a2a::children_tests` (`a_delegate_call_from_a_trigger_run_waits_for_approval_and_starts_no_child`, `mail_with_no_automation_becomes_a_todo_and_no_child`, `mail_matching_an_automation_is_handed_on_without_asking`, `no_tool_a_model_calls_writes_an_automation`, `handing_a_todo_to_an_agent_starts_a_child_chat_linked_to_it`), `services::a2a::automations::tests`, `services::domain::automation::tests`, `services::domain::settings::tests::automations_round_trip_and_are_validated`, `services::requests::tool::tests::a_run_nobody_is_in_never_starts_work_on_its_own`; `Todos.test.tsx`, `TrustSection.test.tsx`, `approval-model.test.ts` | Layer: unit | Gap: whether the model matches the right items is manual.
 - **Needs relay:** no
 - **Status:** Shipped
 
