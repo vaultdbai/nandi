@@ -149,6 +149,7 @@ describe('Sidebar', () => {
           updatedAt: 1,
           lastMessage: null,
           state: 'done',
+          parentId: null,
         },
       ],
     })

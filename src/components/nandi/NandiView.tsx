@@ -51,14 +51,18 @@ import { useChatPinsStore } from '@/store/chat-pins-store'
 import { useNavigationStore } from '@/store/navigation-store'
 import { AgentMark, NandiMark } from './AgentMark'
 import { ChatStatePill } from './ChatStatePill'
+import { ChildChats } from './ChildChats'
 import { Examples } from './Examples'
 import {
   chatAgentId,
   chatLabel,
   groupChatsByState,
+  isChildChat,
   isPhoneChat,
+  parentChat,
   plainPreview,
   recentChats,
+  topLevelChats,
 } from './nandi-home-model'
 
 /**
@@ -210,13 +214,14 @@ function Welcome({ name }: { name: string }) {
 /**
  * The chats in sections by state: Waiting, Working, Failed, then Done
  * (empty ones hidden). Pinned chats lead their section. Done keeps the
- * newest ten (pinned ones always stay) and folds the rest.
+ * newest ten (pinned ones always stay) and folds the rest. Child chats
+ * fold under the chat that started them, with their own state.
  */
 function RecentChats({ agents }: { agents: readonly AgentInfo[] }) {
   const { t } = useTranslation()
   const chats = useChats().data ?? []
   const pinned = useChatPinsStore(state => state.pinned)
-  const sections = groupChatsByState(chats, pinned)
+  const sections = groupChatsByState(topLevelChats(chats), pinned)
   if (chats.length === 0) return null
 
   return (
@@ -240,6 +245,11 @@ function RecentChats({ agents }: { agents: readonly AgentInfo[] }) {
                     agents={agents}
                     pinned={pinned.includes(chat.id)}
                   />
+                  <ChildChats
+                    parentId={chat.id}
+                    chats={chats}
+                    agents={agents}
+                  />
                 </li>
               ))}
             </ul>
@@ -257,6 +267,11 @@ function RecentChats({ agents }: { agents: readonly AgentInfo[] }) {
                     {older.map(chat => (
                       <li key={chat.id}>
                         <ChatRow chat={chat} agents={agents} pinned={false} />
+                        <ChildChats
+                          parentId={chat.id}
+                          chats={chats}
+                          agents={agents}
+                        />
                       </li>
                     ))}
                   </ul>
@@ -331,7 +346,10 @@ export function ChatRow({
   )
 }
 
-/** One chat with an agent: its runs as they stream, Stop, and a composer */
+/**
+ * One chat with an agent: its runs as they stream, Stop, and a composer.
+ * A child chat is watched, not typed into: it says whose work it is.
+ */
 function ChatView({ conversationId }: { conversationId: string }) {
   const { t } = useTranslation()
   const chats = useChats()
@@ -368,6 +386,8 @@ function ChatView({ conversationId }: { conversationId: string }) {
     : t('nandiHome.untitled')
   const current = conversation?.currentRun ?? null
   const messages = conversation?.messages ?? []
+  const child = isChildChat({ id: conversationId })
+  const parent = summary ? parentChat(summary, chats.data ?? []) : null
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -419,21 +439,58 @@ function ChatView({ conversationId }: { conversationId: string }) {
           <Spinner />
         </div>
       )}
-      <div className="shrink-0 space-y-3 border-t p-3">
-        {conversation && messages.length === 0 && (
-          <Examples
-            onPick={text => void sendChatMessage(conversationId, text)}
+      {child ? (
+        <WorkFor parent={parent} agents={agents} />
+      ) : (
+        <div className="shrink-0 space-y-3 border-t p-3">
+          {conversation && messages.length === 0 && (
+            <Examples
+              onPick={text => void sendChatMessage(conversationId, text)}
+            />
+          )}
+          <Composer
+            placeholder={t('liveWork.reply.placeholder', { name: agent.name })}
+            agentId={agentId}
+            conversationId={conversationId}
+            onSend={(text, attachments) =>
+              void sendChatMessage(conversationId, text, attachments)
+            }
           />
-        )}
-        <Composer
-          placeholder={t('liveWork.reply.placeholder', { name: agent.name })}
-          agentId={agentId}
-          conversationId={conversationId}
-          onSend={(text, attachments) =>
-            void sendChatMessage(conversationId, text, attachments)
-          }
-        />
-      </div>
+        </div>
+      )}
     </div>
+  )
+}
+
+/** Where a child chat's composer would be: whose work it is, and the way back */
+function WorkFor({
+  parent,
+  agents,
+}: {
+  parent: ChatSummary | null
+  agents: readonly AgentInfo[]
+}) {
+  const { t } = useTranslation()
+  return (
+    <p className="shrink-0 border-t p-3 text-center text-sm text-muted-foreground">
+      {parent ? (
+        <>
+          {t('nandiHome.workFor')}{' '}
+          <button
+            type="button"
+            className="font-medium text-foreground underline-offset-4 hover:underline"
+            onClick={() =>
+              useNavigationStore
+                .getState()
+                .navigate({ kind: 'nandi', conversationId: parent.id })
+            }
+          >
+            {labelText(chatLabel(parent, agents), t)}
+          </button>
+        </>
+      ) : (
+        t('nandiHome.workForGone')
+      )}
+    </p>
   )
 }

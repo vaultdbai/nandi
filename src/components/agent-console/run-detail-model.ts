@@ -55,6 +55,7 @@ const ACTIVE_STATUSES: readonly RunStatus[] = [
   'queued',
   'running',
   'awaitingApproval',
+  'awaitingChildren',
 ]
 
 export function isActive(status: RunStatus): boolean {

@@ -17,7 +17,11 @@ import type {
   ChatSummary,
   RunSummary,
 } from '@/lib/bindings'
-import { chatLabel } from '@/components/nandi/nandi-home-model'
+import {
+  chatLabel,
+  childChats,
+  topLevelChats,
+} from '@/components/nandi/nandi-home-model'
 import {
   defaultAgentName,
   isDefaultAgent,
@@ -119,6 +123,24 @@ const CHAT_DOTS: Record<ChatState, NavDot | undefined> = {
   done: undefined,
 }
 
+/** A chat, its child chats folded under it (with their own) */
+function chatNode(
+  chat: ChatSummary,
+  chats: readonly ChatSummary[],
+  agents: readonly AgentInfo[]
+): NavNode {
+  const children = childChats(chats, chat.id).map(child =>
+    chatNode(child, chats, agents)
+  )
+  return {
+    id: `chat:${chat.id}`,
+    label: chatLabel(chat, agents),
+    view: { kind: 'nandi', conversationId: chat.id },
+    dot: CHAT_DOTS[chat.state],
+    ...(children.length > 0 && { children }),
+  }
+}
+
 /** New chat, the live work, the newest chats, then My notes */
 function nandiNodes(
   chats: readonly ChatSummary[],
@@ -126,7 +148,7 @@ function nandiNodes(
   agents: readonly AgentInfo[],
   inboxCount: number
 ): NavNode[] {
-  const recent = [...chats]
+  const recent = topLevelChats(chats)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, CHAT_LIMIT)
   return [
@@ -144,12 +166,7 @@ function nandiNodes(
       create: true,
     },
     ...live,
-    ...recent.map(chat => ({
-      id: `chat:${chat.id}`,
-      label: chatLabel(chat, agents),
-      view: { kind: 'nandi', conversationId: chat.id } as View,
-      dot: CHAT_DOTS[chat.state],
-    })),
+    ...recent.map(chat => chatNode(chat, chats, agents)),
   ]
 }
 

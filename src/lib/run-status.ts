@@ -9,6 +9,8 @@ export const RUN_STATUS_CLASSES: Record<RunStatus, string> = {
   queued: 'border-border bg-muted text-muted-foreground',
   running: 'border-info/30 bg-info/10 text-info',
   awaitingApproval: 'border-warning/30 bg-warning/10 text-warning',
+  // Waiting on its child chats: work going on, not on you
+  awaitingChildren: 'border-info/30 bg-info/10 text-info',
   completed: 'border-success/30 bg-success/10 text-success',
   failed: 'border-destructive/30 bg-destructive/10 text-destructive',
   cancelled: 'border-border bg-muted text-muted-foreground',

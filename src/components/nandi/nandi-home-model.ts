@@ -127,3 +127,41 @@ export function groupChatsByState(
     }
   }).filter(section => section.chats.length > 0)
 }
+
+/** The child chat a `delegate_to_agent` call started (`child:<call id>`) */
+export function childChatId(callId: string): string {
+  return `child:${callId}`
+}
+
+/** A chat one of the person's agents started for a task (watch-only) */
+export function isChildChat(chat: Pick<ChatSummary, 'id'>): boolean {
+  return chat.id.startsWith('child:')
+}
+
+/**
+ * The chats a list starts from: the person's own, and a child whose
+ * parent isn't listed any more (so it never disappears)
+ */
+export function topLevelChats(chats: readonly ChatSummary[]): ChatSummary[] {
+  const ids = new Set(chats.map(chat => chat.id))
+  return chats.filter(chat => !chat.parentId || !ids.has(chat.parentId))
+}
+
+/** `parentId`'s child chats, oldest first (the order they were asked) */
+export function childChats(
+  chats: readonly ChatSummary[],
+  parentId: string
+): ChatSummary[] {
+  return chats
+    .filter(chat => chat.parentId === parentId)
+    .sort((a, b) => a.createdAt - b.createdAt)
+}
+
+/** The chat `chat` works for, when it's a child and its parent is listed */
+export function parentChat(
+  chat: Pick<ChatSummary, 'parentId'>,
+  chats: readonly ChatSummary[]
+): ChatSummary | null {
+  if (!chat.parentId) return null
+  return chats.find(other => other.id === chat.parentId) ?? null
+}

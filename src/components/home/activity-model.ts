@@ -59,6 +59,7 @@ const RUN_STATUS: Record<RunStatus, ActivityStatus> = {
   queued: 'running',
   running: 'running',
   awaitingApproval: 'waiting',
+  awaitingChildren: 'waiting',
   completed: 'done',
   compacted: 'done',
   failed: 'failed',
