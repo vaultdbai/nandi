@@ -52,6 +52,18 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Needs relay:** no
 - **Status:** Shipped (0.3.6)
 
+### RT-33 — Open an agent's container ports on 127.0.0.1
+
+- **What:** An agent can open up to 5 container ports on this computer (`ports:` in agent.md), for example a dev server on 3000. The person types them in Settings › Image or New agent ("3000, 8080"). Each opens on 127.0.0.1 only, on the same port when free, else on a free one, through a small relay container. Settings shows each open port: "Container 3000 → http://127.0.0.1:53124" with **Open**.
+- **Where:** Agent › Settings › Image › Ports to open; Agents › New agent. `src/components/agents/AgentPortsField.tsx`, `agent-ports-model.ts`, `src/hooks/useAgentEditor.ts` (`ports`). `src-tauri/src/services/agent_ports.rs` (`open_for`, `close_for`, `choose_host_port`, `relay_config`, `mappings`), `runtime.rs` (`create_container`, `stop_container`), `services/domain/agent.rs` (`container_ports`, `MAX_PORTS`), `rpc/agents.rs` (`get_agent_ports`), HTTP `POST /api/rpc/get_agent_ports`.
+- **Preconditions:** Docker running; an agent that runs `python -m http.server 3000` with `shell`.
+- **Steps:** 1. Set the ports to `3000`, save, run the agent and start the server. 2. Open the link. 3. With something else on 127.0.0.1:3000, restart the agent. 4. Type `0`, `70000`, `3000, 3000` or six ports. 5. `docker ps` and `netstat -an`. 6. Stop the agent.
+- **Expected:** 1. agent.md has `ports: [3000]`; Settings shows "Container 3000 → http://127.0.0.1:3000". 2. The page loads. 3. Another host port, shown in the mapping. 4. The field says what is wrong and Save stays off. 5. The relay `nandi-agent-...-port-3000` publishes `127.0.0.1:<port>` only, never `0.0.0.0`. 6. The relay goes and the mapping disappears.
+- **Edge / negative cases:** a port that can't open is logged and the run goes on; the agent still has no direct way out (RT-05).
+- **Automation:** Covered by: `services/agent_ports.rs` tests (the wanted port kept when free, a free one otherwise and never one given out, 127.0.0.1 only, the relay's command and label, a real free port binds), `services/domain/agent.rs` (`ports_are_checked_and_kept`), `agent-ports-model.test.ts` | Layer: unit | Gap: no test opens a port through real Docker.
+- **Needs relay:** no
+- **Status:** Shipped (0.3.6)
+
 ### RT-18 — Download the pinned sandbox image from GitHub's container registry
 
 - **What:** Both of Nandi's sandbox images are published to `ghcr.io/vaultdbai/nandi-runtime` and `ghcr.io/vaultdbai/nandi-harness` by `.github/workflows/images.yml`. The app pulls the tag pinned to its sandbox version (`sandbox-6`, from `runtime::SANDBOX_VERSION`), never `latest`. A run, a connector or the harness Test button that needs a missing image starts the download by itself and waits; **Download now** starts it ahead of time. Its size comes from the registry before the pull; progress is bytes of that size.

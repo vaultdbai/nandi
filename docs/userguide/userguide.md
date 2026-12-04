@@ -410,6 +410,8 @@ An agent's tools run in a container. In the agent's **Settings › Image**, or w
 - Coding agents (Claude Code, Codex, Gemini CLI) run in Nandi's coding sandbox, so they don't show this choice.
 - Agents from a pack keep the image their publisher chose. Nandi downloads it and never builds it.
 
+**Ports to open.** If the agent runs something you want to open, such as a dev server on port 3000, type the port under **Ports to open** (up to 5, for example `3000, 8080`). Nandi opens each on this computer only (127.0.0.1), never on your network. If the port is taken, Nandi picks a free one. While the agent runs, Settings shows where to go: "Container 3000 → http://127.0.0.1:53124", with **Open**.
+
 ### Turn limits, memory, and self-checks
 
 Recent releases add a few behaviours you control from `agent.md`:

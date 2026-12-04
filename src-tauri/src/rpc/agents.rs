@@ -1,6 +1,7 @@
 //! Agent commands (`services::agents`, `services::agent_overview`).
 
 use crate::services::agent_overview::{self, AgentOverview};
+use crate::services::agent_ports::{self, PortMapping};
 use crate::services::agents::{self, AgentInfo, CreateAgentInput};
 use crate::services::shipped_files::ShippedUpdate;
 
@@ -17,6 +18,10 @@ super::commands! {
     fn start_agent(state, agent_id: String) -> String => agents::start_agent(&state, &agent_id).await;
 
     fn stop_agent(state, agent_id: String) -> () => agents::stop_agent(&state, &agent_id).await;
+
+    /// The ports the agent's running container opened on 127.0.0.1
+    /// (`ports:`), each with its URL
+    fn get_agent_ports(agent_id: String) -> Vec<PortMapping> => Ok(agent_ports::mappings(&agent_id));
 
     /// Restarts the agent's runtime container; returns its ID
     fn restart_agent(state, agent_id: String) -> String => agents::restart_agent(&state, &agent_id).await;

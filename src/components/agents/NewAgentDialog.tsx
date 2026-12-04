@@ -25,6 +25,8 @@ import {
   type AgentTemplate,
 } from './agent-page-model'
 import { AgentImageChooser } from './AgentImageChooser'
+import { AgentPortsField } from './AgentPortsField'
+import { parsePorts } from './agent-ports-model'
 import type { ImageFields } from './agent-image-model'
 
 const NO_IMAGE: ImageFields = { image: '', baseImage: '' }
@@ -50,12 +52,15 @@ export function NewAgentDialog({
   const [template, setTemplate] = useState<AgentTemplate>('blank')
   const [creating, setCreating] = useState(false)
   const [image, setImage] = useState<ImageFields>(NO_IMAGE)
+  const [ports, setPorts] = useState('')
+  const portsInvalid = parsePorts(ports).error !== null
 
   const reset = () => {
     setName('')
     setDescription('')
     setTemplate('blank')
     setImage(NO_IMAGE)
+    setPorts('')
   }
 
   const create = async () => {
@@ -75,6 +80,7 @@ export function NewAgentDialog({
           : t(`agentPage.new.templates.${template}.instructions`),
       image: image.image || null,
       baseImage: image.baseImage || null,
+      ports: parsePorts(ports).ports,
     })
     setCreating(false)
     if (result.status === 'error') {
@@ -120,7 +126,8 @@ export function NewAgentDialog({
           className="flex flex-col gap-4"
           onSubmit={event => {
             event.preventDefault()
-            if (name.trim() && description.trim()) void create()
+            if (name.trim() && description.trim() && !portsInvalid)
+              void create()
           }}
         >
           <div className="space-y-1.5">
@@ -188,6 +195,11 @@ export function NewAgentDialog({
               value={image}
               onChange={setImage}
             />
+            <AgentPortsField
+              idPrefix="new-agent"
+              value={ports}
+              onChange={setPorts}
+            />
           </fieldset>
           <DialogFooter className="flex-wrap gap-2 sm:justify-between">
             <Button
@@ -200,7 +212,9 @@ export function NewAgentDialog({
             </Button>
             <Button
               type="submit"
-              disabled={!name.trim() || !description.trim() || creating}
+              disabled={
+                !name.trim() || !description.trim() || portsInvalid || creating
+              }
             >
               {creating && <Spinner />}
               {t('agentPage.new.create')}

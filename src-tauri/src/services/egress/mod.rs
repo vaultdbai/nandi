@@ -798,6 +798,7 @@ pub(crate) mod tests {
             model: "ollama:llama3.2".into(),
             image: None,
             base_image: None,
+            ports: Vec::new(),
             memory_mb: None,
             cpu: None,
             shell_timeout_s: None,

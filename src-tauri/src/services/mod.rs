@@ -13,6 +13,7 @@ pub mod a2a;
 pub mod access;
 pub mod agent_memory;
 pub mod agent_overview;
+pub mod agent_ports;
 pub mod agents;
 pub mod ask;
 pub mod attachments;

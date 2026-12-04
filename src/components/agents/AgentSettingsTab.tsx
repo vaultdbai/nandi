@@ -8,6 +8,7 @@ import { DelegationPanel } from '@/components/agent-console/DelegationPanel'
 import { PermissionsPanel } from '@/components/agent-console/PermissionsPanel'
 import { AgentPolicies } from './AgentPolicies'
 import { AgentImageChooser } from './AgentImageChooser'
+import { AgentPortsField } from './AgentPortsField'
 import { AwsProfileField } from './AwsProfileField'
 import { AgentDelegationTab } from '@/components/agents/AgentDelegationTab'
 import {
@@ -299,6 +300,13 @@ function SettingsForm({
               onChange={fields => update(fields)}
             />
           )}
+          <AgentPortsField
+            idPrefix="agent"
+            agentId={agent.id}
+            disabled={readOnly}
+            value={draft.ports}
+            onChange={ports => update({ ports })}
+          />
         </Section>
 
         <Section title={t('agentPage.settings.sharing')}>

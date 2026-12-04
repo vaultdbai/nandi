@@ -261,6 +261,18 @@ async fn create_container(
         return Err(format!("Failed to start the agent container: {e}"));
     }
     log::info!("Started runtime container {name} for agent '{}'", skill.id);
+    if !skill.ports.is_empty() {
+        // On 127.0.0.1 only; a port that can't open never stops the run
+        crate::services::agent_ports::open_for(
+            &docker,
+            &skill.id,
+            &name,
+            &created.id,
+            &relay::agent_network(),
+            &skill.ports,
+        )
+        .await;
+    }
     Ok(AgentContainer {
         container_id: created.id,
     })
@@ -270,6 +282,7 @@ async fn create_container(
 /// already be gone.
 pub async fn stop_container(container_id: &str) {
     if let Ok(docker) = connect_docker() {
+        crate::services::agent_ports::close_for(&docker, container_id).await;
         remove(&docker, container_id).await;
     }
 }
@@ -395,6 +408,7 @@ mod tests {
             model: "claude:claude-sonnet-5".into(),
             image: None,
             base_image: None,
+            ports: Vec::new(),
             memory_mb: None,
             cpu: None,
             shell_timeout_s: None,

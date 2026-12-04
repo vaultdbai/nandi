@@ -109,6 +109,18 @@ async stopAgent(agentId: string) : Promise<Result<null, string>> {
 }
 },
 /**
+ * The ports the agent's running container opened on 127.0.0.1
+ * (`ports:`), each with its URL
+ */
+async getAgentPorts(agentId: string) : Promise<Result<PortMapping[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_agent_ports", { agentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Restarts the agent's runtime container; returns its ID
  */
 async restartAgent(agentId: string) : Promise<Result<string, string>> {
@@ -4899,7 +4911,11 @@ image?: string | null;
 /**
  * The person's own image; Nandi adds its layer on top (`base_image:`)
  */
-baseImage?: string | null; memoryMb?: number | null; cpu?: number | null; capabilities?: AgentDefinitionCapabilities; 
+baseImage?: string | null; 
+/**
+ * Container ports opened on 127.0.0.1 (`ports:`)
+ */
+ports?: number[]; memoryMb?: number | null; cpu?: number | null; capabilities?: AgentDefinitionCapabilities; 
 /**
  * `native` (or `None`), `claude-code`, `codex`, `gemini-cli`,
  * `custom:<id>`
@@ -6312,7 +6328,11 @@ image?: string | null;
 /**
  * The person's own image, with Nandi's layer on top (`base_image:`)
  */
-baseImage?: string | null }
+baseImage?: string | null; 
+/**
+ * Container ports to open on 127.0.0.1 (`ports:`)
+ */
+ports?: number[] }
 /**
  * Imports a workflow file into the agents repo.
  */
@@ -8530,6 +8550,14 @@ name: string;
  * Whether it parses; a broken one still opens, to be fixed
  */
 valid: boolean }
+/**
+ * One open port: where the person reaches the agent's container port
+ */
+export type PortMapping = { containerPort: number; hostPort: number; 
+/**
+ * `http://127.0.0.1:<host port>`
+ */
+url: string }
 /**
  * One thing that went wrong
  */

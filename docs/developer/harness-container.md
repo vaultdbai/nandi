@@ -49,6 +49,14 @@ An agent's tools run in Nandi's runtime image unless its agent.md says otherwise
 - **The list:** `list_local_images` returns the tagged images on this machine, newest first, without Nandi's own layered tags, each with `nandiReady`.
 - CLI runtimes (`claude-code`, `codex`, `gemini-cli`) still run in the harness image; the chooser says so.
 
+## Ports an agent opens
+
+`ports: [3000]` in agent.md (at most 5, each 1 to 65535, no duplicates: `domain::agent::container_ports`) opens container ports on this computer, for a dev server or a preview. The person sets them under **Settings › Image** or in **New agent** (`AgentPortsField`, `agent-ports-model.ts`).
+
+- The agent container is only on the internal `nandi-agents` network, so Docker can't publish its ports. `services::agent_ports::open_for` starts one relay container per port (`relay.py` from `nandi-runtime`, named `<agent container>-port-<port>`) on the default bridge and the agent's network. It publishes **127.0.0.1 only** (`BIND_ADDRESS`, `SandboxSpec::loopback_port`), never 0.0.0.0, and forwards in to the agent's port. The agent gains no way out.
+- The host port is the container port when it's free on 127.0.0.1, else one the OS picks (`choose_host_port`). The mappings live in memory; `get_agent_ports` returns them (`{containerPort, hostPort, url}`), and the Settings field shows "Container 3000 → http://127.0.0.1:53124".
+- A port that can't open is logged and left out; it never fails the run. `runtime::stop_container` removes the relays (`close_for`, by the label `org.nandi.port-for`).
+
 ## What's in the harness image
 
 | Package                     | Version | Licence    | ACP command             |

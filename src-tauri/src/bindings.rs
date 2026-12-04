@@ -64,6 +64,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             agents::create_agent,
             agents::start_agent,
             agents::stop_agent,
+            agents::get_agent_ports,
             agents::restart_agent,
             agents::delete_agent,
             agents::reset_default_agent,

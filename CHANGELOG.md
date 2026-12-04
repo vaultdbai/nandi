@@ -9,6 +9,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 - **Ask Nandi why a trigger didn't run.** Nandi can now see each trigger's schedule, when it runs next and its last five firings (ran, failed, skipped or caught up, with the reason), so it can answer "when does it run?" and "why didn't it run?".
 - Nandi's help finds its answers when you ask in Spanish.
 - **Choose the image an agent runs in.** When you create an agent, and in its Settings › Image, pick Nandi's image, an image already on this computer, or your own image by name. Nandi downloads your image with your Docker sign-in and adds its layer on top, so agents can use the tools your team already has. You never write a Dockerfile.
+- **Open an agent's ports.** An agent that runs a dev server can open its ports on this computer. Type them under Ports to open, and Settings shows where to go ("Container 3000 → http://127.0.0.1:53124"). Nandi opens them on 127.0.0.1 only and picks a free port when yours is taken.
 
 ### Changed
 

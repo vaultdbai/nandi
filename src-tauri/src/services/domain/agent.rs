@@ -12,6 +12,7 @@
 //! memory_mb: 2048
 //! cpu: 1.5
 //! shell_timeout_s: 300           # omitted: 30
+//! ports: [3000]                  # container ports shown on 127.0.0.1
 //! allowed-tools: [shell, read_file]
 //! requires_approval: [shell]
 //! serves: [{name: find-papers, description: Finds papers on a topic}]
@@ -200,10 +201,34 @@ pub struct ContainerSpec {
     cpu: Option<f32>,
     /// How long one `shell` call may run; `None` is the runtime's 30s
     shell_timeout_s: Option<u32>,
+    /// `ports:`, container ports Nandi publishes on the host's 127.0.0.1
+    /// (a dev server on 3000). Each gets a free host port
+    ports: Vec<u16>,
 }
 
 /// The longest `shell_timeout_s` agent.md may ask for
 pub const MAX_SHELL_TIMEOUT_S: u32 = 3_600;
+/// How many container ports one agent may publish
+pub const MAX_PORTS: usize = 5;
+
+/// `ports:` checked: each 1 to 65535, no duplicates, at most [`MAX_PORTS`]
+pub fn container_ports(ports: Vec<u32>) -> DomainResult<Vec<u16>> {
+    let invalid = |reason: String| Err(DomainError::invalid("container", "ports", reason));
+    if ports.len() > MAX_PORTS {
+        return invalid(format!("may list at most {MAX_PORTS} ports"));
+    }
+    let mut checked: Vec<u16> = Vec::with_capacity(ports.len());
+    for port in ports {
+        let Some(port) = u16::try_from(port).ok().filter(|p| *p > 0) else {
+            return invalid(format!("{port} is not a port (1 to 65535)"));
+        };
+        if checked.contains(&port) {
+            return invalid(format!("lists {port} twice"));
+        }
+        checked.push(port);
+    }
+    Ok(checked)
+}
 
 /// A Docker image reference as agent.md may name it: `name[:tag]` or
 /// `name@sha256:<64 hex>`, with an optional registry host
@@ -266,7 +291,9 @@ impl ContainerSpec {
         memory_mb: Option<u32>,
         cpu: Option<f32>,
         shell_timeout_s: Option<u32>,
+        ports: Vec<u32>,
     ) -> DomainResult<Self> {
+        let ports = container_ports(ports)?;
         let image = image_ref("image", image)?;
         let base_image = image_ref("base_image", base_image)?;
         if image.is_some() && base_image.is_some() {
@@ -303,7 +330,12 @@ impl ContainerSpec {
             memory_mb,
             cpu,
             shell_timeout_s,
+            ports,
         })
+    }
+
+    pub fn ports(&self) -> &[u16] {
+        &self.ports
     }
 
     pub fn image(&self) -> Option<&str> {
@@ -649,6 +681,7 @@ impl Agent {
                 fm.memory_mb,
                 fm.cpu,
                 fm.shell_timeout_s,
+                fm.ports,
             )?,
             capabilities,
             runtime: fm
@@ -734,6 +767,7 @@ impl Agent {
             memory_mb: self.container.memory_mb(),
             cpu: self.container.cpu(),
             shell_timeout_s: self.container.shell_timeout_s(),
+            ports: self.container.ports(),
             allowed_tools: tools.allowed(),
             requires_approval: tools.declared_approvals(),
             pilots,
@@ -999,6 +1033,7 @@ struct Frontmatter {
     memory_mb: Option<u32>,
     cpu: Option<f32>,
     shell_timeout_s: Option<u32>,
+    ports: Vec<u32>,
     #[serde(rename = "allowed-tools", alias = "allowed_tools")]
     allowed_tools: Option<Vec<String>>,
     #[serde(alias = "requires-approval")]
@@ -1043,6 +1078,10 @@ pub const AGENT_FRONTMATTER_KEYS: &[(&str, &str)] = &[
     (
         "shell_timeout_s",
         "seconds one `shell` call may run (default 30, at most 3600)",
+    ),
+    (
+        "ports",
+        "container ports to open on this computer's 127.0.0.1 only, e.g. `[3000]` for a dev server (at most 5)",
     ),
     (
         "allowed-tools",
@@ -1111,6 +1150,8 @@ struct FrontmatterOut<'a> {
     cpu: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     shell_timeout_s: Option<u32>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    ports: &'a [u16],
     #[serde(rename = "allowed-tools", skip_serializing_if = "Option::is_none")]
     allowed_tools: Option<&'a [String]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1423,7 +1464,7 @@ Body";
         let keys: Vec<&str> = AGENT_FRONTMATTER_KEYS.iter().map(|(k, _)| *k).collect();
         // Every documented key is one the parser reads (none land in `extra`)
         let yaml = "name: A\ndescription: d\nmodel: claude:claude-sonnet-5\nimage: img\nbase_image: base\n\
-            memory_mb: 512\ncpu: 1\nshell_timeout_s: 120\nallowed-tools: [shell]\nrequires_approval: [shell]\n\
+            memory_mb: 512\ncpu: 1\nshell_timeout_s: 120\nports: [3000]\nallowed-tools: [shell]\nrequires_approval: [shell]\n\
             pilots: []\naws: {services: []}\nnetwork: {allow: []}\n\
             serves: [{name: x, description: y}]\nprovides: [z]\naccepts_delegation: true\n\
             max_delegation_concurrent: 2\nruntime: claude-code\nruntime_config: {model: sonnet}\n\
@@ -1479,6 +1520,28 @@ Body";
         let both = "---\nimage: a:1\nbase_image: b:1\n---\n";
         let err = Agent::from_agent_md(id("a"), both).unwrap_err().to_string();
         assert!(err.contains("not both"), "{err}");
+    }
+
+    #[test]
+    fn ports_are_checked_and_kept() {
+        let agent = Agent::from_agent_md(id("a"), "---\nports: [3000, 8080]\n---\n").unwrap();
+        assert_eq!(agent.container().ports(), [3000, 8080]);
+        let again = Agent::from_agent_md(id("a"), &agent.to_agent_md()).unwrap();
+        assert_eq!(again.container().ports(), [3000, 8080]);
+        // None written when there are none
+        let plain = Agent::from_agent_md(id("a"), "---\nname: A\n---\n").unwrap();
+        assert!(!plain.to_agent_md().contains("ports"));
+
+        assert_eq!(container_ports(vec![1, 65_535]).unwrap(), [1, 65_535]);
+        for (ports, why) in [
+            (vec![0], "not a port"),
+            (vec![65_536], "not a port"),
+            (vec![3000, 3000], "twice"),
+            (vec![1, 2, 3, 4, 5, 6], "at most 5"),
+        ] {
+            let err = container_ports(ports.clone()).unwrap_err().to_string();
+            assert!(err.contains(why), "{ports:?}: {err}");
+        }
     }
 
     #[test]

@@ -19,6 +19,7 @@ import type {
   JsonValue,
   PilotDefinition,
 } from '@/lib/tauri-bindings'
+import { formatPorts, parsePorts } from '@/components/agents/agent-ports-model'
 
 const editorQueryKeys = {
   definition: (agentId: string) => ['agent-definition', agentId] as const,
@@ -46,6 +47,8 @@ export interface EditorDraft {
   image: string
   /** `base_image:`, the person's own image Nandi layers; `''`: none */
   baseImage: string
+  /** `ports:` as typed, "3000, 8080"; validated and converted on save */
+  ports: string
   /** Kept as typed; validated and converted on save */
   memoryMb: string
   cpu: string
@@ -114,6 +117,11 @@ export function parseAgentDefinition(value: JsonValue): AgentDefinition {
       modelName: str(value.modelName),
       image: str(value.image),
       baseImage: str(value.baseImage),
+      ports: formatPorts(
+        Array.isArray(value.ports)
+          ? value.ports.filter((p): p is number => typeof p === 'number')
+          : []
+      ),
       memoryMb: num(value.memoryMb),
       cpu: num(value.cpu),
       tools: strings(capabilities.tools),
@@ -157,6 +165,7 @@ export function toDefinitionInput(draft: EditorDraft): AgentDefinitionInput {
     modelName: optional(draft.modelName),
     image: optional(draft.image),
     baseImage: optional(draft.baseImage),
+    ports: parsePorts(draft.ports).ports,
     memoryMb: draft.memoryMb.trim() ? Number(draft.memoryMb) : null,
     cpu: draft.cpu.trim() ? Number(draft.cpu) : null,
     capabilities: {
@@ -182,6 +191,7 @@ type DraftField =
   | 'instructions'
   | 'model'
   | 'image'
+  | 'ports'
   | 'memoryMb'
   | 'cpu'
   | 'network'
@@ -230,6 +240,8 @@ export function validateDraft(draft: EditorDraft): DraftErrors {
   else if (/\s/.test(model)) errors.model = 'editor.errors.noSpaces'
 
   if (/\s/.test(draft.image.trim())) errors.image = 'editor.errors.noSpaces'
+  const ports = parsePorts(draft.ports).error
+  if (ports) errors.ports = ports
 
   const memory = draft.memoryMb.trim()
   if (memory) {

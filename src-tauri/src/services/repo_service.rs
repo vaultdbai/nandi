@@ -101,6 +101,9 @@ pub struct AgentDefinitionInput {
     /// The person's own image; Nandi adds its layer on top (`base_image:`)
     #[serde(default)]
     pub base_image: Option<String>,
+    /// Container ports opened on 127.0.0.1 (`ports:`)
+    #[serde(default)]
+    pub ports: Vec<u16>,
     #[serde(default)]
     pub memory_mb: Option<u32>,
     #[serde(default)]
@@ -565,6 +568,11 @@ pub fn definition_agent(
     put("base_image", input.base_image.as_deref().and_then(text));
     put("memory_mb", input.memory_mb.map(Value::from));
     put("cpu", input.cpu.map(|cpu| Value::from(f64::from(cpu))));
+    put(
+        "ports",
+        (!input.ports.is_empty())
+            .then(|| Value::Sequence(input.ports.iter().map(|p| Value::from(*p)).collect())),
+    );
     put(TOOLS_KEY, list(&input.capabilities.tools));
     let pilots: Vec<Value> = input
         .capabilities
@@ -698,6 +706,7 @@ fn definition_json(
         model_name: agent.model().map(|m| m.name().to_string()),
         image: agent.container().image().map(str::to_string),
         base_image: agent.container().base_image().map(str::to_string),
+        ports: agent.container().ports().to_vec(),
         memory_mb: agent.container().memory_mb(),
         cpu: agent.container().cpu(),
         capabilities: AgentDefinitionCapabilities {
@@ -1310,6 +1319,7 @@ mod tests {
             model_name: None,
             image: None,
             base_image: None,
+            ports: Vec::new(),
             memory_mb: None,
             cpu: None,
             capabilities: AgentDefinitionCapabilities::default(),

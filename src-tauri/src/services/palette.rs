@@ -1033,6 +1033,7 @@ mod tests {
                 instructions: None,
                 image: None,
                 base_image: None,
+                ports: Vec::new(),
             },
         )
         .await

@@ -135,6 +135,8 @@ pub struct SkillConfig {
     pub cpu: Option<f32>,
     /// agent.md `shell_timeout_s`; `None` leaves the runtime's 30s
     pub shell_timeout_s: Option<u32>,
+    /// agent.md `ports`: container ports published on the host's 127.0.0.1
+    pub ports: Vec<u16>,
     /// agent.md without frontmatter, plus `instructions.md` if present —
     /// the agent's own part of the system prompt
     pub instructions: String,
@@ -179,6 +181,7 @@ impl SkillConfig {
             memory_mb: agent.container().memory_mb(),
             cpu: agent.container().cpu(),
             shell_timeout_s: agent.container().shell_timeout_s(),
+            ports: agent.container().ports().to_vec(),
             instructions: agent.system_prompt(),
             allowed_tools: tools.allowed().map(<[String]>::to_vec),
             requires_approval: tools.approval_list(),
@@ -494,6 +497,9 @@ pub struct CreateAgentInput {
     /// The person's own image, with Nandi's layer on top (`base_image:`)
     #[serde(default)]
     pub base_image: Option<String>,
+    /// Container ports to open on 127.0.0.1 (`ports:`)
+    #[serde(default)]
+    pub ports: Vec<u16>,
 }
 
 const MAX_INSTRUCTIONS_CHARS: usize = 200_000;
@@ -516,6 +522,7 @@ fn new_agent(input: &CreateAgentInput) -> Result<domain::Agent, String> {
         None,
         None,
         None,
+        input.ports.iter().map(|p| u32::from(*p)).collect(),
     )?;
     let agent = domain::Agent::new(draft)?;
     agent.check_new()?;
@@ -924,6 +931,7 @@ Body"#;
             instructions: Some("Write well.".into()),
             image: None,
             base_image: None,
+            ports: Vec::new(),
         };
         let content = new_agent(&input).unwrap().to_agent_md();
         let skill = parse_skill("writer", PathBuf::from("/a"), &content, None).unwrap();
@@ -981,6 +989,7 @@ Body"#;
             instructions: Some("Write.".into()),
             image: None,
             base_image: None,
+            ports: Vec::new(),
         };
 
         let info = create_agent(&state, input.clone()).await.unwrap();
