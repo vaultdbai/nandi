@@ -347,6 +347,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CH-38 | Examples that teach                                                     | ?                  | unit          | no          |                                             |
 | CH-39 | @people and @groups in the box                                          | ?                  | unit          | yes         |                                             |
 | CH-40 | Chats grouped by state                                                  | ?                  | unit          | no          |                                             |
+| CH-41 | Child chats, in parallel                                                | ?                  | unit          | no          |                                             |
 | RN-01 | Run Detail page and header                                              | Shipped            | unit + ui-e2e | no          |                                             |
 | RN-02 | Overview tab: key results                                               | Shipped            | unit          | no          |                                             |
 | RN-03 | Timeline tab                                                            | Shipped            | unit          | no          |                                             |

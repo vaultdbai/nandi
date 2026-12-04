@@ -1433,6 +1433,21 @@ Shared preconditions used below:
 - **Automation:** Covered by: Rust `db::tests::a_chat_states_waiting_working_failed_or_done_from_its_runs_and_approvals`, `nandi-home-model.test.ts` (`groupChatsByState`) | Layer: unit | Gap: no component test for the sections.
 - **Needs relay:** no
 
+### CH-41 — Child chats, in parallel
+
+- **What:** When an agent's `delegate_to_agent` call goes to one of the person's own agents (itself included), the work runs as a **child chat**: a new chat for that agent, with its own context. Several calls in one step run at once; the calling chat waits (state **Waiting**) with its agent free for other chats, then goes on with each child's answer. In the calling chat each call is a compact card: the agent's icon, the child's title (`<capability>: <ask>`), its live state pill and **Open chat**. On the Nandi home and in the sidebar, child chats fold under their parent ("2 child chats"), each with its own state. A child chat shows its live transcript with no message box, and a line "This chat is work for <parent chat>" that opens the parent. Its approvals are its own and show in that chat. Stopping the parent stops its children; stopping a child answers the parent with "cancelled". A restart keeps the wait: a child left running is failed and the parent goes on with that failure.
+- **Where:** `services/a2a/children.rs` (start, settle, `reconcile`, `watch`), `Delegator::start_child` (`delegator.rs`), `a2a::tool::start` (`tool.rs`), `orchestrator/executor.rs` (`drive_run`: fan-out, `awaiting_children`), `orchestrator/actor.rs` (`ResumeChildren`), `EventBus::await_children` / `children_done` (`events.rs`), `db::list_chats` (`parent_id`, waiting on children), migration `018_child_chats.sql`. UI: `src/components/nandi/ChildChats.tsx`, `NandiView.tsx` (`WorkFor`, nesting), `nandi-home-model.ts` (`topLevelChats`, `childChats`, `parentChat`), `agent-console/DelegationBlock.tsx`, `nav-tree.ts` (`chatNode`).
+- **Preconditions:** Model key; an agent with `delegation_outbound: true` (or Nandi), and another local agent that serves a capability and accepts delegation.
+- **Steps:**
+  1. Ask the delegating agent for two things two other agents serve, in one message.
+  2. Watch the chat; open one child chat from its card.
+  3. In a child that asks for an approval, approve it there.
+  4. Start another child and press Stop in the parent chat.
+- **Expected:** Two child cards appear at once, each Working, then Done; the parent chat is Waiting until both end, then answers with both results. The child chat shows its own steps, no message box, and "This chat is work for …". The approval card is in the child chat, not the parent's. Stop ends the parent and its open children.
+- **Edge / negative cases:** A chat three levels deep can't start another child (the model is told). A step with more than five delegations runs five; the rest are refused. A child for the same agent as another waits its turn. Work for a person, another Nandi, the gateway, a workflow or `assign-me` runs as before, with no child chat. Typing into a child chat is refused ("That chat was not found").
+- **Automation:** Covered by: Rust `services::a2a::children_tests` (`a_step_fans_out_to_two_agents_and_goes_on_with_both_answers`, `an_agent_delegates_to_itself_without_a_deadlock_and_three_levels_at_most`, `a_restart_mid_wait_ends_the_child_and_resumes_the_parent`, `stopping_the_parent_stops_its_children`, `stopping_a_child_answers_the_parents_call_as_cancelled`, `a_childs_approval_is_its_own_and_leaves_the_parents_agent_free`), `services::a2a::children::tests`, `db::tests::child_chats_are_listed_with_their_parent_and_the_parent_waits_on_them`, `db::migrations::tests::a_0_3_5_database_has_no_child_chats_yet_and_keeps_every_row`; `nandi-home-model.test.ts` (child chats), `nav-tree.test.ts` (children under their parent), `ChildChats.test.tsx` | Layer: unit | Gap: no ui-e2e run with a real model.
+- **Needs relay:** no
+
 ## Runs, Run Detail and audit
 
 ### RN-01 — Run Detail page and header

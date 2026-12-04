@@ -447,6 +447,12 @@ When Nandi brings in another of your agents, that agent shows up in the same cha
 
 From the Inbox, **Open chat** under an approval takes you to its live chat. In an agent's Runs tab and on a run's page, a run that's still going has **Live: open the chat**. The run's page keeps the full history.
 
+#### Child chats
+
+An agent can hand parts of a task to your other agents, or to itself, and they work at the same time. Each part is a **child chat**: its own chat with that agent, with its own context. In the chat that asked, each part is a small card with the agent, what it was asked, its state and **Open chat**. That chat says **Waiting** until every part is done, then goes on with their answers. Its agent is free meanwhile, so your other chats with it keep going.
+
+On the Nandi home and in the sidebar, child chats fold under the chat that started them ("2 child chats"), each with its own state. Open one to watch it work. You can't type into a child chat: it says which chat it works for, with a link back. If a child needs your approval, the card is in that child chat. **Stop** in the parent chat stops its children too; stopping a child tells the parent it was cancelled. Child chats nest three levels deep at most, and one step starts five at most.
+
 ### What runs on its own, and what doesn't
 
 <!-- studio-guide: how-nandi-works -->
