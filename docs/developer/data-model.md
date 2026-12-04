@@ -308,6 +308,29 @@ Each home is one profile (`utils/nandi_config.rs`):
 - The publisher signing key is the one exception: `nandi keygen` and `nandi sign` use `APP_IDENTIFIER` in every home, because the key belongs to the person.
 - A new home starts with no secrets. Nothing copies keys between homes.
 
+### Profiles
+
+A profile is a named home. The list is `profiles.json` in the OS config folder (`<config dir>/nandi/profiles.json`), outside every home, kept by `utils/profiles.rs` (`ProfileStore`): `{name, path (canonical), last_used}`. `~/.nandi` is always listed first as "Default" and can't be renamed or removed. Removing a profile only drops it from the list; its folder is never deleted. A missing or corrupt file reads as an empty list.
+
+Which home a launch uses (`profiles::startup_home`, applied in `lib.rs` before anything calls `nandi_dir()`):
+
+1. `--home <path>` or `--profile <name>` (an explicit request names its folder, so it wins over an inherited `NANDI_HOME`)
+2. `NANDI_HOME`
+3. The last used profile (`mark_used` runs at startup)
+4. `~/.nandi`
+
+`apply_startup` sets `NANDI_HOME` in the process, so everything else keeps reading one source. Switching is a new process: `desktop/profiles.rs` (`open_profile`) starts the same exe with `--home <path>`. There is no in-process switch. A profile already open holds its lock, so the new process exits with the home-lock message. The window title is "Nandi - <name>" unless the profile is Default.
+
+Files that live in the home for a custom home, and keep today's place for `~/.nandi` (so nobody loses settings):
+
+| File               | `~/.nandi`                         | Any other home                   |
+| ------------------ | ---------------------------------- | -------------------------------- |
+| `preferences.json` | the OS app data folder             | `<home>/preferences.json`        |
+| Log file           | the app's log folder (`nandi.log`) | `<home>/local/logs/nandi.log`    |
+| Window state       | the app config folder              | `<home>/local/window-state.json` |
+
+Use `nandi_config::app_data_dir_for` for the first, never `app_data_dir()` directly. Profiles are fully separate: no shared keychain service, egress or network, and "copy sign-ins from profile X" is out of scope.
+
 ## Backup
 
 The repo is a workspace, not a mirror. Settings › Backup sets a git remote (`services::remote`): **Back up now** commits local changes and pushes them to `<prefix>/<slug>`, never to the default branch; **Restore from remote** pulls. A conflict aborts cleanly and lists the files.

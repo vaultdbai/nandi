@@ -1537,3 +1537,28 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Automation:** Covered by: `Help.test.tsx` ('the help window lists every topic and opens one') | Layer: unit | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
+
+### SH-43 — Profiles: separate homes, switch in a new window
+
+- **What:** A profile is a named Nandi home (`NANDI_HOME` folder) with its own agents, chats, sign-ins and keys. Settings › Profiles lists them (Default first, "This window" on the current one), creates one (a name and a folder, picked or typed; it starts with no secrets), opens one in a new window, renames it and removes it from the list (the folder stays). The app menu has **Switch profile...** (opens Settings › Profiles). Opening a profile starts a new process with `--home <path>`; there is no in-process switch. A launch picks its home by `--home`/`--profile`, then `NANDI_HOME`, then the last used profile, then `~/.nandi`. The window title is "Nandi - <name>" unless the profile is Default. For a custom home, `preferences.json`, the log file and window state live in the home.
+- **Where:** `src/components/settings/sections/ProfilesSection.tsx`, `src/hooks/useProfiles.ts`, `src/lib/menu.ts`. Rust: `src-tauri/src/utils/profiles.rs`, `src-tauri/src/desktop/profiles.rs`, `src-tauri/src/cli.rs`, `src-tauri/src/lib.rs`, `utils::nandi_config::app_data_dir_for`. List file: `<config dir>/nandi/profiles.json`.
+- **Preconditions:** A desktop build; a free folder for a second profile.
+- **Steps:**
+  1. Open Settings › Profiles. Create "Work" in an empty folder.
+  2. Press **Open in a new window** on Work.
+  3. In the new window, check the title, Settings › Models (no keys) and Settings › Profiles ("This window" on Work).
+  4. Press **Open in a new window** on Work again from the first window.
+  5. Rename Work to "Job", then remove it from the list. Look at the folder.
+  6. Quit both. Launch Nandi with no arguments.
+  7. `nandi --profile Default` and `nandi --home <folder> ` from a terminal.
+- **Expected:** (2) A second window opens on the new home with its own state. (3) The title is "Nandi - Work"; no keys or sign-ins from the first profile; `preferences.json`, `local/logs/nandi.log` and `local/window-state.json` are under the Work folder. (4) No third window: the new process exits at the home lock (on Windows with a message box). (5) The list updates; the folder and its files stay. (6) The last used profile opens. (7) Each opens the named home.
+- **Edge / negative cases:**
+  - A second profile on the same folder, spelled another way, is refused ("That folder is already a profile").
+  - A name that is empty, "Default", or already used is refused.
+  - A corrupt `profiles.json` reads as empty; Nandi still starts on `~/.nandi`.
+  - `--profile nope` prints "No profile named nope" and exits 2.
+  - In a browser the section says profiles are managed in the desktop app.
+  - `~/.nandi` keeps its preferences, log and window-state places.
+- **Automation:** Covered by: Rust tests in `src-tauri/src/utils/profiles.rs` (list, add, rename, remove, last used, startup order, corrupt file) and `src-tauri/src/cli.rs` (`--home`, `--profile`); `src/components/settings/sections/ProfilesSection.test.tsx` | Layer: unit, ui | Gap: the new-window launch and the window title are manual.
+- **Needs relay:** no
+- **Status:** Shipped

@@ -117,6 +117,12 @@ const handWritten: HandWrittenCommands = {
   pickAttachments: () => notSupported(),
   // It would open on the host, not in this browser
   openRunFile: () => notSupported(),
+  // Profiles are folders on the host and new processes there
+  listProfiles: () => notSupported(),
+  createProfile: () => notSupported(),
+  renameProfile: () => notSupported(),
+  removeProfile: () => notSupported(),
+  openProfile: () => notSupported(),
   // Installers raise an admin prompt on the host: only from its own window
   getComputerReady: () =>
     Promise.resolve({ status: 'error', error: INSTALL_ON_THIS_COMPUTER }),

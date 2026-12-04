@@ -281,6 +281,29 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
     }
 }
 
+/// Whether two paths name one home, however either is spelled
+pub fn same_home(a: &Path, b: &Path) -> bool {
+    home_key(a) == home_key(b)
+}
+
+/// `~/.nandi`: the default home, also when `NANDI_HOME` or a profile
+/// points elsewhere
+pub fn default_home() -> Result<PathBuf, String> {
+    resolve_nandi_dir(None, dirs::home_dir()).map(|dir| canonical_home(&dir))
+}
+
+/// Where this process keeps `preferences.json` and its machine-local
+/// helpers: `shared` (the OS app data folder) for `~/.nandi`, which keeps
+/// today's place so nobody loses settings, and the home itself for any
+/// other home, so each profile has its own
+pub fn app_data_dir_for(shared: PathBuf) -> PathBuf {
+    if has_custom_home() {
+        nandi_dir().unwrap_or(shared)
+    } else {
+        shared
+    }
+}
+
 /// `~/.nandi/local` — machine-local state, never in git: the SQLite
 /// projection, logs, agent workdirs, caches
 pub fn local_dir() -> Result<PathBuf, String> {

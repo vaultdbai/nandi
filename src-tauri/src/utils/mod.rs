@@ -2,3 +2,4 @@
 
 pub mod env;
 pub mod nandi_config;
+pub mod profiles;

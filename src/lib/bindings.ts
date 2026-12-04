@@ -581,6 +581,63 @@ async openRunFile(runId: string, path: string, reveal: boolean) : Promise<Result
 }
 },
 /**
+ * Every profile, `Default` first
+ */
+async listProfiles() : Promise<Result<ProfileInfo[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_profiles") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lists a new profile on `path` (created if it doesn't exist). It starts
+ * with no secrets: the keychain service follows the folder.
+ */
+async createProfile(name: string, path: string) : Promise<Result<ProfileInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_profile", { name, path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Renames a profile (not `Default`)
+ */
+async renameProfile(path: string, name: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("rename_profile", { path, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Takes a profile off the list (not `Default`); its folder stays
+ */
+async removeProfile(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("remove_profile", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Starts a new Nandi on a listed profile. If one is already open on it,
+ * the new process exits at the home lock.
+ */
+async openProfile(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_profile", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The one go-ahead: runs the report's `plan` (`steps`, as the user saw
  * them) in the background; progress arrives as `machine://ready`. The
  * installers ask the OS for admin rights themselves
@@ -8523,6 +8580,18 @@ export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePull
  * Title, department and manager, each only when the directory has it
  */
 export type Profile = { title?: string | null; department?: string | null; manager?: Manager | null }
+/**
+ * One profile, as the UI shows it
+ */
+export type ProfileInfo = { name: string; path: string; 
+/**
+ * When a Nandi last started on it (RFC 3339)
+ */
+lastUsed: string | null; isDefault: boolean; 
+/**
+ * This window's profile
+ */
+isCurrent: boolean }
 /**
  * An agent's visible browser using My Nandi browser's profile
  */

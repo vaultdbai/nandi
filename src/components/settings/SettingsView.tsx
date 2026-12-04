@@ -31,6 +31,7 @@ import { EmailSection } from './sections/EmailSection'
 import { InternetAccessSection } from './sections/InternetAccessSection'
 import { LockBoxSection } from './sections/LockBoxSection'
 import { ModelsSection } from './sections/ModelsSection'
+import { ProfilesSection } from './sections/ProfilesSection'
 import { SourcesSection } from './sections/SourcesSection'
 import { ThisComputerSection } from './sections/ThisComputerSection'
 import { TrustSection } from './sections/TrustSection'
@@ -127,6 +128,7 @@ export function SettingsView({
           )}
           {section === 'browser' && <BrowserSection />}
           {section === 'backup' && <BackupSection />}
+          {section === 'profiles' && <ProfilesSection />}
           {section === 'sources' && <SourcesSection />}
           {section === 'logs' && <AuditLogView tab={view.logTab} />}
           {section === 'appearance' && <AppearanceSection />}

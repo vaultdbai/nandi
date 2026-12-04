@@ -59,6 +59,13 @@ pub fn run() {
         println!("{}", cli::USAGE);
         return;
     }
+    // The home this launch runs on, chosen before anything reads it
+    if options.mascot.is_none() && options.publisher.is_none() {
+        if let Err(e) = utils::profiles::apply_startup(&options.startup_request()) {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    }
     if let Some(command) = &options.mascot {
         std::process::exit(cli_mascot::run(command));
     }
@@ -71,6 +78,7 @@ pub fn run() {
     if let Some(force) = options.rebuild {
         std::process::exit(services::repo_service::rebuild_cli(force));
     }
+    utils::profiles::remember_this_home();
     if options.headless {
         if let Err(e) = headless::run(options) {
             eprintln!("Nandi failed to start: {e}");
@@ -110,7 +118,7 @@ pub fn run() {
     #[cfg(desktop)]
     {
         app_builder = app_builder.plugin(
-            tauri_plugin_window_state::Builder::new()
+            window_state_plugin()
                 .with_state_flags(tauri_plugin_window_state::StateFlags::all())
                 // The companion keeps to a screen corner of its own
                 .with_denylist(&[desktop::companion::COMPANION_LABEL])
@@ -132,11 +140,7 @@ pub fn run() {
             let mut targets = vec![
                 // Always log to stdout for development
                 tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
-                // A file in the app's log folder on every platform
-                // (Windows: %LOCALAPPDATA%/com.nandi.app/logs/nandi.log)
-                tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
-                    file_name: Some("nandi".into()),
-                }),
+                log_file_target(),
             ];
             // Log to webview console — excluded on Linux where the WebKitGTK webview
             // doesn't exist during setup(), causing app.emit() to deadlock on the IPC socket.
@@ -197,7 +201,10 @@ pub fn run() {
             };
             app.manage(home_lock);
 
-            let app_data_dir = app.path().app_data_dir()?;
+            // preferences.json: the OS app data folder for ~/.nandi, the
+            // home itself for any other (each profile has its own)
+            let app_data_dir = utils::nandi_config::app_data_dir_for(app.path().app_data_dir()?);
+            desktop::profiles::name_the_window(app.handle());
 
             // The floating companion: the app's one global hotkey and its
             // pinned state. Its window is declared in tauri.conf.json.
@@ -337,6 +344,35 @@ pub fn run() {
 
             _ => {}
         });
+}
+
+/// The log file: the app's log folder on every platform for `~/.nandi`
+/// (Windows: `%LOCALAPPDATA%/com.nandi.app/logs/nandi.log`), the home's own
+/// `local/logs` for any other home
+fn log_file_target() -> tauri_plugin_log::Target {
+    use tauri_plugin_log::{Target, TargetKind};
+    let file_name = Some("nandi".to_string());
+    if utils::nandi_config::has_custom_home() {
+        if let Ok(path) = utils::nandi_config::logs_dir() {
+            return Target::new(TargetKind::Folder { path, file_name });
+        }
+    }
+    Target::new(TargetKind::LogDir { file_name })
+}
+
+/// Window position and size: the plugin's file in the app config folder
+/// for `~/.nandi`, `window-state.json` in the home's `local/` for any other
+/// home. The plugin joins its file name onto the config folder, and joining
+/// an absolute path gives that path.
+#[cfg(desktop)]
+fn window_state_plugin() -> tauri_plugin_window_state::Builder {
+    let builder = tauri_plugin_window_state::Builder::new();
+    if utils::nandi_config::has_custom_home() {
+        if let Ok(local) = utils::nandi_config::local_dir() {
+            return builder.with_filename(local.join("window-state.json").to_string_lossy());
+        }
+    }
+    builder
 }
 
 /// A desktop launch that can't take its home (another Nandi has it open):
