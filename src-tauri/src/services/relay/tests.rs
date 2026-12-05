@@ -343,7 +343,7 @@ async fn tasks_reach_a_gateway_only_instance() {
 #[tokio::test]
 async fn silent_instances_are_evicted() {
     let config =
-        RelayServerConfig::new(SECRET.to_vec()).with_eviction_timeout(Duration::from_millis(300));
+        RelayServerConfig::new(SECRET.to_vec()).with_eviction_timeout(Duration::from_secs(2));
     let addr = serve_with(local(), config).await.unwrap();
 
     // A live instance heartbeating faster than the timeout. Registered first,
@@ -352,7 +352,7 @@ async fn silent_instances_are_evicted() {
         None,
         "live",
         ClientOptions {
-            heartbeat_every: Duration::from_millis(50),
+            heartbeat_every: Duration::from_millis(100),
             ..ClientOptions::default()
         },
     );
@@ -384,9 +384,9 @@ async fn silent_instances_are_evicted() {
 
     assert_eq!(live.query_capability("x").await.unwrap().len(), 2);
 
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    // A slow runner can take longer than any fixed sleep, so poll
+    assert!(eventually(async || live.query_capability("x").await.unwrap().len() == 1).await);
     let found = live.query_capability("x").await.unwrap();
-    assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].id, "live/b");
 
     // The relay closed the silent socket
