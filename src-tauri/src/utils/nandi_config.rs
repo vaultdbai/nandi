@@ -527,7 +527,16 @@ mod tests {
         );
         let other = lock_home(b.path()).unwrap();
         drop(held);
-        let again = lock_home(a.path()).expect("free once the holder ends");
+        // Another test's child process can hold a copy of the lock's handle
+        // for a moment between fork and exec, so allow it a few tries
+        let again = (0..100)
+            .find_map(|_| {
+                lock_home(a.path()).ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    None
+                })
+            })
+            .expect("free once the holder ends");
         drop((other, again));
     }
 
