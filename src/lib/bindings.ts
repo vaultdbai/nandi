@@ -8713,7 +8713,12 @@ export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePull
  * An agent's own image (`image:`, `base_image:`) couldn't be pulled
  * or layered; the message says what to change
  */
-"agentImageFailed"
+"agentImageFailed" | 
+/**
+ * A shared folder can't be bound into an agent's container: missing,
+ * or a network share Docker Desktop can't mount
+ */
+"sharedFolderUnavailable"
 /**
  * Title, department and manager, each only when the directory has it
  */

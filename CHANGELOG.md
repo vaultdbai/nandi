@@ -24,6 +24,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 ### Fixed
 
 - **Trust:** the daily mail check and other triggers no longer start work on their own. What they start waits for your yes on Home, and handing work to an agent from them always asks first, unless one of your automations covers it. The approval says which email or event it came from.
+- A shared folder that can't be mounted (missing, or a network drive Docker can't mount) now shows on Home with the reason and the fix, instead of silently vanishing from the agent.
 - On Windows, Nandi's Claude Code sign-in works again when Claude Code was installed with npm. Nandi now starts the program the `claude.cmd` shim points at, since Node refuses to start a `.cmd` file directly.
 
 - Opening a delegation to one of your own agents, or one that failed before anyone took it, no longer shows "Couldn't load this task" with an ID in red. It opens as a thread. A task that really isn't on this computer says so calmly.

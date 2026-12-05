@@ -26,6 +26,9 @@ pub enum ProblemCode {
     /// An agent's own image (`image:`, `base_image:`) couldn't be pulled
     /// or layered; the message says what to change
     AgentImageFailed,
+    /// A shared folder can't be bound into an agent's container: missing,
+    /// or a network share Docker Desktop can't mount
+    SharedFolderUnavailable,
 }
 
 impl ProblemCode {
@@ -38,6 +41,7 @@ impl ProblemCode {
             Self::NetworkCreateFailed => Some("network-create-failed"),
             Self::PortInUse => Some("port-in-use"),
             Self::NoDiskSpace => Some("no-disk-space"),
+            Self::SharedFolderUnavailable => Some("shared-folder-unavailable"),
             Self::ImageBuildFailed
             | Self::ContainerStartFailed
             | Self::EgressProxyFailed
