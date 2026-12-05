@@ -12,6 +12,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 - **Open an agent's ports.** An agent that runs a dev server can open its ports on this computer. Type them under Ports to open, and Settings shows where to go ("Container 3000 → http://127.0.0.1:53124"). Nandi opens them on 127.0.0.1 only and picks a free port when yours is taken.
 - **Show results as a web page.** Ask an agent to show its results as a page. It writes the page and gives you a link on this computer, or opens it in its browser. Pages are read-only and can't reach the internet. Settings › Image has **Open its pages**.
 - **Hand work on for good.** On a to-do, **Always hand work like this…** sends that kind of work from mail, the calendar or the mail check to the agent you choose, without asking each time. Everything else stays a to-do for you. A to-do you hand to another agent now opens as a child chat of the to-do. Settings › Trust lists these rules and removes them.
+- **Give an agent a pilot from its Settings.** An agent's **Settings › Pilots** lists the pilots on this computer, like the browser. Switch one on and the agent can use it; switch it off and it can't. A pilot that isn't installed has **Install**. In a chat, an agent that needs a pilot it doesn't have asks you on a card ("Let Writer use the Browser pilot?"). Nothing changes unless you approve. It never asks in runs that started on their own.
 
 ### Changed
 

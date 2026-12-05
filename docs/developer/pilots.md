@@ -11,7 +11,7 @@ An agent gets a pilot's tools only when all of these hold (`tools::access`):
 3. The user granted the agent **every** capability the pilot exposes.
 4. Its last health check passed. Checks run every 30s with a 2s timeout. A browser has no shared server to check: a failed start is a warning for that step.
 
-Nothing installs on its own. Grants are per agent and per pilot.
+Nothing installs on its own. Grants are per agent and per pilot. To list a pilot for an agent, see [Adding a pilot to an agent](#adding-a-pilot-to-an-agent).
 
 **Installed some other way counts.** The `installed` flag is set when Nandi runs the install. Before saying "not installed", `detect.rs` looks for the pilot where its install would put it: `npm ls -g --json` for `@playwright/mcp` at the pinned version (`browser`), `docker image inspect` for the pinned image (`browser-headless`). Each catalog entry's probe is `catalog::probe`. A find is recorded as installed, logged ("Found pilot ... already installed") and announced. Looking is read-only, and a miss is remembered for 60s so a run's steps don't each run npm. `pilot_status`, `start_pilot` and every run step look.
 
@@ -24,6 +24,36 @@ Nothing installs on its own. Grants are per agent and per pilot.
 **Pilot tools are never deferred.** `tool_search::is_core` keeps every `pilot_*` tool in the step's list. Playwright MCP alone has 20-odd tools: deferred, the agent saw only its file tools and didn't know to search for the browser.
 
 **A browser that isn't installed offers one tool**, `pilot_<id>__setup` (`tools::SETUP_TOOL`), next to the `agent://warning`. The agent calls it when the task needs the browser. The person sees one approval card ("Set up the Browser pilot", button **Install**; `approval.summary.pilotSetup`). Approving runs the install (`tools::setup`), and the browser's tools come on the next step. Declining fails the call, and the tool's description tells the agent not to ask again. The agent never has to tell the person to go to Library › Tools.
+
+## Adding a pilot to an agent
+
+Only the person changes an agent's `pilots:`. Two ways, both in `pilots/agent_pilots.rs` (`add`, `remove`): the agent repository saves agent.md and `store.commit` projects it (the gold copy), and every capability of the pilot is granted (or, removing, revoked) with it, so one decision is the whole permission. Agents from a pack (`origin.is_vendored()`) list their own pilots and can't be changed.
+
+| Way                             | How                                                                                                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Settings › Pilots               | `AgentPilots.tsx`: `agent_pilot_choices(agent_id)` (each catalog pilot, installed, listed), `set_agent_pilot(agent_id, pilot_id, listed)`               |
+| The agent asks: `request_pilot` | `pilots/request.rs`. The approval card "Let <agent> use the <pilot> pilot? <reason>" (`approval.summary.requestPilot`); approving runs `request::apply` |
+
+`request_pilot {pilot, reason}`:
+
+```text
+offered (llm_step, after deferral) when all hold:
+  the person's own chat (db::is_chat), not a phone chat, not Studio,
+  not a run a trigger or a check started (requests::tool::unattended)
+  an agent made here, and an installed pilot (the persisted flag, no probe) it doesn't list
+call ─▶ call_gate::proposal_refusal ─▶ request::check: not requestable now ─▶ the model reads why, no card
+     ─▶ executor: request::gate ─▶ always an approval; `agent` and `pilotName` set by Nandi
+approve ─▶ tool_calls ─▶ request::apply ─▶ agent_pilots::add ─▶ tools from the next step
+reject  ─▶ nothing changes; the model reads the refusal
+```
+
+- The model asks and never grants: nothing writes agent.md before the approval. Never from a phone (`own_devices::controls::never_from_a_phone`).
+- Nandi works the same way: its agent.md lists the browser, so it asks only for another installed pilot.
+
+| ✅ Do                                                 | ❌ Don't                                             |
+| ----------------------------------------------------- | ---------------------------------------------------- |
+| Change `pilots:` through `agent_pilots::add`/`remove` | Write `pilots` into SQLite, or grant without listing |
+| Let the approval be the only path from the model      | Let a tool call add a pilot without a card           |
 
 ## The host is the only MCP client
 
