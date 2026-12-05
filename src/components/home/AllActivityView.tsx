@@ -266,7 +266,9 @@ export function AllActivityView({
           </Button>
         )}
       </div>
-      <ScrollArea className="min-h-0 flex-1">
+      {/* Radix lays its content out as a table, as wide as the widest
+          row; block keeps every row to the pane's width */}
+      <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
         <div className="flex flex-col gap-3 p-4">
           <HistoryChats search={filters.search} />
           {runs.isPending ? (
@@ -351,10 +353,11 @@ export function AllActivityView({
                       <td className="py-2 pe-3 whitespace-nowrap text-muted-foreground">
                         {formatRelativeTime(row.startedAt, i18n.language)}
                       </td>
-                      <td className="max-w-80 truncate py-2 pe-3">
+                      {/* w-full max-w-0: the request takes the room left and truncates */}
+                      <td className="w-full max-w-0 py-2 pe-3">
                         <button
                           type="button"
-                          className="truncate text-start hover:underline"
+                          className="block max-w-full truncate text-start hover:underline"
                           onClick={event => {
                             event.stopPropagation()
                             useNavigationStore.getState().navigate(row.view)
@@ -366,15 +369,19 @@ export function AllActivityView({
                       <td className="py-2 pe-3">
                         <SourceChip source={activityHomeRow(row).source} />
                       </td>
-                      <td className="max-w-40 truncate py-2 pe-3 text-muted-foreground">
-                        {row.agent ?? row.member ?? '—'}
+                      <td className="py-2 pe-3 text-muted-foreground">
+                        <span className="block max-w-40 truncate">
+                          {row.agent ?? row.member ?? '—'}
+                        </span>
                       </td>
                       <td className="py-2 pe-3 text-end tabular-nums text-muted-foreground">
                         {row.endedAt === null
                           ? '—'
                           : formatDuration(row.endedAt - row.startedAt)}
                       </td>
-                      <td className="py-2">{t(`home.status.${row.status}`)}</td>
+                      <td className="py-2 whitespace-nowrap">
+                        {t(`home.status.${row.status}`)}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

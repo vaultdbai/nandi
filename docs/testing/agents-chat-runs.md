@@ -1063,13 +1063,13 @@ Shared preconditions used below:
 
 ### CH-14 — Text-only fallback warning
 
-- **What:** If the agent's container can't start when a step needs tools, the step runs without tools (prompt says so) and `agent://warning { agentId, message: "Tool execution unavailable: …" }` shows as a dismissible banner on the agent page until dismissed or the container runs. Not recorded.
+- **What:** If the agent's container can't start when a step needs tools, the step runs without tools (prompt says so) and `agent://warning { agentId, message: "Tool execution unavailable: …" }` shows as a dismissible banner on the agent page until dismissed or the container runs. The step records why (`toolsUnavailable` in its metadata), and when the run answers it ends **Failed** with "Ran without its tools: the sandbox container couldn't start. <reason>", never green and Done. The text answer stays in the chat.
 - **Where:** `src/components/agent-console/ContainerControls.tsx` (`AgentWarningBanner`), `AgentView.tsx`; `services/orchestrator.rs`.
 - **Preconditions:** Model key; Docker stopped (or image missing).
 - **Steps:** Send a message needing a tool.
-- **Expected:** Banner with the reason; the agent answers in text only.
+- **Expected:** Banner with the reason; the agent answers in text only; the run shows Failed with the reason and offers Retry.
 - **Edge / negative cases:** A connector that can't start warns the agent the same way.
-- **Automation:** Covered by: Rust `agent_answers_text_only_when_its_container_cannot_start` (`services/chat.rs`), `a_connector_that_cant_start_warns_the_agent` (`services/orchestrator/connector_tests.rs`) | Layer: api | Gap: banner UI untested.
+- **Automation:** Covered by: Rust `agent_answers_text_only_when_its_container_cannot_start` (`services/chat.rs`), `a_connector_that_cant_start_warns_the_agent` (`services/orchestrator/connector_tests.rs`), `orchestrator::executor::tests` (`a_run_whose_container_did_not_start_fails_with_why`) | Layer: api | Gap: banner UI untested.
 - **Needs relay:** no
 - **Status:** Shipped
 
@@ -1437,7 +1437,7 @@ Shared preconditions used below:
 
 ### CH-41 — Child chats, in parallel
 
-- **What:** When an agent's `delegate_to_agent` call goes to one of the person's own agents (itself included), the work runs as a **child chat**: a new chat for that agent, with its own context. Several calls in one step run at once; the calling chat waits (state **Waiting**) with its agent free for other chats, then goes on with each child's answer. In the calling chat each call is a compact card: the agent's icon, the child's title (`<capability>: <ask>`), its live state pill and **Open chat**. On the Nandi home and in the sidebar, child chats fold under their parent ("2 child chats"), each with its own state. A child chat shows its live transcript with no message box, and a line "This chat is work for <parent chat>" that opens the parent. Its approvals are its own and show in that chat. Stopping the parent stops its children; stopping a child answers the parent with "cancelled". A restart keeps the wait: a child left running is failed and the parent goes on with that failure.
+- **What:** When an agent's `delegate_to_agent` call goes to one of the person's own agents (itself included), the work runs as a **child chat**: a new chat for that agent, with its own context. Its first message names the asker ("Nandi delegated a `research` task to you.") and gives a text request as text, not as JSON or with an instance ID (`a2a::executor::prompt`). Several calls in one step run at once; the calling chat waits (state **Waiting**) with its agent free for other chats, then goes on with each child's answer. In the calling chat each call is a compact card: the agent's icon, the child's title (`<capability>: <ask>`), its live state pill and **Open chat**. On the Nandi home and in the sidebar, child chats fold under their parent ("2 child chats"), each with its own state. A child chat shows its live transcript with no message box, and a line "This chat is work for <parent chat>" that opens the parent. Its approvals are its own and show in that chat. Stopping the parent stops its children; stopping a child answers the parent with "cancelled". A restart keeps the wait: a child left running is failed and the parent goes on with that failure.
 - **Where:** `services/a2a/children.rs` (start, settle, `reconcile`, `watch`), `Delegator::start_child` (`delegator.rs`), `a2a::tool::start` (`tool.rs`), `orchestrator/executor.rs` (`drive_run`: fan-out, `awaiting_children`), `orchestrator/actor.rs` (`ResumeChildren`), `EventBus::await_children` / `children_done` (`events.rs`), `db::list_chats` (`parent_id`, waiting on children), migration `018_child_chats.sql`. UI: `src/components/nandi/ChildChats.tsx`, `NandiView.tsx` (`WorkFor`, nesting), `nandi-home-model.ts` (`topLevelChats`, `childChats`, `parentChat`), `agent-console/DelegationBlock.tsx`, `nav-tree.ts` (`chatNode`).
 - **Preconditions:** Model key; an agent with `delegation_outbound: true` (or Nandi), and another local agent that serves a capability and accepts delegation.
 - **Steps:**
@@ -1473,7 +1473,7 @@ Shared preconditions used below:
 - **Steps:**
   1. Let the mail check find an invoice. Open the to-do it adds.
   2. Choose **Hand to an agent** › the other agent.
-  3. On another to-do, choose **Always hand work like this…**, keep the words, pick the agent, save.
+  3. On another to-do, choose **Always hand work like this…**, keep the words, pick the agent, save. The list holds only agents with Accepts tasks on, and none is picked until you pick one. With none, the dialog says how to turn it on (the agent's Settings › Delegation).
   4. Let the next matching email arrive.
   5. Open Settings › Trust and remove the rule.
 - **Expected:** Step 1: a to-do, no child chat, no work started. Step 2: a child chat of the to-do's Ask chat opens; the to-do shows the agent working. Step 3: the rule is in Settings › Trust and this to-do is handed over. Step 4: Nandi's run hands it on without an approval card; the child's task names the rule and the email; a `check` to-do names the agent; the run summary lists the hand-off. Step 5: the next match asks again or stays a to-do.

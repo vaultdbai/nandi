@@ -144,6 +144,7 @@ mod tests {
                 step: 0,
                 planned_calls: calls,
                 reasoning: Some(format!("thinking about {id}")),
+                tools_unavailable: None,
             },
         )
     }

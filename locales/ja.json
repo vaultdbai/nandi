@@ -346,6 +346,8 @@
   "inbox.todo.always.body": "Nandi はこの種の仕事を、毎回確認せずに選んだエージェントに任せます。エージェントは送信・支払い・投稿の前に必ず確認します。設定 › 信頼 でいつでも削除できます。",
   "inbox.todo.always.work": "仕事の種類",
   "inbox.todo.always.agent": "任せる先",
+  "inbox.todo.always.choose": "エージェントを選択",
+  "inbox.todo.always.none": "タスクを受け付けるエージェントがまだありません。エージェントの設定を開き、「委任」で「他のエージェントからタスクを受け付ける」をオンにしてください。",
   "inbox.todo.always.save": "保存してこれを任せる",
   "inbox.todo.add": "To-do を追加",
   "inbox.todo.addPlaceholder": "やること・確認すること・覚えておくこと",

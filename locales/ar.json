@@ -346,6 +346,8 @@
   "inbox.todo.always.body": "يسلّم Nandi عملًا كهذا إلى الوكيل الذي تختاره دون أن يسأل كل مرة. يبقى الوكيل يسأل قبل أن يرسل أو يدفع أو ينشر. احذفه متى شئت من الإعدادات › الثقة.",
   "inbox.todo.always.work": "عمل مثل",
   "inbox.todo.always.agent": "يذهب إلى",
+  "inbox.todo.always.choose": "اختر وكيلًا",
+  "inbox.todo.always.none": "لا يقبل أي من وكلائك المهام بعد. افتح إعدادات وكيل، وتحت التفويض فعّل «يقبل المهام من وكلاء آخرين».",
   "inbox.todo.always.save": "احفظ وسلّم هذا",
   "inbox.todo.add": "أضف مهمة",
   "inbox.todo.addPlaceholder": "ما يجب فعله أو التحقق منه أو تذكّره",
