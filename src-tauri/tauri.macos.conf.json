@@ -4,6 +4,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Nandi",
         "width": 1000,
         "height": 700,
@@ -26,6 +27,7 @@
       },
       {
         "label": "companion",
+        "create": false,
         "title": "Nandi",
         "url": "companion.html",
         "width": 380,

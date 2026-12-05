@@ -42,6 +42,7 @@ pub fn run(options: CliOptions) -> Result<(), String> {
 
     // One process per home, held until this returns
     let _home_lock = nandi_config::lock_this_home().map_err(|e| e.to_string())?;
+    crate::utils::profiles::remember_this_home();
     let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     runtime.block_on(async {
         // Same folder Tauri's app_data_dir() resolves to, so preferences

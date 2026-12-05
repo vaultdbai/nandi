@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use crate::utils::nandi_config::{canonical_home, nandi_dir, same_home};
+use crate::utils::nandi_config::{canonical_home, nandi_dir, same_home, webview_data_dir};
 use crate::utils::profiles::{name_of, Profile, ProfileStore, DEFAULT_NAME};
 
 /// One profile, as the UI shows it
@@ -91,6 +91,26 @@ pub fn open_profile(path: String) -> Result<(), String> {
         .spawn()
         .map(drop)
         .map_err(|e| format!("Couldn't start Nandi on {}: {e}", profile.name))
+}
+
+/// Opens the windows tauri.conf.json declares. They are `"create": false`
+/// there, so none exists until this home's lock is taken: a refused launch
+/// shows only its message. A profile other than the default gets its own
+/// webview storage, so profiles don't share UI settings.
+pub fn open_windows(app: &AppHandle) -> tauri::Result<()> {
+    let data_dir = webview_data_dir();
+    for config in &app.config().app.windows {
+        let mut window = tauri::WebviewWindowBuilder::from_config(app, config)?;
+        if let Some(dir) = &data_dir {
+            window = window.data_directory(dir.clone());
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(id) = crate::utils::nandi_config::webview_store_id() {
+            window = window.data_store_identifier(id);
+        }
+        window.build()?;
+    }
+    Ok(())
 }
 
 /// Puts the profile's name in the main window's title, unless it is
