@@ -6,6 +6,9 @@ What changed in each Nandi release, grouped by what you notice. The release note
 
 ### New
 
+- **Add any MCP server.** In Library › Installed, **Add MCP server** takes a server's address or the command that starts it (`npx`, `uvx`, `docker run`). Nandi pins an exact version, starts it once in its container and lists its tools. You confirm which only read; every other tool asks on every call. No agent has it until its first call asks you. Keys go to your keychain, never a file.
+- **Bring your servers from Claude Code.** **Find in Claude Code** lists the MCP servers in your Claude Code and Claude Desktop settings. Nothing runs until you review each one, and its keys move to your keychain. A server that needs a program or folder on this computer says **Needs this computer** and never runs.
+- **Sign in to MCP servers.** Servers that sign in through the browser (OAuth) show **Sign in**. The sign-in stays in your keychain, renews itself and never reaches a container. Each server shows Ready, Needs sign-in or Failing with the fix, its tools and the agents that use it.
 - **Ask Nandi why a trigger didn't run.** Nandi can now see each trigger's schedule, when it runs next and its last five firings (ran, failed, skipped or caught up, with the reason), so it can answer "when does it run?" and "why didn't it run?".
 - Nandi's help finds its answers when you ask in Spanish.
 - **Choose the image an agent runs in.** When you create an agent, and in its Settings › Image, pick Nandi's image, an image already on this computer, or your own image by name. Nandi downloads your image with your Docker sign-in and adds its layer on top, so agents can use the tools your team already has. You never write a Dockerfile.

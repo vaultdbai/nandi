@@ -52,6 +52,57 @@ Publish ─▶ tag <id>-v<version> ─▶ entry signed with ~/.nandi/keys/publis
 
 Signature: `nandi-signature-v1\nconnector\n<id>\n<version>\n<commit>\n` (`nandi sign --kind connector`). Packs list what they need in `.nandi/manifest.yaml` `requires_connectors: [id]`; the registry carries it on the pack entry (`PackManifest.requires_connectors`).
 
+## Any MCP server
+
+Library › Installed › **Add MCP server** adds any MCP server by its `https://` address or the command that starts it (`npx`, `uvx`, `docker run`). **Find in Claude Code** lists the servers in Claude Code's and Claude Desktop's settings. Code: `domain/mcp_server.rs` (pure: command plans, the settings files), `connectors/any_mcp.rs` (service), `connectors/mcp_oauth.rs` (sign-in).
+
+```text
+check_mcp_server(input) ─▶ plan the command (needs this computer?) ─▶ pin an exact version
+  (npm latest or the highest in a range; PyPI latest; a uvx range or an untagged image is asked)
+  ─▶ start once (stdio: the connectors container; HTTP: Nandi on the host) ─▶ tools/list + readOnlyHint
+add_mcp_server(input + confirmed tools) ─▶ env and header values to the keyring
+  ─▶ connector.md (source: local) + connectors.yaml (config.package.source: local) ─▶ no grants
+```
+
+| Rule                                                                                                                | Where                                                          |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| A stdio server runs only in the connectors container                                                                | `mcp.rs`; an image server refuses `Placement::Host`            |
+| A program, a path on this disk, a `-v` mount, `--network host` or `localhost` is **needs this computer**: never run | `mcp_server::plan_command`, `plan_url`                         |
+| `readOnlyHint` only pre-ticks "Only reads"; the person confirms; any other tool is write and asks each call         | the dialog, `tool_access`, `safe_tools`                        |
+| Each env and header value is its own keyring entry (`nandi.connector.<id>.env.<name>`, `.header.<name>`)            | `ConnectorPackage::declaration`, `secret_refs` `header:<Name>` |
+| Found servers are a list: nothing runs or is granted until the person reviews one (the same dialog, names only)     | `find_claude_mcp_servers`, `FoundServer` (no `Serialize`)      |
+| Review reads each value from the file again, straight to the keyring; values never cross to the UI                  | `any_mcp::secret_values`                                       |
+| A new server has no grants: the first call asks through `connector_access`                                          | `install_package`                                              |
+
+**Local-only rules** (`source: local`, explicit in `ConnectorPackage::check`): `run: docker run <image>:<tag>` (a pinned tag or digest), `env:` and `headers:` lists, and an empty `tools:` (a server that needs a sign-in first). `check_public` refuses a local package, so it is never published.
+
+**Found in Claude Code** reads `~/.claude.json` (`mcpServers` and `projects.<folder>.mcpServers`), `.mcp.json` in each folder shared on the Filesystem connector, and Claude Desktop's `claude_desktop_config.json` (macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`, Linux `~/.config/Claude/`). `${VAR}` values take this computer's environment. The connectors view offers them once by itself (`config.json` `claudeImportOffered`), then from the button. An added one keeps `config.package.import: <origin>/<name>`.
+
+### Sign-in (OAuth) for HTTP servers
+
+The MCP authorization spec, on the shared browser flow (`auth/oauth.rs`):
+
+```text
+POST initialize without a token ─▶ 401 WWW-Authenticate resource_metadata="…" (else /.well-known/oauth-protected-resource)
+  ─▶ authorization_servers[0] ─▶ /.well-known/oauth-authorization-server (RFC 8414; else openid-configuration)
+  ─▶ registration_endpoint (RFC 7591, redirect http://127.0.0.1:<port>/callback)
+  ─▶ PKCE S256 with resource=<server> (RFC 8707) on authorize, token and refresh
+```
+
+- The token is at `nandi.connector.<id>.oauth`, the registration at `….oauth-client`, both in the keyring. `secret_refs.oauth` points at the token.
+- An HTTP server's MCP client runs in Nandi on the host and sends the token itself; `mcp_oauth::access_token` refreshes it there. No container holds it: agents reach the tools only through Nandi's tool calls, so no egress injection is needed.
+- A server without dynamic client registration says so ("Nandi can't sign in to it yet").
+
+### Library list
+
+Installed, added and found servers show in one grid (`PackageConnectorsSection`): **Needs review**, **Needs this computer**, **Needs sign-in**, **Ready** or **Failing** (with the fix), the tools (read / ask each call) and the agents granted. A package connector that fails to start is in the problems record (`ProblemCode::ConnectorFailed`, source `connector:<id>`), cleared when it starts, signs in or is removed.
+
+| Command                                                 | Route                     |
+| ------------------------------------------------------- | ------------------------- |
+| `check_mcp_server`, `add_mcp_server`                    | `POST /api/rpc/{command}` |
+| `find_claude_mcp_servers`, `claude_mcp_servers_offered` | `POST /api/rpc/{command}` |
+| `start_mcp_sign_in`, `poll_mcp_sign_in`                 | `POST /api/rpc/{command}` |
+
 ## Grants
 
 One model for every connector that reaches the person's data: installed MCP connectors and the accounts (`outlook`, `gmail`, `outlook-calendar`, `google-calendar`, `onedrive`, `google-drive`). Built-ins (filesystem, web search, GitHub, AWS, S3 Backup) keep their agent.md declaration and install consent.
@@ -141,10 +192,12 @@ Every hour by default (`set_calendar_interval`, 15 minutes to 24 hours), `worksp
 
 ## Tests
 
-| What                                                                                                                        | Where                                  |
-| --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Studio scaffold → publish to a file:// registry → install on a second Nandi → pause → Allow → revoke → Don't allow → policy | `src-tauri/src/connector_hub_suite.rs` |
-| Allow once lasts for the run                                                                                                | same                                   |
-| Mock Graph and Google: per-account grant and keys, one run per calendar check, cursors, tools naming accounts, GET only     | `services/workspace/tests.rs`          |
-| 0.2's own calendar and drive connections move under their accounts                                                          | `services/workspace/keys_from_0_2.rs`  |
-| Format, entry, declaration, grants, policies, suggestions                                                                   | unit tests in each module              |
+| What                                                                                                                        | Where                                                       |
+| --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Studio scaffold → publish to a file:// registry → install on a second Nandi → pause → Allow → revoke → Don't allow → policy | `src-tauri/src/connector_hub_suite.rs`                      |
+| Allow once lasts for the run                                                                                                | same                                                        |
+| Mock Graph and Google: per-account grant and keys, one run per calendar check, cursors, tools naming accounts, GET only     | `services/workspace/tests.rs`                               |
+| 0.2's own calendar and drive connections move under their accounts                                                          | `services/workspace/keys_from_0_2.rs`                       |
+| Any MCP server: pinning, needs this computer, keyring-only values, inactive imports, problems                               | `connectors/any_mcp_tests.rs`, `domain/mcp_server_tests.rs` |
+| OAuth discovery, registration, refresh with `resource`, the token never in a container                                      | `connectors/mcp_oauth_tests.rs`                             |
+| Format, entry, declaration, grants, policies, suggestions                                                                   | unit tests in each module                                   |

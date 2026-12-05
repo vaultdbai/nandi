@@ -442,6 +442,42 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 - **Needs relay:** no
 - **Status:** Shipped (live test pending)
 
+### CP-42 — Add any MCP server: check, confirm tools, add
+
+- **What:** Library › Installed › **Add MCP server**: an `https://` address or a command (`npx`, `uvx`, `docker run`), hosts, env or headers. **Check** pins an exact version (npm latest or the highest in a range, PyPI latest; a uvx range or an untagged image is asked), starts it once (stdio in the connectors container, HTTP from the host) and lists the tools with `readOnlyHint` pre-ticked as "Only reads". **Add server** writes `connector.md` (`source: local`) and the `connectors.yaml` entry; values go to the keyring. No grants.
+- **Where:** `AddMcpServerDialog.tsx`, `add-server-model.ts`; `services/connectors/any_mcp.rs`, `domain/mcp_server.rs`, `domain/connector_package.rs` (local rules); commands `check_mcp_server`, `add_mcp_server`.
+- **Preconditions:** Docker running for stdio servers.
+- **Steps:** 1. Add `npx -y @modelcontextprotocol/server-everything` with no version. 2. Check. 3. Untick one hinted tool; Add. 4. Ask an agent to use it.
+- **Expected:** Step 2 shows "Pinned to an exact version" and the tools. Step 4 asks through the access card; unticked tools ask on every call. No value appears in `~/.nandi/repo`.
+- **Edge / negative cases:** `node /path/server.js`, a host path argument, `docker run -v …`, `--network host` and `http://localhost` show **Needs this computer** and Add stays off. `docker run … :latest` is refused. A local package can't be published.
+- **Automation:** Covered by: `connectors/any_mcp_tests.rs`, `domain/mcp_server_tests.rs`, `connector_package.rs` (local rules), `mcp.rs` (image entrypoint, headers, host refused), `add-server-model.test.ts` | Layer: api, unit | Gap: live run against a real server.
+- **Needs relay:** no
+- **Status:** Shipped (live test pending)
+
+### CP-43 — Find MCP servers in Claude Code and review them
+
+- **What:** **Find in Claude Code** (offered once on first open) lists servers from `~/.claude.json` (user and projects), `.mcp.json` in shared folders and Claude Desktop's config as cards: **Needs review** or **Needs this computer**. **Review** opens Add MCP server pre-filled with names only; adding reads each env and header value from the file straight to the keyring.
+- **Where:** `FoundInClaudeCode.tsx`, `found-servers-model.ts`, `PackageConnectorsSection.tsx`; `any_mcp.rs` (`find_imports`); commands `find_claude_mcp_servers`, `claude_mcp_servers_offered`.
+- **Preconditions:** Claude Code with at least one MCP server configured.
+- **Steps:** 1. Open Library › Installed. 2. Review one server; Check; Add. 3. Reopen Library.
+- **Expected:** Step 1 shows the found cards once. Nothing runs and no grant exists until step 2. After step 2 the card is gone and the added server shows; its values are in the keychain only.
+- **Edge / negative cases:** A server removed from the file can't be reviewed. `${VAR}` values take this computer's environment, empty when unset.
+- **Automation:** Covered by: `any_mcp_tests.rs` (fake home dir only), `found-servers-model.test.ts` | Layer: api, unit | Gap: UI test of the first-open offer.
+- **Needs relay:** no
+- **Status:** Shipped (live test pending)
+
+### CP-44 — MCP server sign-in (OAuth) and status in the Library
+
+- **What:** An HTTP server added with "It signs in with OAuth" shows **Sign in**: discovery (protected resource and authorization server metadata), dynamic client registration and PKCE in the browser, with the server as the `resource`. Then **Check tools**. Each card shows Ready, Needs sign-in or Failing (with the fix), tool counts and the agents granted. A failed start is on Home (problems, `connector:<id>`).
+- **Where:** `services/connectors/mcp_oauth.rs`, `auth/oauth.rs`, `server-status-model.ts`; commands `start_mcp_sign_in`, `poll_mcp_sign_in`.
+- **Preconditions:** An HTTP MCP server that supports OAuth with dynamic registration.
+- **Steps:** 1. Add it with OAuth ticked. 2. Sign in. 3. Check tools; Add. 4. Use it from an agent.
+- **Expected:** The token is in the keychain (`nandi.connector.<id>.oauth`), renewed on the host, never in a container. The card turns Ready.
+- **Edge / negative cases:** A server without dynamic registration says Nandi can't sign in to it yet. A refused refresh shows Needs sign-in and a problem with "Sign in again".
+- **Automation:** Covered by: `mcp_oauth_tests.rs` (mock server), `any_mcp_tests.rs` (problems), `server-status-model.test.ts` | Layer: api, unit | Gap: live sign-in.
+- **Needs relay:** no
+- **Status:** Shipped (live test pending)
+
 ### CP-04 — Shared folders on the Filesystem connector
 
 - **What:** Filesystem holds a list of folders: **Add a folder** (native folder picker), short name, **Read only** or **Read and write**, remove (asks first, naming agents using it). Each row shows which agents use it. Agents in a container see folders at `/agent/folders/<name>`.

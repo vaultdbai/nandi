@@ -716,9 +716,15 @@ Built-in tools (Run shell commands, Read files, Write files, List folders, Ask o
 
 **Other services (MCP servers).**
 
-- Any service with an MCP server (Outlook, Slack, Jira, a database…) can be added as a connector. The easiest way is to ask in Ask: "add the Microsoft 365 MCP server", or paste the `mcpServers` snippet from the server's README.
-- Ask shows what will run, which hosts it may reach and which tools run without asking. It saves the connector once you approve.
-- Keys and tokens go into its Setup, never into the chat. Servers that only sign in through the browser aren't supported yet.
+- Any service with an MCP server (Linear, Slack, Jira, a database…) can be added. In **Library › Installed**, press **Add MCP server** and give its address (`https://…`) or the command that starts it (`npx`, `uvx` or `docker run`), and the hosts it may reach.
+- **Check** starts it once and lists its tools. Nandi pins an exact version first and says so. Tick the tools that only read: the ones the server says only read are ticked for you, so check them. Every other tool asks you on every call.
+- **Add server** saves it with no access for any agent: an agent's first call asks you (Allow once, Always for this agent, Don't allow).
+- Keys go in its environment variables or headers. They're saved in your keychain, never in a file.
+- A command that needs this computer (a program installed here, a folder on your disk, a server on `localhost`) shows **Needs this computer** and never runs: Nandi runs servers only in its connectors container.
+- **Find in Claude Code** lists the servers in your Claude Code and Claude Desktop settings and in `.mcp.json` in your shared folders. Nandi offers them once by itself. Each is **Needs review**, and nothing runs until you press **Review** and add it; its keys move to your keychain then.
+- A server that signs in through the browser (OAuth) shows **Sign in**. After you sign in, **Check tools** lists what it can do. The sign-in stays in your keychain and renews itself.
+- Each server shows **Ready**, **Needs sign-in** or **Failing** (with what to do), its tools and the agents that have access. A server that fails to start also shows on Home.
+- You can still ask in Ask: "add the Microsoft 365 MCP server", or paste the `mcpServers` snippet from the server's README.
 
 ### My Nandi browser
 
