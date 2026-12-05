@@ -65,6 +65,7 @@ pub fn provider() -> OAuthProvider {
         client_secret: None,
         scopes: SCOPES.iter().map(|s| (*s).to_string()).collect(),
         auth_params: Vec::new(),
+        token_params: Vec::new(),
         // Device flow only: no redirect
         redirect: LoopbackRedirect::CALLBACK,
     }

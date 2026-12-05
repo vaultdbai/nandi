@@ -5,13 +5,16 @@
  * `grants://changed`, the calendar check on `workspace://changed`, and
  * registry connectors on `connectors://changed`.
  */
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { connectorsQueryKeys } from '@/hooks/useConnectors'
 import { client } from '@/lib/client'
 import { useClientMutation, useClientQuery } from '@/hooks/useClientQuery'
 import type { Result } from '@/lib/tauri-bindings'
+import { logger } from '@/lib/logger'
+import { useDevicePoll } from './useDevicePoll'
 import type {
+  DeviceFlowState,
   GrantAccess,
   GrantInfo,
   GrantScope,
@@ -203,4 +206,51 @@ export function useFoundServers(enabled: boolean) {
 /** The connectors view offered the found servers once (the button stays) */
 export function useFoundServersOffered() {
   return useClientMutation(() => client.claudeMcpServersOffered())
+}
+
+/**
+ * An HTTP MCP server's OAuth sign-in: opens the server's sign-in page and
+ * asks the core once a second until the token is in the keyring.
+ * `onSignedIn` runs once it is
+ */
+export function useMcpSignIn(id: string, onSignedIn: () => void) {
+  const queryClient = useQueryClient()
+  const [flow, setFlow] = useState<DeviceFlowState | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useDevicePoll({
+    session: flow,
+    delayMs: 1000,
+    poll: () => client.pollMcpSignIn(id),
+    onPolled: result => {
+      if (result.status === 'error') {
+        setFlow(null)
+        setError(result.error)
+        return null
+      }
+      if (result.data) {
+        setFlow(null)
+        void queryClient.invalidateQueries({
+          queryKey: connectorsQueryKeys.all,
+        })
+        onSignedIn()
+        return null
+      }
+      return 1000
+    },
+  })
+  const start = async () => {
+    setError(null)
+    const result = await client.startMcpSignIn(id)
+    if (result.status === 'error') {
+      setError(result.error)
+      return
+    }
+    setFlow(result.data)
+    client
+      .openExternal(result.data.verificationUri)
+      .catch((cause: unknown) =>
+        logger.warn('Could not open the sign-in page', { cause })
+      )
+  }
+  return { waiting: flow !== null, error, start, cancel: () => setFlow(null) }
 }

@@ -305,6 +305,7 @@ impl ProviderSetup {
                 client_secret: None,
                 scopes,
                 auth_params: vec![("prompt".into(), "select_account".into())],
+                token_params: Vec::new(),
                 redirect: LoopbackRedirect::LOCALHOST,
             },
             Cloud::Google => OAuthProvider {
@@ -321,6 +322,7 @@ impl ProviderSetup {
                     ("access_type".into(), "offline".into()),
                     ("prompt".into(), "consent".into()),
                 ],
+                token_params: Vec::new(),
                 redirect: LoopbackRedirect::CALLBACK,
             },
         }

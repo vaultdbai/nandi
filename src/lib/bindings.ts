@@ -1758,6 +1758,29 @@ async claudeMcpServersOffered() : Promise<Result<null, string>> {
 }
 },
 /**
+ * Signs in to an HTTP MCP server with OAuth: discovery, registration
+ * and the browser (PKCE). Open `verificationUri`, then poll
+ */
+async startMcpSignIn(id: string) : Promise<Result<DeviceFlowState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_mcp_sign_in", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Checks the sign-in once: `true` once the token is in the keyring
+ */
+async pollMcpSignIn(id: string) : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("poll_mcp_sign_in", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Local agents serving `capability`
  */
 async findAgentsByCapability(capability: string) : Promise<Result<AgentCard[], string>> {
@@ -8599,7 +8622,17 @@ local: boolean;
 /**
  * The Claude Code server it was added from, when it was
  */
-importedFrom: string | null; publisher: string | null; 
+importedFrom: string | null; 
+/**
+ * A local server's env variables and headers (names; values are in
+ * the keyring)
+ */
+env: string[]; headers: string[]; 
+/**
+ * An HTTP server that signs in with OAuth: whether it holds a
+ * sign-in. `None` for every other server
+ */
+signedIn: boolean | null; publisher: string | null; 
 /**
  * `npx <package>@<version>`, `uvx …`, or the server's URL
  */

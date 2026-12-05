@@ -59,6 +59,13 @@ super::commands! {
     /// names only (never a value). Reading them runs nothing
     fn find_claude_mcp_servers(state) -> connectors::any_mcp::FoundServers => connectors::any_mcp::find_imports(&state);
 
+    /// Signs in to an HTTP MCP server with OAuth: discovery, registration
+    /// and the browser (PKCE). Open `verificationUri`, then poll
+    fn start_mcp_sign_in(state, id: String) -> crate::services::auth::oauth::DeviceFlowState => connectors::any_mcp::start_sign_in(&state, &id).await;
+
+    /// Checks the sign-in once: `true` once the token is in the keyring
+    fn poll_mcp_sign_in(state, id: String) -> bool => connectors::any_mcp::poll_sign_in(&state, &id).await;
+
     /// The connectors view offered the found servers once
     fn claude_mcp_servers_offered(state) -> () => connectors::any_mcp::imports_offered(&state);
 

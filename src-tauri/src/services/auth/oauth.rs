@@ -70,6 +70,9 @@ pub struct DeviceFlowState {
 pub struct LoopbackRedirect {
     pub host: &'static str,
     pub path: &'static str,
+    /// 0: a free port picked at sign-in. A fixed one when the redirect was
+    /// registered with its port (an MCP server's dynamic registration)
+    pub port: u16,
 }
 
 impl LoopbackRedirect {
@@ -77,15 +80,22 @@ impl LoopbackRedirect {
     pub const CALLBACK: Self = Self {
         host: "127.0.0.1",
         path: "/callback",
+        port: 0,
     };
     /// `http://localhost:<port>` (Microsoft Entra's `http://localhost`
     /// registration, which matches any port)
     pub const LOCALHOST: Self = Self {
         host: "localhost",
         path: "/",
+        port: 0,
     };
 
-    fn uri(self, port: u16) -> String {
+    /// The same redirect on a fixed port
+    pub fn on_port(self, port: u16) -> Self {
+        Self { port, ..self }
+    }
+
+    pub fn uri(self, port: u16) -> String {
         match self.path {
             "/" => format!("http://{}:{port}", self.host),
             path => format!("http://{}:{port}{path}", self.host),
@@ -109,6 +119,9 @@ pub struct OAuthProvider {
     pub scopes: Vec<String>,
     /// Extra authorization parameters (e.g. Google's `access_type=offline`)
     pub auth_params: Vec<(String, String)>,
+    /// Extra token request parameters, for redeeming and refreshing (an
+    /// MCP server's `resource`, RFC 8707)
+    pub token_params: Vec<(String, String)>,
     pub redirect: LoopbackRedirect,
 }
 
@@ -402,6 +415,12 @@ pub async fn refresh(
     if let Some(secret) = &provider.client_secret {
         form.push(("client_secret", secret.as_str()));
     }
+    form.extend(
+        provider
+            .token_params
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str())),
+    );
     let response = post_token(&provider.token_url, &form)
         .await
         .map_err(TokenError::Unavailable)?;
@@ -670,6 +689,7 @@ struct Exchange {
     verifier: String,
     state: String,
     secrets: Secrets,
+    token_params: Vec<(String, String)>,
 }
 
 impl Exchange {
@@ -684,6 +704,11 @@ impl Exchange {
         if let Some(secret) = &self.client_secret {
             form.push(("client_secret", secret.as_str()));
         }
+        form.extend(
+            self.token_params
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str())),
+        );
         match interpret(post_token(&self.token_url, &form).await?)? {
             TokenPoll::Token(token) => store_token(&self.entry, &token, &self.secrets),
             _ => Err("The sign-in server didn't return a token".into()),
@@ -700,7 +725,7 @@ struct Listeners {
 
 impl Listeners {
     async fn bind(redirect: LoopbackRedirect) -> Result<(Self, u16), String> {
-        let v4 = TcpListener::bind("127.0.0.1:0")
+        let v4 = TcpListener::bind(("127.0.0.1", redirect.port))
             .await
             .map_err(|e| format!("Couldn't start the sign-in redirect server: {e}"))?;
         let port = v4.local_addr().map_err(|e| e.to_string())?.port();
@@ -765,6 +790,7 @@ async fn start_pkce(
         verifier,
         state,
         secrets,
+        token_params: provider.token_params.clone(),
     };
     let task_outcome = outcome.clone();
     let server = tokio::spawn(async move {
@@ -947,6 +973,7 @@ mod tests {
             client_secret: None,
             scopes: vec!["mail.read".into(), "profile".into()],
             auth_params: vec![("access_type".into(), "offline".into())],
+            token_params: Vec::new(),
             redirect: LoopbackRedirect::CALLBACK,
         }
     }

@@ -12,6 +12,7 @@ import type {
   DiscoveredTool,
   McpServerCheck,
   McpServerInput,
+  PackageInfo,
   PackageTool,
   SecretField,
 } from '@/lib/bindings'
@@ -76,7 +77,8 @@ export function formFrom(review: McpServerInput | null): ServerForm {
     (list ?? []).map(field => ({
       name: field.name,
       value: '',
-      imported: importKey !== null,
+      // Empty keeps the saved value (Claude Code's, or the keychain's)
+      imported: true,
     }))
   return {
     name: review.name,
@@ -134,6 +136,29 @@ export function serverInput(
     oauth: isUrl && form.oauth,
     tools: check ? confirmedTools(check.tools, choices) : [],
     importKey: form.importKey,
+  }
+}
+
+/** The dialog for an added server: check its tools again (after a sign-in) */
+export function reviewOfInstalled(
+  id: string,
+  name: string,
+  pkg: PackageInfo
+): McpServerInput {
+  const isUrl = pkg.runs.startsWith('https://')
+  const names = (list: string[]) => list.map(n => ({ name: n, value: null }))
+  return {
+    id,
+    name,
+    description: '',
+    command: isUrl ? null : pkg.runs,
+    url: isUrl ? pkg.runs : null,
+    hosts: pkg.hosts,
+    env: names(pkg.env),
+    headers: names(pkg.headers),
+    oauth: pkg.auth.kind === 'oauth',
+    tools: [],
+    importKey: null,
   }
 }
 

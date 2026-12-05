@@ -227,6 +227,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             connectors::add_mcp_server,
             connectors::find_claude_mcp_servers,
             connectors::claude_mcp_servers_offered,
+            connectors::start_mcp_sign_in,
+            connectors::poll_mcp_sign_in,
             capability::find_agents_by_capability,
             capability::list_declared_capabilities,
             capability::get_agent_card,

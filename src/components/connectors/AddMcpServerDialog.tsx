@@ -53,7 +53,7 @@ export function AddMcpServerDialog({
         {open && (
           <AddServerBody
             // A new review starts a fresh form
-            key={review?.importKey ?? 'new'}
+            key={review?.importKey ?? review?.id ?? 'new'}
             review={review}
             onDone={() => onOpenChange(false)}
           />

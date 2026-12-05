@@ -32,6 +32,7 @@ use tokio::process::Child;
 use super::catalog::{config_list, config_str, ConnectorDefinition};
 use super::{Connector, ConnectorDecl, ToolDef};
 use crate::sandbox::{SandboxSpec, Tmpfs};
+use crate::services::domain::connector_package::OAUTH_REF;
 use crate::services::domain::mcp_server::HEADER_REF_PREFIX;
 use crate::services::secrets::Secrets;
 
@@ -223,6 +224,15 @@ impl McpConnector {
                     )
                 })?),
                 None => None,
+            };
+            // Signed in with OAuth: a fresh token, renewed here on the host
+            let token = match decl.secret_refs.get(OAUTH_REF) {
+                Some(_) => Some(
+                    super::mcp_oauth::access_token(decl.id.as_str(), secrets)
+                        .await
+                        .map_err(|e| format!("Not signed in to '{}': {e}", decl.id))?,
+                ),
+                None => token,
             };
             let mut config = StreamableHttpClientTransportConfig::with_uri(url);
             config.auth_header = token;

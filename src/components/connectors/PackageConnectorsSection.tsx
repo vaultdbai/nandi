@@ -20,6 +20,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import {
   useFoundServers,
   useFoundServersOffered,
+  useMcpSignIn,
   useRegistryConnectors,
   useRemoveConnector,
 } from '@/hooks/useConnectorHub'
@@ -33,6 +34,7 @@ import { entryState, filterEntries } from './consent-model'
 import { AddMcpServerDialog } from './AddMcpServerDialog'
 import { FindInClaudeCodeButton, FoundCard } from './FoundInClaudeCode'
 import { foundToShow } from './found-servers-model'
+import { reviewOfInstalled } from './add-server-model'
 import { PublishConnectorDialog } from './PublishConnectorDialog'
 
 /**
@@ -228,6 +230,7 @@ function InstalledList({ search }: { search: string }) {
               key={connector.id}
               connector={connector}
               onPublish={() => setPublishing(connector)}
+              onReview={setReview}
             />
           ))}
           {foundShown.map(server => (
@@ -260,13 +263,22 @@ function InstalledList({ search }: { search: string }) {
 function InstalledCard({
   connector,
   onPublish,
+  onReview,
 }: {
   connector: ConnectorDetails
   onPublish: () => void
+  /** Check an added server's tools again */
+  onReview: (review: McpServerInput) => void
 }) {
   const { t } = useTranslation()
   const remove = useRemoveConnector()
   const pkg = connector.package
+  const review = () =>
+    pkg && onReview(reviewOfInstalled(connector.id, connector.name, pkg))
+  const signIn = useMcpSignIn(connector.id, () => {
+    toast.success(t('serverStatus.signedIn', { name: connector.name }))
+    review()
+  })
   if (!pkg) return null
   const madeHere = pkg.registry === null && !pkg.local
   return (
@@ -295,7 +307,31 @@ function InstalledCard({
       <p className="line-clamp-2 text-sm text-muted-foreground">
         {connector.description}
       </p>
+      {signIn.waiting && (
+        <p className="text-xs text-muted-foreground">
+          {t('serverStatus.signingIn')}
+        </p>
+      )}
+      {signIn.error && (
+        <p className="text-xs break-words text-destructive">
+          {t('serverStatus.signInFailed')}: {signIn.error}
+        </p>
+      )}
       <div className="mt-auto flex flex-wrap justify-end gap-2">
+        {pkg.signedIn === false && (
+          <Button
+            size="sm"
+            disabled={signIn.waiting}
+            onClick={() => void signIn.start()}
+          >
+            {t('serverStatus.signIn')}
+          </Button>
+        )}
+        {pkg.local && (
+          <Button size="sm" variant="outline" onClick={review}>
+            {t('serverStatus.reviewTools')}
+          </Button>
+        )}
         {madeHere && (
           <Button size="sm" variant="outline" onClick={onPublish}>
             {t('packageConnectors.publish')}

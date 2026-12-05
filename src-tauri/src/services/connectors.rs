@@ -34,6 +34,7 @@ mod filesystem;
 pub mod folders;
 mod github;
 mod mcp;
+pub mod mcp_oauth;
 mod s3_backup;
 mod tools;
 mod web_search;
@@ -182,6 +183,13 @@ pub struct PackageInfo {
     pub local: bool,
     /// The Claude Code server it was added from, when it was
     pub imported_from: Option<String>,
+    /// A local server's env variables and headers (names; values are in
+    /// the keyring)
+    pub env: Vec<String>,
+    pub headers: Vec<String>,
+    /// An HTTP server that signs in with OAuth: whether it holds a
+    /// sign-in. `None` for every other server
+    pub signed_in: Option<bool>,
     pub publisher: Option<String>,
     /// `npx <package>@<version>`, `uvx …`, or the server's URL
     pub runs: String,
@@ -211,6 +219,9 @@ impl PackageInfo {
             registry: source("registry"),
             local: package.local,
             imported_from: source("import"),
+            env: package.env.clone(),
+            headers: package.headers.clone(),
+            signed_in: None,
             publisher: source("publisher"),
             runs: package.run.summary(),
             placement: package.placement,
@@ -1125,7 +1136,11 @@ pub async fn list_connectors(state: &AppState) -> Result<Vec<ConnectorInfo>, Str
                 })
                 .collect();
         }
-        info.package = Some(PackageInfo::of(&package, manifest.get(&info.id)));
+        let mut package_info = PackageInfo::of(&package, manifest.get(&info.id));
+        if package.auth.kind == domain::connector_package::AuthKind::Oauth {
+            package_info.signed_in = Some(mcp_oauth::signed_in(&info.id, state.secrets()));
+        }
+        info.package = Some(package_info);
     }
     Ok(infos)
 }
@@ -1233,6 +1248,7 @@ pub async fn remove_connector(state: &AppState, id: &str) -> Result<(), String> 
     for entry in decl.secret_refs.values() {
         let _ = state.secrets().delete(entry.as_str());
     }
+    let _ = mcp_oauth::forget(id, state.secrets());
     for gone in state.grants().revoke_connector(id)? {
         crate::services::grants::record(state, "removed", &gone, Some("The connector was removed"));
     }

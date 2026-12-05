@@ -1,0 +1,228 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use axum::extract::{Form, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+
+use super::*;
+use crate::services::domain::connector_package::ConnectorPackage;
+
+type Seen = Arc<Mutex<Vec<Value>>>;
+
+async fn listen() -> (TcpListener, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    (listener, base)
+}
+
+/// An MCP server that asks for sign-in, with its own authorization server
+fn auth_server(base: String, seen: Seen, with_registration: bool) -> Router {
+    let prm = format!("{base}/.well-known/oauth-protected-resource/mcp");
+    let b1 = base.clone();
+    let b2 = base.clone();
+    Router::new()
+        .route(
+            "/mcp",
+            post(move || {
+                let prm = prm.clone();
+                async move {
+                    let mut headers = HeaderMap::new();
+                    headers.insert(
+                        "www-authenticate",
+                        format!(r#"Bearer resource_metadata="{prm}", scope="tickets:read offline""#)
+                            .parse()
+                            .unwrap(),
+                    );
+                    (StatusCode::UNAUTHORIZED, headers).into_response()
+                }
+            }),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(move || {
+                let base = b1.clone();
+                async move {
+                    Json(json!({"resource": format!("{base}/mcp"), "authorization_servers": [base]}))
+                }
+            }),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(move || {
+                let base = b2.clone();
+                async move {
+                    let mut doc = json!({
+                        "issuer": base,
+                        "authorization_endpoint": format!("{base}/authorize"),
+                        "token_endpoint": format!("{base}/token"),
+                        "code_challenge_methods_supported": ["S256"],
+                    });
+                    if with_registration {
+                        doc["registration_endpoint"] = json!(format!("{base}/register"));
+                    }
+                    Json(doc)
+                }
+            }),
+        )
+        .route(
+            "/register",
+            post(|State(seen): State<Seen>, Json(body): Json<Value>| async move {
+                seen.lock().unwrap().push(body);
+                Json(json!({"client_id": "nandi-client-1"}))
+            }),
+        )
+        .route(
+            "/token",
+            post(
+                |State(seen): State<Seen>, Form(form): Form<HashMap<String, String>>| async move {
+                    seen.lock().unwrap().push(json!(form));
+                    Json(json!({"access_token": "fresh-access", "refresh_token": "r2", "expires_in": 3600}))
+                },
+            ),
+        )
+        .with_state(seen)
+}
+
+#[test]
+fn www_authenticate_names_the_metadata_and_scope() {
+    let (metadata, scope) = parse_www_authenticate(
+        r#"Bearer error="invalid_token", resource_metadata="https://a.example/.well-known/oauth-protected-resource", scope="a b""#,
+    );
+    assert_eq!(
+        metadata.as_deref(),
+        Some("https://a.example/.well-known/oauth-protected-resource")
+    );
+    assert_eq!(scope.as_deref(), Some("a b"));
+    assert_eq!(parse_www_authenticate("Basic realm=x"), (None, None));
+}
+
+#[test]
+fn metadata_addresses_follow_rfc_8414() {
+    assert_eq!(
+        metadata_urls("https://auth.example"),
+        [
+            "https://auth.example/.well-known/oauth-authorization-server",
+            "https://auth.example/.well-known/openid-configuration",
+        ]
+    );
+    assert_eq!(
+        metadata_urls("https://auth.example/tenant1")[0],
+        "https://auth.example/.well-known/oauth-authorization-server/tenant1"
+    );
+}
+
+#[tokio::test]
+async fn discovery_finds_the_server_and_registers_nandi() {
+    let seen: Seen = Arc::default();
+    let (listener, base) = listen().await;
+    let router = auth_server(base.clone(), seen.clone(), true);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let registration =
+        discover_and_register(&format!("{base}/mcp"), "http://127.0.0.1:5555/callback")
+            .await
+            .unwrap();
+    assert_eq!(registration.client_id, "nandi-client-1");
+    assert_eq!(registration.token_url, format!("{base}/token"));
+    assert_eq!(registration.scopes, ["tickets:read", "offline"]);
+    assert_eq!(registration.resource, format!("{base}/mcp"));
+    let registered = seen.lock().unwrap()[0].clone();
+    assert_eq!(
+        registered["redirect_uris"],
+        json!(["http://127.0.0.1:5555/callback"])
+    );
+    assert_eq!(registered["token_endpoint_auth_method"], "none");
+}
+
+#[tokio::test]
+async fn a_server_without_registration_says_so() {
+    let (listener, base) = listen().await;
+    let router = auth_server(base.clone(), Arc::default(), false);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let err = discover_and_register(&format!("{base}/mcp"), "http://127.0.0.1:1/callback")
+        .await
+        .err()
+        .unwrap();
+    assert!(err.contains("register"), "{err}");
+}
+
+#[tokio::test]
+async fn the_token_refreshes_on_the_host_for_the_server_as_resource() {
+    let seen: Seen = Arc::default();
+    let (listener, base) = listen().await;
+    let router = auth_server(base.clone(), seen.clone(), true);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let secrets = Secrets::in_memory();
+    assert!(matches!(
+        access_token("tickets", &secrets).await,
+        Err(TokenError::NeedsSignIn(_))
+    ));
+    let registration = Registration {
+        authorize_url: format!("{base}/authorize"),
+        token_url: format!("{base}/token"),
+        client_id: "nandi-client-1".into(),
+        client_secret: None,
+        scopes: vec!["tickets:read".into()],
+        resource: format!("{base}/mcp"),
+    };
+    secrets
+        .set(
+            &client_entry("tickets"),
+            &serde_json::to_string(&registration).unwrap(),
+        )
+        .unwrap();
+    // An expired token with a refresh token
+    secrets
+        .set(
+            &oauth_entry("tickets"),
+            &json!({"access_token": "old", "refresh_token": "r1", "expires_at": 1}).to_string(),
+        )
+        .unwrap();
+    assert!(signed_in("tickets", &secrets));
+    assert_eq!(
+        access_token("tickets", &secrets).await.unwrap(),
+        "fresh-access"
+    );
+    let form = seen.lock().unwrap()[0].clone();
+    assert_eq!(form["grant_type"], "refresh_token");
+    assert_eq!(form["resource"], format!("{base}/mcp"), "RFC 8707 resource");
+    forget("tickets", &secrets).unwrap();
+    assert!(!signed_in("tickets", &secrets));
+}
+
+#[test]
+fn the_oauth_token_never_reaches_a_container() {
+    // An HTTP server signs in with OAuth: its declaration has no command
+    // or image, so it never runs in a container; the token is a keyring
+    // reference read by Nandi's own MCP client on the host
+    let http = ConnectorPackage::parse(
+        "tickets",
+        "---\nname: Tickets\ndescription: d\nversion: 0.1.0\nurl: https://mcp.tickets.example/mcp\nauth: oauth\nhosts: [mcp.tickets.example]\ntools: []\nreads: []\nwrites: []\nsource: local\n---\n",
+    )
+    .unwrap()
+    .declaration(None);
+    assert!(!http.config.contains_key("command") && !http.config.contains_key("image"));
+    assert_eq!(
+        http.secret_refs["oauth"].as_str(),
+        "nandi.connector.tickets.oauth"
+    );
+    // A stdio server never gets an OAuth reference, so none of its
+    // container's variables can carry one
+    let stdio = ConnectorPackage::parse(
+        "local-tool",
+        "---\nname: Tool\ndescription: d\nversion: 0.1.0\nrun: npx -y tool@1.0.0\nauth: oauth\nhosts: []\ntools: []\nreads: []\nwrites: []\nsource: local\n---\n",
+    )
+    .unwrap()
+    .declaration(None);
+    assert!(
+        stdio.secret_refs.is_empty(),
+        "{:?}",
+        stdio.secret_refs.keys()
+    );
+}

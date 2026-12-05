@@ -462,9 +462,11 @@ pub(crate) async fn check_with(
     }
     // A sign-in made already (reviewing an added server) is used as is
     if package.auth.kind == AuthKind::Oauth {
-        let entry = package.oauth_entry();
-        if let Some(value) = state.secrets().get(&entry)? {
-            scratch.set(&entry, &value)?;
+        let id = package.id.as_str();
+        for entry in [package.oauth_entry(), super::mcp_oauth::client_entry(id)] {
+            if let Some(value) = state.secrets().get(&entry)? {
+                scratch.set(&entry, &value)?;
+            }
         }
     }
     let decl = package.declaration(None);
@@ -526,15 +528,61 @@ pub(crate) async fn add_with(
     for (entry, value) in secret_values(&package, &input, found.as_ref(), state.secrets())? {
         state.secrets().set(&entry, &value)?;
     }
+    // Checking an added server again keeps where it came from
+    let imported_before = super::imported_keys(state)
+        .into_iter()
+        .find_map(|(key, added)| (added == id).then_some(key));
     super::install_package(state, &package, None, None).await?;
-    if let Some(key) = &input.import_key {
-        super::mark_imported(state, id, key)?;
+    if let Some(key) = input.import_key.clone().or(imported_before) {
+        super::mark_imported(state, id, &key)?;
     }
     super::list_connectors(state)
         .await?
         .into_iter()
         .find(|c| c.id == id)
         .ok_or_else(|| "The server was saved but couldn't be read back".to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Sign-in
+// ---------------------------------------------------------------------------
+
+/// Starts the OAuth sign-in of added HTTP server `id`
+pub async fn start_sign_in(
+    state: &AppState,
+    id: &str,
+) -> Result<crate::services::auth::oauth::DeviceFlowState, String> {
+    let package = state
+        .store()
+        .repos()
+        .connectors
+        .load_package(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Connector '{id}' isn't installed"))?;
+    let RunSpec::Url { url } = &package.run else {
+        return Err(format!(
+            "'{id}' isn't an HTTP server: it has nothing to sign in to"
+        ));
+    };
+    if package.auth.kind != AuthKind::Oauth {
+        return Err(format!("'{id}' doesn't sign in with OAuth"));
+    }
+    super::mcp_oauth::start(state.connector_sign_in_flows(), id, url, state.secrets()).await
+}
+
+/// Checks the sign-in once; once it's done the server starts again with it
+pub async fn poll_sign_in(state: &AppState, id: &str) -> Result<bool, String> {
+    let done =
+        super::mcp_oauth::finish(state.connector_sign_in_flows(), id, state.secrets()).await?;
+    if done {
+        let registry = state.connectors();
+        if registry.is_running(id) {
+            registry.stop(id).await;
+        }
+        super::lock(&registry.stopped).remove(id);
+        crate::services::events::emit(state.bus(), &super::ConnectorsChanged {});
+    }
+    Ok(done)
 }
 
 // ---------------------------------------------------------------------------
