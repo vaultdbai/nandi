@@ -1168,8 +1168,25 @@ You write.
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(run.status, RunStatus::Completed, "{:?}", run.summary);
-        assert_eq!(run.summary.as_deref(), Some("Hello without tools."));
+        // Never green and Done: the run says it ran without its tools, and
+        // why; the text answer stays in the chat
+        assert_eq!(run.status, RunStatus::Failed, "{:?}", run.summary);
+        assert_eq!(
+            run.summary.as_deref(),
+            Some(
+                "Ran without its tools: the sandbox container couldn't start. Docker is not running"
+            )
+        );
+        let id = sent.run_id.clone();
+        let messages = o
+            .bus()
+            .db
+            .call(move |c| db::list_run_messages(c, &id))
+            .await
+            .unwrap();
+        assert!(messages
+            .iter()
+            .any(|m| m.role == "assistant" && m.content == "Hello without tools."));
         assert_eq!((run.input_tokens, run.output_tokens), (30, 4));
         assert_eq!(run.model.as_deref(), Some("deepseek:deepseek-flash"));
 

@@ -43,6 +43,10 @@ pub struct AssistantMeta {
     /// The model's thinking for this step (replayed to DeepSeek)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<String>,
+    /// Why this step ran without its tools: the sandbox container didn't
+    /// start. A run with such a step ends Failed, never Done
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_unavailable: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

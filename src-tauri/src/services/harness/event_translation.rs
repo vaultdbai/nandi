@@ -256,6 +256,7 @@ impl TurnTranslator {
             step: self.step,
             planned_calls: std::mem::take(&mut self.calls),
             reasoning: Some(std::mem::take(&mut self.reasoning)).filter(|r| !r.is_empty()),
+            tools_unavailable: None,
         };
         self.bus
             .finish_step(&self.ctx, &self.message_id, meta)

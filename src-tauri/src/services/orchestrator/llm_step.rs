@@ -63,6 +63,7 @@ pub(super) async fn llm_step(
 
     let mut pilot_tools = PilotToolset::default();
     let mut sensitive_tools = HashSet::new();
+    let mut tools_unavailable = None;
     // A2A: `delegate_to_agent`, when the agent may delegate
     let delegation = match &skill {
         Some(skill) => a2a::tool::policy(&deps.store, &skill.id),
@@ -183,6 +184,7 @@ pub(super) async fn llm_step(
                     }
                     Err(reason) => {
                         system.push_str(&no_tools_prompt(&reason));
+                        tools_unavailable = Some(reason);
                         Vec::new()
                     }
                 };
@@ -440,6 +442,7 @@ pub(super) async fn llm_step(
             })
             .collect(),
         reasoning: response.reasoning,
+        tools_unavailable,
     })
 }
 
