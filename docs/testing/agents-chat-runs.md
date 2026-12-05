@@ -1664,6 +1664,18 @@ Shared preconditions used below:
 - **Needs relay:** no
 - **Status:** Shipped
 
+### RN-16 — Run again from a step
+
+- **What:** On a finished run's Timeline, each agent step (an "Agent replied" row) has **Run again from here**. The dialog takes an optional changed instruction and an optional model (`provider:model`). **Run again** starts a new run in a new chat ("↻ <ask>") and opens it, with toast "Running again from step N". The new run starts with the first run's record up to the step: the earlier tool calls show with their recorded results and are not run again. The person's message after the copy is the changed instruction, or "Go on from here." (from the first step: the first ask again, with the instruction after it). From the step on it runs live. The header links both ways: "Replayed from run <id>, step N" (with "on <model>" when one was chosen, and "The agent changed since that run: this replay used today's definition." when its agent.md changed after the first run) and "Replays: run <id> (step N)".
+- **Where:** `RunTimeline.tsx`, `ReplayDialog.tsx`, `ReplayLinks.tsx`, `run-replay-model.ts`, `src/hooks/useRunReplay.ts`; `replay_run`, `get_replay_links` (`rpc/runs.rs`, `services/run_replay/`); table `run_replays` (migration 019).
+- **Preconditions:** A finished run (completed, failed or cancelled) of an agent on Nandi's own engine, with a tool call that asked for approval.
+- **Steps:** Run again from the second step with no changes; then from the first step with an instruction and another model.
+- **Expected:** The second-step replay makes no tool call and asks nothing before its live step. The first-step replay asks for approval again for the call that writes or runs. The model shown on the new run is the chosen one. Both runs show their link.
+- **Edge / negative cases:** Not offered for runs still going, Ask's chats, or runs that continue a compacted one. A harness agent's run is refused ("only agents on Nandi's own engine…"). A model without `provider:` is refused. Earlier turns of the first run's chat are not copied. Nothing is left behind when the run can't start.
+- **Automation:** Covered by: `src-tauri/src/services/run_replay/tests.rs` (`a_replay_uses_the_recorded_results_and_runs_no_earlier_tool_again`, `the_link_is_recorded_both_ways`, `a_tool_after_the_step_still_asks_for_approval`, `a_changed_instruction_and_another_model_are_used`, the copy tests), `migrations_tests.rs` (`a_0_3_5_database_has_no_replays_yet_and_keeps_every_run`), `run-replay-model.test.ts` | Layer: unit + api | Gap: no component test for the dialog; side-by-side compare not built.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ## Gaps and planned (not testable yet)
 
 - User guide §5 "Turn limits, memory, and self-checks" mentions an agent **Memory tab**; the Memory panel lives under Settings › Advanced, not a tab.

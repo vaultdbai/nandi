@@ -613,7 +613,7 @@ pub async fn cancel_turn(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[tokio::test]
@@ -987,11 +987,11 @@ mod tests {
     /// The DeepSeek URL override is global: one mock at a time.
     static DEEPSEEK_MOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    type Requests = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
+    pub(crate) type Requests = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
 
     /// Serves `responses` (SSE bodies) in order and records request bodies.
     /// Hold the guard for the whole test.
-    async fn mock_deepseek(
+    pub(crate) async fn mock_deepseek(
         responses: Vec<&'static str>,
     ) -> (tokio::sync::MutexGuard<'static, ()>, Requests) {
         use axum::routing::post;

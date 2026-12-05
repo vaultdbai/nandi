@@ -8,7 +8,7 @@
 //!
 //! The numbers follow the versions released builds stamped: Nandi 0.1.0
 //! wrote version 2 (migration 002, its schema word for word), 006 takes
-//! it to Nandi 0.2.0's, 007 adds run retries, 008 to-dos, 009 the weekly retro's proposals, 010 own devices, 011 names an agent's file `agent.md` in them, 012 adds the Lock box, 013 a paired phone's ask level, 016 the Lock box's own lock, 017 the trackers an agent may always reach and 018 child chats. A version no migration ends at (1, 3 to 5) was
+//! it to Nandi 0.2.0's, 007 adds run retries, 008 to-dos, 009 the weekly retro's proposals, 010 own devices, 011 names an agent's file `agent.md` in them, 012 adds the Lock box, 013 a paired phone's ask level, 016 the Lock box's own lock, 017 the trackers an agent may always reach, 018 child chats and 019 run replays. A version no migration ends at (1, 3 to 5) was
 //! written by a development build that was never released: it is refused
 //! with a "reset your dev data" message.
 //!
@@ -58,6 +58,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(16, "016_lock_box_vault.sql"),
     migration!(17, "017_tracker_grants.sql"),
     migration!(18, "018_child_chats.sql"),
+    migration!(19, "019_run_replays.sql"),
 ];
 
 /// The schema version this build writes: the last migration's number.

@@ -62,6 +62,8 @@ import {
   StopRunButton,
 } from '@/components/agent-console/StopRunButton'
 import { RunTimeline } from '@/components/agent-console/RunTimeline'
+import { ReplayLinks } from '@/components/agent-console/ReplayLinks'
+import { canReplay } from '@/components/agent-console/run-replay-model'
 import { isActive } from '@/components/agent-console/run-detail-model'
 import { isLiveStatus } from '@/components/live-runs/live-run-model'
 import { BrowserQuestion } from '@/components/live-runs/BrowserQuestion'
@@ -375,6 +377,7 @@ function RunDetailLayout({
       <header className="flex shrink-0 flex-col gap-1.5 border-b bg-card px-4 py-4">
         <PartOfRequest runId={run.id} />
         {run.parentRunId && <ContinuedFrom parentRunId={run.parentRunId} />}
+        <ReplayLinks runId={run.id} />
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="icon-sm"
@@ -484,7 +487,7 @@ function RunDetailLayout({
               <RunSummaryTab analysis={analysis} onOpenSource={openSource} />
             </TabsContent>
             <TabsContent value="timeline">
-              <RunTimeline runId={run.id} />
+              <RunTimeline runId={run.id} replayable={canReplay(run)} />
             </TabsContent>
             <TabsContent value="outputs">
               <RunOutputs detail={detail} />

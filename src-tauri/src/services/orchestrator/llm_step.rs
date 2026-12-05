@@ -343,6 +343,10 @@ pub(super) async fn llm_step(
             (skill.model.clone(), system, tools)
         }
     };
+    // A replay run on another model the person chose (`run_replay`)
+    let model = crate::services::run_replay::model_for(&deps.bus.db, &ctx.run_id)
+        .await
+        .unwrap_or(model);
     // Switched off in the tool catalog: not offered, whatever the source
     let disabled = deps
         .bus

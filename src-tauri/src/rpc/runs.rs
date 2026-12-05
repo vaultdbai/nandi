@@ -1,6 +1,7 @@
 //! Global run commands (Tauri adapter for `services::runs`).
 
 use crate::model::RunSummary;
+use crate::services::run_replay::{self, store::ReplayLinks, ReplayRequest};
 use crate::services::runs::{DateRange, RunFilters, RunPage, RunStats};
 use crate::services::{run_retry, runs};
 
@@ -19,6 +20,13 @@ super::commands! {
     /// Tries a failed run again now, whatever its attempt (the Inbox's
     /// Retry); returns the new run's ID
     fn retry_run(state, run_id: String) -> String => run_retry::retry_run(&state, run_id).await;
+
+    /// Runs a finished run again from one of its steps, with an optional
+    /// changed instruction or model; returns the new run's ID
+    fn replay_run(state, request: ReplayRequest) -> String => run_replay::replay_run(&state, request).await;
+
+    /// The run this one replays, and the runs that replay it
+    fn get_replay_links(state, run_id: String) -> ReplayLinks => run_replay::replay_links(state.db(), run_id).await;
 }
 
 #[cfg(test)]
