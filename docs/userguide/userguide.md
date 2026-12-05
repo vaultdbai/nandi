@@ -2,6 +2,8 @@
 
 This guide is for people who are comfortable with a terminal and git but new to AI agents. It is opinionated: where there are several ways to do something, it tells you the one we'd pick. For the one-page version, see the [Quickstart](./quickstart.md).
 
+To connect Nandi to browsers, files, network drives, databases and MCP servers, see [Connect Nandi to Your Things](./connect.md).
+
 **Contents**
 
 1. [What Nandi is](#1-what-nandi-is)
@@ -668,6 +670,8 @@ Every trigger has **Test…** (works even while it's off). It warns that the tes
 ## 8. Library
 
 **Library** has everything your agents can be given: agents and packs (agents plus workflows) from marketplace sources, the workflows packs bring, built-in tools, connectors, and pilots. It has three tabs: **Installed** (what's on this computer), **Browse** (everything your sources offer), and **Shared with me**. The chips **All · Agents · Workflows · Tools · Packs** narrow any tab and show counts; **Can do** keeps only what can do one thing (say, `find-papers`). Search works per tab.
+
+Step-by-step recipes for browsers, files, network drives, databases and MCP servers are in [Connect Nandi to Your Things](./connect.md).
 
 ### Cards and details
 

@@ -49,5 +49,6 @@ The container starts, the model plans, and a `shell` call waits for you. Click *
 
 - **Share it:** account menu → **Sync now** commits and pushes the agent to your repo.
 - **Automate it:** **Triggers → New Trigger** with a schedule like `0 9 * * 1-5`.
+- **Connect it to things:** browsers, files, network drives and MCP servers are in [Connect Nandi to Your Things](./connect.md).
 - **Chain agents:** a workflow YAML in `~/.nandi/repo/.nandi/workflows/`.
 - **Something wrong?** See [Troubleshooting](./userguide.md#12-troubleshooting). The usual culprit is Docker not running.
