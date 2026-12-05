@@ -49,6 +49,10 @@ pub struct NandiConfig {
     /// (`services::identity`); never edited in the UI
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<crate::services::identity::VerifiedIdentity>,
+    /// Library › Connectors offered the MCP servers found in Claude Code
+    /// once (`connectors::any_mcp`); the button stays
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub claude_import_offered: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }

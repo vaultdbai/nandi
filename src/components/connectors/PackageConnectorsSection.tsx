@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plug } from 'lucide-react'
+import { Plug, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { VerificationBadge } from '@/components/marketplace/VerificationBadge'
 import {
@@ -28,6 +28,7 @@ import {
   type ConsentTarget,
 } from './ConnectorConsentDialog'
 import { entryState, filterEntries } from './consent-model'
+import { AddMcpServerDialog } from './AddMcpServerDialog'
 import { PublishConnectorDialog } from './PublishConnectorDialog'
 
 /**
@@ -158,19 +159,26 @@ function RegistryCard({
   )
 }
 
+/** Installed and added MCP servers, and Add MCP server */
 function InstalledList({ search }: { search: string }) {
   const { t } = useTranslation()
   const connectors = useConnectors()
   const [publishing, setPublishing] = useState<ConnectorDetails | null>(null)
+  const [adding, setAdding] = useState(false)
   const query = search.trim().toLowerCase()
+  const matches = (name: string) => !query || name.toLowerCase().includes(query)
   const packages = (connectors.data ?? []).filter(
-    connector =>
-      connector.package &&
-      (!query || connector.name.toLowerCase().includes(query))
+    connector => connector.package && matches(connector.name)
   )
   if (connectors.isPending) return <Skeleton className="h-24 rounded-xl" />
   return (
     <>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+          <Plus />
+          {t('addServer.button')}
+        </Button>
+      </div>
       {packages.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {t('packageConnectors.noneInstalled')}
@@ -190,6 +198,11 @@ function InstalledList({ search }: { search: string }) {
         connector={publishing}
         onOpenChange={open => !open && setPublishing(null)}
       />
+      <AddMcpServerDialog
+        open={adding}
+        review={null}
+        onOpenChange={setAdding}
+      />
     </>
   )
 }
@@ -205,7 +218,7 @@ function InstalledCard({
   const remove = useRemoveConnector()
   const pkg = connector.package
   if (!pkg) return null
-  const madeHere = pkg.registry === null
+  const madeHere = pkg.registry === null && !pkg.local
   return (
     <article
       data-testid={`package-connector-${connector.id}`}
@@ -216,11 +229,13 @@ function InstalledCard({
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-sm font-medium">{connector.name}</h3>
           <p className="truncate text-xs text-muted-foreground" dir="auto">
-            {madeHere
-              ? t('packageConnectors.madeHere')
-              : t('packageConnectors.from', {
-                  source: pkg.publisher ?? pkg.registry,
-                })}
+            {pkg.local
+              ? t('packageConnectors.addedHere')
+              : madeHere
+                ? t('packageConnectors.madeHere')
+                : t('packageConnectors.from', {
+                    source: pkg.publisher ?? pkg.registry,
+                  })}
           </p>
         </div>
         <Badge variant="outline">

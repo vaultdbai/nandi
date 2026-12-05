@@ -25,6 +25,7 @@
 //! The types below are the contract between the backend and the UI:
 //! fields may be added, never renamed or removed.
 
+pub mod any_mcp;
 pub mod audit;
 mod aws;
 mod backup_triggers;
@@ -173,8 +174,14 @@ pub struct ConnectorInfo {
 #[serde(rename_all = "camelCase")]
 pub struct PackageInfo {
     pub version: String,
-    /// The registry it was installed from; `None`: made here (Studio)
+    /// The registry it was installed from; `None`: made here (Studio) or
+    /// added here (`local`)
     pub registry: Option<String>,
+    /// Added in Library › Add MCP server or found in Claude Code
+    /// (`source: local`); never published
+    pub local: bool,
+    /// The Claude Code server it was added from, when it was
+    pub imported_from: Option<String>,
     pub publisher: Option<String>,
     /// `npx <package>@<version>`, `uvx …`, or the server's URL
     pub runs: String,
@@ -199,18 +206,13 @@ impl PackageInfo {
                 .and_then(serde_yaml::Value::as_str)
                 .map(str::to_string)
         };
-        let runs = match &package.run {
-            domain::connector_package::RunSpec::Url { url } => url.clone(),
-            run => run
-                .command_line()
-                .map(|(command, args)| format!("{command} {}", args.join(" ")))
-                .unwrap_or_default(),
-        };
         Self {
             version: package.version.to_string(),
             registry: source("registry"),
+            local: package.local,
+            imported_from: source("import"),
             publisher: source("publisher"),
-            runs,
+            runs: package.run.summary(),
             placement: package.placement,
             image: package.image.clone(),
             auth: package.auth.clone(),
@@ -283,6 +285,12 @@ pub struct ToolDef {
 /// registry can list tools from, call, and health-check.
 pub trait Connector: Send + Sync {
     fn list_tools(&self) -> Vec<ToolDef>;
+
+    /// The tools the server itself says only read (MCP `readOnlyHint`). A
+    /// suggestion for the person to confirm, never trusted on its own
+    fn read_only_hints(&self) -> Vec<String> {
+        Vec::new()
+    }
 
     /// `Err` is a tool failure the model sees (`is_error`), not a crash.
     fn call_tool<'a>(
@@ -508,7 +516,7 @@ impl ConnectorRegistry {
         &self,
         decl: &ConnectorDecl,
         secrets: &Secrets,
-    ) -> Result<Vec<ToolDef>, String> {
+    ) -> Result<Vec<domain::mcp_server::DiscoveredTool>, String> {
         let placement = mcp::Placement::Container {
             proxy_token: self
                 .proxy_tokens
@@ -526,7 +534,16 @@ impl ConnectorRegistry {
         let built = catalog::build(decl, &definition, secrets, &placement).await;
         let tools = match built {
             Ok(connector) => {
-                let tools = connector.list_tools();
+                let hints = connector.read_only_hints();
+                let tools = connector
+                    .list_tools()
+                    .into_iter()
+                    .map(|t| domain::mcp_server::DiscoveredTool {
+                        read_only_hint: hints.contains(&t.name),
+                        description: domain::mcp_server::tool_description(&t.name, &t.description),
+                        name: t.name,
+                    })
+                    .collect();
                 connector.shutdown().await;
                 Ok(tools)
             }
@@ -1155,6 +1172,37 @@ pub async fn install_package(
     events::emit(state.bus(), &ConnectorsChanged {});
     log::info!("Installed connector '{id}' {}", package.version);
     Ok(())
+}
+
+/// Remembers which Claude Code server an added one came from
+/// (`config.package.import`), so Found in Claude Code shows it as added
+pub(crate) fn mark_imported(state: &AppState, id: &str, key: &str) -> Result<(), String> {
+    let connectors: Vec<ConnectorDecl> = manifest(state)
+        .connectors()
+        .iter()
+        .cloned()
+        .map(|mut decl| {
+            if decl.id.as_str() == id {
+                if let Some(serde_yaml::Value::Mapping(package)) = decl.config.get_mut("package") {
+                    package.insert("import".into(), key.into());
+                }
+            }
+            decl
+        })
+        .collect();
+    save_manifest(state, connectors)
+}
+
+/// Found-in-Claude-Code keys of the servers added from them, to their ids
+pub(crate) fn imported_keys(state: &AppState) -> BTreeMap<String, String> {
+    manifest(state)
+        .connectors()
+        .iter()
+        .filter_map(|decl| {
+            let key = decl.config.get("package")?.get("import")?.as_str()?;
+            Some((key.to_string(), decl.id.to_string()))
+        })
+        .collect()
 }
 
 /// Removes an installed connector: its declaration, its package file, its

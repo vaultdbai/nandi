@@ -117,6 +117,9 @@ fn package_of(
         writes: input.writes.clone(),
         tags: input.tags.clone(),
         instructions: input.instructions.trim().to_string(),
+        local: false,
+        env: Vec::new(),
+        headers: Vec::new(),
     };
     // The same checks as a published file
     ConnectorPackage::parse(package.id.as_str(), &package.to_markdown()).map_err(|e| e.to_string())
@@ -143,14 +146,7 @@ async fn discover(
         .into_iter()
         .map(|t| PackageTool {
             access: guess_access(&t.name),
-            description: {
-                let d: String = t.description.trim().chars().take(200).collect();
-                if d.is_empty() {
-                    t.name.clone()
-                } else {
-                    d
-                }
-            },
+            description: t.description,
             name: t.name,
         })
         .collect())

@@ -14,9 +14,7 @@
 //! reader sees the old value or the new one. Every platform does the same,
 //! so a secret reads back the same everywhere.
 
-#[cfg(test)]
 use std::collections::HashMap;
-#[cfg(test)]
 use std::sync::{Arc, Mutex};
 
 /// UTF-16 code units one credential holds (Windows: 2,560 bytes)
@@ -31,9 +29,9 @@ enum Backend {
     Keychain {
         service: String,
     },
-    /// For tests: never touches the real keychain, and refuses values over
-    /// Windows' limit like Credential Manager does
-    #[cfg(test)]
+    /// Held only in this process: tests, and a server tried once before
+    /// it is added (`connectors::any_mcp`). Refuses values over Windows'
+    /// limit like Credential Manager does
     Memory(Arc<Mutex<HashMap<String, String>>>),
 }
 
@@ -96,7 +94,7 @@ impl Secrets {
         })
     }
 
-    #[cfg(test)]
+    /// Secrets held only in this process, never in the keychain
     pub fn in_memory() -> Self {
         Self(Backend::Memory(Arc::default()))
     }
@@ -114,8 +112,8 @@ impl Secrets {
                     Err(e) => Err(format!("Could not read keychain entry '{user}': {e}")),
                 }
             }
-            #[cfg(test)]
             Backend::Memory(map) => match lock(map).get(user) {
+                #[cfg(test)]
                 Some(value) if value == UNREADABLE => {
                     Err(format!("Could not read keychain entry '{user}': locked"))
                 }
@@ -131,7 +129,6 @@ impl Secrets {
             Backend::Keychain { service } => keyring::Entry::new(service, user)
                 .and_then(|entry| entry.set_password(secret))
                 .map_err(|e| failed(&e)),
-            #[cfg(test)]
             Backend::Memory(map) => {
                 if secret.encode_utf16().count() > MAX_UNITS {
                     return Err(failed(
@@ -152,7 +149,6 @@ impl Secrets {
                     Err(e) => Err(format!("Failed to remove from {}: {e}", keychain_name())),
                 }
             }
-            #[cfg(test)]
             Backend::Memory(map) => {
                 lock(map).remove(user);
                 Ok(())
@@ -249,7 +245,6 @@ impl Secrets {
     }
 }
 
-#[cfg(test)]
 fn lock(
     map: &Mutex<HashMap<String, String>>,
 ) -> std::sync::MutexGuard<'_, HashMap<String, String>> {

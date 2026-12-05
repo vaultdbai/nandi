@@ -15,6 +15,7 @@ import type {
   GrantAccess,
   GrantInfo,
   GrantScope,
+  McpServerInput,
   PublishConnectorInput,
   ScaffoldConnectorInput,
   WorkspaceStatus,
@@ -168,6 +169,21 @@ export function useScaffoldConnector() {
 export function usePublishConnector() {
   return useClientMutation(
     (input: PublishConnectorInput) => client.publishConnector(input),
+    { invalidates: connectorsQueryKeys.all }
+  )
+}
+
+/** Add MCP server: start it once and list its tools (saves nothing) */
+export function useCheckMcpServer() {
+  return useClientMutation((input: McpServerInput) =>
+    client.checkMcpServer(input)
+  )
+}
+
+/** Add MCP server: save it with the confirmed tools (no grants) */
+export function useAddMcpServer() {
+  return useClientMutation(
+    (input: McpServerInput) => client.addMcpServer(input),
     { invalidates: connectorsQueryKeys.all }
   )
 }

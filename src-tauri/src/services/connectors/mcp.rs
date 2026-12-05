@@ -32,6 +32,7 @@ use tokio::process::Child;
 use super::catalog::{config_list, config_str, ConnectorDefinition};
 use super::{Connector, ConnectorDecl, ToolDef};
 use crate::sandbox::{SandboxSpec, Tmpfs};
+use crate::services::domain::mcp_server::HEADER_REF_PREFIX;
 use crate::services::secrets::Secrets;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -149,6 +150,8 @@ pub struct McpConnector {
     service: Mutex<Option<RunningService<RoleClient, ()>>>,
     child: Mutex<Option<Child>>,
     tools: Vec<ToolDef>,
+    /// Tools whose annotations say `readOnlyHint: true`
+    read_only: Vec<String>,
 }
 
 impl McpConnector {
@@ -162,7 +165,11 @@ impl McpConnector {
         for sensitive in &definition.sensitive_tools {
             safe.remove(sensitive);
         }
-        if let Some(command) = config_str(decl, "command") {
+        // A stdio server: its command, or (`docker run <image>`, a server
+        // added here) the image's own entrypoint
+        let command = config_str(decl, "command");
+        let own_image = command.is_none() && config_str(decl, "url").is_none();
+        if command.is_some() || (own_image && config_str(decl, "image").is_some()) {
             let mut env = Vec::new();
             for (name, entry) in &decl.secret_refs {
                 let value = secrets.get(entry.as_str())?.ok_or_else(|| {
@@ -183,14 +190,20 @@ impl McpConnector {
             }
             let args = config_list(decl, "args");
             return match placement {
-                Placement::Host => Self::spawn(&command, &args, env, safe).await,
+                Placement::Host => match &command {
+                    Some(command) => Self::spawn(command, &args, env, safe).await,
+                    None => Err(format!(
+                        "Connector '{}' runs a container image: it can't run on the host",
+                        decl.id
+                    )),
+                },
                 Placement::Container { proxy_token } => {
                     let image = config_str(decl, "image")
                         .unwrap_or_else(|| crate::runtime::CONNECTORS_IMAGE.to_string());
                     Self::spawn_in_container(
                         decl.id.as_str(),
                         &image,
-                        &command,
+                        command.as_deref(),
                         &args,
                         env,
                         proxy_token,
@@ -213,6 +226,7 @@ impl McpConnector {
             };
             let mut config = StreamableHttpClientTransportConfig::with_uri(url);
             config.auth_header = token;
+            config.custom_headers = headers(decl, secrets)?;
             let transport = StreamableHttpClientTransport::from_config(config);
             return Self::serve(transport, None, safe).await;
         }
@@ -257,7 +271,7 @@ impl McpConnector {
     async fn spawn_in_container(
         id: &str,
         image: &str,
-        command: &str,
+        command: Option<&str>,
         args: &[String],
         mut env: Vec<(String, String)>,
         proxy_token: &str,
@@ -298,14 +312,15 @@ impl McpConnector {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        let label = command.unwrap_or(image).to_string();
         let mut child = cmd.spawn().map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => "Docker is not installed".to_string(),
-            _ => format!("Couldn't start the container for '{command}': {e}"),
+            _ => format!("Couldn't start the container for '{label}': {e}"),
         })?;
         let stdin = child.stdin.take().ok_or("No stdin for the MCP server")?;
         let stdout = child.stdout.take().ok_or("No stdout for the MCP server")?;
         if let Some(stderr) = child.stderr.take() {
-            let label = format!("{name} {command}");
+            let label = format!("{name} {label}");
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
@@ -331,10 +346,21 @@ impl McpConnector {
             .map_err(|_| "The MCP server didn't answer in time".to_string())?
             .map_err(|e| format!("Couldn't connect to the MCP server: {e}"))?;
         let peer = service.peer().clone();
-        let tools = peer
+        let listed = peer
             .list_all_tools()
             .await
-            .map_err(|e| format!("Couldn't list the MCP server's tools: {e}"))?
+            .map_err(|e| format!("Couldn't list the MCP server's tools: {e}"))?;
+        let read_only = listed
+            .iter()
+            .filter(|tool| {
+                tool.annotations
+                    .as_ref()
+                    .and_then(|a| a.read_only_hint)
+                    .unwrap_or(false)
+            })
+            .map(|tool| tool.name.to_string())
+            .collect();
+        let tools = listed
             .into_iter()
             .map(|tool| ToolDef {
                 sensitive: !safe.contains(tool.name.as_ref()),
@@ -348,6 +374,7 @@ impl McpConnector {
             service: Mutex::new(Some(service)),
             child: Mutex::new(child),
             tools,
+            read_only,
         })
     }
 }
@@ -359,10 +386,10 @@ fn container_args(
     name: &str,
     image: &str,
     env: &[(String, String)],
-    command: &str,
+    command: Option<&str>,
     args: &[String],
 ) -> Vec<String> {
-    SandboxSpec::new(image)
+    let spec = SandboxSpec::new(image)
         .interactive()
         .remove_on_exit()
         .init()
@@ -373,11 +400,46 @@ fn container_args(
         // server it installs into ~/.cache
         .tmpfs(Tmpfs::home("/home/node", 512).exec())
         .network(&crate::services::egress::relay::agent_network())
-        .env_names(env.iter().map(|(name, _)| name))
+        .env_names(env.iter().map(|(name, _)| name));
+    match command {
         // Past any entrypoint the image has
-        .entrypoint(command)
-        .command(args)
-        .to_cli_args()
+        Some(command) => spec.entrypoint(command),
+        // `docker run <image>`: the image's own server
+        None => spec,
+    }
+    .command(args)
+    .to_cli_args()
+}
+
+/// An HTTP server's headers (`secret_refs` `header:<Name>`), from the
+/// keyring. They go only to the server's address, from the host
+fn headers(
+    decl: &ConnectorDecl,
+    secrets: &Secrets,
+) -> Result<
+    std::collections::HashMap<reqwest::header::HeaderName, reqwest::header::HeaderValue>,
+    String,
+> {
+    let mut out = std::collections::HashMap::new();
+    for (key, entry) in &decl.secret_refs {
+        let Some(name) = key.strip_prefix(HEADER_REF_PREFIX) else {
+            continue;
+        };
+        let value = secrets.get(entry.as_str())?.ok_or_else(|| {
+            format!(
+                "Connector '{}' needs the keychain entry '{}'",
+                decl.id,
+                entry.as_str()
+            )
+        })?;
+        let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| format!("'{name}' isn't a header name"))?;
+        let mut value = reqwest::header::HeaderValue::from_str(value.trim())
+            .map_err(|_| format!("The {name} header's value isn't valid"))?;
+        value.set_sensitive(true);
+        out.insert(name, value);
+    }
+    Ok(out)
 }
 
 /// `docker pull` for a connector that names its own image
@@ -463,6 +525,10 @@ impl Connector for McpConnector {
         self.tools.clone()
     }
 
+    fn read_only_hints(&self) -> Vec<String> {
+        self.read_only.clone()
+    }
+
     fn call_tool<'a>(
         &'a self,
         name: &'a str,
@@ -543,7 +609,8 @@ pub(crate) mod tests {
                         "serverInfo": {"name": "fake", "version": "1.0.0"},
                     }),
                     "tools/list" => json!({"tools": [
-                        {"name": "echo", "description": "Echoes", "inputSchema": {"type": "object"}},
+                        {"name": "echo", "description": "Echoes", "inputSchema": {"type": "object"},
+                         "annotations": {"readOnlyHint": true}},
                         {"name": "delete", "inputSchema": {"type": "object"}},
                     ]}),
                     "tools/call" if request["params"]["name"] == "echo" => json!({
@@ -581,6 +648,7 @@ pub(crate) mod tests {
         assert_eq!(tools.len(), 2);
         assert!(!tools[0].sensitive, "echo is in safe_tools");
         assert!(tools[1].sensitive, "everything else needs approval");
+        assert_eq!(mcp.read_only_hints(), ["echo"], "the server's own hint");
 
         let echoed = mcp.call_tool("echo", &json!({"text": "hi"})).await;
         assert_eq!(echoed.unwrap(), json!("hi"));
@@ -606,7 +674,7 @@ pub(crate) mod tests {
             "nandi-connector-github",
             crate::runtime::CONNECTORS_IMAGE,
             &env,
-            "npx",
+            Some("npx"),
             &["-y".to_string(), "@acme/github-mcp".to_string()],
         );
         let joined = args.join(" ");
@@ -642,6 +710,58 @@ pub(crate) mod tests {
             container_name("a.b c"),
             format!("nandi-connector-{tag}-a-b-c")
         );
+    }
+
+    #[test]
+    fn an_image_server_keeps_its_own_entrypoint() {
+        let args = container_args(
+            "gh",
+            "nandi-connector-gh",
+            "ghcr.io/github/github-mcp-server:v0.5.0",
+            &[("GITHUB_PERSONAL_ACCESS_TOKEN".into(), "ghp_x".into())],
+            None,
+            &["stdio".to_string()],
+        );
+        let joined = args.join(" ");
+        assert!(!joined.contains("--entrypoint"), "{joined}");
+        assert!(joined.ends_with("github-mcp-server:v0.5.0 stdio"));
+        assert!(joined.contains("--read-only") && joined.contains("--cap-drop=ALL"));
+        assert!(!joined.contains("ghp_x"));
+    }
+
+    #[tokio::test]
+    async fn an_image_server_never_runs_on_the_host() {
+        let manifest = crate::services::domain::ConnectorManifest::from_yaml(
+            "connectors:\n  - id: gh\n    kind: mcp\n    config:\n      image: mcp/x:1.0\n",
+        )
+        .unwrap();
+        let decl = manifest.get("gh").unwrap();
+        let definition = super::super::catalog::definition_for(decl);
+        let err = McpConnector::connect(decl, &definition, &Secrets::in_memory(), &Placement::Host)
+            .await
+            .err()
+            .unwrap();
+        assert!(err.contains("can't run on the host"), "{err}");
+    }
+
+    #[test]
+    fn http_headers_come_from_the_keyring() {
+        let manifest = crate::services::domain::ConnectorManifest::from_yaml(
+            "connectors:\n  - id: lin\n    kind: mcp\n    config:\n      url: https://mcp.example.com/mcp\n    secret_refs:\n      header:X-Team: nandi.connector.lin.header.x-team\n",
+        )
+        .unwrap();
+        let decl = manifest.get("lin").unwrap();
+        let secrets = Secrets::in_memory();
+        assert!(headers(decl, &secrets).unwrap_err().contains("keychain"));
+        secrets
+            .set("nandi.connector.lin.header.x-team", "team-1")
+            .unwrap();
+        let headers = headers(decl, &secrets).unwrap();
+        let value = headers
+            .get(&reqwest::header::HeaderName::from_static("x-team"))
+            .unwrap_or_else(|| panic!("{:?}", headers.keys().collect::<Vec<_>>()));
+        assert_eq!(value, "team-1");
+        assert!(value.is_sensitive());
     }
 
     #[test]

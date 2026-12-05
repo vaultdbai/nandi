@@ -47,6 +47,21 @@ super::commands! {
     /// Studio › New connector: a connector.md from an existing MCP server
     fn scaffold_connector(state, input: crate::services::studio::connector::ScaffoldConnectorInput) -> ConnectorInfo => crate::services::studio::connector::scaffold(&state, input).await;
 
+    /// Add MCP server: starts the server once (in its container; HTTP from
+    /// the host) and lists its tools. Saves nothing
+    fn check_mcp_server(state, input: connectors::any_mcp::McpServerInput) -> connectors::any_mcp::McpServerCheck => connectors::any_mcp::check(&state, input).await;
+
+    /// Adds the server with the tools the person confirmed (`source: local`);
+    /// its env and header values go to the keyring. Grants nothing
+    fn add_mcp_server(state, input: connectors::any_mcp::McpServerInput) -> ConnectorInfo => connectors::any_mcp::add(&state, input).await;
+
+    /// The MCP servers in Claude Code's and Claude Desktop's settings, with
+    /// names only (never a value). Reading them runs nothing
+    fn find_claude_mcp_servers(state) -> connectors::any_mcp::FoundServers => connectors::any_mcp::find_imports(&state);
+
+    /// The connectors view offered the found servers once
+    fn claude_mcp_servers_offered(state) -> () => connectors::any_mcp::imports_offered(&state);
+
     /// Publishes a connector made here to a registry
     fn publish_connector(state, input: crate::services::marketplace::connectors::PublishConnectorInput) -> crate::services::marketplace::connectors::PublishConnectorResult => crate::services::marketplace::connectors::publish(&state, input).await;
 }

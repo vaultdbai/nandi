@@ -1711,6 +1711,53 @@ async publishConnector(input: PublishConnectorInput) : Promise<Result<PublishCon
 }
 },
 /**
+ * Add MCP server: starts the server once (in its container; HTTP from
+ * the host) and lists its tools. Saves nothing
+ */
+async checkMcpServer(input: McpServerInput) : Promise<Result<McpServerCheck, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_mcp_server", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds the server with the tools the person confirmed (`source: local`);
+ * its env and header values go to the keyring. Grants nothing
+ */
+async addMcpServer(input: McpServerInput) : Promise<Result<ConnectorInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_mcp_server", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The MCP servers in Claude Code's and Claude Desktop's settings, with
+ * names only (never a value). Reading them runs nothing
+ */
+async findClaudeMcpServers() : Promise<Result<FoundServers, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("find_claude_mcp_servers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The connectors view offered the found servers once
+ */
+async claudeMcpServersOffered() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("claude_mcp_servers_offered") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Local agents serving `capability`
  */
 async findAgentsByCapability(capability: string) : Promise<Result<AgentCard[], string>> {
@@ -6739,6 +6786,15 @@ export type Direction =
  */
 "outgoing"
 /**
+ * A tool the server listed, with what it says about itself
+ */
+export type DiscoveredTool = { name: string; description: string; 
+/**
+ * The server's `readOnlyHint`: a suggestion the person confirms, never
+ * trusted on its own
+ */
+readOnlyHint: boolean }
+/**
  * Linux distributions, grouped by how Docker installs on them
  */
 export type DistroFamily = 
@@ -6886,6 +6942,43 @@ agents: string[] }
  * A fork, and anything that still names the original.
  */
 export type ForkedAgent = { agent: AgentInfo; warnings: string[] }
+/**
+ * A server in Claude Code's settings, as the Library lists it: names
+ * only, never a value
+ */
+export type FoundServerInfo = { key: string; name: string; origin: ImportOrigin; file: string; transport: FoundTransport; envNames: string[]; headerNames: string[]; status: FoundStatus; 
+/**
+ * The Add MCP server dialog, pre-filled (names only)
+ */
+review: McpServerInput }
+/**
+ * The found servers and whether to offer them on its own
+ */
+export type FoundServers = { servers: FoundServerInfo[]; 
+/**
+ * The connectors view hasn't offered them yet
+ */
+offer: boolean }
+/**
+ * Where a found server stands
+ */
+export type FoundStatus = 
+/**
+ * Not added: review it to add it. Nothing runs until then
+ */
+{ kind: "needsReview" } | 
+/**
+ * Added already, as connector `id`
+ */
+{ kind: "added"; id: string } | 
+/**
+ * Runs only on this computer: listed, never run
+ */
+{ kind: "needsThisComputer"; reason: string }
+/**
+ * How a found server is reached
+ */
+export type FoundTransport = { type: "stdio"; command: string; args: string[] } | { type: "http"; url: string }
 /**
  * Work someone assigned to the owner, or a to-do, as the Inbox shows it
  */
@@ -7544,6 +7637,26 @@ export type ImportDone = { added: number; updated: number;
  */
 kept: number; skipped: number }
 /**
+ * Which settings file a server was found in
+ */
+export type ImportOrigin = 
+/**
+ * `~/.claude.json` `mcpServers`
+ */
+{ kind: "claudeCode" } | 
+/**
+ * `~/.claude.json` `projects.<folder>.mcpServers`
+ */
+{ kind: "claudeCodeProject"; folder: string } | 
+/**
+ * `.mcp.json` in a shared folder
+ */
+{ kind: "mcpJson"; folder: string } | 
+/**
+ * Claude Desktop's `claude_desktop_config.json`
+ */
+{ kind: "claudeDesktop" }
+/**
  * What importing a CSV would do
  */
 export type ImportPreview = { rows: ImportRow[]; skipped: Skipped[] }
@@ -8192,6 +8305,66 @@ name: string;
  */
 isDefault: boolean }
 /**
+ * What starting the server once showed
+ */
+export type McpServerCheck = { id: string; 
+/**
+ * The exact command or address that will run
+ */
+runs: string; 
+/**
+ * The version asked for (`latest`, `^1.2.0`) when Nandi pinned it
+ */
+pinnedFrom: string | null; 
+/**
+ * Why it can't run in the container (a program on this computer)
+ */
+needsThisComputer: string | null; 
+/**
+ * The server answered 401: sign in after adding it
+ */
+needsSignIn: boolean; 
+/**
+ * What starting it said, when it didn't start
+ */
+error: string | null; tools: DiscoveredTool[]; 
+/**
+ * The hosts it will reach: the person's, plus an HTTP server's own
+ */
+hosts: string[] }
+/**
+ * What the person typed in Add MCP server (or the review of a found one)
+ */
+export type McpServerInput = { 
+/**
+ * Empty: made from the name
+ */
+id?: string | null; name: string; description?: string; 
+/**
+ * `npx -y <package>[@version] …`, `uvx …` or `docker run <image> …`
+ */
+command?: string | null; 
+/**
+ * An `https://` address
+ */
+url?: string | null; 
+/**
+ * What the server may reach (its egress allow list)
+ */
+hosts?: string[]; env?: SecretField[]; headers?: SecretField[]; 
+/**
+ * An HTTP server that signs in with OAuth
+ */
+oauth?: boolean; 
+/**
+ * The tools the person confirmed; any other tool counts as write
+ */
+tools?: PackageTool[]; 
+/**
+ * The found server this reviews ([`FoundServerInfo::key`])
+ */
+importKey?: string | null }
+/**
  * One of a member's agents, online at the relay
  */
 export type MemberAgent = { card: AgentCard; 
@@ -8414,9 +8587,19 @@ commit: string | null; iconUrl: string | null; readmeUrl: string | null; registr
  */
 export type PackageInfo = { version: string; 
 /**
- * The registry it was installed from; `None`: made here (Studio)
+ * The registry it was installed from; `None`: made here (Studio) or
+ * added here (`local`)
  */
-registry: string | null; publisher: string | null; 
+registry: string | null; 
+/**
+ * Added in Library › Add MCP server or found in Claude Code
+ * (`source: local`); never published
+ */
+local: boolean; 
+/**
+ * The Claude Code server it was added from, when it was
+ */
+importedFrom: string | null; publisher: string | null; 
 /**
  * `npx <package>@<version>`, `uvx …`, or the server's URL
  */
@@ -10173,6 +10356,14 @@ export type SecondStep =
  * The password alone
  */
 "none"
+/**
+ * One env variable or header, as the dialog sends it
+ */
+export type SecretField = { name: string; 
+/**
+ * `None`: keep what's there (the imported value, or the keyring's)
+ */
+value?: string | null }
 export type SendMessageResult = { runId: string; 
 /**
  * The user message's ID (the client ID, if one was given). A queued
