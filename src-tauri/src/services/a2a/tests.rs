@@ -1206,3 +1206,45 @@ async fn a_task_waiting_for_an_answer_doesnt_time_out() {
     assert_eq!(done.status, TaskStatus::Completed, "{:?}", done.error);
     state.shutdown();
 }
+
+#[test]
+fn a_delegated_task_reads_as_text_with_the_requester_by_name() {
+    let named = AgentCard {
+        name: "Nandi".into(),
+        ..user_card("desktop-q2hvhvb-1e161e92")
+    };
+    let task = |requester: &AgentCard, input: Value| Task {
+        id: "t".into(),
+        requester: requester.clone(),
+        target: "desktop-q2hvhvb-1e161e92/papers".into(),
+        capability: "research".into(),
+        input,
+        created_at: 1.0,
+        deadline: None,
+    };
+    let text = executor::prompt(&task(&named, json!({ "text": "What is http.server for?" })));
+    assert!(
+        text.starts_with("Nandi delegated a `research` task"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "
+
+What is http.server for?"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("desktop-q2hvhvb"), "{text}");
+    assert!(!text.contains("```"), "{text}");
+    // Structured input stays JSON for the model
+    let structured = executor::prompt(&task(&named, json!({ "repo": "a/b", "pr": 7 })));
+    assert!(structured.contains("```json"), "{structured}");
+    // A requester with no name is known by its card ID
+    let unnamed = AgentCard {
+        name: String::new(),
+        ..named.clone()
+    };
+    assert!(executor::prompt(&task(&unnamed, json!("hi")))
+        .starts_with("desktop-q2hvhvb-1e161e92/_user delegated"));
+}

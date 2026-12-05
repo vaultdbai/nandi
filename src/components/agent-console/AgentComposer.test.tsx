@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { render, screen } from '@/test/test-utils'
 import { AgentComposer } from './AgentComposer'
+import type * as Marketplace from '@/hooks/useMarketplace'
 
 const { consent, agent, actions } = vi.hoisted(() => ({
   consent: { data: undefined as { satisfied: boolean } | undefined },
@@ -23,7 +24,8 @@ vi.mock('@/lib/client', () => ({
   isDesktop: () => false,
 }))
 vi.mock('@/lib/agent-actions', () => actions)
-vi.mock('@/hooks/useMarketplace', () => ({
+vi.mock('@/hooks/useMarketplace', async importOriginal => ({
+  ...(await importOriginal<typeof Marketplace>()),
   useAgentConsent: () => consent,
 }))
 vi.mock('@/store/agent-store', () => ({
