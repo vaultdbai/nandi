@@ -3,6 +3,7 @@
 use crate::model::{
     ApprovalDecision, ChatMessage, ChatSummary, PendingApproval, StudioConversationSummary,
 };
+use crate::services::a2a::child_control::{self, MessageFrom};
 use crate::services::chat::{self, SendMessageResult};
 use crate::services::orchestrator::budget::{self, BudgetSettings};
 use crate::services::people_ask::{self, AskTarget};
@@ -51,6 +52,15 @@ super::commands! {
 
     /// Stops a run and everything it started: its delegated runs, the replies queued behind it, and asks about its browser
     fn stop_run(state, run_id: String) -> StopOutcome => stop::stop_run(&state, run_id, chat::decider(&state)).await;
+
+    /// Stops one child chat for the person: its parent goes on with "stopped by the person"
+    fn stop_child_chat(state, conversation_id: String) -> StopOutcome => child_control::stop_child_chat(&state, conversation_id, chat::decider(&state)).await;
+
+    /// Stops every child chat a run waits on; the run goes on with "stopped by the person" for each
+    fn stop_child_chats(state, run_id: String) -> StopOutcome => child_control::stop_child_chats(&state, run_id, chat::decider(&state)).await;
+
+    /// The person's message to a working child chat: its run reads it at its next step, marked as theirs
+    fn message_child_chat(state, conversation_id: String, text: String) -> String => child_control::message_child(&state, conversation_id, text, MessageFrom::Person, chat::decider(&state)).await;
 
     /// "Close the browser too?": `close` closes it now, otherwise it stays open; false when the question has gone
     fn answer_browser_question(question_id: String, close: bool) -> bool => Ok(stop::answer_browser_question(&question_id, close));

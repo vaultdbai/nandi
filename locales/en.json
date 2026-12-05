@@ -5582,5 +5582,10 @@
   "budget.settings.runHint": "Tokens one run may use.",
   "budget.settings.tree": "A run and its child chats",
   "budget.settings.treeHint": "Tokens a run and every child chat under it may use together.",
-  "budget.settings.save": "Save limits"
+  "budget.settings.save": "Save limits",
+  "childChat.message.label": "Your message to this child chat",
+  "childChat.message.placeholder": "Tell {{name}} something. It reads it at its next step, as yours.",
+  "childChat.message.send": "Send",
+  "childChat.stop": "Stop",
+  "childChat.stopAll": "Stop child chats"
 }

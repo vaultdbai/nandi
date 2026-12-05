@@ -28,6 +28,7 @@
 
 pub mod assignment;
 pub mod automations;
+pub mod child_control;
 pub mod children;
 pub mod delegator;
 pub mod executor;

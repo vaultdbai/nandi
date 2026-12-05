@@ -451,6 +451,39 @@ async answerHandOver(approvalId: string, answer: HandOverAnswer) : Promise<Resul
 }
 },
 /**
+ * Stops one child chat for the person: its parent goes on with "stopped by the person"
+ */
+async stopChildChat(conversationId: string) : Promise<Result<StopOutcome, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_child_chat", { conversationId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops every child chat a run waits on; the run goes on with "stopped by the person" for each
+ */
+async stopChildChats(runId: string) : Promise<Result<StopOutcome, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_child_chats", { runId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The person's message to a working child chat: its run reads it at its next step, marked as theirs
+ */
+async messageChildChat(conversationId: string, text: string) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("message_child_chat", { conversationId, text }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Answers a run's budget wait: allow `allow_tokens` more tokens, or stop the run (null)
  */
 async answerBudgetWait(approvalId: string, allowTokens: number | null) : Promise<Result<null, string>> {

@@ -12,6 +12,8 @@ import type { AgentInfo, ChatSummary } from '@/lib/bindings'
 import { useNavigationStore } from '@/store/navigation-store'
 import { AgentMark } from './AgentMark'
 import { ChatStatePill } from './ChatStatePill'
+import { StopChildButton } from './ChildControls'
+import { childIsLive } from './child-control-model'
 import { chatLabel, childChats } from './nandi-home-model'
 
 const open = (chat: ChatSummary) =>
@@ -50,6 +52,7 @@ export function ChildChatCard({
         </span>
       </span>
       <ChatStatePill state={chat.state} />
+      {childIsLive(chat.state) && <StopChildButton conversationId={chat.id} />}
       <Button size="sm" variant="ghost" onClick={() => open(chat)}>
         <MessageSquare />
         {t('liveWork.openChat')}

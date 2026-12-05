@@ -353,7 +353,9 @@ async fn end_child_of(delegator: &Delegator, run: &RunSummary) {
     end(delegator, &run.conversation_id, Ended::of(run, &reply)).await;
 }
 
-async fn end(delegator: &Delegator, conversation_id: &str, ended: Ended) {
+/// Ends child chat `conversation_id`'s open row as `ended`, and resumes
+/// its parent when that was its last open child; whether a row ended
+async fn end(delegator: &Delegator, conversation_id: &str, ended: Ended) -> bool {
     let deps = delegator.deps();
     let chat = conversation_id.to_string();
     let closed = deps
@@ -362,16 +364,37 @@ async fn end(delegator: &Delegator, conversation_id: &str, ended: Ended) {
         .await;
     let (task_id, ready) = match closed {
         Ok(Some(closed)) => closed,
-        Ok(None) => return,
+        Ok(None) => return false,
         Err(e) => {
             log::warn!("Child chat {conversation_id}: couldn't end its delegation: {e}");
-            return;
+            return false;
         }
     };
     if let Ok(Some(row)) = history::get(&deps.db, &task_id).await {
         deps.recorder().finished(&row).await;
     }
     resume(delegator, ready).await;
+    true
+}
+
+/// Ends child chat `conversation_id`'s open row as stopped, with `reason`
+/// for the parent's call (`child_control`): called before its run is
+/// cancelled, so the settle step finds no open row and leaves it. Whether
+/// a row ended.
+pub(crate) async fn end_stopped(
+    delegator: &Delegator,
+    conversation_id: &str,
+    reason: &str,
+    run: Option<&RunSummary>,
+) -> bool {
+    let ended = Ended {
+        status: TaskStatus::Cancelled,
+        output: Value::Null,
+        error: Some(reason.to_string()),
+        tokens_in: run.map_or(0, |r| r.input_tokens),
+        tokens_out: run.map_or(0, |r| r.output_tokens),
+    };
+    end(delegator, conversation_id, ended).await
 }
 
 async fn resume(delegator: &Delegator, ready: Ready) {
@@ -452,7 +475,9 @@ pub async fn reconcile(delegator: &Delegator, at_start: bool) {
                 end_child_of(delegator, &child).await;
             }
             Some(_) => {}
-            None if at_start => end(delegator, &chat, Ended::never_started()).await,
+            None if at_start => {
+                end(delegator, &chat, Ended::never_started()).await;
+            }
             None => {}
         }
         if parent.is_none_or(|run| run.status.is_finished()) {

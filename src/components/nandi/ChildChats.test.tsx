@@ -42,6 +42,18 @@ describe('ChildChatCard', () => {
   })
 })
 
+describe('ChildChatCard stop', () => {
+  it('stops a working child from its card, and offers no stop once done', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<ChildChatCard chat={flights} agents={[]} />)
+    await user.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(commands.stopChildChat).toHaveBeenCalledWith('child:call-1')
+    unmount()
+    render(<ChildChatCard chat={{ ...flights, state: 'done' }} agents={[]} />)
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  })
+})
+
 describe('ChildChats', () => {
   it('folds a chat’s children until asked', async () => {
     const user = userEvent.setup()

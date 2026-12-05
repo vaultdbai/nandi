@@ -147,6 +147,19 @@ loop:
 
 **Limits.** `turn_limit` aborts before step `max_turns` (a run takes at most `max_turns` steps; this replaced the old fixed 25-step cap), `cost_cap` once the cost is over `max_cost_usd`, and `token_cap` once the estimate is over the context window (a hard stop; compaction normally starts a child run well before).
 
+### Steering and Stopping Child Chats
+
+`a2a/child_control.rs`. Serves state: the parent's record says who stopped its child, and the person's words are never passed off as the parent agent's.
+
+| Action                         | What happens                                                                                                                                                                                                                                 |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stop one (`stop_child_chat`)   | `mark_stopped` ends the child's `delegations` row as cancelled with "Stopped by the person …" (`children::end_stopped`) **before** the run is cancelled, so `settle` later finds no open row. Then `stop::stop_run` cancels it like any stop |
+| Stop all (`stop_child_chats`)  | The same for every open child of the run                                                                                                                                                                                                     |
+| The header Stop in a child     | `stop::stop_run` marks the row first when the run is in a child chat                                                                                                                                                                         |
+| Message (`message_child_chat`) | A user-role row in the child chat, `run_id` the child's live run, metadata `from: person` (`db::MessageFrom`). `history::build` puts `history::from_note` above it, so the next step reads who sent it                                       |
+
+Both record `agent://child_stopped` / `agent://child_messaged` on the child's run and the parent's. A message to a child with no live run is refused.
+
 ### Budget caps
 
 `orchestrator/budget.rs`. A token limit per run and per tree (a run and every child chat under it), checked before each model call from the usage runs already record (`runs.input_tokens + output_tokens`). Serves trust: a runaway run can't spend without the person.

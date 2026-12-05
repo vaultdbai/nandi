@@ -63,6 +63,8 @@ mod connector_tests;
 mod middleware_tests;
 
 #[cfg(test)]
+pub(crate) use llm_step::history_for_step;
+#[cfg(test)]
 pub(crate) use llm_step::offer_ask_requester;
 pub use registry::Orchestrators;
 pub(crate) use registry::{default_model, display_name};

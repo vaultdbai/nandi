@@ -19,9 +19,23 @@ pub mod role {
 pub struct UserMeta {
     #[serde(default)]
     pub attachments: Vec<AttachmentInfo>,
+    /// Sent into a working child chat, by the person or its parent agent
+    /// (`a2a::child_control`); the model history says which
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<MessageFrom>,
     /// Sent to people as asks (`services::people_ask`)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asked: Vec<crate::model::PersonAsk>,
+}
+
+/// Who sent a message into a working child chat
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MessageFrom {
+    /// The person, from the child chat's own box
+    Person,
+    /// The agent whose chat started the child chat (`message_child`)
+    ParentAgent,
 }
 
 /// A tool call the engine planned in an assistant step.

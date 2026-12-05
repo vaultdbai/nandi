@@ -5582,5 +5582,10 @@
   "budget.settings.runHint": "1 回の実行で使えるトークン。",
   "budget.settings.tree": "実行とその子チャット",
   "budget.settings.treeHint": "実行とその下のすべての子チャットで合わせて使えるトークン。",
-  "budget.settings.save": "上限を保存"
+  "budget.settings.save": "上限を保存",
+  "childChat.message.label": "この子チャットへのメッセージ",
+  "childChat.message.placeholder": "{{name}} に伝えたいことを入力。次のステップで、あなたからのメッセージとして読みます。",
+  "childChat.message.send": "送信",
+  "childChat.stop": "停止",
+  "childChat.stopAll": "子チャットを停止"
 }
