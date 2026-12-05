@@ -42,7 +42,7 @@ use super::TaskStatus;
 use crate::db::{self, PlannedCall};
 use crate::engine::ToolOutcome;
 use crate::model::{RunStatus, RunSummary};
-use crate::services::events::{AgentTurnDone, NandiEvent};
+use crate::services::events::{AgentApprovalRequest, AgentTurnDone, NandiEvent, RunContext};
 use crate::services::orchestrator::OrchestratorCommand;
 use crate::services::run_waiter;
 
@@ -446,6 +446,109 @@ async fn stop_children(delegator: &Delegator, run_id: &str) {
     }
 }
 
+/// `agent://child_needs_approval`, on the parent's run: one of its child
+/// chats waits for the person's approval (the card shows in both chats)
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChildNeedsApproval {
+    pub run_id: String,
+    pub conversation_id: String,
+    pub child_run_id: String,
+    pub approval_id: String,
+    pub tool: String,
+}
+
+impl NandiEvent for ChildNeedsApproval {
+    const NAME: &'static str = "agent://child_needs_approval";
+}
+
+/// What the waiting parent reads when it goes on
+fn approval_note(chat: &str, tool: &str) -> String {
+    format!(
+        "[While you waited, child chat {chat} asked the person to approve `{tool}`. Only the person \
+answers it, in that chat or this one; you can't approve it. Tell them if it matters.]"
+    )
+}
+
+/// A child chat's run asked for an approval: its parent's run is told,
+/// in its events and in a note it reads when it goes on
+async fn note_approval(delegator: &Delegator, payload: &Value) {
+    let (Some(chat), Some(child_run), Some(approval_id)) = (
+        payload["conversationId"].as_str(),
+        payload["runId"].as_str(),
+        payload["approvalId"].as_str(),
+    ) else {
+        return;
+    };
+    if !db::is_child_chat(chat) {
+        return;
+    }
+    let deps = delegator.deps();
+    let conversation = chat.to_string();
+    let parent = deps
+        .db
+        .call(move |conn| {
+            let id: Option<String> = conn
+                .query_row(
+                    "SELECT parent_run_id FROM delegations
+                      WHERE child_conversation_id = ?1 AND status = 'running'",
+                    [&conversation],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(match id {
+                Some(id) => db::get_run(conn, &id)?,
+                None => None,
+            })
+        })
+        .await
+        .ok()
+        .flatten();
+    let Some(parent) = parent else {
+        return;
+    };
+    let tool = payload["message"]["tool"]
+        .as_str()
+        .unwrap_or("a tool")
+        .to_string();
+    let event = ChildNeedsApproval {
+        run_id: parent.id.clone(),
+        conversation_id: chat.to_string(),
+        child_run_id: child_run.to_string(),
+        approval_id: approval_id.to_string(),
+        tool: tool.clone(),
+    };
+    if let Err(e) = deps.bus.record(&parent.id, event).await {
+        log::warn!(
+            "Child chat {chat}: couldn't tell run {} of its approval: {e}",
+            parent.id
+        );
+    }
+    if parent.status.is_finished() {
+        return;
+    }
+    let ctx = RunContext {
+        agent_id: parent.agent_id.clone(),
+        agent_name: parent.agent_id.clone(),
+        conversation_id: parent.conversation_id.clone(),
+        run_id: parent.id.clone(),
+    };
+    let note = db::MessageRow::new(
+        uuid::Uuid::new_v4().to_string(),
+        &parent.conversation_id,
+        Some(&parent.id),
+        db::role::USER,
+        approval_note(chat, &tool),
+        json!({ "attachments": [], "continuation": true }),
+    );
+    if let Err(e) = deps.bus.add_continuation(&ctx, note).await {
+        log::warn!(
+            "Child chat {chat}: couldn't leave run {} a note: {e}",
+            parent.id
+        );
+    }
+}
+
 /// Brings every child chat and waiting run up to date with the runs, as
 /// after a restart (or missed events): rows of ended children end, the
 /// children of ended runs stop, and waiting runs with nothing open resume.
@@ -517,6 +620,9 @@ pub fn watch(delegator: &Arc<Delegator>, runtime: &tokio::runtime::Handle) {
                     if let Some(run_id) = event.payload["runId"].as_str() {
                         settle(&delegator, run_id).await;
                     }
+                }
+                Ok(event) if event.event == AgentApprovalRequest::NAME => {
+                    note_approval(&delegator, &event.payload).await;
                 }
                 Ok(_) => {}
                 Err(RecvError::Lagged(_)) => reconcile(&delegator, false).await,

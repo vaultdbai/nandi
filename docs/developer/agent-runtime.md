@@ -160,6 +160,20 @@ loop:
 
 Both record `agent://child_stopped` / `agent://child_messaged` on the child's run and the parent's. A message to a child with no live run is refused.
 
+### Supervising Child Chats
+
+`a2a/supervise.rs`. Offered with `delegate_to_agent` (`llm_step.rs`), run on the host (`tool_calls.rs`).
+
+| Tool              | Who         | Does                                                                                            |
+| ----------------- | ----------- | ----------------------------------------------------------------------------------------------- |
+| `children_status` | a delegator | Each child chat under the calling chat (`descendant_chats`): state, waits on, last step, tokens |
+| `message_child`   | a delegator | `child_control::message_child` with `MessageFrom::ParentAgent`                                  |
+| `stop_child`      | a delegator | `child_control::mark_stopped` (parent agent), then `stop::stop_run`                             |
+| `runs_list`       | Nandi only  | Every live run: agent, state, waits on, started. Read-only                                      |
+
+- Scope is the calling **chat**, not the run: a run that waits on children frees its agent, so the person's next message in that chat is a new run, and that run supervises the waiting one's children. Another chat is refused.
+- A child's approval stays one record (`approvals`), answered by the person from the child chat or the parent's card (`DelegationBlock` passes the child's pending approvals to `ChildChatCard`). `children::watch` hears `agent://approval_request` from a child chat and records `agent://child_needs_approval` on the parent's run, with a continuation note it reads when it goes on. No tool decides an approval.
+
 ### Budget caps
 
 `orchestrator/budget.rs`. A token limit per run and per tree (a run and every child chat under it), checked before each model call from the usage runs already record (`runs.input_tokens + output_tokens`). Serves trust: a runaway run can't spend without the person.

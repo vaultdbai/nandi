@@ -37,6 +37,7 @@ pub mod people;
 pub mod returns;
 pub mod route;
 pub mod settings;
+pub mod supervise;
 pub mod tool;
 // Lifecycle, ETA, offline queue, restart resume, failover
 pub mod eta;

@@ -1515,6 +1515,21 @@ Shared preconditions used below:
 - **Needs relay:** no
 - **Status:** Shipped
 
+### CH-46 — Nandi supervises its child chats
+
+- **What:** An agent that may delegate also gets `children_status` (each child chat started from its chat, and theirs: chat ID, agent, state, what it waits on, its last step in one line, tokens), `message_child` (new direction, read at the child's next step, marked as from the agent that asked) and `stop_child` (the waiting call reads "Stopped from its parent chat …"). They reach only the child chats started from the calling chat and below; any other chat is refused. Nandi also gets the read-only `runs_list`: every live run, its agent, state, what it waits on and when it started. A child's pending approval shows as the same card under the child's card in the parent chat: one record, answered from either chat. The parent's run is told (`agent://child_needs_approval` in its events, and a note it reads when it goes on). No tool approves anything.
+- **Where:** `src-tauri/src/services/a2a/supervise.rs`, `a2a/children.rs` (`note_approval`, `ChildNeedsApproval`), `orchestrator/llm_step.rs` (offered with `delegate_to_agent`), `orchestrator/tool_calls.rs`, `resources/builtin-agents/nandi/skills/supervise-agents.md`. UI: `nandi/ChildChats.tsx` (`ChildChatCard` `approvals`), `agent-console/DelegationBlock.tsx`.
+- **Preconditions:** As CH-41, with a child that asks for an approval.
+- **Steps:**
+  1. Ask Nandi for work that goes to a child which needs an approval. Look at the parent chat.
+  2. Approve the card there.
+  3. In another chat with Nandi, ask "what are my agents doing?" and "stop the research child".
+- **Expected:** Step 1: the child's approval card shows under its card in the parent chat and in the child chat. Step 2: both cards close and the child goes on. Step 3: Nandi answers from `runs_list`; a child of another chat can't be stopped from this one.
+- **Edge / negative cases:** `runs_list` is Nandi's only. A message or stop to an ended child is refused. The parent agent never approves.
+- **Automation:** Covered by: Rust `services::a2a::children_tests` (`the_supervise_tools_reach_only_this_chats_children`, `message_child_reaches_the_child_marked_as_from_the_parent`, `stop_child_gives_the_parent_stopped`, `a_childs_approval_is_one_record_the_parent_is_told_and_no_tool_approves`, `runs_list_shows_a_waiting_run_to_nandi_only`); `ChildChats.test.tsx` | Layer: unit | Gap: whether the model uses the tools well is manual.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ## Runs, Run Detail and audit
 
 ### RN-01 — Run Detail page and header

@@ -15,6 +15,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 
 - **Token limits.** A run that has used 5 million tokens, or a run and its child chats that used 10 million together, now waits for you before its next model call: allow more tokens, or stop it. The card shows the cost when the model's price is known, sits in the chat and the Inbox, and survives closing Nandi. Change the limits in Settings › Models › Token limits, or per agent with `max_run_tokens` and `max_tree_tokens` in its agent.md.
 - **Steer and stop child chats.** Type into a working child chat to tell it something: it reads your message at its next step, marked as yours. Stop one child from its card or its chat, or all of them from the parent chat. The parent goes on with "stopped by the person" for each. Both are kept in the runs' events.
+- **Nandi supervises its child chats.** Nandi can see how each child chat of the current chat stands, redirect one or stop one, and list every live run when you ask what your agents are doing. A child's approval now also shows in the parent chat: one card, answered from either chat. Nandi is told, and never approves for you.
 
 ### Changed
 

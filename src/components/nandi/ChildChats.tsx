@@ -8,7 +8,9 @@ import {
 } from '@/components/ui/collapsible'
 import { labelText } from '@/components/live-runs/live-run-model'
 import { displayAgent } from '@/lib/agent-identity'
-import type { AgentInfo, ChatSummary } from '@/lib/bindings'
+import { ApprovalRequestCard } from '@/components/agent-console/ApprovalRequestCard'
+import { decideApproval } from '@/lib/agent-actions'
+import type { AgentInfo, ChatSummary, PendingApproval } from '@/lib/bindings'
 import { useNavigationStore } from '@/store/navigation-store'
 import { AgentMark } from './AgentMark'
 import { ChatStatePill } from './ChatStatePill'
@@ -24,21 +26,26 @@ const open = (chat: ChatSummary) =>
 /**
  * One child chat, compact: its agent, its title, its live state and a way
  * to open it. In a parent's chat it stands for the `delegate_to_agent`
- * call that started it; in a chat list it sits under its parent.
+ * call that started it, with the child's waiting approvals under it (the
+ * same records as in the child chat, answered from either); in a chat list
+ * it sits under its parent.
  */
 export function ChildChatCard({
   chat,
   agents,
+  approvals = [],
 }: {
   chat: ChatSummary
   agents: readonly AgentInfo[]
+  /** The child's pending approvals, shown under the card */
+  approvals?: readonly PendingApproval[]
 }) {
   const { t } = useTranslation()
   const agent =
     agents.find(a => a.id === chat.agentId) ??
     displayAgent(chat.agentId, chat.agentId)
   const title = labelText(chatLabel(chat, agents), t)
-  return (
+  const card = (
     <div
       data-child-chat={chat.id}
       aria-label={t('liveWork.childChat', { name: agent.name, title })}
@@ -57,6 +64,29 @@ export function ChildChatCard({
         <MessageSquare />
         {t('liveWork.openChat')}
       </Button>
+    </div>
+  )
+  if (approvals.length === 0) return card
+  return (
+    <div className="flex flex-col gap-2">
+      {card}
+      {approvals.map(approval => (
+        <ApprovalRequestCard
+          key={approval.id}
+          message={{
+            id: approval.id,
+            tool: approval.tool,
+            args: approval.args,
+            status: 'pending',
+            createdAt: approval.createdAt,
+            expiresAt: approval.expiresAt,
+          }}
+          agentName={agent.name}
+          onDecide={(approvalId, decision) =>
+            decideApproval(approval.agentId, approvalId, decision)
+          }
+        />
+      ))}
     </div>
   )
 }

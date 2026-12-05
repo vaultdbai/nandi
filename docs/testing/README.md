@@ -121,12 +121,12 @@ These turned up while building the catalog. In each case the catalog follows the
 
 ## Summary
 
-601 features to test: all 664 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
+602 features to test: all 665 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
 
 | Area                                        | File                                                               | Features |
 | ------------------------------------------- | ------------------------------------------------------------------ | -------- |
 | App shell, onboarding and settings          | [shell-onboarding-settings.md](./shell-onboarding-settings.md)     | 73       |
-| Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 100      |
+| Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 101      |
 | Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 70       |
 | Policies                                    | [policies.md](./policies.md)                                       | 16       |
 | Workflows, triggers, requests and Inbox     | [workflows-triggers-requests.md](./workflows-triggers-requests.md) | 94       |
@@ -137,7 +137,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Status      | Count |
 | ----------- | ----- |
-| Shipped     | 571   |
+| Shipped     | 572   |
 | Removed     | 20    |
 | Partial     | 15    |
 | ?           | 13    |
@@ -145,7 +145,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Best automation layer | Count |
 | --------------------- | ----- |
-| `unit`                | 354   |
+| `unit`                | 355   |
 | `api`                 | 188   |
 | `manual`              | 33    |
 | `ui-e2e`              | 25    |
@@ -153,7 +153,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Needs relay | Count |
 | ----------- | ----- |
-| no          | 506   |
+| no          | 507   |
 | yes         | 95    |
 
 ## Master index
@@ -354,6 +354,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CH-43 | From mail to work: to-dos, hand-overs and automations                   | Shipped            | unit          | no          |                                             |
 | CH-44 | Token limits per run and per tree                                       | Shipped            | unit          | no          |                                             |
 | CH-45 | Steer and stop child chats                                              | Shipped            | unit          | no          |                                             |
+| CH-46 | Nandi supervises its child chats                                        | Shipped            | unit          | no          |                                             |
 | RN-01 | Run Detail page and header                                              | Shipped            | unit + ui-e2e | no          |                                             |
 | RN-02 | Overview tab: key results                                               | Shipped            | unit          | no          |                                             |
 | RN-03 | Timeline tab                                                            | Shipped            | unit          | no          |                                             |

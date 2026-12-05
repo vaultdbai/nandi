@@ -206,6 +206,19 @@ pub(super) async fn llm_step(
                 if delegation.offered && !tools.iter().any(|t| t.name == a2a::tool::NAME) {
                     tools.push(a2a::tool::spec());
                 }
+                // Supervising the child chats it starts (`a2a::supervise`)
+                if delegation.offered {
+                    for spec in a2a::supervise::parent_specs() {
+                        if !tools.iter().any(|t| t.name == spec.name) {
+                            tools.push(spec);
+                        }
+                    }
+                }
+                if skill.id == DEFAULT_AGENT
+                    && !tools.iter().any(|t| t.name == a2a::supervise::RUNS_LIST)
+                {
+                    tools.push(a2a::supervise::runs_list_spec());
+                }
                 // Nandi supervises: it sees the user's other agents
                 if delegation.offered && skill.id == DEFAULT_AGENT {
                     system.push_str(&a2a::tool::local_agents_section(&deps.store, &skill.id));
