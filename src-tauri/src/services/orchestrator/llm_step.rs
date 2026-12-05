@@ -276,6 +276,21 @@ pub(super) async fn llm_step(
             let mut tools = tool_search::step_tools(&ctx.run_id, tools);
             // After deferral: never hidden behind `tool_search`
             offer_ask_requester(slots, &ctx.run_id, &ctx.agent_id, &mut tools).await;
+            // Asking the person for a pilot it doesn't list, in their own
+            // chats only (`pilots::request`); never hidden behind `tool_search`
+            if !tools.iter().any(|t| t.name == pilots::request::NAME) {
+                if let Some(spec) = pilots::request::offered(
+                    &deps.bus.db,
+                    &deps.store,
+                    &skill.id,
+                    &ctx.conversation_id,
+                    run_source(deps, &ctx.run_id).await,
+                )
+                .await
+                {
+                    tools.push(spec);
+                }
+            }
             // The weekly retro's tools (on the host), in that run only,
             // never hidden behind `tool_search`
             if skill.id == DEFAULT_AGENT && is_retro_run(deps, &ctx.run_id).await {

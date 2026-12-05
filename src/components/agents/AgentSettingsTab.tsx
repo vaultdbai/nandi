@@ -6,6 +6,7 @@ import { AgentMemoryPanel } from '@/components/agent-console/AgentMemoryPanel'
 import { ConnectorsPanel } from '@/components/agent-console/ConnectorsPanel'
 import { DelegationPanel } from '@/components/agent-console/DelegationPanel'
 import { PermissionsPanel } from '@/components/agent-console/PermissionsPanel'
+import { AgentPilots } from './AgentPilots'
 import { AgentPolicies } from './AgentPolicies'
 import { AgentImageChooser } from './AgentImageChooser'
 import { AgentPagesLink } from './AgentPagesLink'
@@ -263,6 +264,10 @@ function SettingsForm({
           installed={readOnly}
           overridden={instructionsOverridden}
         />
+
+        <Section title={t('agentPage.pilots.title')}>
+          <AgentPilots agentId={agent.id} readOnly={readOnly} />
+        </Section>
 
         <Section
           title={t('agentPage.settings.permissions')}

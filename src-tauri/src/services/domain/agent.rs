@@ -836,6 +836,26 @@ impl Agent {
         Ok(added)
     }
 
+    /// Lists `pilot` in `pilots:` (Settings › Pilots, or an approved
+    /// `request_pilot`). `false`: it was listed already
+    pub fn add_pilot(&mut self, pilot: &str) -> DomainResult<bool> {
+        let added = self.capabilities.add_pilot(PilotRef::parse(pilot)?);
+        if added {
+            self.updated_at = SystemTime::now();
+        }
+        Ok(added)
+    }
+
+    /// Takes `pilot` out of `pilots:`, with its options. `false`: it wasn't
+    /// listed
+    pub fn remove_pilot(&mut self, pilot: &str) -> bool {
+        let removed = self.capabilities.remove_pilot(pilot);
+        if removed {
+            self.updated_at = SystemTime::now();
+        }
+        removed
+    }
+
     /// Lets the agent's `pilot` type a new secret by `name` (a site secret
     /// the user adds), stored under its keychain entry
     /// ([`super::capability::pilot_secret_ref`]), which is returned
@@ -1427,6 +1447,42 @@ Buy things.
         // Names are typed in capitals; only a listed pilot takes one
         assert!(agent.add_pilot_secret("browser", "acme").is_err());
         assert!(agent.add_pilot_secret("browser-headless", "X").is_err());
+    }
+
+    #[test]
+    fn pilots_are_added_and_removed_and_round_trip() {
+        let id = AgentId::parse("shopper").unwrap();
+        let mut agent = Agent::from_agent_md(
+            id.clone(),
+            "---
+name: Shopper
+pilots:
+  - id: browser
+    allow: [interact]
+---
+Buy things.
+",
+        )
+        .unwrap();
+        assert!(agent.add_pilot("browser-headless").unwrap());
+        assert!(!agent.add_pilot("browser").unwrap(), "listed already");
+        assert!(agent.add_pilot("../x").is_err());
+        let again = Agent::from_agent_md(id.clone(), &agent.to_agent_md()).unwrap();
+        let listed: Vec<&str> = again
+            .capabilities()
+            .pilots()
+            .iter()
+            .map(|p| p.as_str())
+            .collect();
+        assert_eq!(listed, ["browser", "browser-headless"]);
+        assert!(again.capabilities().pilot_options("browser").is_some());
+
+        // Removing drops its options too
+        assert!(agent.remove_pilot("browser"));
+        assert!(!agent.remove_pilot("browser"));
+        let again = Agent::from_agent_md(id, &agent.to_agent_md()).unwrap();
+        assert_eq!(again.capabilities().pilots().len(), 1);
+        assert!(again.capabilities().pilot_options("browser").is_none());
     }
 
     #[test]

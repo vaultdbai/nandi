@@ -274,6 +274,21 @@ pub(super) async fn run_call(
         _ if ctx.agent_id != STUDIO_AGENT_ID && playbooks::is_propose(&call.tool) => {
             playbooks::apply(&deps.store, &ctx.agent_id, &call.args)
         }
+        // A pilot the person let the agent use: agent.md and the grants,
+        // on the host (`pilots::request`)
+        _ if ctx.agent_id != STUDIO_AGENT_ID
+            && crate::services::pilots::request::is_request(&call.tool) =>
+        {
+            let state = app_state(deps);
+            crate::services::pilots::request::apply(
+                &deps.store,
+                &deps.bus.db,
+                state.as_ref(),
+                &ctx.agent_id,
+                &call.args,
+            )
+            .await
+        }
         // Playbooks (read-only): on the host, from the agent's `skills/`
         _ if ctx.agent_id != STUDIO_AGENT_ID && playbooks::is_playbook_tool(&call.tool) => {
             playbooks::call(&deps.store, &ctx.agent_id, &call.tool, &call.args)

@@ -183,6 +183,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             pilots::grant_pilot_capability,
             pilots::revoke_pilot_capability,
             pilots::agent_pilot_permissions,
+            pilots::agent_pilot_choices,
+            pilots::set_agent_pilot,
             pilots::set_pilot_secret,
             pilots::add_pilot_secret,
             pilots::clear_browser_profile,

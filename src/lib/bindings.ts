@@ -1279,6 +1279,28 @@ async agentPilotPermissions(agentId: string) : Promise<Result<AgentPilotPermissi
 }
 },
 /**
+ * Every pilot here, whether it's installed, and whether the agent lists it (Settings › Pilots)
+ */
+async agentPilotChoices(agentId: string) : Promise<Result<AgentPilotChoice[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("agent_pilot_choices", { agentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lists a pilot in the agent's agent.md and grants it, or (`false`) takes it out and revokes it
+ */
+async setAgentPilot(agentId: string, pilotId: string, listed: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_agent_pilot", { agentId, pilotId, listed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Saves (or, empty, removes) a pilot secret the agent's agent.md names
  */
 async setPilotSecret(agentId: string, pilotId: string, name: string, value: string) : Promise<Result<null, string>> {
@@ -5178,6 +5200,19 @@ avgDurationMs: number | null; costUsd: number;
  * Oldest first; the last cell is today
  */
 days: AgentDay[]; lastRunAt: number | null }
+/**
+ * One pilot of this computer's catalog, as an agent's Settings › Pilots
+ * shows it
+ */
+export type AgentPilotChoice = { pilotId: string; name: string; description: string; 
+/**
+ * Installed on this computer (through Nandi, or found)
+ */
+installed: boolean; 
+/**
+ * The agent's agent.md lists it
+ */
+listed: boolean }
 /**
  * What an agent may do with each pilot it declares (for the agent's
  * Permissions view).

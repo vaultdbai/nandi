@@ -345,6 +345,8 @@ pub(super) async fn drive_run(
             }
             // A proposed playbook always waits for the user
             playbooks::gate(&deps.store, agent_id, &mut meta.planned_calls);
+            // So does asking for a pilot (`pilots::request`)
+            crate::services::pilots::request::gate(agent_id, &mut meta.planned_calls);
             // So does an Inbox chat's decision (`inbox::tool`)
             inbox::tool::gate(&mut meta.planned_calls);
         }
