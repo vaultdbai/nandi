@@ -508,9 +508,13 @@ impl ConnectorRegistry {
             Ok(connector) => connector,
             Err(e) => {
                 self.set_error(&key, Some(e.clone()));
+                if decl.config.contains_key("package") {
+                    crate::services::problems::report(problem_report(decl, &e));
+                }
                 return Err(e);
             }
         };
+        crate::services::problems::clear_source(&problem_source(id));
         if self.is_running(&key) {
             // Started concurrently; keep the first one
             connector.shutdown().await;
@@ -1189,6 +1193,26 @@ pub async fn install_package(
     Ok(())
 }
 
+/// The problems record's source for connector `id`
+pub(crate) fn problem_source(id: &str) -> String {
+    format!("connector:{id}")
+}
+
+/// A package connector that didn't start, with the fix in plain words
+fn problem_report(decl: &ConnectorDecl, error: &str) -> crate::services::problems::Report {
+    let name = catalog::config_str(decl, "name").unwrap_or_else(|| decl.id.to_string());
+    let fix = if any_mcp::needs_sign_in(error) {
+        "Sign in again in Library › Installed."
+    } else {
+        "Check it again in Library › Installed (Check tools), or remove it."
+    };
+    crate::services::problems::Report::new(
+        problem_source(decl.id.as_str()),
+        crate::services::problems::ProblemCode::ConnectorFailed,
+        format!("The {name} connector didn't start: {error}. {fix}"),
+    )
+}
+
 /// Remembers which Claude Code server an added one came from
 /// (`config.package.import`), so Found in Claude Code shows it as added
 pub(crate) fn mark_imported(state: &AppState, id: &str, key: &str) -> Result<(), String> {
@@ -1249,6 +1273,7 @@ pub async fn remove_connector(state: &AppState, id: &str) -> Result<(), String> 
         let _ = state.secrets().delete(entry.as_str());
     }
     let _ = mcp_oauth::forget(id, state.secrets());
+    crate::services::problems::clear_source(&problem_source(id));
     for gone in state.grants().revoke_connector(id)? {
         crate::services::grants::record(state, "removed", &gone, Some("The connector was removed"));
     }

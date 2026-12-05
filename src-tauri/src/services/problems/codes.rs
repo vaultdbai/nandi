@@ -26,6 +26,9 @@ pub enum ProblemCode {
     /// An agent's own image (`image:`, `base_image:`) couldn't be pulled
     /// or layered; the message says what to change
     AgentImageFailed,
+    /// An installed or added MCP server didn't start; the message says
+    /// what to do (sign in again, check it, or remove it)
+    ConnectorFailed,
 }
 
 impl ProblemCode {
@@ -44,7 +47,8 @@ impl ProblemCode {
             | Self::WebServerFailed
             | Self::TriggerNotScheduled
             | Self::DockerStartFailed
-            | Self::AgentImageFailed => None,
+            | Self::AgentImageFailed
+            | Self::ConnectorFailed => None,
         }
     }
 

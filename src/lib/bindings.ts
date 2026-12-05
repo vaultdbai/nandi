@@ -8929,7 +8929,12 @@ export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePull
  * An agent's own image (`image:`, `base_image:`) couldn't be pulled
  * or layered; the message says what to change
  */
-"agentImageFailed"
+"agentImageFailed" | 
+/**
+ * An installed or added MCP server didn't start; the message says
+ * what to do (sign in again, check it, or remove it)
+ */
+"connectorFailed"
 /**
  * Title, department and manager, each only when the directory has it
  */

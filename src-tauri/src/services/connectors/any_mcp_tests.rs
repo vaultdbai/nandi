@@ -425,3 +425,34 @@ async fn mcp_json_in_a_shared_folder_is_found() {
     assert!(!serde_json::to_string(db).unwrap().contains("user:pw"));
     state.shutdown();
 }
+
+#[test]
+fn a_failed_server_is_a_problem_with_a_fix() {
+    let manifest = crate::services::domain::ConnectorManifest::from_yaml(
+        "connectors:
+  - id: tickets
+    kind: mcp
+    config:
+      name: Tickets
+      url: https://mcp.tickets.example/mcp
+      package: {version: 0.1.0, source: local}
+",
+    )
+    .unwrap();
+    let decl = manifest.get("tickets").unwrap();
+    let problems = crate::services::problems::Problems::new();
+    problems.report(super::super::problem_report(
+        decl,
+        "Not signed in to 'tickets': Not signed in",
+    ));
+    let listed = problems.list();
+    assert_eq!(listed[0].source, "connector:tickets");
+    assert!(
+        listed[0].message.contains("Sign in again"),
+        "{}",
+        listed[0].message
+    );
+    let problems = crate::services::problems::Problems::new();
+    problems.report(super::super::problem_report(decl, "connection refused"));
+    assert!(problems.list()[0].message.contains("Check it again"));
+}

@@ -580,6 +580,7 @@ pub async fn poll_sign_in(state: &AppState, id: &str) -> Result<bool, String> {
             registry.stop(id).await;
         }
         super::lock(&registry.stopped).remove(id);
+        crate::services::problems::clear_source(&super::problem_source(id));
         crate::services::events::emit(state.bus(), &super::ConnectorsChanged {});
     }
     Ok(done)

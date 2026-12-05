@@ -21,6 +21,7 @@ import {
   useFoundServers,
   useFoundServersOffered,
   useMcpSignIn,
+  useConnectorGrants,
   useRegistryConnectors,
   useRemoveConnector,
 } from '@/hooks/useConnectorHub'
@@ -35,6 +36,12 @@ import { AddMcpServerDialog } from './AddMcpServerDialog'
 import { FindInClaudeCodeButton, FoundCard } from './FoundInClaudeCode'
 import { foundToShow } from './found-servers-model'
 import { reviewOfInstalled } from './add-server-model'
+import {
+  grantedAgents,
+  serverStatus,
+  toolCounts,
+  type ServerStatus,
+} from './server-status-model'
 import { PublishConnectorDialog } from './PublishConnectorDialog'
 
 /**
@@ -260,6 +267,51 @@ function InstalledList({ search }: { search: string }) {
   )
 }
 
+const STATUS_BADGE: Record<
+  ServerStatus,
+  'secondary' | 'outline' | 'destructive'
+> = {
+  ready: 'secondary',
+  needsSignIn: 'outline',
+  failing: 'destructive',
+}
+
+/** Status, tools and the agents granted it, for one installed server */
+function ServerFacts({ connector }: { connector: ConnectorDetails }) {
+  const { t } = useTranslation()
+  const grants = useConnectorGrants()
+  const status = serverStatus(connector)
+  const counts = toolCounts(connector)
+  const agents = grantedAgents(grants.data ?? [], connector.id)
+  return (
+    <div className="space-y-1 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge
+          variant={STATUS_BADGE[status]}
+          data-testid={`server-status-${connector.id}`}
+        >
+          {t(`serverStatus.${status}`)}
+        </Badge>
+        <span>
+          {counts.read + counts.write === 0
+            ? t('serverStatus.noTools')
+            : t('serverStatus.tools', counts)}
+        </span>
+      </div>
+      <p>
+        {agents.length === 0
+          ? t('serverStatus.noAgents')
+          : t('serverStatus.agents', { agents: agents.join(', ') })}
+      </p>
+      {status === 'failing' && (
+        <p className="break-words text-destructive">
+          {connector.status.error} {t('serverStatus.fix')}
+        </p>
+      )}
+    </div>
+  )
+}
+
 function InstalledCard({
   connector,
   onPublish,
@@ -307,6 +359,7 @@ function InstalledCard({
       <p className="line-clamp-2 text-sm text-muted-foreground">
         {connector.description}
       </p>
+      <ServerFacts connector={connector} />
       {signIn.waiting && (
         <p className="text-xs text-muted-foreground">
           {t('serverStatus.signingIn')}
