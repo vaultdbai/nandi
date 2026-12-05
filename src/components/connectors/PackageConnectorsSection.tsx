@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plug, Plus } from 'lucide-react'
 import { toast } from 'sonner'
@@ -18,17 +18,21 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
+  useFoundServers,
+  useFoundServersOffered,
   useRegistryConnectors,
   useRemoveConnector,
 } from '@/hooks/useConnectorHub'
 import { useConnectors, type ConnectorDetails } from '@/hooks/useConnectors'
-import type { ConnectorEntry } from '@/lib/bindings'
+import type { ConnectorEntry, McpServerInput } from '@/lib/bindings'
 import {
   ConnectorConsentDialog,
   type ConsentTarget,
 } from './ConnectorConsentDialog'
 import { entryState, filterEntries } from './consent-model'
 import { AddMcpServerDialog } from './AddMcpServerDialog'
+import { FindInClaudeCodeButton, FoundCard } from './FoundInClaudeCode'
+import { foundToShow } from './found-servers-model'
 import { PublishConnectorDialog } from './PublishConnectorDialog'
 
 /**
@@ -159,17 +163,45 @@ function RegistryCard({
   )
 }
 
-/** Installed and added MCP servers, and Add MCP server */
+/**
+ * Installed, added and found MCP servers in one list. Found ones (from
+ * Claude Code) show on the first open with something to review, and
+ * whenever the person asks; each is inactive until reviewed.
+ */
 function InstalledList({ search }: { search: string }) {
   const { t } = useTranslation()
   const connectors = useConnectors()
+  const found = useFoundServers(true)
+  const markOffered = useFoundServersOffered().mutate
   const [publishing, setPublishing] = useState<ConnectorDetails | null>(null)
   const [adding, setAdding] = useState(false)
+  const [review, setReview] = useState<McpServerInput | null>(null)
+  const [asked, setAsked] = useState(false)
   const query = search.trim().toLowerCase()
   const matches = (name: string) => !query || name.toLowerCase().includes(query)
   const packages = (connectors.data ?? []).filter(
     connector => connector.package && matches(connector.name)
   )
+  const added = (connectors.data ?? []).flatMap(
+    connector => connector.package?.importedFrom ?? []
+  )
+  const toReview = foundToShow(found.data?.servers ?? [], added)
+  // The first open with something to review offers them once by itself
+  const offerNow = found.data?.offer === true && toReview.length > 0
+  useEffect(() => {
+    if (offerNow) markOffered()
+  }, [offerNow, markOffered])
+  const foundShown =
+    asked || offerNow ? toReview.filter(server => matches(server.name)) : []
+
+  const findAgain = () => {
+    setAsked(true)
+    void found.refetch().then(result => {
+      const count = foundToShow(result.data?.servers ?? []).length
+      if (count === 0) toast.info(t('foundServers.none'))
+    })
+  }
+
   if (connectors.isPending) return <Skeleton className="h-24 rounded-xl" />
   return (
     <>
@@ -178,8 +210,14 @@ function InstalledList({ search }: { search: string }) {
           <Plus />
           {t('addServer.button')}
         </Button>
+        <FindInClaudeCodeButton onClick={findAgain} />
       </div>
-      {packages.length === 0 ? (
+      {foundShown.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t('foundServers.description')}
+        </p>
+      )}
+      {packages.length === 0 && foundShown.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {t('packageConnectors.noneInstalled')}
         </p>
@@ -192,6 +230,13 @@ function InstalledList({ search }: { search: string }) {
               onPublish={() => setPublishing(connector)}
             />
           ))}
+          {foundShown.map(server => (
+            <FoundCard
+              key={server.key}
+              server={server}
+              onReview={() => setReview(server.review)}
+            />
+          ))}
         </SectionGrid>
       )}
       <PublishConnectorDialog
@@ -199,9 +244,14 @@ function InstalledList({ search }: { search: string }) {
         onOpenChange={open => !open && setPublishing(null)}
       />
       <AddMcpServerDialog
-        open={adding}
-        review={null}
-        onOpenChange={setAdding}
+        open={adding || review !== null}
+        review={review}
+        onOpenChange={open => {
+          if (!open) {
+            setAdding(false)
+            setReview(null)
+          }
+        }}
       />
     </>
   )

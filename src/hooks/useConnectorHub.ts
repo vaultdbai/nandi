@@ -187,3 +187,20 @@ export function useAddMcpServer() {
     { invalidates: connectorsQueryKeys.all }
   )
 }
+
+export const foundServersKey = ['claude-code-servers'] as const
+
+/** MCP servers in Claude Code's settings: names only, nothing runs */
+export function useFoundServers(enabled: boolean) {
+  return useClientQuery(foundServersKey, () => client.findClaudeMcpServers(), {
+    enabled,
+    // `offer` stays as it was when the view opened, so the offered list
+    // doesn't vanish while the person looks at it
+    refetchOnWindowFocus: false,
+  })
+}
+
+/** The connectors view offered the found servers once (the button stays) */
+export function useFoundServersOffered() {
+  return useClientMutation(() => client.claudeMcpServersOffered())
+}
