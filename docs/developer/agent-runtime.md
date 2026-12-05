@@ -120,7 +120,7 @@ loop:
   post_turn × N, in reverse ─▶ continue_with? append it and loop : (text-only? completed)
 ```
 
-**Pipeline order** (`register_default_middlewares`): `turn_limit`, `cost_cap`, `token_cap` (always), `memory` (unless `memory_disabled`), `compaction`, `finish_check` and `verify_on_stop` (when enabled), `plan_first` (when enabled), `read_only` (when declared). See [Run plans](#run-plans). Studio, and agent IDs with no definition, keep only the three built-in limits, since the others work on an agent folder.
+**Pipeline order** (`register_default_middlewares`): `turn_limit`, `cost_cap`, `token_cap`, `token_budget` (always), `memory` (unless `memory_disabled`), `compaction`, `finish_check` and `verify_on_stop` (when enabled), `plan_first` (when enabled), `read_only` (when declared). See [Run plans](#run-plans). Studio, and agent IDs with no definition, keep only the four built-in limits, since the others work on an agent folder.
 
 **agent.md keys** (unknown frontmatter, read from `Agent::extra()`; an invalid value logs a warning and takes its default):
 
@@ -129,6 +129,8 @@ loop:
 | `middlewares`     | not declared: `verify_on_stop`, `compaction`, `plan_first`, `finish_check`     | `[]` disables them; `[read_only]` is plan mode              |
 | `max_turns`       | 50                                                                             | Steps per run (a positive integer)                          |
 | `max_cost_usd`    | 5.0                                                                            | Stops once the run's summed `cost_usd` passes it            |
+| `max_run_tokens`  | Settings' `budget.run_tokens` (5,000,000)                                      | The run's token cap ([Budget caps](#budget-caps))           |
+| `max_tree_tokens` | Settings' `budget.tree_tokens` (10,000,000)                                    | The tree's token cap                                        |
 | `compaction`      | `{ trigger_tokens: null, preserve_recent_percent: 30, iterative_merge: true }` | Each key falls back on its own; `null`: window minus buffer |
 | `memory_disabled` | false                                                                          |                                                             |
 
@@ -144,6 +146,21 @@ loop:
 **Plan mode** (`read_only`) blocks `write_file`, `edit_file`, `create_file`, `append_file`, `delete_file`, `remove_file`, `move_file`, `rename_file`, `copy_file`, `make_dir`, `apply_patch`, `shell`, and `run_command`, matched after any connector prefix (`filesystem__write_file`). A blocked call is recorded with the error result "Blocked by plan mode (read-only): …" so the model reads why; it's never offered for approval.
 
 **Limits.** `turn_limit` aborts before step `max_turns` (a run takes at most `max_turns` steps; this replaced the old fixed 25-step cap), `cost_cap` once the cost is over `max_cost_usd`, and `token_cap` once the estimate is over the context window (a hard stop; compaction normally starts a child run well before).
+
+### Budget caps
+
+`orchestrator/budget.rs`. A token limit per run and per tree (a run and every child chat under it), checked before each model call from the usage runs already record (`runs.input_tokens + output_tokens`). Serves trust: a runaway run can't spend without the person.
+
+| Cap  | Counts                                                                                                              | Set by                                                                   |
+| ---- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| run  | the run and the runs it was compacted from (`parent_run_id` chain)                                                  | agent.md `max_run_tokens`, else `settings.yaml` `budget.run_tokens` (5M) |
+| tree | the root (`budget::tree_root`: up through `delegations.child_conversation_id`) and every run under it (`tree_runs`) | agent.md `max_tree_tokens`, else `budget.tree_tokens` (10M)              |
+
+- `drive_run` loads `budget::usage` into `TurnContext::budget` before the `pre_turn`s. `TokenBudgetMiddleware` returns `PauseForApproval` once used ≥ cap + allowed.
+- The wait is the normal middleware pause (`continue_run`, call `pause:<run>:<step>:token_budget`), so it is durable, in the Inbox and on the run, and survives a restart. `pause_details` adds `{ scope, used, limit, costUsd, allowTokens }` to its args; `costUsd` is the summed `cost_usd` (null when no price is known: the card then shows tokens only).
+- The person answers with `answer_budget_wait(approval_id, allow_tokens)`: a number is written to the approval's `args.allowTokens` (`budget::set_allowance`) and then approved; `null` rejects, so the run ends "… (not approved)". An expired wait ends it too.
+- Allowances are read back from the approved waits themselves (`budget::allowed`): one allowance raises that run's cap and its tree's. No table of its own: the approval is the record of who allowed how much.
+- Harness runs (`runtime:` other than native) don't pass through the pipeline, so the caps don't cover them yet.
 
 **Compaction seam.** A `pre_turn` that replaces `ctx.run_id` (compaction's child run) makes the child task return `RunEnd::ContinuedIn(new_id)`. The orchestrator moves its current turn to the child run (so the queue keeps waiting and Approve/Cancel target the child) and starts executing it. The middleware must persist the child run as `running` and end the parent itself (e.g. as `compacted`).
 

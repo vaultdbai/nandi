@@ -3,9 +3,50 @@ import {
   approvalClock,
   approvalSource,
   approvalSummary,
+  budgetWait,
   delegateWho,
   minutes,
 } from './approval-model'
+
+describe('budgetWait', () => {
+  const args = {
+    middleware: 'token_budget',
+    reason: 'This run used 150 tokens of 100.',
+    scope: 'tree',
+    used: 1500,
+    limit: 1000,
+    costUsd: 0.25,
+    allowTokens: 500,
+  }
+
+  it('reads a budget wait and its numbers', () => {
+    expect(budgetWait('continue_run', args)).toEqual({
+      scope: 'tree',
+      used: 1500,
+      limit: 1000,
+      costUsd: 0.25,
+      allowTokens: 500,
+    })
+    expect(
+      budgetWait('continue_run', { ...args, costUsd: null, allowTokens: 0 })
+    ).toMatchObject({ costUsd: null, allowTokens: 1 })
+  })
+
+  it('is nothing for other pauses and tools', () => {
+    expect(budgetWait('continue_run', { reason: 'Spend $5?' })).toBeNull()
+    expect(budgetWait('shell', args)).toBeNull()
+    expect(
+      budgetWait('continue_run', { middleware: 'token_budget' })
+    ).toBeNull()
+  })
+
+  it('says used of limit in the summary', () => {
+    expect(approvalSummary('continue_run', args)).toEqual({
+      key: 'budgetTree',
+      values: { used: '1,500', limit: '1,000' },
+    })
+  })
+})
 
 describe('approvalSummary', () => {
   it.each([

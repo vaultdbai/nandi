@@ -28,6 +28,8 @@ export interface ApprovalSummary {
     | 'startRequest'
     | 'saveArtifact'
     | 'pause'
+    | 'budgetRun'
+    | 'budgetTree'
     | 'useKey'
     | 'signIn'
     | 'postReview'
@@ -139,6 +141,45 @@ const SAVE_ARTIFACT_TOOL = 'nandi_save_artifact'
 
 /** The pause a middleware asks for (`orchestrator::PAUSE_TOOL`) */
 const PAUSE_TOOL = 'continue_run'
+/** The budget caps' pause (`orchestrator::budget::TOKEN_BUDGET`) */
+const TOKEN_BUDGET = 'token_budget'
+
+/** A run waiting at its token cap: which cap, used, limit, cost, offer */
+export interface BudgetWait {
+  scope: 'run' | 'tree'
+  used: number
+  limit: number
+  /** When the model's price is known */
+  costUsd: number | null
+  /** The allowance offered first */
+  allowTokens: number
+}
+
+/** The budget wait an approval is, if it is one */
+export function budgetWait(tool: string, args: Args): BudgetWait | null {
+  if (tool !== PAUSE_TOOL || typeof args !== 'object' || args === null) {
+    return null
+  }
+  const record = args as Record<string, unknown>
+  if (record.middleware !== TOKEN_BUDGET) return null
+  const num = (value: unknown) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null
+  const used = num(record.used)
+  const limit = num(record.limit)
+  if (used === null || limit === null) return null
+  return {
+    scope: record.scope === 'tree' ? 'tree' : 'run',
+    used,
+    limit,
+    costUsd: num(record.costUsd),
+    allowTokens: Math.max(1, Math.round(num(record.allowTokens) ?? limit / 2)),
+  }
+}
+
+/** A token count in the reader's own digits and separators */
+export function formatTokens(tokens: number, locale?: string): string {
+  return new Intl.NumberFormat(locale).format(tokens)
+}
 /** Longest argument shown in the sentence; the JSON has the rest */
 const MAX_VALUE_CHARS = 120
 
@@ -211,8 +252,19 @@ export function approvalSummary(tool: string, args: Args): ApprovalSummary {
         },
       }
     }
-    case PAUSE_TOOL:
+    case PAUSE_TOOL: {
+      const wait = budgetWait(tool, args)
+      if (wait) {
+        return {
+          key: wait.scope === 'tree' ? 'budgetTree' : 'budgetRun',
+          values: {
+            used: formatTokens(wait.used),
+            limit: formatTokens(wait.limit),
+          },
+        }
+      }
       return { key: 'pause', values: { reason: value('reason') } }
+    }
     case LOCK_BOX_SIGN_IN_TOOL:
       return {
         key: 'signIn',

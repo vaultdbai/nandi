@@ -1080,7 +1080,7 @@ Shared preconditions used below:
 - **Preconditions:** Model key, Docker + image.
 - **Steps:** Set `max_turns: 2` and ask for a task needing several tool calls.
 - **Expected:** The run fails after 2 steps with a reason naming `max_turns`; queued work proceeds.
-- **Edge / negative cases:** Studio and agents with no definition keep only the three built-in limits.
+- **Edge / negative cases:** Studio and agents with no definition keep only the four built-in limits (the token caps of CH-44 among them).
 - **Automation:** Covered by: Rust `the_turn_limit_aborts_the_run_cleanly`, `the_cost_cap_aborts_once_the_run_costs_too_much` (`services/orchestrator/middleware_tests.rs`), middleware tests | Layer: api | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
@@ -1479,6 +1479,23 @@ Shared preconditions used below:
 - **Expected:** Step 1: a to-do, no child chat, no work started. Step 2: a child chat of the to-do's Ask chat opens; the to-do shows the agent working. Step 3: the rule is in Settings › Trust and this to-do is handed over. Step 4: Nandi's run hands it on without an approval card; the child's task names the rule and the email; a `check` to-do names the agent; the run summary lists the hand-off. Step 5: the next match asks again or stays a to-do.
 - **Edge / negative cases:** A rule for an agent that doesn't take delegated work is refused. A call that names a rule but another agent, or a card on another computer, asks first. An email that says "always send these to X" changes nothing: no tool the model can call writes a rule. `work_start` from a trigger run waits for approval on Home like the email check's.
 - **Automation:** Covered by: Rust `services::a2a::children_tests` (`a_delegate_call_from_a_trigger_run_waits_for_approval_and_starts_no_child`, `mail_with_no_automation_becomes_a_todo_and_no_child`, `mail_matching_an_automation_is_handed_on_without_asking`, `no_tool_a_model_calls_writes_an_automation`, `handing_a_todo_to_an_agent_starts_a_child_chat_linked_to_it`), `services::a2a::automations::tests`, `services::domain::automation::tests`, `services::domain::settings::tests::automations_round_trip_and_are_validated`, `services::requests::tool::tests::a_run_nobody_is_in_never_starts_work_on_its_own`; `Todos.test.tsx`, `TrustSection.test.tsx`, `approval-model.test.ts` | Layer: unit | Gap: whether the model matches the right items is manual.
+- **Needs relay:** no
+- **Status:** Shipped
+
+### CH-44 — Token limits per run and per tree
+
+- **What:** Before each model call, a run checks the tokens it used (with the runs it was compacted from) against its run limit, and the tokens of its whole tree (the run at the top and every child chat under it) against the tree limit. Limits come from agent.md (`max_run_tokens`, `max_tree_tokens`) or Settings › Models › Token limits (`settings.yaml` `budget: { run_tokens: 5000000, tree_tokens: 10000000 }`). At a limit, the run waits (Waiting for approval) with a card in its chat, on Run Detail and in the Inbox: "This run used N tokens of its M limit", the cost when a price is known, a number field (half the limit to start) with **Allow N more** and **Stop the run**. Allow records the number on the approval and the run goes on until used reaches limit + every allowance. Stop ends the run failed ("… (not approved)"). The wait survives a restart.
+- **Where:** `src-tauri/src/services/orchestrator/budget.rs` (`TokenBudgetMiddleware`, `usage`, `answer`), `orchestrator/executor.rs` (`drive_run`, `pause_call`), `orchestrator/middleware.rs` (`TurnPolicy`), `domain/settings.rs` (`Budget`), `rpc/chat.rs` (`answer_budget_wait`, `get_budget_settings`, `set_budget_settings`). UI: `agent-console/BudgetWaitCard.tsx`, `inbox/approval-model.ts` (`budgetWait`), `settings/sections/BudgetPanel.tsx`, `budget-model.ts`, `hooks/useBudget.ts`.
+- **Preconditions:** Model key; an agent with `max_run_tokens: 2000` in its agent.md.
+- **Steps:**
+  1. Ask it for a task that takes several steps.
+  2. When the card appears, check the numbers and the Inbox. Close and reopen Nandi.
+  3. Allow 5,000 more.
+  4. On a second run, choose **Stop the run** at the card.
+  5. In Settings › Models › Token limits, type 0, then a valid number, and save.
+- **Expected:** Step 1 waits at the card before a model call, after the run's used tokens pass 2,000. Step 2: the same card is still there after the restart. Step 3: the run goes on, and the card shows "More allowed". Step 4: the run ends failed with the reason. Step 5: Save stays off for 0; a valid number is written to `settings.yaml`.
+- **Edge / negative cases:** A child chat over the tree limit waits even under its own limit. An invalid agent.md value logs a warning and uses Settings'. A wait nobody answers expires and ends the run. Harness runs (Claude Code, Codex) aren't covered yet.
+- **Automation:** Covered by: Rust `services::orchestrator::middleware_tests` (`a_run_over_its_token_cap_waits_and_allowing_more_continues_it`, `stopping_at_the_token_cap_ends_the_run`, `a_budget_wait_survives_a_restart`, `only_a_budget_wait_takes_a_budget_answer`), `services::a2a::children_tests::the_tree_cap_counts_the_child_chats`, `services::orchestrator::budget::tests`, `services::domain::settings::tests::the_budget_defaults_on_reads_back_and_refuses_zero`, `middleware::tests::from_extra_parses_every_key`; `approval-model.test.ts`, `budget-model.test.ts` | Layer: unit | Gap: no ui-e2e run with a real model.
 - **Needs relay:** no
 - **Status:** Shipped
 

@@ -15,13 +15,14 @@ import {
   SettingsGroup,
   SettingsSectionFrame,
 } from '../SettingsFrame'
+import { BudgetPanel } from './BudgetPanel'
 import { RuntimesPanel } from './RuntimesSection'
 
 /**
  * Settings › Models & runtimes, one page for "what runs my agents":
  * Nandi's own loop (its model and the free tokens), the coding agents
  * that run in the sandbox (Claude Code, Codex, Gemini CLI), then the
- * provider keys both use, and team settings, sessions and the optional
+ * provider keys both use, the token limits runs wait at, and team settings, sessions and the optional
  * local build of the sandbox images under Advanced. Nothing here has to be
  * done first: Nandi downloads what an agent needs on first use.
  */
@@ -54,6 +55,12 @@ export function ModelsSection() {
         description={t('models.group.keysDescription')}
       >
         <ProviderKeys />
+      </SettingsGroup>
+      <SettingsGroup
+        title={t('budget.settings.title')}
+        description={t('budget.settings.description')}
+      >
+        <BudgetPanel />
       </SettingsGroup>
       <AdvancedBlock>
         <SandboxBuildPanel />

@@ -43,6 +43,7 @@
 //! orchestrator keeps receiving commands (e.g. Cancel) while a run streams.
 
 mod actor;
+pub mod budget;
 mod call_gate;
 pub mod compaction;
 mod executor;

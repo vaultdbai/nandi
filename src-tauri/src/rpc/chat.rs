@@ -4,6 +4,7 @@ use crate::model::{
     ApprovalDecision, ChatMessage, ChatSummary, PendingApproval, StudioConversationSummary,
 };
 use crate::services::chat::{self, SendMessageResult};
+use crate::services::orchestrator::budget::{self, BudgetSettings};
 use crate::services::people_ask::{self, AskTarget};
 use crate::services::pilots::handover::HandOverAnswer;
 use crate::services::stop::{self, StopOutcome};
@@ -30,6 +31,15 @@ super::commands! {
     /// Answers a browser hand-over, whichever agent's: done, skipped, or
     /// changed (with the text that went out)
     fn answer_hand_over(state, approval_id: String, answer: HandOverAnswer) -> () => chat::answer_hand_over(&state, approval_id, answer).await;
+
+    /// Answers a run's budget wait: allow `allow_tokens` more tokens, or stop the run (null)
+    fn answer_budget_wait(state, approval_id: String, allow_tokens: Option<u32>) -> () => budget::answer(&state, approval_id, allow_tokens).await;
+
+    /// The token caps runs get unless their agent.md sets its own
+    fn get_budget_settings(state) -> BudgetSettings => Ok(budget::settings(&state));
+
+    /// Saves the token caps (settings.yaml)
+    fn set_budget_settings(state, caps: BudgetSettings) -> () => budget::save_settings(&state, caps).await;
 
     /// Every pending tool approval, oldest first, with when each expires
     fn list_pending_approvals(state) -> Vec<PendingApproval> => chat::list_pending_approvals(&state).await;

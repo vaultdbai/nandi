@@ -13,6 +13,8 @@ What changed in each Nandi release, grouped by what you notice. The release note
 - **Show results as a web page.** Ask an agent to show its results as a page. It writes the page and gives you a link on this computer, or opens it in its browser. Pages are read-only and can't reach the internet. Settings › Image has **Open its pages**.
 - **Hand work on for good.** On a to-do, **Always hand work like this…** sends that kind of work from mail, the calendar or the mail check to the agent you choose, without asking each time. Everything else stays a to-do for you. A to-do you hand to another agent now opens as a child chat of the to-do. Settings › Trust lists these rules and removes them.
 
+- **Token limits.** A run that has used 5 million tokens, or a run and its child chats that used 10 million together, now waits for you before its next model call: allow more tokens, or stop it. The card shows the cost when the model's price is known, sits in the chat and the Inbox, and survives closing Nandi. Change the limits in Settings › Models › Token limits, or per agent with `max_run_tokens` and `max_tree_tokens` in its agent.md.
+
 ### Changed
 
 - Nandi now speaks Latin American Spanish, next to English, French, Arabic and Japanese.

@@ -276,6 +276,19 @@ export async function answerHandOver(
   return true
 }
 
+/** Answers a run's budget wait: allow `tokens` more, or stop it (null) */
+export async function answerBudgetWait(
+  approvalId: string,
+  tokens: number | null
+): Promise<boolean> {
+  const result = await client.answerBudgetWait(approvalId, tokens)
+  if (result.status === 'error') {
+    toast.error(result.error)
+    return false
+  }
+  return true
+}
+
 /**
  * `@Sam …` or `@Finance …`: the ask to a person or group, kept in the chat
  * (`conversationId`, or a new Nandi chat) with a card for each

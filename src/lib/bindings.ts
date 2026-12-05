@@ -451,6 +451,39 @@ async answerHandOver(approvalId: string, answer: HandOverAnswer) : Promise<Resul
 }
 },
 /**
+ * Answers a run's budget wait: allow `allow_tokens` more tokens, or stop the run (null)
+ */
+async answerBudgetWait(approvalId: string, allowTokens: number | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("answer_budget_wait", { approvalId, allowTokens }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The token caps runs get unless their agent.md sets its own
+ */
+async getBudgetSettings() : Promise<Result<BudgetSettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_budget_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Saves the token caps (settings.yaml)
+ */
+async setBudgetSettings(caps: BudgetSettings) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_budget_settings", { caps }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Every pending tool approval, oldest first, with when each expires
  */
 async listPendingApprovals() : Promise<Result<PendingApproval[], string>> {
@@ -5855,6 +5888,10 @@ export type BlockerWho = "me" | "them" | "nobody"
  * A browser type with its own shared profile
  */
 export type BrowserKind = "chrome" | "edge"
+/**
+ * The token caps, as Settings shows and sets them
+ */
+export type BudgetSettings = { runTokens: number; treeTokens: number }
 /**
  * One account's calendar check, for its row in Settings › Email
  */

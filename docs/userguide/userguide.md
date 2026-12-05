@@ -442,11 +442,14 @@ Recent releases add a few behaviours you control from `agent.md`:
 ```yaml
 max_turns: 50 # stop the run after this many steps (default 50)
 max_cost_usd: 5.0 # stop once the run has cost this much (default $5)
+max_run_tokens: 5000000 # wait for you once one run used this many tokens (default: Settings)
+max_tree_tokens: 10000000 # the same for a run and all its child chats together
 middlewares: [verify_on_stop, compaction, plan_first, finish_check] # the default; [] turns them off
 memory_disabled: false # true: no memory.md for this agent
 ```
 
 - **Limits.** A run that hits `max_turns` or `max_cost_usd` is stopped, and the reason shows in the run. Lower `max_cost_usd` on agents that run unattended.
+- **Token limits.** Before each model call, Nandi checks how many tokens the run has used, and the run with all its child chats. When one reaches its limit, the run waits for you, in the chat and in the Inbox: "This run used 5,000,123 tokens of its 5,000,000 limit", with the cost when the model's price is known. Type how many more tokens to allow and choose **Allow**, or **Stop the run**. The wait survives closing Nandi. Set the limits for every agent in **Settings › Models › Token limits** (5 million per run and 10 million per run with its child chats by default, so normal use never meets them), or per agent with `max_run_tokens` and `max_tree_tokens`.
 - **Memory.** After a run, the agent may save up to three durable facts ("the user's repo uses pnpm") to `memory.md` in its folder, and memory is loaded into its prompt on later runs. It's a file in your repo like everything else; review and edit it in the agent's **Memory** tab. Turn it off with `memory_disabled: true` or the tab's switch.
 - **Verify on stop.** If an agent wrote files and is about to finish without checking them (running tests, a type check, re-reading the file), it gets one nudge to verify first. It's a heuristic; firings are logged to `~/.nandi/local/logs/verify.log`.
 - **Compaction.** When a long run nears the model's context window, it ends as **compacted** and a continuation run picks up from a summary plus the most recent steps. The run detail links the two ("continued from").

@@ -25,6 +25,7 @@ import {
   approvalPlan,
   approvalSource,
   approvalSummary,
+  budgetWait,
   delegateWho,
   isHandOver,
   minutes,
@@ -47,6 +48,7 @@ import { AccessRequestCard } from '@/components/connectors/AccessRequestCard'
 import { parseKnowMeProposal } from '@/components/knowme/knowme-model'
 import { KnowMeProposalCard } from '@/components/knowme/KnowMeProposalCard'
 import { formatJson } from './format-json'
+import { BudgetWaitCard } from './BudgetWaitCard'
 import { HandOverCard } from './HandOverCard'
 import { parsePlaybookProposal } from './playbook-proposal-model'
 import { PlaybookProposalPreview } from './PlaybookProposalPreview'
@@ -89,6 +91,19 @@ export function ApprovalRequestCard(props: ApprovalRequestCardProps) {
     return (
       <HandOverCard
         message={message}
+        agentName={props.agentName}
+        canAnswer={props.onDecide !== undefined}
+        className={props.className}
+      />
+    )
+  }
+  // A token cap: allow N more, or stop
+  const budget = budgetWait(message.tool, message.args)
+  if (budget) {
+    return (
+      <BudgetWaitCard
+        message={message}
+        wait={budget}
         agentName={props.agentName}
         canAnswer={props.onDecide !== undefined}
         className={props.className}

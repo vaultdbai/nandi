@@ -410,6 +410,69 @@ async fn a_childs_approval_is_its_own_and_leaves_the_parents_agent_free() {
     state.shutdown();
 }
 
+/// The budget's tree cap: a parent and its child chats count together
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_tree_cap_counts_the_child_chats() {
+    use crate::services::orchestrator::budget::{self, TokenBudgetMiddleware};
+    use crate::services::orchestrator::middleware::{
+        MiddlewareDecision, TurnContext, TurnMiddleware,
+    };
+
+    let state = AppState::for_tests(vec![]);
+    scripts(
+        &state,
+        json!({
+            "lead": delegating(vec![delegate("summarize", "the paper", None)]),
+            "papers": needs_approval(),
+        }),
+    )
+    .await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    let lead = lead_waits(&state, "Go").await;
+    let chat = child_chats(&state, &db::agent_conversation_id("lead"))
+        .await
+        .remove(0);
+    let child = child_run(&state, &chat).await;
+    let (lead_id, child_id) = (lead.clone(), child.id.clone());
+    let (lead_usage, child_usage) = state
+        .db()
+        .call(move |conn| {
+            db::add_run_usage(conn, &lead_id, "deepseek:x", 60, 40, None)?;
+            db::add_run_usage(conn, &child_id, "deepseek:x", 500, 100, Some(0.5))?;
+            Ok((
+                budget::usage(conn, &lead_id)?,
+                budget::usage(conn, &child_id)?,
+            ))
+        })
+        .await
+        .unwrap();
+    // Each run counts itself; the tree counts both, from either end
+    assert_eq!((lead_usage.run_used, lead_usage.tree_used), (100, 700));
+    assert_eq!((child_usage.run_used, child_usage.tree_used), (600, 700));
+    assert_eq!(child_usage.tree_cost, Some(0.5));
+
+    // Under its own cap, over the tree's: the child waits on the tree
+    let caps = TokenBudgetMiddleware {
+        run_tokens: 1_000,
+        tree_tokens: 650,
+    };
+    let mut turn = TurnContext {
+        budget: child_usage,
+        ..TurnContext::default()
+    };
+    let decision = caps.pre_turn(&mut turn).await.unwrap();
+    let MiddlewareDecision::PauseForApproval(reason) = decision else {
+        panic!("expected a wait, got {decision:?}");
+    };
+    assert!(
+        reason.contains("its child chats used 700 tokens of 650"),
+        "{reason}"
+    );
+    assert_eq!(caps.pause_details(&turn)["scope"], "tree");
+    state.shutdown();
+}
+
 /// What a trigger or a check read is untrusted: handing work on from
 /// such a run asks first, even for an agent whose agent.md lets it
 /// delegate without asking, and no child starts before the yes
