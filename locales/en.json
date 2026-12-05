@@ -346,6 +346,8 @@
   "inbox.todo.always.body": "Nandi hands work like this to the agent you choose, without asking each time. The agent still asks before it sends, pays or posts. Remove it any time in Settings › Trust.",
   "inbox.todo.always.work": "Work like",
   "inbox.todo.always.agent": "Goes to",
+  "inbox.todo.always.choose": "Choose an agent",
+  "inbox.todo.always.none": "None of your agents accepts tasks yet. Open an agent’s Settings and, under Delegation, turn on “Accepts tasks from other agents”.",
   "inbox.todo.always.save": "Save and hand this over",
   "inbox.todo.add": "Add a to-do",
   "inbox.todo.addPlaceholder": "What to do, check or remember",

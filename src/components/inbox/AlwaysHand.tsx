@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { useAgentsAcceptingTasks } from '@/hooks/useDelegation'
 import { useAddAutomation } from '@/hooks/useStandingTrust'
 import type { AgentInfo, GatewayAssignment } from '@/lib/bindings'
 import { rawError } from '@/lib/friendly-error'
@@ -20,7 +21,9 @@ import { rawError } from '@/lib/friendly-error'
  * "Always hand work like this": the person names the kind of work (the
  * to-do's sentence to start with) and the agent. Saving adds a standing
  * hand-off (Settings › Trust lists it) and hands this to-do over too.
- * Only the person adds one: no tool the model calls does.
+ * Only the person adds one: no tool the model calls does. A standing
+ * hand-off needs "Accepts tasks", so only those agents are offered, and
+ * none is picked for the person.
  */
 export function AlwaysHandDialog({
   todo,
@@ -38,7 +41,12 @@ export function AlwaysHandDialog({
   const { t } = useTranslation()
   const add = useAddAutomation()
   const [work, setWork] = useState(todo.request)
-  const [agentId, setAgentId] = useState(agents[0]?.id ?? '')
+  const [agentId, setAgentId] = useState('')
+  const { loading, accepting } = useAgentsAcceptingTasks(
+    agents.map(agent => agent.id)
+  )
+  const offered = agents.filter(agent => accepting.includes(agent.id))
+  const none = !loading && offered.length === 0
   const save = () => {
     const words = work.trim()
     if (!words || !agentId) return
@@ -75,19 +83,29 @@ export function AlwaysHandDialog({
               onChange={event => setWork(event.target.value)}
             />
           </label>
-          <label className="flex flex-col gap-1 text-sm">
-            {t('inbox.todo.always.agent')}
-            <NativeSelect
-              value={agentId}
-              onChange={event => setAgentId(event.target.value)}
-            >
-              {agents.map(agent => (
-                <NativeSelectOption key={agent.id} value={agent.id}>
-                  {agent.name}
+          {none ? (
+            <p className="text-sm text-muted-foreground" role="status">
+              {t('inbox.todo.always.none')}
+            </p>
+          ) : (
+            <label className="flex flex-col gap-1 text-sm">
+              {t('inbox.todo.always.agent')}
+              <NativeSelect
+                value={agentId}
+                disabled={loading}
+                onChange={event => setAgentId(event.target.value)}
+              >
+                <NativeSelectOption value="">
+                  {t('inbox.todo.always.choose')}
                 </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </label>
+                {offered.map(agent => (
+                  <NativeSelectOption key={agent.id} value={agent.id}>
+                    {agent.name}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </label>
+          )}
           <DialogFooter>
             <Button
               type="submit"

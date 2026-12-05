@@ -346,6 +346,8 @@
   "inbox.todo.always.body": "Nandi pasa el trabajo como este al agente que elijas, sin preguntar cada vez. El agente sigue preguntando antes de enviar, pagar o publicar. Quítalo cuando quieras en Ajustes › Confianza.",
   "inbox.todo.always.work": "Trabajo como",
   "inbox.todo.always.agent": "Va a",
+  "inbox.todo.always.choose": "Elige un agente",
+  "inbox.todo.always.none": "Ninguno de tus agentes acepta tareas todavía. Abre la Configuración de un agente y, en Delegación, activa «Acepta tareas de otros agentes».",
   "inbox.todo.always.save": "Guardar y pasar este",
   "inbox.todo.add": "Agregar una tarea",
   "inbox.todo.addPlaceholder": "Qué hacer, revisar o recordar",
