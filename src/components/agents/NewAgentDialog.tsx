@@ -52,14 +52,21 @@ export function NewAgentDialog({
   const [template, setTemplate] = useState<AgentTemplate>('blank')
   const [creating, setCreating] = useState(false)
   const [image, setImage] = useState<ImageFields>(NO_IMAGE)
+  const [imageIncomplete, setImageIncomplete] = useState(false)
   const [ports, setPorts] = useState('')
   const portsInvalid = parsePorts(ports).error !== null
+  const ready =
+    name.trim() !== '' &&
+    description.trim() !== '' &&
+    !portsInvalid &&
+    !imageIncomplete
 
   const reset = () => {
     setName('')
     setDescription('')
     setTemplate('blank')
     setImage(NO_IMAGE)
+    setImageIncomplete(false)
     setPorts('')
   }
 
@@ -126,8 +133,7 @@ export function NewAgentDialog({
           className="flex flex-col gap-4"
           onSubmit={event => {
             event.preventDefault()
-            if (name.trim() && description.trim() && !portsInvalid)
-              void create()
+            if (ready) void create()
           }}
         >
           <div className="space-y-1.5">
@@ -194,6 +200,7 @@ export function NewAgentDialog({
               idPrefix="new-agent"
               value={image}
               onChange={setImage}
+              onIncompleteChange={setImageIncomplete}
             />
             <AgentPortsField
               idPrefix="new-agent"
@@ -210,12 +217,7 @@ export function NewAgentDialog({
             >
               {t('agentPage.new.describeInStudio')}
             </Button>
-            <Button
-              type="submit"
-              disabled={
-                !name.trim() || !description.trim() || portsInvalid || creating
-              }
-            >
+            <Button type="submit" disabled={!ready || creating}>
               {creating && <Spinner />}
               {t('agentPage.new.create')}
             </Button>

@@ -736,6 +736,44 @@
       ]
     },
     {
+      "id": "shared-folder-unavailable",
+      "keywords": {
+        "en": [
+          "shared folder missing",
+          "shared folder not mounted",
+          "folder not mounted",
+          "network drive",
+          "network share",
+          "mapped drive",
+          "folder is missing"
+        ],
+        "fr": [
+          "dossier partagé introuvable",
+          "dossier partagé manquant",
+          "lecteur réseau",
+          "partage réseau"
+        ],
+        "ar": ["المجلد المشترك مفقود", "محرك أقراص الشبكة", "مشاركة الشبكة"],
+        "ja": [
+          "共有フォルダが見つかりません",
+          "ネットワークドライブ",
+          "ネットワーク共有"
+        ],
+        "es": [
+          "carpeta compartida no encontrada",
+          "falta la carpeta compartida",
+          "unidad de red",
+          "recurso compartido de red"
+        ]
+      },
+      "links": [
+        {
+          "target": "library",
+          "label": "library"
+        }
+      ]
+    },
+    {
       "id": "no-disk-space",
       "keywords": {
         "en": [

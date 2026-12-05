@@ -63,6 +63,7 @@ pub(super) async fn llm_step(
 
     let mut pilot_tools = PilotToolset::default();
     let mut sensitive_tools = HashSet::new();
+    let mut tools_unavailable = None;
     // A2A: `delegate_to_agent`, when the agent may delegate
     let delegation = match &skill {
         Some(skill) => a2a::tool::policy(&deps.store, &skill.id),
@@ -183,6 +184,7 @@ pub(super) async fn llm_step(
                     }
                     Err(reason) => {
                         system.push_str(&no_tools_prompt(&reason));
+                        tools_unavailable = Some(reason);
                         Vec::new()
                     }
                 };
@@ -358,6 +360,10 @@ pub(super) async fn llm_step(
             (skill.model.clone(), system, tools)
         }
     };
+    // A replay run on another model the person chose (`run_replay`)
+    let model = crate::services::run_replay::model_for(&deps.bus.db, &ctx.run_id)
+        .await
+        .unwrap_or(model);
     // Switched off in the tool catalog: not offered, whatever the source
     let disabled = deps
         .bus
@@ -455,6 +461,7 @@ pub(super) async fn llm_step(
             })
             .collect(),
         reasoning: response.reasoning,
+        tools_unavailable,
     })
 }
 

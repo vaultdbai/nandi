@@ -78,7 +78,6 @@ pub fn run() {
     if let Some(force) = options.rebuild {
         std::process::exit(services::repo_service::rebuild_cli(force));
     }
-    utils::profiles::remember_this_home();
     if options.headless {
         if let Err(e) = headless::run(options) {
             eprintln!("Nandi failed to start: {e}");
@@ -191,15 +190,18 @@ pub fn run() {
                 app.handle().plugin(Builder::new().build())?;
             }
 
-            // One process per home, before the database opens. The default
-            // home's second window was already handed to the first by the
-            // single-instance plugin; this catches a headless Nandi there and
-            // a second process on a custom home.
+            // One process per home, before the database opens and before
+            // any window exists. The default home's second window was
+            // already handed to the first by the single-instance plugin;
+            // this catches a headless Nandi there and a second process on a
+            // custom home. Only a launch that takes the lock is "last used".
             let home_lock = match utils::nandi_config::lock_this_home() {
                 Ok(lock) => lock,
                 Err(e) => exit_home_unavailable(&e.to_string()),
             };
             app.manage(home_lock);
+            utils::profiles::remember_this_home();
+            desktop::profiles::open_windows(app.handle())?;
 
             // preferences.json: the OS app data folder for ~/.nandi, the
             // home itself for any other (each profile has its own)

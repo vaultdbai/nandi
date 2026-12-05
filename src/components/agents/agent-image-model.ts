@@ -60,6 +60,28 @@ export function fieldsFromChoice(
     : { image: '', baseImage: reference }
 }
 
+/**
+ * Whether the person chose "an image on this computer" or "your own image"
+ * but hasn't finished: no local image picked, or a typed reference not yet
+ * confirmed with "Use this image". Create and Save wait while it is.
+ */
+export function choiceIncomplete(
+  kind: ImageChoiceKind,
+  typed: string,
+  fields: ImageFields,
+  local: readonly LocalImage[]
+): boolean {
+  const saved = choiceFromFields(fields, local)
+  switch (kind) {
+    case 'default':
+      return false
+    case 'local':
+      return saved.kind !== 'local'
+    case 'own':
+      return !saved.reference || typed.trim() !== saved.reference
+  }
+}
+
 const DIGEST = /^sha256:[0-9a-f]{64}$/i
 const CHARS = /^[A-Za-z0-9._\-/:@]+$/
 

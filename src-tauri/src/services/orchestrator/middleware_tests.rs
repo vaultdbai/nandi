@@ -1363,6 +1363,7 @@ fn the_turn_context_is_rebuilt_from_the_run() {
                 requires_approval: false,
             }],
             reasoning: None,
+            tools_unavailable: None,
         },
     );
     let call = MessageRow::new(

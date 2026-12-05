@@ -1362,21 +1362,37 @@ fn display<'a>(name: &'a str, fallback: &'a str) -> &'a str {
     }
 }
 
-/// The message the provider agent gets.
+/// The message the provider agent gets, which is also its chat's first
+/// message: the requester by name (its card ID only when it has none),
+/// and the input as text when it is text (a string, or an object holding
+/// one string such as `{"text": ...}`), else as JSON.
 pub(super) fn prompt(task: &Task) -> String {
     let requester = display(&task.requester.name, &task.requester.id);
-    let input = match &task.input {
-        Value::String(text) => text.clone(),
-        Value::Null => String::new(),
-        other => format!(
-            "```json\n{}\n```",
-            serde_json::to_string_pretty(other).unwrap_or_default()
+    let input = match readable_input(&task.input) {
+        Some(text) => text.to_string(),
+        None if task.input.is_null() => String::new(),
+        None => format!(
+            "```json
+{}
+```",
+            serde_json::to_string_pretty(&task.input).unwrap_or_default()
         ),
     };
     format!(
-        "{requester} ({}) delegated a `{}` task to you. Do it and reply with the result only.\n\n{input}",
-        task.requester.id, task.capability
+        "{requester} delegated a `{}` task to you. Do it and reply with the result only.
+
+{input}",
+        task.capability
     )
+}
+
+/// The input's text: a string, or the one string an object holds
+fn readable_input(input: &Value) -> Option<&str> {
+    match input {
+        Value::String(text) => Some(text),
+        Value::Object(fields) if fields.len() == 1 => fields.values().next()?.as_str(),
+        _ => None,
+    }
 }
 
 /// JSON replies stay structured; anything else is text.

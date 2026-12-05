@@ -1455,6 +1455,29 @@ async retryRun(runId: string) : Promise<Result<string, string>> {
 }
 },
 /**
+ * Runs a finished run again from one of its steps, with an optional
+ * changed instruction or model; returns the new run's ID
+ */
+async replayRun(request: ReplayRequest) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("replay_run", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The run this one replays, and the runs that replay it
+ */
+async getReplayLinks(runId: string) : Promise<Result<ReplayLinks, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_replay_links", { runId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * `log_kind`: `llm` | `egress` | `triggers` | `pilots`; newest first
  */
 async listAuditLog(logKind: string, limit: number, offset: number) : Promise<Result<AuditEntry[], string>> {
@@ -8748,7 +8771,12 @@ export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePull
  * An agent's own image (`image:`, `base_image:`) couldn't be pulled
  * or layered; the message says what to change
  */
-"agentImageFailed"
+"agentImageFailed" | 
+/**
+ * A shared folder can't be bound into an agent's container: missing,
+ * or a network share Docker Desktop can't mount
+ */
+"sharedFolderUnavailable"
 /**
  * Title, department and manager, each only when the directory has it
  */
@@ -9593,6 +9621,59 @@ localHead: string; remoteHead: string | null; ahead: number; behind: number;
  * A pull left a merge in progress
  */
 conflicts: boolean; conflictedFiles: string[] }
+/**
+ * A run on the other side of a replay link
+ */
+export type ReplayLink = { runId: string; 
+/**
+ * The step the replay ran again from (0 for the first)
+ */
+fromStep: number; 
+/**
+ * The model chosen for the replay; `None`: the agent's own
+ */
+model: string | null; 
+/**
+ * The changed instruction added to the replay
+ */
+instruction: string | null; 
+/**
+ * The agent's definition changed after the replayed run: the replay
+ * used today's
+ */
+newDefinition: boolean; createdAt: number }
+/**
+ * Both directions of a run's replay links
+ */
+export type ReplayLinks = { 
+/**
+ * The run this one replays ("Replayed from …"); its `run_id` is the
+ * replayed run's
+ */
+replayedFrom: ReplayLink | null; 
+/**
+ * The runs that replay this one ("Replays: …"), oldest first; each
+ * `run_id` is a replay's
+ */
+replays: ReplayLink[] }
+/**
+ * "Run again from here": the run, the step (one of its assistant
+ * messages), and what to change
+ */
+export type ReplayRequest = { runId: string; 
+/**
+ * The assistant message of the step to run again
+ */
+fromMessageId: string; 
+/**
+ * Added as the person's message after the copied record
+ */
+instruction?: string | null; 
+/**
+ * `provider:model`, for every step of the new run; the agent's own
+ * when empty
+ */
+model?: string | null }
 /**
  * The file watcher saw a repo file change and reloaded its entity (or
  * checked its policy).
