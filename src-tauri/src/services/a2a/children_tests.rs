@@ -515,7 +515,7 @@ async fn handing_a_todo_to_an_agent_starts_a_child_chat_linked_to_it() {
     .conversation_id();
     assert_eq!(
         child_chats(&state, &thread).await,
-        [handed.conversation_id.clone()]
+        std::slice::from_ref(&handed.conversation_id)
     );
     let child = child_run(&state, &handed.conversation_id).await;
     assert_eq!(child.agent_id, "writer");

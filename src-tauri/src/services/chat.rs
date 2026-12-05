@@ -1191,6 +1191,8 @@ You write.
         assert!(tools.is_none_or(|t| t.is_empty()), "{tools:?}");
         let system = requests[0]["messages"][0]["content"].as_str().unwrap();
         assert!(system.contains("tools are unavailable"), "{system}");
+        // The reason reaches the model, so its reply can pass on the fix
+        assert!(system.contains("Docker is not running"), "{system}");
     }
 
     #[tokio::test]

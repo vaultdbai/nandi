@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn a_list_has_unique_ids_and_a_cap() {
         let rule = Automation::new("a1", "Invoices", "bookkeeper").unwrap();
-        assert!(check_all(&[rule.clone()]).is_ok());
+        assert!(check_all(std::slice::from_ref(&rule)).is_ok());
         assert!(check_all(&[rule.clone(), rule.clone()]).is_err());
         let many: Vec<Automation> = (0..=MAX_AUTOMATIONS)
             .map(|i| Automation::new(&format!("a{i}"), "Invoices", "bookkeeper").unwrap())

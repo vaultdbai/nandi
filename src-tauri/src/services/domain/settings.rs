@@ -824,7 +824,7 @@ secret_refs:
         let rule = Automation::new("a1", "Supplier invoices to pay", "bookkeeper").unwrap();
         settings.add_automation(rule.clone()).unwrap();
         assert!(settings.add_automation(rule.clone()).is_err(), "unique IDs");
-        assert_eq!(settings.automations(), [rule.clone()]);
+        assert_eq!(settings.automations(), std::slice::from_ref(&rule));
         let yaml = settings.to_yaml();
         assert!(yaml.contains("automations:"), "{yaml}");
         assert_eq!(Settings::from_yaml(&yaml).unwrap(), settings);

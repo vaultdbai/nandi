@@ -1,5 +1,6 @@
 //! A browser's own door into the egress proxy: a loopback port that takes
-//! CONNECT tunnels only, every one as one proxy identity.
+//! CONNECT tunnels, every one as one proxy identity, and plain http
+//! requests for that identity's agent pages (`agent_pages`) only.
 //!
 //! ```text
 //! Chrome / Edge on the host ─▶ http://127.0.0.1:<door> (no sign-in asked)
@@ -90,13 +91,19 @@ pub(super) fn open_on(
             let context = context.clone();
             let bearer = bearer.clone();
             async move {
-                if request.method() != Method::CONNECT {
-                    return Ok::<_, Infallible>(StatusCode::METHOD_NOT_ALLOWED.into_response());
-                }
                 // Whatever the browser sent, the door's identity is the one
                 request
                     .headers_mut()
                     .insert(header::PROXY_AUTHORIZATION, bearer);
+                if request.method() != Method::CONNECT {
+                    // A plain http request: only the agent's own pages
+                    // (`http://127.0.0.1:<web port>/pages/...`), answered
+                    // as on the proxy's own port
+                    return Ok::<_, Infallible>(
+                        super::agent_page(&context, &request)
+                            .unwrap_or_else(|| StatusCode::METHOD_NOT_ALLOWED.into_response()),
+                    );
+                }
                 Ok::<Response, Infallible>(tunnel::handle_connect(context, request).await)
             }
         });
@@ -220,5 +227,39 @@ mod tests {
         )
         .await;
         assert!(head.starts_with("HTTP/1.1 407"), "{head}");
+    }
+
+    /// Seen live: the visible browser got a bare 405 for its agent's
+    /// page (`http://127.0.0.1:<web port>/pages/...` goes to a proxy as a
+    /// plain GET, not a CONNECT), so it could never open it. The page
+    /// check now answers it as the door's identity; any other plain
+    /// request is still refused.
+    #[tokio::test]
+    async fn a_door_takes_plain_http_for_agent_pages_only() {
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue("browser:writer");
+        let door = open_on(
+            &tokio::runtime::Handle::current(),
+            context(tokens, allow_hosts(&["example.org"])),
+            &token,
+        )
+        .unwrap();
+
+        // Port 1 is never Nandi's web server, so the page check refuses it
+        // with its own answer: the request reached it, signed in
+        let page = "http://127.0.0.1:1/pages/writer/00000000000000000000000000000000/index.html";
+        let (_, head) = send(
+            &door,
+            &format!("GET {page} HTTP/1.1\r\nHost: 127.0.0.1:1\r\n\r\n"),
+        )
+        .await;
+        assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+
+        let (_, head) = send(
+            &door,
+            "GET http://example.org/ HTTP/1.1\r\nHost: example.org\r\n\r\n",
+        )
+        .await;
+        assert!(head.starts_with("HTTP/1.1 405"), "{head}");
     }
 }

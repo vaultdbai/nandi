@@ -127,13 +127,20 @@ impl ProfileStore {
         self.list().into_iter().find(|p| same_home(&p.path, path))
     }
 
-    /// Lists a new profile on `path` (canonical form) and returns it
+    /// Lists a new profile on `path` (canonical form), making the folder if
+    /// it doesn't exist, and returns it. A folder that can't be made, or a
+    /// path that isn't absolute (it would land wherever Nandi was started),
+    /// lists nothing.
     pub fn add(&self, name: &str, path: &Path) -> Result<Profile, String> {
         let name = self.checked_name(name, None)?;
+        if !path.is_absolute() {
+            return Err("Choose the profile's folder by its full path".to_string());
+        }
         let path = canonical_home(path);
         if self.find(&path).is_some() {
             return Err("That folder is already a profile".to_string());
         }
+        fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let profile = Profile {
             name,
             path,
@@ -345,6 +352,24 @@ mod tests {
         assert!(store
             .add("Home", &tmp.path().join("home").join(".nandi"))
             .is_err());
+    }
+
+    /// Seen live: a folder Windows refused (os error 123) still left the
+    /// profile on the list, and a relative path was taken against the
+    /// folder Nandi started in
+    #[test]
+    fn add_makes_the_folder_and_lists_nothing_when_it_cannot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store(tmp.path());
+        let work = tmp.path().join("new").join("work");
+        store.add("Work", &work).unwrap();
+        assert!(work.is_dir());
+
+        let blocked = tmp.path().join("file");
+        fs::write(&blocked, "not a folder").unwrap();
+        assert!(store.add("Blocked", &blocked.join("inside")).is_err());
+        assert!(store.add("Relative", Path::new("relative-folder")).is_err());
+        assert_eq!(names(&store), ["Default", "Work"]);
     }
 
     #[test]

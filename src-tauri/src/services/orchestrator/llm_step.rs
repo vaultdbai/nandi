@@ -18,6 +18,12 @@ const NO_TOOLS_PROMPT: &str =
     "\n\nYour tools are unavailable right now (the sandbox container couldn't start). \
 Answer in text only, and say so if the request needs tools.";
 
+/// [`NO_TOOLS_PROMPT`] with why the container didn't start, so the reply
+/// passes on the fix (an image to change, a sign-in) instead of guessing
+fn no_tools_prompt(reason: &str) -> String {
+    format!("{NO_TOOLS_PROMPT} Why it couldn't start, to pass on: {reason}")
+}
+
 /// The app, once the harness services are up (`RunDeps::harness`); `None`
 /// in tests that build the orchestrator alone
 pub(super) fn app_state(deps: &RunDeps) -> Option<crate::services::AppState> {
@@ -165,7 +171,7 @@ pub(super) async fn llm_step(
                 tools
             } else {
                 let mut tools = match agent_tools(deps, skill).await {
-                    Some(mut tools) => {
+                    Ok(mut tools) => {
                         sensitive_tools = merge_connector_tools(
                             connector_registry(deps),
                             deps,
@@ -175,8 +181,8 @@ pub(super) async fn llm_step(
                         .await;
                         tools
                     }
-                    None => {
-                        system.push_str(NO_TOOLS_PROMPT);
+                    Err(reason) => {
+                        system.push_str(&no_tools_prompt(&reason));
                         Vec::new()
                     }
                 };
@@ -511,18 +517,16 @@ pub(super) fn with_system_extras(mut system: String, extras: &[String]) -> Strin
     system
 }
 
-/// The runtime tools the skill allows, or `None` if the container couldn't
+/// The runtime tools the skill allows, or why the container couldn't
 /// start. Then the step runs text-only and the UI gets `agent://warning`.
-async fn agent_tools(deps: &RunDeps, skill: &SkillConfig) -> Option<Vec<ToolSpec>> {
+async fn agent_tools(deps: &RunDeps, skill: &SkillConfig) -> Result<Vec<ToolSpec>, String> {
     match deps.runtimes.get_or_start(skill).await {
-        Ok(runtime) => Some(
-            runtime
-                .tools
-                .iter()
-                .filter(|tool| skill.allows_tool(&tool.name))
-                .cloned()
-                .collect(),
-        ),
+        Ok(runtime) => Ok(runtime
+            .tools
+            .iter()
+            .filter(|tool| skill.allows_tool(&tool.name))
+            .cloned()
+            .collect()),
         Err(e) => {
             log::warn!(
                 "Agent '{}' runtime unavailable, answering without tools: {e}",
@@ -535,7 +539,7 @@ async fn agent_tools(deps: &RunDeps, skill: &SkillConfig) -> Option<Vec<ToolSpec
                     message: format!("Tool execution unavailable: {e}"),
                 },
             );
-            None
+            Err(e)
         }
     }
 }

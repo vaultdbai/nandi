@@ -326,7 +326,12 @@ fn pull_problem(reference: &str, detail: &str) -> LayerProblem {
     let text = detail.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
     let (reference, detail) = (reference.to_string(), detail.trim().to_string());
-    if has(&[
+    // Docker Hub answers a name that doesn't exist with "pull access
+    // denied ... repository does not exist or may require 'docker login'".
+    // The not-found words cover both: check the name, or sign in.
+    if has(&["does not exist"]) {
+        LayerProblem::NotFound { reference, detail }
+    } else if has(&[
         "unauthorized",
         "authentication required",
         "denied",
@@ -895,6 +900,24 @@ mod tests {
         let err = resolve_base(&svc, "nope:1").await.unwrap_err();
         assert!(matches!(err, LayerProblem::NotFound { .. }), "{err:?}");
         assert!(err.message().contains("Check the name and tag"));
+
+        // Seen live: Docker Hub's answer for a name that doesn't exist says
+        // "denied" too; it is a name to check first, then a sign-in
+        svc.registry.insert(
+            "docker.io/vaultdbai/no-such-image:1.0".into(),
+            Err(
+                "Error response from daemon: pull access denied for vaultdbai/no-such-image, \
+                 repository does not exist or may require 'docker login': denied: requested \
+                 access to the resource is denied"
+                    .into(),
+            ),
+        );
+        let err = resolve_base(&svc, "docker.io/vaultdbai/no-such-image:1.0")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, LayerProblem::NotFound { .. }), "{err:?}");
+        assert!(err.message().contains("Check the name and tag"));
+        assert!(err.message().contains("docker login"));
     }
 
     #[tokio::test]

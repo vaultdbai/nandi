@@ -6,7 +6,7 @@ import type {
   WorkflowRun,
   WorkflowStepRun,
 } from '@/lib/bindings'
-import { nextActionMessage, runControls, stepLabel } from './work'
+import { nextActionMessage, runControls, stepLabel, workItemView } from './work'
 
 function item(state: WorkState, nextAction: WorkItem['nextAction']): WorkItem {
   return {
@@ -151,5 +151,24 @@ describe('nextActionMessage', () => {
     expect(
       nextActionMessage(withSteps([]), next('manualStep', null), names)
     ).toMatchObject({ key: 'paused' })
+  })
+})
+
+describe('workItemView', () => {
+  it('opens a workflow run as a project', () => {
+    expect(workItemView(item('active', null))).toEqual({
+      kind: 'work-item',
+      id: 'run-1',
+    })
+  })
+
+  it("opens a trigger's agent run as that run, not as a request", () => {
+    const fired: WorkItem = { ...item('done', null), kind: 'trigger' }
+    expect(workItemView(fired)).toEqual({ kind: 'run-detail', runId: 'run-1' })
+  })
+
+  it('opens a delegated task on its Request page', () => {
+    const task: WorkItem = { ...item('active', null), kind: 'task', id: 't-1' }
+    expect(workItemView(task)).toEqual({ kind: 'request', requestId: 't-1' })
   })
 })

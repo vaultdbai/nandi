@@ -10,12 +10,18 @@ export const DEFAULT_STEP_MS = 2 * 60 * 1000
 
 /**
  * Where a work item opens: workflow runs as a project (until task 14 makes
- * them Requests), delegated tasks on their Request page
+ * them Requests), an agent run Nandi started on its own (a trigger's, a
+ * failed check's) as that run, delegated tasks on their Request page
  */
 export function workItemView(item: WorkItem): View {
-  return item.kind === 'workflow'
-    ? { kind: 'work-item', id: item.id }
-    : { kind: 'request', requestId: item.id }
+  switch (item.kind) {
+    case 'workflow':
+      return { kind: 'work-item', id: item.id }
+    case 'trigger':
+      return { kind: 'run-detail', runId: item.id }
+    default:
+      return { kind: 'request', requestId: item.id }
+  }
 }
 
 /** The run controls a workflow project offers */

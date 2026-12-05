@@ -58,8 +58,6 @@ pub fn create_profile(name: String, path: String) -> Result<ProfileInfo, String>
         return Err("Choose a folder for the profile".to_string());
     }
     let profile = store.add(&name, &path)?;
-    std::fs::create_dir_all(&profile.path)
-        .map_err(|e| format!("{}: {e}", profile.path.display()))?;
     Ok(info(profile, &store))
 }
 
