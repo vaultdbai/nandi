@@ -12,6 +12,7 @@ export const pilotQueryKeys = {
   list: ['pilots', 'list'] as const,
   status: (pilotId: string) => ['pilots', 'status', pilotId] as const,
   permissions: (agentId: string) => ['pilots', 'permissions', agentId] as const,
+  choices: (agentId: string) => ['pilots', 'choices', agentId] as const,
   nandiBrowsers: ['pilots', 'nandiBrowsers'] as const,
 }
 
@@ -124,6 +125,32 @@ export async function grantPilotCapabilities(
 export function useAgentPilotPermissions(agentId: string) {
   return useClientQuery(pilotQueryKeys.permissions(agentId), () =>
     client.agentPilotPermissions(agentId)
+  )
+}
+
+/** Every pilot here, whether it's installed, and whether the agent lists it */
+export function useAgentPilotChoices(agentId: string) {
+  return useClientQuery(pilotQueryKeys.choices(agentId), () =>
+    client.agentPilotChoices(agentId)
+  )
+}
+
+/**
+ * Lists a pilot in the agent's agent.md and grants it, or takes it out.
+ * Refreshes the agent's pilots, its grants and its definition (Settings).
+ */
+export function useSetAgentPilot(agentId: string) {
+  const queryClient = useQueryClient()
+  return useClientMutation(
+    ({ pilotId, listed }: { pilotId: string; listed: boolean }) =>
+      client.setAgentPilot(agentId, pilotId, listed),
+    {
+      invalidates: pilotQueryKeys.all,
+      onSuccess: () =>
+        queryClient.invalidateQueries({
+          queryKey: ['agent-definition', agentId],
+        }),
+    }
   )
 }
 

@@ -788,6 +788,187 @@ async fn a_proposed_playbook_is_written_once_approved() {
     state.shutdown();
 }
 
+// --- request_pilot (`pilots::request`) ------------------------------------
+
+fn request_pilot_script(pilot: &str) -> Value {
+    json!({
+        "agent": [
+            {
+                "text": "I need a browser for that.",
+                "toolCalls": [{
+                    "tool": "request_pilot",
+                    "args": { "pilot": pilot, "reason": "Read the docs site", "agent": "other-agent" },
+                    "result": "canned"
+                }]
+            },
+            { "text": "Done." }
+        ]
+    })
+}
+
+/// The headless browser, recorded as installed here
+fn install_headless(state: &AppState) {
+    let conn = state.bus().db.conn().unwrap();
+    crate::services::pilots::store::save_installed(&conn, "browser-headless", true).unwrap();
+}
+
+fn agent_md(state: &AppState, id: &str) -> String {
+    std::fs::read_to_string(state.store().layout().agent_md_path(id)).unwrap()
+}
+
+async fn headless_grants(state: &AppState, agent: &str) -> Vec<String> {
+    let agent = agent.to_string();
+    state
+        .bus()
+        .db
+        .call(move |c| crate::services::pilots::store::granted(c, &agent, "browser-headless"))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_approved_pilot_request_lists_and_grants_the_pilot() {
+    let (state, sink) = setup(request_pilot_script("browser-headless"));
+    save_agent(&state, "writer", "");
+    install_headless(&state);
+    let ctx = start(&state, "writer", "r1").await;
+    execute_run(&deps(&state), &DelegationSlot::default(), "writer", "r1")
+        .await
+        .unwrap();
+
+    // A card, and nothing changed before the person decides
+    assert_eq!(
+        run_of(&state, "r1").await.status,
+        RunStatus::AwaitingApproval
+    );
+    assert!(sink.names().contains(&"agent://approval_request"));
+    let approval = proposal_approval(&state, "r1").await;
+    assert_eq!(approval.tool, "request_pilot");
+    assert_eq!(approval.args["agent"], "writer", "Nandi names the agent");
+    assert_eq!(approval.args["pilotName"], "Browser (headless)");
+    assert!(!agent_md(&state, "writer").contains("browser-headless"));
+    assert!(headless_grants(&state, "writer").await.is_empty());
+
+    state
+        .bus()
+        .approval_closed(&ctx, approval, ApprovalStatus::Approved)
+        .await
+        .unwrap();
+    execute_run(&deps(&state), &DelegationSlot::default(), "writer", "r1")
+        .await
+        .unwrap();
+    let calls = tool_calls_of(&messages_of(&state, "r1").await);
+    assert!(!calls[0].is_error, "{:?}", calls[0].result);
+    assert!(agent_md(&state, "writer").contains("browser-headless"));
+    assert_eq!(headless_grants(&state, "writer").await, ["browser"]);
+    // The next step offers it: listed, installed, granted
+    let agent = state.store().agent("writer").unwrap();
+    let pilot = crate::services::pilots::catalog::find("browser-headless").unwrap();
+    let persisted = {
+        let conn = state.bus().db.conn().unwrap();
+        crate::services::pilots::store::load(&conn, "browser-headless").unwrap()
+    };
+    assert_eq!(
+        crate::services::pilots::tools::access(
+            &crate::services::pilots::tools::declared(&agent),
+            &pilot,
+            &persisted,
+            &headless_grants(&state, "writer").await,
+        ),
+        crate::services::pilots::tools::Access::Allowed
+    );
+    // Nothing more to ask for
+    assert!(crate::services::pilots::request::offered(
+        &state.bus().db,
+        state.store(),
+        "writer",
+        &ctx.conversation_id,
+        Some(SourceType::User),
+    )
+    .await
+    .is_none());
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_denied_pilot_request_changes_nothing() {
+    let (state, _) = setup(request_pilot_script("browser-headless"));
+    save_agent(&state, "writer", "");
+    install_headless(&state);
+    let before = agent_md(&state, "writer");
+    let ctx = start(&state, "writer", "r1").await;
+    execute_run(&deps(&state), &DelegationSlot::default(), "writer", "r1")
+        .await
+        .unwrap();
+    let approval = proposal_approval(&state, "r1").await;
+    state
+        .bus()
+        .approval_closed(&ctx, approval, ApprovalStatus::Rejected)
+        .await
+        .unwrap();
+    execute_run(&deps(&state), &DelegationSlot::default(), "writer", "r1")
+        .await
+        .unwrap();
+    assert_eq!(agent_md(&state, "writer"), before);
+    assert!(headless_grants(&state, "writer").await.is_empty());
+    state.shutdown();
+}
+
+/// A pilot that isn't installed (or is listed already) never reaches the
+/// person: the model reads why
+#[tokio::test]
+async fn a_pilot_request_for_nothing_requestable_never_reaches_the_person() {
+    let (state, sink) = setup(request_pilot_script("browser-headless"));
+    save_agent(&state, "writer", "");
+    start(&state, "writer", "r1").await;
+    execute_run(&deps(&state), &DelegationSlot::default(), "writer", "r1")
+        .await
+        .unwrap();
+    assert!(!sink.names().contains(&"agent://approval_request"));
+    let calls = tool_calls_of(&messages_of(&state, "r1").await);
+    assert!(calls[0].is_error);
+    assert!(calls[0]
+        .result
+        .as_deref()
+        .unwrap()
+        .contains("isn't a pilot you can ask for"));
+    assert!(!agent_md(&state, "writer").contains("browser-headless"));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn request_pilot_is_offered_only_with_something_to_ask_for_in_a_chat() {
+    let (state, _) = setup(json!({ "agent": [] }));
+    save_agent(&state, "writer", "");
+    let chat = db::agent_conversation_id("writer");
+    let offered = |source: Option<SourceType>| {
+        let (state, chat) = (state.clone(), chat.clone());
+        async move {
+            crate::services::pilots::request::offered(
+                &state.bus().db,
+                state.store(),
+                "writer",
+                &chat,
+                source,
+            )
+            .await
+        }
+    };
+    // Nothing installed: nothing to ask for
+    assert!(offered(Some(SourceType::User)).await.is_none());
+    install_headless(&state);
+    assert!(offered(Some(SourceType::User)).await.is_some());
+    // Unattended runs never offer it
+    for source in [
+        SourceType::Cron,
+        SourceType::Email,
+        SourceType::CalendarCheck,
+    ] {
+        assert!(offered(Some(source)).await.is_none(), "{source:?}");
+    }
+    state.shutdown();
+}
+
 #[tokio::test]
 async fn a_rejected_proposal_writes_nothing() {
     let (state, _) = setup(propose_script("pay-bills"));
