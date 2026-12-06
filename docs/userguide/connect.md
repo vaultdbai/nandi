@@ -29,12 +29,12 @@ Both go through Nandi's internet proxy, so the agent can open only the sites you
 
 ### Steps
 
-1. Open **Library › Tools**. On the **Browser** or **Browser (headless)** card, press **Install**, then **Start**.
-2. Open the agent, then **Settings › Pilots**, and switch on the browser. Nandi lists the pilot in the agent's agent.md and allows it for the agent. <!-- verify after merge: Pilots section is slice N on branch feat/agent-pilots; today you list the pilot under `pilots` in agent.md and allow it on Permissions -->
+1. Open **Library › Tools**. On the **Browser** or **Browser (headless)** card, press **Install**. A browser needs no Start: the agent's first use turns it on.
+2. Open the agent, then **Settings › Pilots**, and switch on the browser. Nandi lists the pilot in the agent's agent.md and allows it for the agent, with all its capabilities. What each action asks is still set on **Permissions**. An agent that came with a pack is read-only here: it lists its own pilots. A pilot that isn't installed shows **Install** on the same row.
 3. Open **Settings › Internet access** on the agent. Choose **Only these sites** and add the sites it may open, such as `www.example.com`. `*.example.com` covers subdomains but not `example.com` itself.
 4. Ask the agent to open a page.
 
-**Let the agent ask instead.** In a chat, an agent that needs a pilot it doesn't have can ask. A card says "Let Writer use the Browser (headless) pilot?" with its reason. **Approve** gives it the pilot from its next step. **Reject** changes nothing. It never asks in runs that started on their own (triggers, the email check) or from your phone. <!-- verify after merge: request_pilot, slice N -->
+**Let the agent ask instead.** In a chat, an agent that needs a pilot it doesn't have can ask. A card says "Let Writer use the Browser (headless) pilot?" with its reason. If the browser isn't installed, the agent offers a setup card with **Install** first. **Approve** gives it the pilot from its next step. **Reject** changes nothing. It never asks in runs that started on their own (triggers, the email check) or from your phone.
 
 ### What the agent can then do
 
@@ -90,43 +90,39 @@ If an agent asks for files it doesn't have yet, a card reads "<agent> wants to r
 - ✅ Share a folder made for the agent: `~/agent-share`.
 - ❌ Share your whole home folder.
 
-A folder that doesn't exist on this computer is left out of the agent's mounts without an error. If an agent says it can't see a folder, check the path first.
+A folder that can't be mounted is left out and shows on Home. See [section 3](#3-network-drives).
 
 ---
 
 ## 3. Network drives
 
-Nandi shares a folder by handing its path to Docker as a bind mount. A network drive can only work if Windows or macOS shows it as an ordinary folder first.
+**A network share can't be mounted in an agent today.** Docker Desktop can't mount network drives, and Nandi checks for them and leaves them out. Network shares are planned. Until then, work from a local copy.
 
-### Steps on Windows
+### What Nandi does with each path
 
-1. Map the drive. In a terminal, `net use Z: \\server\share`. Or in File Explorer, **Map network drive**.
-2. Sign in to the share in Windows when it asks. **Credentials stay with Windows.** Nandi never stores or sees them.
-3. In the Filesystem connector's **Setup**, press **Add a folder** and pick `Z:\...`, as in [section 2](#2-give-an-agent-your-files).
+| Path                     | Result                                                                                                                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local folder, `D:\work   |
+| eports`                  | Works                                                                                                                                                                                  |
+| Mapped drive letter, `Z: |
+| eports`                  | Not mounted. Home shows the problem                                                                                                                                                    |
+| UNC path, `\server\share |
+| eports`                  | Not mounted. Home shows the problem                                                                                                                                                    |
+| Mac or Linux mount point | Expected to work like a local folder if Docker can see the path. Nandi's network-share check only looks for Windows UNC paths <!-- verify: not tested on a real Mac or Linux mount --> |
 
-### Steps on Mac and Linux
+When a shared folder can't be mounted (it is missing, or it is a network share or mapped drive), the agent still runs, without that folder. **Home** shows "A shared folder isn't in the agent" with the folder's name and the reason, and links to the help topic `shared-folder-unavailable`. The problem goes away when the folder mounts on a later run.
 
-1. Mount the share, for example with **Connect to Server** in Finder (it appears under `/Volumes`), or `mount -t cifs` or `mount -t nfs` on Linux.
-2. Add the mount point as a shared folder, as in [section 2](#2-give-an-agent-your-files).
+### The workaround: a local copy
 
-### What works today
-
-This is what the code does, not what we hope:
-
-| Path                               | Result                                                                                                                                        |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Local folder, `D:\work\reports`    | Works                                                                                                                                         |
-| Mapped drive letter, `Z:\reports`  | **Not confirmed.** Nandi resolves the path to its real form before it mounts it. Windows may give a network drive back in UNC form. See below |
-| UNC path, `\\server\share\reports` | **Does not work today.** Map a drive letter instead, or copy the files to a local folder                                                      |
-| Mac or Linux mount point           | Expected to work like a local folder. Docker Desktop on Mac only mounts paths it has file sharing for (`/Volumes` is on its default list)     |
-
-<!-- verify: not tested on a real SMB share. folder_mounts() in src-tauri/src/runtime.rs canonicalizes the path and strips only the `\\?\` prefix. Rust's canonicalize turns a mapped drive or UNC path into `\\?\UNC\server\share\...`, which would leave `UNC\server\share\...`, not a valid Docker source. Also unconfirmed: whether Docker Desktop's WSL 2 engine can bind a mapped drive at all. Test with a real share before claiming a mapped letter works. -->
-
-If a mapped drive doesn't show up in the agent's `/agent/folders/<name>`, the folder is silently left out. Use this route, which always works:
-
-1. Copy the files you need from the share to a local folder (`robocopy Z:\reports C:\agent-share\reports /E`, or your sync client).
-2. Share that local folder with the agent.
+1. Copy what you need from the share to a local folder. On Windows, `robocopy Z:
+eports C:gent-share
+eports /E`, or use your sync client.
+2. In the Filesystem connector's **Setup**, press **Add a folder** and pick the local folder, as in [section 2](#2-give-an-agent-your-files).
 3. For a result the agent writes, copy it back to the share yourself.
+
+Mapping the drive is still the right way to get to the share from Windows: in a terminal `net use Z: \server\share`, or File Explorer **Map network drive**. **Credentials stay with Windows.** Nandi never stores or sees them. Use the mapped drive for your copy step, not as the shared folder.
+
+If you moved or renamed a local shared folder, open **Library**, find **Filesystem**, and add the folder again at its new place.
 
 ---
 
@@ -143,7 +139,7 @@ If a mapped drive doesn't show up in the agent's `/agent/folders/<name>`, the fo
 2. Open a card. It shows what it can do, what it is allowed to do ("Reads files · Internet: 2 sites") and its status.
 3. Press **Install and allow** (it lists exactly what you allow first) or **Install**. **Cancel** installs nothing.
 4. If the card says **Set up**, open its details: the settings are saved in `.nandi/connectors.yaml`, and each key goes in a masked field that saves to your keychain and is never shown again. **Start** stays off, with the reason, until setup is done.
-5. Open the agent and set what it gets: **Permissions** for connectors, **Settings › Pilots** for pilots. <!-- verify after merge: Pilots section, slice N -->
+5. Open the agent and set what it gets: **Permissions** for connectors, **Settings › Pilots** for pilots.
 
 ### Grants and approvals
 
@@ -206,11 +202,13 @@ Approvals you will see: a card each time the agent uses the key ("Ask each time"
 
 The API must be `https` on port 443 and must have a host name. Lock box keys are refused for plain `http`, other ports and IP addresses.
 
-**Route B: a database MCP server that speaks HTTP.** An MCP server that you run next to the database (or one your vendor hosts) can sit behind an HTTPS address. Nandi's HTTP connectors go through the egress proxy, so the agent reaches the server, and the server reaches the database. Add it as in [section 6](#6-add-an-mcp-server). Its token goes in the connector's masked key field. Reads and writes are granted separately, and a tool not marked read-only asks on every call. <!-- verify: connector-hub.md says HTTP servers go through the egress proxy; not tried here with a database server. Adding an arbitrary URL needs slice P -->
+**Route B: a database MCP server that speaks HTTP.** An MCP server that you run next to the database (or one your vendor hosts) can sit behind an HTTPS address. Nandi calls an HTTP server from your computer, so the agent never opens a connection itself, and the server reaches the database. Add it as in [section 6](#6-add-an-mcp-server). Its token goes in the connector's masked key field. Reads and writes are granted separately, and a tool not marked read-only asks on every call. <!-- verify: from connector-hub.md (an HTTP server's client runs in Nandi on the host); not tried with a real database server -->
 
 A database MCP server that connects with a raw driver (most local ones do) hits the same wall as an agent. Nandi runs a stdio server in its connectors container, which has the same single way out.
 
 ### Not yet
+
+Database connectors and network shares are planned, with no date.
 
 - ❌ Raw database ports from an agent or a stdio MCP server.
 - ❌ A database password given to an agent without going through HTTP.
@@ -228,37 +226,36 @@ When these arrive, a specialized agent will follow the shape below. The image st
 
 ## 6. Add an MCP server
 
-An MCP server is a program that gives an agent tools: Outlook, Slack, Jira, a database. It runs in Nandi's connectors container and reaches only the hosts you list. Today, install one from a registry or a local folder, or ask in Ask: "add the Microsoft 365 MCP server".
-
-<!-- verify after merge: everything below is slice P (Any MCP server, imported and signed in), on branch feat/any-mcp. Labels come from its uncommitted locale file, not a commit. Check each name and step against the merged build. -->
+An MCP server is a program that gives an agent tools: Linear, Slack, Jira, a database. A stdio server runs in Nandi's connectors container and reaches only the hosts you list. An HTTP server is called by Nandi on your computer.
 
 ### Add one by hand
 
-1. Open **Library › Connectors** and press **Add MCP server**.
+1. Open **Library › Installed** and press **Add MCP server**.
 2. Give it a **Name**. Choose **How it runs**: **Address (HTTP)** or **Command (npx, uvx, docker run)**.
-3. For an address, type it. If the server asks you to sign in with OAuth, tick **It signs in with OAuth**. For a command, type the command. Nandi pins an exact version before it runs it. A program that exists only on this computer can't run in the container and shows **Needs this computer**.
+3. For an address, type it (`https://...`). If the server signs in with OAuth, tick **It signs in with OAuth**. For a command, type the command. Nandi pins an exact version before it runs it and tells you which.
 4. Under **Hosts it may reach**, list one host per line. Everything else is blocked. An address's own host is added for you.
 5. Add **Environment variables** or **Headers** the server needs. The values go to your keychain, never into a file.
 6. Press **Check**. Nandi starts the server once and lists its tools.
 7. Tick the tools that only read. Ticks the server suggested are on: check them. Every other tool asks on every call.
 8. Press **Add server**.
 
+A program installed on this computer, a folder on your disk, or a server on `localhost` shows **Needs this computer** and never runs.
+
 ### Import from Claude Code
 
-1. Press **Find in Claude Code**. Nandi lists the MCP servers it found in your Claude Code settings.
-2. Open each one to review it. Values from the config (tokens, headers) go to the keychain when you add it.
-3. Press **Add server**.
+1. Press **Find in Claude Code** (Nandi also offers it once by itself). It lists servers from your Claude Code settings, Claude Desktop's settings and `.mcp.json` in your shared folders.
+2. Each one is **Needs review**. Press **Review**, check it, and press **Add server**. Its keys move to your keychain then.
 
 Nothing found this way runs or gets access until you review it and add it.
 
 ### Sign in
 
-- **API key or header.** Type it in the connector's masked field. It is saved to your keychain.
-- **OAuth.** After you add a server that signs in with OAuth, sign in from the list. Its tools show after you sign in; until then every call asks.
+- **API key or header.** Type it in the masked field. It is saved to your keychain.
+- **OAuth.** A server that signs in through the browser shows **Sign in** in the list. Finish signing in in your browser, then press **Check tools**. The sign-in stays in your keychain and renews itself. It works only with a server that offers dynamic client registration; for any other, Nandi says it can't sign in to it yet.
 
 ### What the agent can then do
 
-No agent has the server when you add it. Give it on the agent's **Permissions**, as read or write.
+No agent has the server when you add it. Each server in the list shows **Ready**, **Needs sign-in** or **Failing**, its tools and the agents that have access. A server that fails to start also shows on Home.
 
 ### Approvals you will see
 
@@ -267,7 +264,7 @@ An agent's first call asks: "<agent> asks for access to <server>". Choose **Allo
 - ✅ Add a server with only the hosts it needs.
 - ❌ Paste a token into the chat or into the command line. Use the masked field.
 
-See [Other services (MCP servers)](./userguide.md#tools-connectors-and-pilots) for how it works today.
+How it works: [Other services (MCP servers)](./userguide.md#tools-connectors-and-pilots).
 
 ---
 
