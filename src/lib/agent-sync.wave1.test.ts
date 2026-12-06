@@ -61,6 +61,32 @@ describe('agent-sync: runs, audit, and wave-1 events', () => {
     expect(invalidated(invalidate)).toContainEqual(['globalRuns'])
   })
 
+  it('refreshes trigger firings when a run ends, so a firing follows its run', () => {
+    vi.useFakeTimers()
+    handleNandiEvent({
+      event: 'agent://turn_done',
+      payload: {
+        agentId: 'writer',
+        conversationId: 'agent:writer',
+        runId: 'r1',
+        status: 'completed',
+        userMessageId: 'u1',
+        finalMessageId: null,
+        error: null,
+      },
+    } as Parameters<typeof handleNandiEvent>[0])
+    vi.advanceTimersByTime(300)
+    expect(invalidated(invalidate)).toContainEqual(['triggerFires'])
+  })
+
+  it('refreshes trigger firings when a workflow run ends', () => {
+    handleNandiEvent({
+      event: 'workflow://done',
+      payload: { workflowId: 'w1' },
+    } as Parameters<typeof handleNandiEvent>[0])
+    expect(invalidated(invalidate)).toContainEqual(['triggerFires'])
+  })
+
   it('refreshes the trigger log when a trigger fires', () => {
     handleNandiEvent({
       event: 'trigger://fired',

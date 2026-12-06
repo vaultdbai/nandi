@@ -58,6 +58,19 @@ export const asRecord = (value: JsonValue | null | undefined) =>
 export const asNumber = (value: JsonValue | undefined): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null
 
+/**
+ * A task's input as text when it is text: a string, or an object holding
+ * one string (`{ "text": ... }`). `null` for anything else, shown as JSON.
+ */
+export function readableInput(value: JsonValue | null): string | null {
+  if (typeof value === 'string') return value
+  const record = asRecord(value)
+  if (!record) return null
+  const fields = Object.values(record)
+  const only = fields.length === 1 ? fields[0] : undefined
+  return typeof only === 'string' ? only : null
+}
+
 /** Tokens and cost, when the provider's result reports them */
 export function extractUsage(result: JsonValue | null): Usage {
   const record = asRecord(result)

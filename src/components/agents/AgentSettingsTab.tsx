@@ -165,12 +165,16 @@ function SettingsForm({
   const [deleting, setDeleting] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [imageIncomplete, setImageIncomplete] = useState(false)
   const dirty = !sameDraft(draft, saved)
   const errors = validateDraft(draft)
   const memoryError = resourceError('memoryMb', draft.memoryMb)
   const cpuError = resourceError('cpu', draft.cpu)
   const invalid =
-    Object.keys(errors).length > 0 || memoryError !== null || cpuError !== null
+    Object.keys(errors).length > 0 ||
+    memoryError !== null ||
+    cpuError !== null ||
+    (imageIncomplete && !isCliRuntime(draft.runtime))
 
   useEffect(() => {
     onDirtyChange(dirty)
@@ -299,6 +303,7 @@ function SettingsForm({
               disabled={readOnly}
               value={{ image: draft.image, baseImage: draft.baseImage }}
               onChange={fields => update(fields)}
+              onIncompleteChange={setImageIncomplete}
             />
           )}
           <AgentPortsField
@@ -408,6 +413,7 @@ function SettingsForm({
             variant="ghost"
             onClick={() => {
               update(saved)
+              setImageIncomplete(false)
               setRevision(current => current + 1)
             }}
           >

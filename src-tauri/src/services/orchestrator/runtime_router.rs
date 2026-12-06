@@ -435,7 +435,7 @@ pub async fn resolve_runtime(app: &AppState, agent: &Agent) -> RuntimeDecision {
     let shared = &skill.folders;
     let setup = AgentSetup {
         workdir,
-        folders: crate::runtime::folder_mounts(shared),
+        folders: crate::runtime::folder_mounts_reporting(agent.id().as_str(), shared),
         // Its folders, and the Lock box keys it may use (names, never values)
         folder_prompt: format!(
             "{}{}",

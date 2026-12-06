@@ -203,6 +203,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             runs::list_live_runs,
             runs::list_delegated_runs,
             runs::retry_run,
+            runs::replay_run,
+            runs::get_replay_links,
             audit::list_audit_log,
             audit::get_audit_health,
             audit::get_run_trail_health,

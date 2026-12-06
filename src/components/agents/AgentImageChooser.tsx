@@ -18,6 +18,7 @@ import { useLocalImages } from '@/hooks/useImages'
 import {
   IMAGE_CHOICES,
   choiceFromFields,
+  choiceIncomplete,
   fieldsFromChoice,
   imageSize,
   referenceError,
@@ -31,16 +32,20 @@ import {
  * on this computer, or the person's own image by reference (downloaded
  * with their Docker sign-in after a confirm). Any image without Nandi's
  * sandbox gets Nandi's layer on top when the agent first runs.
+ * `onIncompleteChange` says when a choice isn't finished yet (no local
+ * image picked, a typed one not confirmed), so the form can wait.
  */
 export function AgentImageChooser({
   idPrefix,
   value,
   onChange,
+  onIncompleteChange,
   disabled = false,
 }: {
   idPrefix: string
   value: ImageFields
   onChange: (fields: ImageFields) => void
+  onIncompleteChange?: (incomplete: boolean) => void
   disabled?: boolean
 }) {
   const { t } = useTranslation()
@@ -54,17 +59,45 @@ export function AgentImageChooser({
   const [confirming, setConfirming] = useState(false)
   const typedError = typed.trim() ? referenceError(typed) : null
 
+  const report = (
+    nextKind: ImageChoiceKind,
+    nextTyped: string,
+    fields: ImageFields
+  ) =>
+    onIncompleteChange?.(choiceIncomplete(nextKind, nextTyped, fields, local))
+
+  const change = (fields: ImageFields) => {
+    onChange(fields)
+    return fields
+  }
+
   const choose = (next: ImageChoiceKind) => {
     setKind(next)
-    if (next === 'default')
-      onChange(fieldsFromChoice({ kind: next, reference: '' }, local))
+    const fields =
+      next === 'default'
+        ? change(fieldsFromChoice({ kind: next, reference: '' }, local))
+        : value
+    report(next, typed, fields)
+  }
+
+  const type = (next: string) => {
+    setTyped(next)
+    report(kind, next, value)
   }
 
   const pickLocal = (reference: string) =>
-    onChange(fieldsFromChoice({ kind: 'local', reference }, local))
+    report(
+      kind,
+      typed,
+      change(fieldsFromChoice({ kind: 'local', reference }, local))
+    )
 
   const useTyped = () =>
-    onChange(fieldsFromChoice({ kind: 'own', reference: typed }, local))
+    report(
+      kind,
+      typed,
+      change(fieldsFromChoice({ kind: 'own', reference: typed }, local))
+    )
 
   return (
     <fieldset disabled={disabled} className="space-y-2">
@@ -144,7 +177,7 @@ export function AgentImageChooser({
               dir="ltr"
               value={typed}
               placeholder="registry.example.com/team/python-ml:3.11"
-              onChange={event => setTyped(event.target.value)}
+              onChange={event => type(event.target.value)}
             />
             <Button
               type="button"

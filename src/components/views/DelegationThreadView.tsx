@@ -59,6 +59,7 @@ import {
   asRecord,
   buildThread,
   extractUsage,
+  readableInput,
   type ThreadItem,
 } from '@/components/agents/delegation-thread-model'
 import { ViewHeader } from './ViewHeader'
@@ -284,6 +285,17 @@ function Bubble({
   )
 }
 
+/** A task's input: its text as a paragraph, anything else as JSON */
+function InputBlock({ value }: { value: JsonValue | null }) {
+  const text = readableInput(value)
+  if (text === null) return <JsonBlock value={value} />
+  return (
+    <p dir="auto" className="whitespace-pre-wrap break-words text-sm">
+      {text}
+    </p>
+  )
+}
+
 function JsonBlock({ value }: { value: JsonValue | null }) {
   if (value === null) return null
   const text = typeof value === 'string' ? value : formatJson(value)
@@ -327,6 +339,7 @@ function ThreadEntry({
   thread: ThreadItem[]
 }) {
   const { t } = useTranslation()
+  const agentLabel = useAgentLabel()
 
   switch (item.kind) {
     case 'delegate':
@@ -334,16 +347,17 @@ function ThreadEntry({
         <Bubble
           icon={<Send />}
           title={t('delegationThread.item.delegated', {
-            requester: isUserRequester(item.task.requesterAgent)
-              ? t('tasks.you')
-              : item.task.requesterAgent,
-            provider: item.task.providerAgent,
+            requester: requesterName(item.task, t, agentLabel),
+            provider: agentLabel(
+              item.task.providerAgent,
+              item.task.providerInstance
+            ),
             capability: item.task.capability,
           })}
           at={item.at}
           testId="thread-delegate"
         >
-          <JsonBlock value={item.task.input} />
+          <InputBlock value={item.task.input} />
         </Bubble>
       )
     case 'state':

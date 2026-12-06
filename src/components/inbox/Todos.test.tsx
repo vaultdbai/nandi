@@ -46,6 +46,7 @@ const KEYS = [
   'handTodoToAgent',
   'addTodo',
   'addAutomation',
+  'getAgentDelegation',
 ] as const
 
 describe('Inbox: the user’s to-dos', () => {
@@ -294,21 +295,18 @@ describe('Inbox: the user’s to-dos', () => {
     )
   })
 
-  it('always hands work like it to an agent, then hands this one over', async () => {
-    const user = userEvent.setup()
-    serve([todo()])
-    mocked.listAgents = ok([
-      agentInfo('nandi', 'Nandi', { kind: 'default' }),
-      agentInfo('writer', 'Writer', { kind: 'local' }),
-    ])
-    const add = ok({ id: 'a1', work: 'Supplier invoices', agent: 'writer' })
-    mocked.addAutomation = add
-    const hand = ok({
-      todo: todo({ runId: 'r1', assignedAgent: 'writer' }),
-      agentId: 'writer',
-      conversationId: 'child:todo-1',
-    })
-    mocked.handTodoToAgent = hand
+  const delegation = (accepting: string[]) =>
+    vi.fn(async (agentId: string) => ({
+      status: 'ok' as const,
+      data: {
+        allowOutbound: false,
+        acceptInbound: accepting.includes(agentId),
+        maxConcurrent: null,
+        overrides: [],
+      },
+    }))
+
+  const openAlways = async (user: ReturnType<typeof userEvent.setup>) => {
     render(<Inbox />)
     const card = await screen.findByTestId('inbox-todo')
     await user.click(
@@ -319,18 +317,67 @@ describe('Inbox: the user’s to-dos', () => {
         name: 'Always hand work like this…',
       })
     )
+  }
+
+  it('always hands work like it to an agent, then hands this one over', async () => {
+    const user = userEvent.setup()
+    serve([todo()])
+    mocked.listAgents = ok([
+      agentInfo('nandi', 'Nandi', { kind: 'default' }),
+      agentInfo('helper', 'Helper', { kind: 'local' }),
+      agentInfo('writer', 'Writer', { kind: 'local' }),
+    ])
+    mocked.getAgentDelegation = delegation(['writer'])
+    const add = ok({ id: 'a1', work: 'Supplier invoices', agent: 'writer' })
+    mocked.addAutomation = add
+    const hand = ok({
+      todo: todo({ runId: 'r1', assignedAgent: 'writer' }),
+      agentId: 'writer',
+      conversationId: 'child:todo-1',
+    })
+    mocked.handTodoToAgent = hand
+    await openAlways(user)
     const work = await screen.findByRole('textbox', { name: 'Work like' })
     await user.clear(work)
     await user.type(work, 'Supplier invoices')
-    await user.click(
-      screen.getByRole('button', { name: 'Save and hand this over' })
-    )
+    const goesTo = screen.getByRole('combobox', { name: 'Goes to' })
+    await screen.findByRole('option', { name: 'Writer' })
+    // Only agents that accept tasks, and none picked for the person
+    expect(
+      within(goesTo)
+        .getAllByRole('option')
+        .map(option => option.textContent)
+    ).toEqual(['Choose an agent', 'Writer'])
+    const save = screen.getByRole('button', { name: 'Save and hand this over' })
+    expect(save).toBeDisabled()
+    await user.selectOptions(goesTo, 'writer')
+    await user.click(save)
     await vi.waitFor(() =>
       expect(add).toHaveBeenCalledWith('Supplier invoices', 'writer')
     )
     await vi.waitFor(() =>
       expect(hand).toHaveBeenCalledWith('todo-1', 'writer')
     )
+  })
+
+  it('says how to turn on Accepts tasks when no agent accepts them', async () => {
+    const user = userEvent.setup()
+    serve([todo()])
+    mocked.listAgents = ok([
+      agentInfo('nandi', 'Nandi', { kind: 'default' }),
+      agentInfo('writer', 'Writer', { kind: 'local' }),
+    ])
+    mocked.getAgentDelegation = delegation([])
+    await openAlways(user)
+    expect(
+      await screen.findByText(/None of your agents accepts tasks yet/)
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('combobox', { name: 'Goes to' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Save and hand this over' })
+    ).toBeDisabled()
   })
 
   it('shows who is on one, and asks to mark it done once they finished', async () => {

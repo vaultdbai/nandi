@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { LocalImage } from '@/lib/bindings'
 import {
   choiceFromFields,
+  choiceIncomplete,
   fieldsFromChoice,
   imageSize,
   referenceError,
@@ -84,6 +85,38 @@ describe('fieldsFromChoice', () => {
         reference,
       })
     }
+  })
+})
+
+describe('choiceIncomplete', () => {
+  const none = { image: '', baseImage: '' }
+  const picked = fieldsFromChoice(
+    { kind: 'local', reference: 'corp/ml:3.11' },
+    local
+  )
+  const own = { image: '', baseImage: 'registry.example.com/a:1' }
+
+  it('never waits on the default', () => {
+    expect(choiceIncomplete('default', '', none, local)).toBe(false)
+  })
+
+  it('waits until a local image is picked', () => {
+    expect(choiceIncomplete('local', '', none, local)).toBe(true)
+    expect(choiceIncomplete('local', '', own, local)).toBe(true)
+    expect(choiceIncomplete('local', '', picked, local)).toBe(false)
+  })
+
+  it('waits until a typed image is confirmed with Use this image', () => {
+    expect(choiceIncomplete('own', '', none, local)).toBe(true)
+    expect(choiceIncomplete('own', 'corp/other:1', none, local)).toBe(true)
+    // A local image picked before switching is not "your own image"
+    expect(choiceIncomplete('own', '', picked, local)).toBe(true)
+    expect(
+      choiceIncomplete('own', 'registry.example.com/a:2', own, local)
+    ).toBe(true)
+    expect(
+      choiceIncomplete('own', ' registry.example.com/a:1 ', own, local)
+    ).toBe(false)
   })
 })
 

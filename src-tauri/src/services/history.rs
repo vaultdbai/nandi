@@ -17,8 +17,8 @@ use crate::model::ApprovalStatus;
 pub const MAX_TOOL_RESULT_CHARS: usize = 40_000;
 
 pub const REJECTED_RESULT: &str = "The user rejected this tool call.";
-const EXPIRED_RESULT: &str = "Not run: the run ended before the user decided.";
-const NOT_RUN_RESULT: &str = "Not run: the run was cancelled or interrupted.";
+pub const EXPIRED_RESULT: &str = "Not run: the run ended before the user decided.";
+pub const NOT_RUN_RESULT: &str = "Not run: the run was cancelled or interrupted.";
 
 fn truncate(text: &str) -> String {
     match text.char_indices().nth(MAX_TOOL_RESULT_CHARS) {
@@ -160,6 +160,7 @@ mod tests {
                 step: 0,
                 planned_calls: calls,
                 reasoning: Some(format!("thinking about {id}")),
+                tools_unavailable: None,
             },
         )
     }

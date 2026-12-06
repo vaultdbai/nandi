@@ -3,12 +3,16 @@
  * (running), grey (pending), red (failed). The rail turns green behind
  * finished steps.
  */
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, X } from 'lucide-react'
+import { Check, RotateCcw, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { useRunDetail } from '@/hooks/useSnapshots'
 import { formatDuration } from '@/lib/format-time'
 import { cn } from '@/lib/utils'
 import { toolLabel } from './tool-label'
+import { ReplayDialog, type ReplayTarget } from './ReplayDialog'
+import { stepNumbers } from './run-replay-model'
 import {
   timelineSteps,
   type StepState,
@@ -58,15 +62,53 @@ function stepTitle(
   return t(`runDetail.timeline.step.${step.kind}`, { tool })
 }
 
-/** A run's timeline (loads the run) */
-export function RunTimeline({ runId }: { runId: string }) {
+/**
+ * A run's timeline (loads the run). `replayable`: each of the agent's
+ * steps offers "Run again from here".
+ */
+export function RunTimeline({
+  runId,
+  replayable = false,
+}: {
+  runId: string
+  replayable?: boolean
+}) {
   const { data: detail } = useRunDetail(runId)
+  const [target, setTarget] = useState<ReplayTarget | null>(null)
   if (!detail) return null
-  return <RunTimelineList steps={timelineSteps(detail)} />
+  const steps = timelineSteps(detail)
+  const numbers = stepNumbers(steps)
+  return (
+    <>
+      <RunTimelineList
+        steps={steps}
+        onReplay={
+          replayable
+            ? step =>
+                setTarget({
+                  runId,
+                  messageId: step.id,
+                  step: numbers.get(step.id) ?? 1,
+                })
+            : undefined
+        }
+      />
+      <ReplayDialog target={target} onClose={() => setTarget(null)} />
+    </>
+  )
 }
 
-/** The rail itself, for any list of steps (Run Detail, a Request's step) */
-export function RunTimelineList({ steps }: { steps: TimelineStep[] }) {
+/**
+ * The rail itself, for any list of steps (Run Detail, a Request's step).
+ * `onReplay`: the agent's steps get "Run again from here".
+ */
+export function RunTimelineList({
+  steps,
+  onReplay,
+}: {
+  steps: TimelineStep[]
+  onReplay?: (step: TimelineStep) => void
+}) {
   const { t, i18n } = useTranslation()
   return (
     <ol aria-label={t('runDetail.tabs.timeline')} className="flex flex-col">
@@ -99,6 +141,17 @@ export function RunTimelineList({ steps }: { steps: TimelineStep[] }) {
                 <span className="text-xs font-normal text-muted-foreground tabular-nums">
                   {formatDuration(step.durationMs)}
                 </span>
+              )}
+              {onReplay && step.kind === 'reply' && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ms-auto h-6 px-2 text-xs font-normal"
+                  onClick={() => onReplay(step)}
+                >
+                  <RotateCcw className="size-3.5" />
+                  {t('runDetail.replay.action')}
+                </Button>
               )}
             </div>
             {step.description && (

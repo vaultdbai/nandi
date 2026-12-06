@@ -1063,13 +1063,13 @@ Shared preconditions used below:
 
 ### CH-14 — Text-only fallback warning
 
-- **What:** If the agent's container can't start when a step needs tools, the step runs without tools (prompt says so) and `agent://warning { agentId, message: "Tool execution unavailable: …" }` shows as a dismissible banner on the agent page until dismissed or the container runs. Not recorded.
+- **What:** If the agent's container can't start when a step needs tools, the step runs without tools (prompt says so) and `agent://warning { agentId, message: "Tool execution unavailable: …" }` shows as a dismissible banner on the agent page until dismissed or the container runs. The step records why (`toolsUnavailable` in its metadata), and when the run answers it ends **Failed** with "Ran without its tools: the sandbox container couldn't start. <reason>", never green and Done. The text answer stays in the chat.
 - **Where:** `src/components/agent-console/ContainerControls.tsx` (`AgentWarningBanner`), `AgentView.tsx`; `services/orchestrator.rs`.
 - **Preconditions:** Model key; Docker stopped (or image missing).
 - **Steps:** Send a message needing a tool.
-- **Expected:** Banner with the reason; the agent answers in text only.
+- **Expected:** Banner with the reason; the agent answers in text only; the run shows Failed with the reason and offers Retry.
 - **Edge / negative cases:** A connector that can't start warns the agent the same way.
-- **Automation:** Covered by: Rust `agent_answers_text_only_when_its_container_cannot_start` (`services/chat.rs`), `a_connector_that_cant_start_warns_the_agent` (`services/orchestrator/connector_tests.rs`) | Layer: api | Gap: banner UI untested.
+- **Automation:** Covered by: Rust `agent_answers_text_only_when_its_container_cannot_start` (`services/chat.rs`), `a_connector_that_cant_start_warns_the_agent` (`services/orchestrator/connector_tests.rs`), `orchestrator::executor::tests` (`a_run_whose_container_did_not_start_fails_with_why`) | Layer: api | Gap: banner UI untested.
 - **Needs relay:** no
 - **Status:** Shipped
 
@@ -1437,7 +1437,7 @@ Shared preconditions used below:
 
 ### CH-41 — Child chats, in parallel
 
-- **What:** When an agent's `delegate_to_agent` call goes to one of the person's own agents (itself included), the work runs as a **child chat**: a new chat for that agent, with its own context. Several calls in one step run at once; the calling chat waits (state **Waiting**) with its agent free for other chats, then goes on with each child's answer. In the calling chat each call is a compact card: the agent's icon, the child's title (`<capability>: <ask>`), its live state pill and **Open chat**. On the Nandi home and in the sidebar, child chats fold under their parent ("2 child chats"), each with its own state. A child chat shows its live transcript with no message box, and a line "This chat is work for <parent chat>" that opens the parent. Its approvals are its own and show in that chat. Stopping the parent stops its children; stopping a child answers the parent with "cancelled". A restart keeps the wait: a child left running is failed and the parent goes on with that failure.
+- **What:** When an agent's `delegate_to_agent` call goes to one of the person's own agents (itself included), the work runs as a **child chat**: a new chat for that agent, with its own context. Its first message names the asker ("Nandi delegated a `research` task to you.") and gives a text request as text, not as JSON or with an instance ID (`a2a::executor::prompt`). Several calls in one step run at once; the calling chat waits (state **Waiting**) with its agent free for other chats, then goes on with each child's answer. In the calling chat each call is a compact card: the agent's icon, the child's title (`<capability>: <ask>`), its live state pill and **Open chat**. On the Nandi home and in the sidebar, child chats fold under their parent ("2 child chats"), each with its own state. A child chat shows its live transcript with no message box, and a line "This chat is work for <parent chat>" that opens the parent. Its approvals are its own and show in that chat. Stopping the parent stops its children; stopping a child answers the parent with "cancelled". A restart keeps the wait: a child left running is failed and the parent goes on with that failure.
 - **Where:** `services/a2a/children.rs` (start, settle, `reconcile`, `watch`), `Delegator::start_child` (`delegator.rs`), `a2a::tool::start` (`tool.rs`), `orchestrator/executor.rs` (`drive_run`: fan-out, `awaiting_children`), `orchestrator/actor.rs` (`ResumeChildren`), `EventBus::await_children` / `children_done` (`events.rs`), `db::list_chats` (`parent_id`, waiting on children), migration `018_child_chats.sql`. UI: `src/components/nandi/ChildChats.tsx`, `NandiView.tsx` (`WorkFor`, nesting), `nandi-home-model.ts` (`topLevelChats`, `childChats`, `parentChat`), `agent-console/DelegationBlock.tsx`, `nav-tree.ts` (`chatNode`).
 - **Preconditions:** Model key; an agent with `delegation_outbound: true` (or Nandi), and another local agent that serves a capability and accepts delegation.
 - **Steps:**
@@ -1473,7 +1473,7 @@ Shared preconditions used below:
 - **Steps:**
   1. Let the mail check find an invoice. Open the to-do it adds.
   2. Choose **Hand to an agent** › the other agent.
-  3. On another to-do, choose **Always hand work like this…**, keep the words, pick the agent, save.
+  3. On another to-do, choose **Always hand work like this…**, keep the words, pick the agent, save. The list holds only agents with Accepts tasks on, and none is picked until you pick one. With none, the dialog says how to turn it on (the agent's Settings › Delegation).
   4. Let the next matching email arrive.
   5. Open Settings › Trust and remove the rule.
 - **Expected:** Step 1: a to-do, no child chat, no work started. Step 2: a child chat of the to-do's Ask chat opens; the to-do shows the agent working. Step 3: the rule is in Settings › Trust and this to-do is handed over. Step 4: Nandi's run hands it on without an approval card; the child's task names the rule and the email; a `check` to-do names the agent; the run summary lists the hand-off. Step 5: the next match asks again or stays a to-do.
@@ -1709,6 +1709,18 @@ Shared preconditions used below:
 - **Expected:** Newest first; downloaded file has every entry, one JSON per line; no keys or prompt text anywhere.
 - **Edge / negative cases:** Missing log file = empty list; unknown kind = error; page size capped at 500 server-side. A log Nandi 0.1.0 wrote without the hash chain is kept as `<name>.pre-chain.log` at the first start of a newer build and a new chain starts: the tab shows a calm "Older entries kept" note ("N entries from before the audit chain began (Nandi 0.1.0) are kept in llm.pre-chain.log…"), never "Audit degraded" (`audit/chain.rs`: `a_0_1_0_log_is_set_aside_and_a_new_chain_starts`, `the_first_write_sets_a_0_1_0_log_aside`, `only_unchained_logs_are_set_aside`, `a_kept_copy_is_never_overwritten`; `AuditLogView.test.tsx`).
 - **Automation:** Covered by: `AuditLogView.test.tsx`, `src/hooks/useAuditLog.test.ts`, Rust tests in `src-tauri/src/audit.rs` (`redacts_secret_fields_and_text`, `reads_jsonl_newest_first_and_pages`, …) | Layer: unit + api | Gap: none.
+- **Needs relay:** no
+- **Status:** Shipped
+
+### RN-16 — Run again from a step
+
+- **What:** On a finished run's Timeline, each agent step (an "Agent replied" row) has **Run again from here**. The dialog takes an optional changed instruction and an optional model (`provider:model`). **Run again** starts a new run in a new chat ("↻ <ask>") and opens it, with toast "Running again from step N". The new run starts with the first run's record up to the step: the earlier tool calls show with their recorded results and are not run again. The person's message after the copy is the changed instruction, or "Go on from here." (from the first step: the first ask again, with the instruction after it). From the step on it runs live. The header links both ways: "Replayed from run <id>, step N" (with "on <model>" when one was chosen, and "The agent changed since that run: this replay used today's definition." when its agent.md changed after the first run) and "Replays: run <id> (step N)".
+- **Where:** `RunTimeline.tsx`, `ReplayDialog.tsx`, `ReplayLinks.tsx`, `run-replay-model.ts`, `src/hooks/useRunReplay.ts`; `replay_run`, `get_replay_links` (`rpc/runs.rs`, `services/run_replay/`); table `run_replays` (migration 019).
+- **Preconditions:** A finished run (completed, failed or cancelled) of an agent on Nandi's own engine, with a tool call that asked for approval.
+- **Steps:** Run again from the second step with no changes; then from the first step with an instruction and another model.
+- **Expected:** The second-step replay makes no tool call and asks nothing before its live step. The first-step replay asks for approval again for the call that writes or runs. The model shown on the new run is the chosen one. Both runs show their link.
+- **Edge / negative cases:** Not offered for runs still going, Ask's chats, or runs that continue a compacted one. A harness agent's run is refused ("only agents on Nandi's own engine…"). A model without `provider:` is refused. Earlier turns of the first run's chat are not copied. Nothing is left behind when the run can't start.
+- **Automation:** Covered by: `src-tauri/src/services/run_replay/tests.rs` (`a_replay_uses_the_recorded_results_and_runs_no_earlier_tool_again`, `the_link_is_recorded_both_ways`, `a_tool_after_the_step_still_asks_for_approval`, `a_changed_instruction_and_another_model_are_used`, the copy tests), `migrations_tests.rs` (`a_0_3_5_database_has_no_replays_yet_and_keeps_every_run`), `run-replay-model.test.ts` | Layer: unit + api | Gap: no component test for the dialog; side-by-side compare not built.
 - **Needs relay:** no
 - **Status:** Shipped
 

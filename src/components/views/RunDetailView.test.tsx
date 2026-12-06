@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { render, screen, waitFor, within } from '@/test/test-utils'
-import type { AnalysisResponse } from '@/lib/bindings'
+import type { AnalysisResponse, ReplayLinks } from '@/lib/bindings'
 import type { ChatMessage, RunDetail } from '@/lib/tauri-bindings'
 import {
   agentMessage,
@@ -17,6 +17,13 @@ const { mockClient } = vi.hoisted(() => ({
     getRunDetail: vi.fn(),
     summarizeRun: vi.fn(),
     analyzeRun: vi.fn(),
+    getReplayLinks: vi.fn(() =>
+      Promise.resolve({
+        status: 'ok' as const,
+        data: { replayedFrom: null, replays: [] } as ReplayLinks,
+      })
+    ),
+    replayRun: vi.fn(),
     subscribe: vi.fn(() => ({
       ready: Promise.resolve(),
       unsubscribe: vi.fn(),
@@ -397,6 +404,70 @@ describe('RunDetailView', () => {
     expect(
       screen.queryByRole('region', { name: 'Numbers from the output' })
     ).not.toBeInTheDocument()
+  })
+
+  it('links a replay both ways and runs again from a step', async () => {
+    const user = userEvent.setup()
+    mockClient.getReplayLinks.mockResolvedValueOnce(
+      ok({
+        replayedFrom: {
+          runId: 'run-0',
+          fromStep: 1,
+          model: 'deepseek:deepseek-pro',
+          instruction: null,
+          newDefinition: true,
+          createdAt: 0,
+        },
+        replays: [
+          {
+            runId: 'run-2',
+            fromStep: 0,
+            model: null,
+            instruction: 'Be brief.',
+            newDefinition: false,
+            createdAt: 0,
+          },
+        ],
+      })
+    )
+    mockClient.replayRun.mockResolvedValue(ok('run-3'))
+    render(<RunDetailView runId="run-1" tab="timeline" />)
+    expect(
+      await screen.findByRole('button', {
+        name: 'Replayed from run run-0, step 2',
+      })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        "The agent changed since that run: this replay used today's definition."
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'run run-2 (step 1)' })
+    ).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Run again from here' })
+    )
+    await user.type(
+      screen.getByLabelText('Changed instruction (optional)'),
+      'Be brief.'
+    )
+    await user.click(screen.getByRole('button', { name: 'Run again' }))
+    await waitFor(() =>
+      expect(mockClient.replayRun).toHaveBeenCalledWith({
+        runId: 'run-1',
+        fromMessageId: 'm1',
+        instruction: 'Be brief.',
+        model: null,
+      })
+    )
+    await waitFor(() =>
+      expect(useNavigationStore.getState().current).toMatchObject({
+        kind: 'run-detail',
+        runId: 'run-3',
+      })
+    )
   })
 
   it('says when the run is missing', async () => {
