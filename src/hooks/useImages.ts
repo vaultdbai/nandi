@@ -178,6 +178,27 @@ export function useInstallTools(bundle: ToolBundle) {
  * not running is an error the chooser shows calmly; an agent's image job
  * ending (`images://agent`) refreshes the list.
  */
+/**
+ * Settings › Image › Check: gets the agent's chosen image ready now and runs
+ * a quick test in it. Progress shows as the `images://agent` toasts.
+ */
+export function useCheckAgentImage(agentId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (fields: { image: string; baseImage: string }) => {
+      const result = await client.checkAgentImage(
+        agentId,
+        fields.image.trim() || null,
+        fields.baseImage.trim() || null
+      )
+      if (result.status === 'error') throw new Error(result.error)
+      return result.data
+    },
+    onSettled: () =>
+      void queryClient.invalidateQueries({ queryKey: imageQueryKeys.local }),
+  })
+}
+
 export function useLocalImages(enabled = true) {
   const queryClient = useQueryClient()
   useEffect(() => {

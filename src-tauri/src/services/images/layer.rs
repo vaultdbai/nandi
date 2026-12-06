@@ -673,6 +673,83 @@ pub async fn ensure_for_agent(
     }
 }
 
+/// What a quick test of an agent's image found (Settings › Image › Check)
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageCheck {
+    /// The image the agent runs in: the chosen one, or Nandi's layer on it
+    pub image: String,
+    /// The tool server can start: Python, its packages and Nandi's files
+    pub passed: bool,
+    /// What the test printed: Python, the system, the tools inside
+    pub output: String,
+}
+
+/// The quick test, as the agent's user with no network: what the tool
+/// server needs (a miss fails the test), then what's inside, for the person
+const QUICK_TEST: &str = r#"python --version 2>&1 || { echo "No python on the PATH"; exit 1; }
+python -c 'import mcp' 2>&1 || { echo "Nandi's tool packages (mcp) are missing"; exit 1; }
+[ -f /opt/nandi/app.py ] || { echo "Nandi's tool server (/opt/nandi/app.py) is missing"; exit 1; }
+echo "Nandi's tool server: ready"
+. /etc/os-release 2>/dev/null && echo "System: $PRETTY_NAME"
+echo "User: $(id -un 2>/dev/null || id -u)"
+for t in git curl jq node npm java go psql; do p="$(command -v "$t" 2>/dev/null)" && echo "$t: $p"; done
+exit 0
+"#;
+
+/// The quick test's time limit, the pull and the layer build not counted
+const QUICK_TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The `docker run` arguments for the quick test of `image`: removed when
+/// done, no network, small limits, Nandi's own start replaced by `sh`
+fn quick_test_args(image: &str) -> Vec<String> {
+    [
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--memory",
+        "512m",
+        "--cpus",
+        "1",
+        "--pids-limit",
+        "128",
+        "--entrypoint",
+        "/bin/sh",
+        "--",
+        image,
+        "-c",
+        QUICK_TEST,
+    ]
+    .map(str::to_string)
+    .to_vec()
+}
+
+/// Runs the quick test in `image`, which is ready (built and checked)
+pub async fn quick_test(image: &str) -> Result<ImageCheck, String> {
+    let run = docker_command()
+        .args(quick_test_args(image))
+        .stdin(Stdio::null())
+        .output();
+    let output = tokio::time::timeout(QUICK_TEST_TIMEOUT, run)
+        .await
+        .map_err(|_| {
+            format!("The test in {image} took longer than a minute, so Nandi stopped it.")
+        })?
+        .map_err(|e| format!("docker: {e}"))?;
+    let text = [output.stdout, output.stderr]
+        .iter()
+        .map(|bytes| String::from_utf8_lossy(bytes).trim().to_string())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(ImageCheck {
+        image: image.to_string(),
+        passed: output.status.success(),
+        output: text,
+    })
+}
+
 /// An image on this machine, for the agent's image chooser
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -1083,5 +1160,28 @@ mod tests {
         let refs: Vec<&str> = images.iter().map(|i| i.reference.as_str()).collect();
         assert_eq!(refs, ["corp/ml:3.11", "corp/ml:latest", "python:3.12-slim"]);
         assert!(images[0].nandi_ready && !images[2].nandi_ready);
+    }
+
+    #[test]
+    fn the_quick_test_runs_offline_and_leaves_nothing_behind() {
+        let args = quick_test_args("nandi-agent-image:0123456789abcdef");
+        let joined = args.join(" ");
+        assert!(joined.starts_with("run --rm --network none "));
+        assert!(joined.contains("--memory 512m") && joined.contains("--pids-limit 128"));
+        // The image's own start is never run, and no folder or socket is mounted
+        assert!(joined.contains("--entrypoint /bin/sh -- nandi-agent-image:0123456789abcdef -c"));
+        assert!(!args
+            .iter()
+            .any(|a| a == "-v" || a == "--mount" || a == "--privileged"));
+        assert_eq!(args.last().map(String::as_str), Some(QUICK_TEST));
+    }
+
+    #[test]
+    fn the_quick_test_fails_only_on_what_the_tool_server_needs() {
+        for needed in ["python --version", "import mcp", "/opt/nandi/app.py"] {
+            let line = QUICK_TEST.lines().find(|l| l.contains(needed)).unwrap();
+            assert!(line.contains("exit 1"), "{needed} must fail the test");
+        }
+        assert!(QUICK_TEST.trim_end().ends_with("exit 0"));
     }
 }

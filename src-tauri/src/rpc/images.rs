@@ -1,6 +1,7 @@
 //! Sandbox image commands (Tauri adapter for `services::images`).
 
-use crate::services::images::layer::{self, LocalImage};
+use crate::services::domain::agent::image_ref;
+use crate::services::images::layer::{self, ImageCheck, LocalImage};
 use crate::services::images::tools::{self, ToolBundle, ToolsStatus};
 use crate::services::images::{self, ImageStatus, SandboxImage};
 
@@ -28,4 +29,14 @@ super::commands! {
     /// The images on this computer an agent may run in (Settings › Image),
     /// newest first
     fn list_local_images() -> Vec<LocalImage> => layer::local_images().await;
+
+    /// Settings › Image › Check: gets the agent's chosen image ready now (the
+    /// download and Nandi's layer, progress on `images://agent`), then runs a
+    /// quick test in it with no network. The choice needn't be saved yet
+    fn check_agent_image(agent_id: String, image: Option<String>, base_image: Option<String>) -> ImageCheck => {
+        let image = image_ref("image", image)?;
+        let base_image = image_ref("base_image", base_image)?;
+        let ready = crate::runtime::image_for_agent(&agent_id, image.as_deref(), base_image.as_deref()).await?;
+        layer::quick_test(&ready).await
+    };
 }

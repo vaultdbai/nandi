@@ -2,6 +2,12 @@
 
 What changed in each Nandi release, grouped by what you notice. The release notes for each version are in [docs/release-notes/](docs/release-notes/).
 
+## Unreleased
+
+### New
+
+- **Build and test an agent's image.** Settings › Image › **Build and test** downloads the image, adds Nandi's layer and runs a quick test in it with no network, before any run needs it. It says whether Nandi's tools can run there, and which tools are inside.
+
 ## 0.3.6 (2026-12-05)
 
 ### New

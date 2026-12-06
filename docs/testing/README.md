@@ -121,13 +121,13 @@ These turned up while building the catalog. In each case the catalog follows the
 
 ## Summary
 
-607 features to test: all 670 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
+608 features to test: all 671 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
 
 | Area                                        | File                                                               | Features |
 | ------------------------------------------- | ------------------------------------------------------------------ | -------- |
 | App shell, onboarding and settings          | [shell-onboarding-settings.md](./shell-onboarding-settings.md)     | 73       |
 | Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 102      |
-| Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 70       |
+| Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 71       |
 | Policies                                    | [policies.md](./policies.md)                                       | 16       |
 | Workflows, triggers, requests and Inbox     | [workflows-triggers-requests.md](./workflows-triggers-requests.md) | 94       |
 | Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 83       |
@@ -137,7 +137,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Status      | Count |
 | ----------- | ----- |
-| Shipped     | 577   |
+| Shipped     | 578   |
 | Removed     | 20    |
 | Partial     | 15    |
 | ?           | 13    |
@@ -145,7 +145,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Best automation layer | Count |
 | --------------------- | ----- |
-| `unit`                | 357   |
+| `unit`                | 358   |
 | `api`                 | 191   |
 | `manual`              | 33    |
 | `ui-e2e`              | 25    |
@@ -153,7 +153,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Needs relay | Count |
 | ----------- | ----- |
-| no          | 512   |
+| no          | 513   |
 | yes         | 95    |
 
 ## Master index
@@ -382,6 +382,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | RT-32 | Choose the image an agent runs in (Nandi's, one on this computer, or your own with Nand... | Shipped (0.3.6)                                                                            | unit                | no          |               |
 | RT-33 | Open an agent's container ports on 127.0.0.1                                               | Shipped (0.3.6)                                                                            | unit                | no          |               |
 | RT-34 | Show results as a web page (agent pages)                                                   | Shipped (0.3.6)                                                                            | unit + api          | no          |               |
+| RT-35 | Build and test an agent's image from Settings                                              | Shipped (unreleased)                                                                       | unit                | no          |               |
 | RT-18 | Download the pinned sandbox image from GitHub's container registry                         | Shipped (needs the `images.yml` run that publishes `nandi-harness:sandbox-6` and `nandi... | unit                | no          |               |
 | RT-29 | Claude Code fetched on first use into a tools volume                                       | Shipped                                                                                    | unit + live         | no          |               |
 | RT-04 | Agent tool container lifecycle (start, stop, restart, reconcile)                           | Shipped                                                                                    | api                 | no          |               |

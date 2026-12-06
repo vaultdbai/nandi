@@ -215,13 +215,27 @@ pub async fn start_container(
 /// built) or the person's `base_image:` with Nandi's layer built on top
 /// (`services::images::layer`, progress on `images://agent`)
 async fn agent_image(skill: &SkillConfig) -> Result<String, String> {
+    image_for_agent(
+        &skill.id,
+        skill.image.as_deref(),
+        skill.base_image.as_deref(),
+    )
+    .await
+}
+
+/// [`agent_image`] from the two agent.md fields, so Settings › Image can
+/// get a choice ready before it's saved
+pub(crate) async fn image_for_agent(
+    agent_id: &str,
+    image: Option<&str>,
+    base_image: Option<&str>,
+) -> Result<String, String> {
     use crate::services::images::{self, layer, SandboxImage};
-    let image = skill.image.as_deref();
-    if skill.base_image.is_none() && image.is_none_or(|i| i == DEFAULT_RUNTIME_IMAGE) {
+    if base_image.is_none() && image.is_none_or(|i| i == DEFAULT_RUNTIME_IMAGE) {
         images::ensure(SandboxImage::Runtime).await?;
         return Ok(DEFAULT_RUNTIME_IMAGE.to_string());
     }
-    layer::ensure_for_agent(&skill.id, image, skill.base_image.as_deref()).await
+    layer::ensure_for_agent(agent_id, image, base_image).await
 }
 
 async fn create_container(

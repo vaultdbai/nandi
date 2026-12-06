@@ -8,6 +8,7 @@ import { DelegationPanel } from '@/components/agent-console/DelegationPanel'
 import { PermissionsPanel } from '@/components/agent-console/PermissionsPanel'
 import { AgentPilots } from './AgentPilots'
 import { AgentPolicies } from './AgentPolicies'
+import { AgentImageCheck } from './AgentImageCheck'
 import { AgentImageChooser } from './AgentImageChooser'
 import { AgentPagesLink } from './AgentPagesLink'
 import { AgentPortsField } from './AgentPortsField'
@@ -309,6 +310,13 @@ function SettingsForm({
               value={{ image: draft.image, baseImage: draft.baseImage }}
               onChange={fields => update(fields)}
               onIncompleteChange={setImageIncomplete}
+            />
+          )}
+          {!isCliRuntime(draft.runtime) && (
+            <AgentImageCheck
+              agentId={agent.id}
+              disabled={imageIncomplete}
+              value={{ image: draft.image, baseImage: draft.baseImage }}
             />
           )}
           <AgentPortsField

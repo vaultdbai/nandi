@@ -421,6 +421,7 @@ An agent's tools run in a container. In the agent's **Settings › Image**, or w
 
 - Nandi downloads your image with your own Docker sign-in. For a private registry, run `docker login <registry>` once. Nandi never stores your sign-in.
 - The first run adds Nandi's layer: its tools, Python packages and the agent's folders. Later runs reuse it. When you pull a newer version of your image, Nandi adds its layer again by itself.
+- **Build and test** does that now, without a run: it downloads the image, adds Nandi's layer, and runs a quick test in it with no network. It shows whether Nandi's tools can run there, plus the Python version, the system, and tools found inside such as git, node or java. You don't need to save first. To use an image from your own Dockerfile, build it with `docker build -t my-tools:1 .`, choose it under **An image on this computer**, then click **Build and test**.
 - Nandi starts the container its own way. Your image's own start command is never run.
 - If your image can't work, Home says why and what to do: no shell, no Python 3.10 or later, built for another kind of computer, or a registry that wants you to sign in.
 - Coding agents (Claude Code, Codex, Gemini CLI) run in Nandi's coding sandbox, so they don't show this choice.

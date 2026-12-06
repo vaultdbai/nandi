@@ -476,6 +476,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             images::get_tools_status,
             images::install_tools,
             images::list_local_images,
+            images::check_agent_image,
             machine::check_machine,
             problems::list_problems,
             problems::dismiss_problem,

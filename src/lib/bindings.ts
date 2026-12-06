@@ -4277,6 +4277,19 @@ async listLocalImages() : Promise<Result<LocalImage[], string>> {
 }
 },
 /**
+ * Settings › Image › Check: gets the agent's chosen image ready now (the
+ * download and Nandi's layer, progress on `images://agent`), then runs a
+ * quick test in it with no network. The choice needn't be saved yet
+ */
+async checkAgentImage(agentId: string, image: string | null, baseImage: string | null) : Promise<Result<ImageCheck, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_agent_image", { agentId, image, baseImage }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Is this computer ready for agents to act: Docker, WSL, virtualization,
  * disk space, Nandi's images. Read-only. `fresh` re-runs the slower
  * checks (otherwise they come from the last minute).
@@ -7741,6 +7754,22 @@ branch: string | null;
  * started
  */
 onboardingStep?: OnboardingStep | null }
+/**
+ * What a quick test of an agent's image found (Settings › Image › Check)
+ */
+export type ImageCheck = { 
+/**
+ * The image the agent runs in: the chosen one, or Nandi's layer on it
+ */
+image: string; 
+/**
+ * The tool server can start: Python, its packages and Nandi's files
+ */
+passed: boolean; 
+/**
+ * What the test printed: Python, the system, the tools inside
+ */
+output: string }
 /**
  * One image: is it there, is Docker running, is a job going, and how the
  * last one went

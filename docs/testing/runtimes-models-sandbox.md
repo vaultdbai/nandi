@@ -76,6 +76,18 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Needs relay:** no
 - **Status:** Shipped (0.3.6)
 
+### RT-35 — Build and test an agent's image from Settings
+
+- **What:** Agent › Settings › Image › **Build and test** gets the chosen image ready now, without a run: the same pull and layer build as a container start (`image_for_agent`, progress toasts on `images://agent`), then a quick test in it as the agent's user: `docker run --rm --network none`, 512 MB, 1 CPU, 128 pids, `sh -c`, never the image's own start, no mounts, at most a minute. It fails only on what the tool server needs (python, the `mcp` package, `/opt/nandi/app.py`) and prints the Python version, the system, the user and tools found (git, curl, jq, node, npm, java, go, psql). It checks the unsaved choice. A failure to get the image ready also shows on Home, as a run's would.
+- **Where:** Agent › Settings › Image. `src/components/agents/AgentImageCheck.tsx`, `src/hooks/useImages.ts` (`useCheckAgentImage`). `src-tauri/src/rpc/images.rs` (`check_agent_image`), `runtime.rs` (`image_for_agent`), `services/images/layer.rs` (`quick_test`, `quick_test_args`, `QUICK_TEST`), HTTP `POST /api/rpc/check_agent_image`.
+- **Preconditions:** Docker running. `python:3.12-slim`, `debian:bookworm-slim`, and an image built from your own Dockerfile.
+- **Steps:** 1. Choose `python:3.12-slim` as your own image, don't save, click **Build and test**. 2. Click it again. 3. Choose `debian:bookworm-slim`. 4. Choose Nandi's image. 5. `docker build -t my-tools:1 .`, choose it under **An image on this computer**, **Build and test**.
+- **Expected:** 1. The toasts, then "… works: Nandi's tools can run in it." with Python 3.12, the system and the tools found; agent.md is unchanged. 2. No build, only the test, in seconds. 3. An error under the button: "… has no Python 3.10 or later with pip …", also on Home. 4. Nandi's runtime image passes. 5. It passes and lists your image's tools.
+- **Edge / negative cases:** The button is off while the choice is unfinished and while a check runs; a bad reference is refused by `image_ref` before Docker is called; coding agents don't show it; the test container has no network and is removed.
+- **Automation:** Covered by: `services/images/layer.rs` tests (`the_quick_test_runs_offline_and_leaves_nothing_behind`, `the_quick_test_fails_only_on_what_the_tool_server_needs`), `AgentImageCheck.test.tsx` | Layer: unit | Gap: no test runs the quick test against real Docker.
+- **Needs relay:** no
+- **Status:** Shipped (unreleased)
+
 ### RT-18 — Download the pinned sandbox image from GitHub's container registry
 
 - **What:** Both of Nandi's sandbox images are published to `ghcr.io/vaultdbai/nandi-runtime` and `ghcr.io/vaultdbai/nandi-harness` by `.github/workflows/images.yml`. The app pulls the tag pinned to its sandbox version (`sandbox-6`, from `runtime::SANDBOX_VERSION`), never `latest`. A run, a connector or the harness Test button that needs a missing image starts the download by itself and waits; **Download now** starts it ahead of time. Its size comes from the registry before the pull; progress is bytes of that size.
