@@ -121,23 +121,23 @@ These turned up while building the catalog. In each case the catalog follows the
 
 ## Summary
 
-600 features to test: all 663 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
+604 features to test: all 667 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
 
 | Area                                        | File                                                               | Features |
 | ------------------------------------------- | ------------------------------------------------------------------ | -------- |
 | App shell, onboarding and settings          | [shell-onboarding-settings.md](./shell-onboarding-settings.md)     | 73       |
-| Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 99       |
+| Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 102      |
 | Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 70       |
 | Policies                                    | [policies.md](./policies.md)                                       | 16       |
 | Workflows, triggers, requests and Inbox     | [workflows-triggers-requests.md](./workflows-triggers-requests.md) | 94       |
-| Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 79       |
+| Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 80       |
 | Teams, network, delegation and relay        | [teams-network-relay.md](./teams-network-relay.md)                 | 86       |
 | Instance gateway                            | [gateway.md](./gateway.md)                                         | 20       |
 | Data, platform and quality gates            | [data-platform-quality.md](./data-platform-quality.md)             | 63       |
 
 | Status      | Count |
 | ----------- | ----- |
-| Shipped     | 570   |
+| Shipped     | 574   |
 | Removed     | 20    |
 | Partial     | 15    |
 | ?           | 13    |
@@ -145,7 +145,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Best automation layer | Count |
 | --------------------- | ----- |
-| `unit`                | 353   |
+| `unit`                | 357   |
 | `api`                 | 188   |
 | `manual`              | 33    |
 | `ui-e2e`              | 25    |
@@ -153,7 +153,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Needs relay | Count |
 | ----------- | ----- |
-| no          | 505   |
+| no          | 509   |
 | yes         | 95    |
 
 ## Master index
@@ -352,6 +352,9 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CH-41 | Child chats, in parallel                                                | ?                  | unit          | no          |                                             |
 | CH-42 | Nandi as supervisor                                                     | Shipped            | ?             | no          |                                             |
 | CH-43 | From mail to work: to-dos, hand-overs and automations                   | Shipped            | unit          | no          |                                             |
+| CH-44 | Token limits per run and per tree                                       | Shipped            | unit          | no          |                                             |
+| CH-45 | Steer and stop child chats                                              | Shipped            | unit          | no          |                                             |
+| CH-46 | Nandi supervises its child chats                                        | Shipped            | unit          | no          |                                             |
 | RN-01 | Run Detail page and header                                              | Shipped            | unit + ui-e2e | no          |                                             |
 | RN-02 | Overview tab: key results                                               | Shipped            | unit          | no          |                                             |
 | RN-03 | Timeline tab                                                            | Shipped            | unit          | no          |                                             |
@@ -632,6 +635,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CP-39 | Browser trackers refused without asking                                                    | Shipped                                                                        | unit + integration | no          |                 |
 | CP-40 | Tracker list updates, signed, from the registry                                            | Shipped                                                                        | unit               | no          |                 |
 | CP-41 | Report as tracker, Not a tracker?                                                          | Shipped                                                                        | unit               | no          |                 |
+| CP-42 | Pilots on agents: Settings › Pilots and `request_pilot`                                    | Shipped                                                                        | unit + api         | no          |                 |
 | CP-11 | Capabilities list (Network › Sharing › Capabilities)                                       | Shipped (overlaps Network area)                                                | unit               | no          |                 |
 | CP-12 | Capability detail: overview and tabs                                                       | Shipped                                                                        | unit               | no          |                 |
 | CP-13 | Create, edit and delete capability definitions                                             | Shipped                                                                        | api                | no          |                 |
