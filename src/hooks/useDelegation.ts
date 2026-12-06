@@ -6,8 +6,9 @@
  * from the card `<instance_id>/_user`.
  */
 import { useEffect } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { client } from '@/lib/client'
+import { unwrapResult } from '@/lib/tauri-bindings'
 import type {
   AgentCard,
   AgentDelegationSettings,
@@ -219,6 +220,27 @@ export function useAgentDelegation(agentId: string) {
   return useClientQuery(delegationQueryKeys.settings(agentId), () =>
     client.getAgentDelegation(agentId)
   )
+}
+
+/**
+ * Which of `agentIds` accept tasks from other agents ("Accepts tasks"),
+ * read from each agent's delegation settings. `loading` until every
+ * answer is in; an agent whose settings fail to load counts as not.
+ */
+export function useAgentsAcceptingTasks(agentIds: string[]) {
+  return useQueries({
+    queries: agentIds.map(agentId => ({
+      queryKey: delegationQueryKeys.settings(agentId),
+      queryFn: async () =>
+        unwrapResult(await client.getAgentDelegation(agentId)),
+    })),
+    combine: results => ({
+      loading: results.some(result => result.isPending && !result.isError),
+      accepting: agentIds.filter(
+        (_, index) => results[index]?.data?.acceptInbound === true
+      ),
+    }),
+  })
 }
 
 /** Saves the settings into agent.md; optimistic, rolled back on error */

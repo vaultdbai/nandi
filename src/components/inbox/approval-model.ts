@@ -38,6 +38,7 @@ export interface ApprovalSummary {
     | 'siteAccess'
     | 'handOver'
     | 'pilotSetup'
+    | 'requestPilot'
     | 'proposePlaybook'
     | 'updatePlaybook'
     | 'inboxApprove'
@@ -94,6 +95,9 @@ export function handOverDraft(args: Args): {
  * (`pilots::tools::SETUP_TOOL`): approving it installs the browser
  */
 const PILOT_SETUP_TOOL = /^pilot_(browser|browser-headless)__setup$/
+
+/** An agent asking for a pilot it doesn't list (`pilots::request`) */
+const REQUEST_PILOT_TOOL = 'request_pilot'
 
 /** The pilot's catalog name (product names, not translated) */
 const PILOT_NAMES: Record<string, string> = {
@@ -252,6 +256,18 @@ export function approvalSummary(tool: string, args: Args): ApprovalSummary {
         key: 'handOver',
         values: { site: value('site'), summary: value('summary') },
       }
+  }
+  if (tool === REQUEST_PILOT_TOOL) {
+    // Nandi sets `agent` and `pilotName` on the card, never the model
+    const pilot = value('pilot')
+    return {
+      key: 'requestPilot',
+      values: {
+        agent: agentLabel(value('agent')),
+        pilot: value('pilotName') || (PILOT_NAMES[pilot] ?? pilot),
+        reason: value('reason'),
+      },
+    }
   }
   const setup = PILOT_SETUP_TOOL.exec(tool)?.[1]
   if (setup) {

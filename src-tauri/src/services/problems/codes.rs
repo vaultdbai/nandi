@@ -29,6 +29,9 @@ pub enum ProblemCode {
     /// An installed or added MCP server didn't start; the message says
     /// what to do (sign in again, check it, or remove it)
     ConnectorFailed,
+    /// A shared folder can't be bound into an agent's container: missing,
+    /// or a network share Docker Desktop can't mount
+    SharedFolderUnavailable,
 }
 
 impl ProblemCode {
@@ -41,6 +44,7 @@ impl ProblemCode {
             Self::NetworkCreateFailed => Some("network-create-failed"),
             Self::PortInUse => Some("port-in-use"),
             Self::NoDiskSpace => Some("no-disk-space"),
+            Self::SharedFolderUnavailable => Some("shared-folder-unavailable"),
             Self::ImageBuildFailed
             | Self::ContainerStartFailed
             | Self::EgressProxyFailed

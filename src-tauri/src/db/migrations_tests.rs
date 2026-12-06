@@ -65,6 +65,10 @@ const SHIPPED: &[(&str, &str)] = &[
         "018_child_chats.sql",
         "75139733287470889bdbaf1d34e60ccf139953274d054d6f8ce899dd47e9eb90",
     ),
+    (
+        "019_run_replays.sql",
+        "d3954f35c4978d92bc098d746424e12aa3c8fc945b6acab3588807786d0abc08",
+    ),
 ];
 
 /// A person's rows as Nandi 0.1.0 wrote them
@@ -144,13 +148,13 @@ const AGENT_ID_COLUMNS: &[(&str, &str)] = &[
 
 /// Test-only steps after the shipped chain, the way a real one would look
 const ADD_A_COLUMN: Migration = Migration {
-    version: 19,
-    file: "019_runs_label.sql",
+    version: 20,
+    file: "020_runs_label.sql",
     sql: "ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT '';",
 };
 const REBUILD_CONVERSATIONS: Migration = Migration {
-    version: 20,
-    file: "020_rebuild_conversations.sql",
+    version: 21,
+    file: "021_rebuild_conversations.sql",
     sql: "CREATE TABLE conversations_new (
               id         TEXT PRIMARY KEY,
               agent_id   TEXT NOT NULL,
@@ -356,8 +360,9 @@ fn each_version_has_its_standing() {
         (15, Standing::Behind),
         (16, Standing::Behind),
         (17, Standing::Behind),
-        (18, Standing::Current),
-        (19, Standing::Newer),
+        (18, Standing::Behind),
+        (19, Standing::Current),
+        (20, Standing::Newer),
     ];
     for (version, expected) in cases {
         assert_eq!(standing(version, MIGRATIONS), expected, "version {version}");
@@ -522,18 +527,18 @@ fn a_new_database_gets_the_whole_schema_and_no_copy() {
 #[test]
 fn a_failed_migration_rolls_every_step_back() {
     let broken_sql = Migration {
-        version: 19,
-        file: "019_broken.sql",
+        version: 21,
+        file: "021_broken.sql",
         sql: "ALTER TABLE no_such_table ADD COLUMN x TEXT;",
     };
     // Deletes a conversation its messages and runs still point to
     let breaks_a_key = Migration {
-        version: 19,
-        file: "019_breaks_a_key.sql",
+        version: 21,
+        file: "021_breaks_a_key.sql",
         sql: "DELETE FROM conversations WHERE id = 'conv-cos';",
     };
     let cases = [
-        (broken_sql, "migration 019_broken.sql failed"),
+        (broken_sql, "migration 021_broken.sql failed"),
         (breaks_a_key, "lost the row they refer to"),
     ];
     for (failing, reason) in cases {
@@ -543,7 +548,7 @@ fn a_failed_migration_rolls_every_step_back() {
         let schema_before = schema(&conn);
 
         let error = upgrade(&conn, &chain(&[ADD_A_COLUMN, failing]), Some(&path)).unwrap_err();
-        assert!(error.contains("from version 2 to 19"), "{error}");
+        assert!(error.contains("from version 2 to 21"), "{error}");
         assert!(error.contains(reason), "{error}");
         assert!(error.contains("Nothing was changed"), "{error}");
         assert!(error.contains("state.db.bak-v2"), "{error}");
@@ -1073,4 +1078,41 @@ fn a_0_3_5_database_has_no_child_chats_yet_and_keeps_every_row() {
     let chats = crate::db::list_chats(&conn).unwrap();
     let chat = chats.iter().find(|c| c.id == "chat:c1").unwrap();
     assert_eq!(chat.parent_id, None);
+}
+
+#[test]
+fn a_0_3_5_database_has_no_replays_yet_and_keeps_every_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let (conn, path) = v0_1_0_file(dir.path());
+    // Where the builds before replays left it: a chat with a finished run
+    let at_018 = MIGRATIONS.iter().position(|m| m.version == 18).unwrap();
+    upgrade(&conn, &MIGRATIONS[..=at_018], Some(&path)).unwrap();
+    conn.execute_batch(
+        "INSERT INTO conversations (id, agent_id, created_at, title)
+         VALUES ('chat:c1', 'nandi', 1, 'Plan the trip');
+         INSERT INTO runs (id, agent_id, conversation_id, started_at, ended_at, status, input)
+         VALUES ('r1', 'nandi', 'chat:c1', 1, 2, 'completed', 'Plan the trip');",
+    )
+    .unwrap();
+    let before = rows(&conn);
+
+    let done = upgrade(&conn, MIGRATIONS, Some(&path)).unwrap();
+    assert!(matches!(
+        done,
+        Upgrade::Upgraded {
+            from: 18,
+            to: SCHEMA_VERSION,
+            ..
+        }
+    ));
+    assert!(dir.path().join("state.db.bak-v18").exists());
+    assert_rows_survived(&before, &rows(&conn));
+    // No run is a replay, and none was replayed
+    let replays: i64 = conn
+        .query_row("SELECT COUNT(*) FROM run_replays", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(replays, 0);
+    let links = crate::services::run_replay::store::links(&conn, "r1").unwrap();
+    assert_eq!(links.replayed_from, None);
+    assert!(links.replays.is_empty());
 }

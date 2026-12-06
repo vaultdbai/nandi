@@ -207,6 +207,19 @@ An agent's playbooks are skill files next to its `agent.md`: `skills/<name>.md`,
 - **Tests.** The shipped playbooks parse, stay under 600 words and name only real tools (`builtin_agents.rs`, like the Studio guides' test, sharing `studio::guides::known_names`).
 - **UI.** The agent page's Playbooks tab (`AgentPlaybooksTab.tsx`, rules in `playbooks-model.ts`, data from `usePlaybooks`, keyed under `['agent-definition', id]` so file changes refresh it).
 
+## Replay from a step
+
+"Run again from here" on a finished run's step (`services::run_replay`, Verification) starts a new run that copies the first run's record up to that step and goes on live.
+
+- **The copy.** `run_replay::store::copy_until` copies the run's user, assistant and tool-call rows before the step's assistant row into a new chat (`chat:<uuid>`, titled "↻ <ask>"), with the new run's ID. Approval and error rows stay with the first run. Each copy's metadata has `replayCopyOf` (the original row's ID).
+- **No tool runs again.** A tool call's ID is also its result row's ID, so copies get their own (`<id>_r<8 chars of the new run ID>`, letters, digits and `_` only) in both the step's `plannedCalls` and the result row. Every copied call is `done`: a call that never ran (rejected, expired, interrupted) gets the result the model saw then (`history::REJECTED_RESULT`, `EXPIRED_RESULT`, `NOT_RUN_RESULT`). `run_call` skips a call whose result row is `done`, so the executor goes straight to the step.
+- **Then live.** The step and everything after it run through the normal `drive_run`: call gate, approvals, sandbox, allowed sites. A write or send after the step asks again.
+- **What can change.** The person's message after the copy is the changed instruction, or "Go on from here.". From the first step nothing is copied and the first run's ask is sent again, with the instruction after it. A chosen model (`provider:model`, checked with `llm::parse_model`) is read each step by `llm_step` through `run_replay::model_for`.
+- **Today's definition.** The replay uses the agent as it is now. `new_definition` is set when its agent.md (or instructions) changed after the first run started (`Agent::updated_at`), and Run detail says so.
+- **The link.** `run_replays` (migration 019) is written before the run starts, so the first step already reads the model. `get_replay_links` gives both directions. Run detail shows "Replayed from run X, step N" and "Replays: …" (`ReplayLinks.tsx`), and the Timeline's agent steps get **Run again from here** (`RunTimeline.tsx`, `ReplayDialog.tsx`, rules in `run-replay-model.ts`).
+- **Not replayed.** Ask's chats, agents on a harness runtime, runs that compaction continued, and runs not finished (`completed`, `failed`, `cancelled` only). Earlier turns of the first run's chat are not copied: the replay sees only that run's record.
+- **Tests.** `run_replay/tests.rs`: the copy matches the record, no earlier tool runs again, a changed instruction and another model reach the model call, the link is recorded both ways, a tool after the step asks for approval again. The upgrade test is `a_0_3_5_database_has_no_replays_yet_and_keeps_every_run`.
+
 ## Schema
 
 `conversations`, `messages` (+ `run_id`), `runs` (+ summed LLM usage: `input_tokens`, `output_tokens`, `cost_usd`, `model`; + source: `source_type`, `source_id`, `source_label`, `priority`, `queued_at`, `queue_position`), `agent_queue` (waiting runs and their input), `run_events` (every non-token event, for the Activity tab and run detail), `approvals` (+ `message_id`, `tool_call_id`), `workflows`, `workflow_runs`, `settings`, `agent_state`. JSON columns are `TEXT`: a column declared `JSON` gets NUMERIC affinity and would coerce values like `"123"`.

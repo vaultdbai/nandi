@@ -75,6 +75,21 @@ describe('approvalSummary', () => {
       { pilot: 'Browser (headless)', reason: '' },
     ],
     [
+      'request_pilot',
+      {
+        pilot: 'browser-headless',
+        reason: 'Read the docs',
+        agent: 'news-writer',
+        pilotName: 'Browser (headless)',
+      },
+      'requestPilot',
+      {
+        agent: 'News Writer',
+        pilot: 'Browser (headless)',
+        reason: 'Read the docs',
+      },
+    ],
+    [
       'github__create_issue',
       {},
       'connector',

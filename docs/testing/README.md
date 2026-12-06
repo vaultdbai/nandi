@@ -121,23 +121,23 @@ These turned up while building the catalog. In each case the catalog follows the
 
 ## Summary
 
-602 features to test: all 665 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
+604 features to test: all 667 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
 
 | Area                                        | File                                                               | Features |
 | ------------------------------------------- | ------------------------------------------------------------------ | -------- |
 | App shell, onboarding and settings          | [shell-onboarding-settings.md](./shell-onboarding-settings.md)     | 73       |
-| Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 98       |
+| Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 99       |
 | Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 70       |
 | Policies                                    | [policies.md](./policies.md)                                       | 16       |
 | Workflows, triggers, requests and Inbox     | [workflows-triggers-requests.md](./workflows-triggers-requests.md) | 94       |
-| Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 82       |
+| Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 83       |
 | Teams, network, delegation and relay        | [teams-network-relay.md](./teams-network-relay.md)                 | 86       |
 | Instance gateway                            | [gateway.md](./gateway.md)                                         | 20       |
 | Data, platform and quality gates            | [data-platform-quality.md](./data-platform-quality.md)             | 63       |
 
 | Status      | Count |
 | ----------- | ----- |
-| Shipped     | 572   |
+| Shipped     | 574   |
 | Removed     | 20    |
 | Partial     | 15    |
 | ?           | 13    |
@@ -145,7 +145,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Best automation layer | Count |
 | --------------------- | ----- |
-| `unit`                | 352   |
+| `unit`                | 354   |
 | `api`                 | 191   |
 | `manual`              | 33    |
 | `ui-e2e`              | 25    |
@@ -153,7 +153,7 @@ These turned up while building the catalog. In each case the catalog follows the
 
 | Needs relay | Count |
 | ----------- | ----- |
-| no          | 507   |
+| no          | 509   |
 | yes         | 95    |
 
 ## Master index
@@ -367,6 +367,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | RN-13 | Usage tokens and cost recording                                         | Shipped            | api + manual  | no          |                                             |
 | RN-14 | Global runs query API                                                   | Shipped            | api           | no          |                                             |
 | RN-15 | Audit log viewer                                                        | Shipped            | unit + api    | no          |                                             |
+| RN-16 | Run again from a step                                                   | Shipped            | unit + api    | no          |                                             |
 
 ### Runtimes, models and sandbox
 
@@ -614,9 +615,9 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CP-38 | A mail grant names the mailboxes it covers                                                 | Shipped (live test pending)                                                    | unit + ui          | no          |                 |
 | CP-34 | Files and calendar with each account: OneDrive, Google Drive, Outlook calendar, Google ... | Shipped (live test pending)                                                    | unit               | no          |                 |
 | CP-35 | Nandi keeps My notes from the calendar                                                     | Shipped (live test pending)                                                    | unit               | no          |                 |
-| CP-42 | Add any MCP server: check, confirm tools, add                                              | Shipped (live test pending)                                                    | api                | no          |                 |
-| CP-43 | Find MCP servers in Claude Code and review them                                            | Shipped (live test pending)                                                    | api                | no          |                 |
-| CP-44 | MCP server sign-in (OAuth) and status in the Library                                       | Shipped (live test pending)                                                    | api                | no          |                 |
+| CP-43 | Add any MCP server: check, confirm tools, add                                              | Shipped (live test pending)                                                    | api                | no          |                 |
+| CP-44 | Find MCP servers in Claude Code and review them                                            | Shipped (live test pending)                                                    | api                | no          |                 |
+| CP-45 | MCP server sign-in (OAuth) and status in the Library                                       | Shipped (live test pending)                                                    | api                | no          |                 |
 | CP-04 | Shared folders on the Filesystem connector                                                 | Shipped                                                                        | unit               | no          |                 |
 | CP-05 | Per-agent connectors and folder grants                                                     | Shipped                                                                        | api                | no          |                 |
 | CP-06 | Connector tool calls: prefixing, approvals, audit log                                      | Shipped                                                                        | api                | no          |                 |
@@ -634,6 +635,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CP-39 | Browser trackers refused without asking                                                    | Shipped                                                                        | unit + integration | no          |                 |
 | CP-40 | Tracker list updates, signed, from the registry                                            | Shipped                                                                        | unit               | no          |                 |
 | CP-41 | Report as tracker, Not a tracker?                                                          | Shipped                                                                        | unit               | no          |                 |
+| CP-42 | Pilots on agents: Settings › Pilots and `request_pilot`                                    | Shipped                                                                        | unit + api         | no          |                 |
 | CP-11 | Capabilities list (Network › Sharing › Capabilities)                                       | Shipped (overlaps Network area)                                                | unit               | no          |                 |
 | CP-12 | Capability detail: overview and tabs                                                       | Shipped                                                                        | unit               | no          |                 |
 | CP-13 | Create, edit and delete capability definitions                                             | Shipped                                                                        | api                | no          |                 |

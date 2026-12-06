@@ -698,6 +698,7 @@ mod tests {
                         requires_approval: false,
                     }],
                     reasoning: None,
+                    tools_unavailable: None,
                 })
                 .unwrap(),
                 at,

@@ -699,3 +699,83 @@ Shop.
         );
     }
 }
+
+/// Settings › Pilots: adding writes agent.md through the repository and
+/// grants the pilot, so its tools are offered; removing undoes both
+#[tokio::test]
+async fn settings_add_and_remove_a_pilot_through_agent_md() {
+    use super::detect::tests::FakeProbe;
+    use crate::services::domain::EntityKind;
+    use crate::services::repos::Repository;
+
+    let state = crate::services::AppState::for_tests(vec![]);
+    let layout = state.store().layout().clone();
+    std::fs::create_dir_all(&layout.root).unwrap();
+    git2::Repository::init(&layout.root).unwrap();
+    state.store().load().unwrap();
+    let writer = agent("writer", "");
+    state.store().repos().agents.save(&writer).unwrap();
+    state.store().commit(EntityKind::Agent, "writer").unwrap();
+
+    let choices = agent_pilots::choices_with(&state, "writer", &FakeProbe(Some("found")))
+        .await
+        .unwrap();
+    let headless = choices
+        .iter()
+        .find(|c| c.pilot_id == "browser-headless")
+        .unwrap();
+    assert!(headless.installed && !headless.listed);
+
+    agent_pilots::set_agent_pilot(&state, "writer", "browser-headless", true)
+        .await
+        .unwrap();
+    let file = std::fs::read_to_string(layout.agent_md_path("writer")).unwrap();
+    assert!(file.contains("browser-headless"), "{file}");
+    let agent = state.store().agent("writer").unwrap();
+    let pilot = catalog::find("browser-headless").unwrap();
+    let (granted, persisted) = {
+        let conn = state.db().conn().unwrap();
+        (
+            store::granted(&conn, "writer", "browser-headless").unwrap(),
+            store::load(&conn, "browser-headless").unwrap(),
+        )
+    };
+    assert_eq!(granted, pilot.capabilities);
+    // Listed, installed (found above) and granted: its tools are offered
+    assert_eq!(
+        tools::access(&tools::declared(&agent), &pilot, &persisted, &granted),
+        tools::Access::Allowed
+    );
+    let choices = agent_pilots::choices_with(&state, "writer", &FakeProbe(None))
+        .await
+        .unwrap();
+    assert!(choices
+        .iter()
+        .any(|c| c.pilot_id == "browser-headless" && c.listed));
+    // Shown in Permissions with its grant
+    let permissions = agent_pilot_permissions(&state, "writer").await.unwrap();
+    assert_eq!(permissions[0].granted, pilot.capabilities);
+
+    // Removed: out of agent.md, grants gone
+    agent_pilots::set_agent_pilot(&state, "writer", "browser-headless", false)
+        .await
+        .unwrap();
+    let file = std::fs::read_to_string(layout.agent_md_path("writer")).unwrap();
+    assert!(!file.contains("browser-headless"), "{file}");
+    assert!(
+        store::granted(&state.db().conn().unwrap(), "writer", "browser-headless")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(agent_pilot_permissions(&state, "writer")
+        .await
+        .unwrap()
+        .is_empty());
+    // An unknown pilot is refused
+    assert!(
+        agent_pilots::set_agent_pilot(&state, "writer", "no-such-pilot", true)
+            .await
+            .is_err()
+    );
+    state.shutdown();
+}

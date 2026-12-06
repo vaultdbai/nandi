@@ -135,6 +135,26 @@ async fn harness_run(deps: &RunDeps, agent_id: &str, run_id: &str) -> Result<boo
     }
 }
 
+/// How a run whose last step answered ends: Completed, unless a step ran
+/// without its tools because the sandbox container didn't start. Then the
+/// reply stays in the chat, but the run is Failed with why, so it never
+/// shows as done when the work couldn't be done (and Retry is offered).
+pub(super) fn answered_status(steps: &[AssistantMeta]) -> (RunStatus, Option<String>) {
+    match steps
+        .iter()
+        .rev()
+        .find_map(|step| step.tools_unavailable.as_deref())
+    {
+        Some(reason) => (
+            RunStatus::Failed,
+            Some(format!(
+                "Ran without its tools: the sandbox container couldn't start. {reason}"
+            )),
+        ),
+        None => (RunStatus::Completed, None),
+    }
+}
+
 /// The loop behind `execute_run`, with the pipeline passed in (tests use
 /// their own middlewares).
 ///
@@ -196,7 +216,8 @@ pub(super) async fn drive_run(
         let (run, messages) = match steps.last() {
             Some(step) if step.planned_calls.is_empty() => {
                 if !continued_after_last_step(&messages) {
-                    bus.turn_done(&ctx, RunStatus::Completed, None).await?;
+                    let (status, error) = answered_status(&steps);
+                    bus.turn_done(&ctx, status, error).await?;
                     return Ok(RunEnd::Done);
                 }
                 (run, messages)
@@ -317,6 +338,7 @@ pub(super) async fn drive_run(
                     step: step_index,
                     planned_calls,
                     reasoning: None,
+                    tools_unavailable: None,
                 }
             }
             Engine::Llm => {
@@ -345,6 +367,8 @@ pub(super) async fn drive_run(
             }
             // A proposed playbook always waits for the user
             playbooks::gate(&deps.store, agent_id, &mut meta.planned_calls);
+            // So does asking for a pilot (`pilots::request`)
+            crate::services::pilots::request::gate(agent_id, &mut meta.planned_calls);
             // So does an Inbox chat's decision (`inbox::tool`)
             inbox::tool::gate(&mut meta.planned_calls);
         }
@@ -546,4 +570,44 @@ async fn append_continuation(bus: &EventBus, ctx: &RunContext, text: String) -> 
         serde_json::json!({ "attachments": [], "continuation": true }),
     );
     bus.add_continuation(ctx, message).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(tools_unavailable: Option<&str>) -> AssistantMeta {
+        AssistantMeta {
+            tools_unavailable: tools_unavailable.map(str::to_string),
+            ..AssistantMeta::default()
+        }
+    }
+
+    #[test]
+    fn an_answered_run_is_done_when_it_had_its_tools() {
+        assert_eq!(
+            answered_status(&[step(None), step(None)]),
+            (RunStatus::Completed, None)
+        );
+    }
+
+    #[test]
+    fn a_run_whose_container_did_not_start_fails_with_why() {
+        let (status, error) = answered_status(&[step(Some("Docker is not running")), step(None)]);
+        assert_eq!(status, RunStatus::Failed);
+        let error = error.unwrap();
+        assert!(error.starts_with("Ran without its tools"), "{error}");
+        assert!(error.contains("Docker is not running"), "{error}");
+    }
+
+    #[test]
+    fn the_reason_is_kept_in_the_step_record() {
+        let json = serde_json::to_value(step(Some("no image"))).unwrap();
+        assert_eq!(json["toolsUnavailable"], "no image");
+        let back: AssistantMeta = serde_json::from_value(json).unwrap();
+        assert_eq!(back.tools_unavailable.as_deref(), Some("no image"));
+        // Steps written before this field read as having had their tools
+        let old: AssistantMeta = serde_json::from_value(serde_json::json!({ "step": 0 })).unwrap();
+        assert_eq!(old.tools_unavailable, None);
+    }
 }

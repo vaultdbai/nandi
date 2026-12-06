@@ -260,13 +260,15 @@ function runIdOf(event: StoreEvent): string | null {
 }
 
 /**
- * The global runs view and the LLM audit log: a run started, moved, or
- * ended (its model calls are audited as it goes). Debounced: a busy agent
+ * The global runs view, the LLM audit log and the trigger firings: a run
+ * started, moved, or ended (its model calls are audited as it goes, and a
+ * firing shows the status of the run it started). Debounced: a busy agent
  * emits many run updates.
  */
 function refreshRunHistory() {
   debounce('runHistory', () => {
     void queryClient.invalidateQueries({ queryKey: runsQueryKeys.all })
+    void queryClient.invalidateQueries({ queryKey: ['triggerFires'] })
     void queryClient.invalidateQueries({
       queryKey: auditQueryKeys.kind('llm'),
     })
@@ -494,10 +496,12 @@ export function handleNandiEvent(event: NandiEvent) {
     case 'workflow://step_done':
     case 'workflow://done':
     case 'workflow://failed':
-      // Run state lives in the workflow snapshot (definition + runs)
+      // Run state lives in the workflow snapshot (definition + runs); a
+      // trigger's firing shows the status of the workflow run it started
       void queryClient.invalidateQueries({
         queryKey: ['workflow', event.payload.workflowId],
       })
+      void queryClient.invalidateQueries({ queryKey: ['triggerFires'] })
       return
     case 'workflow://manual_step_ready':
       // Possibly days into a run: say so outside the app too

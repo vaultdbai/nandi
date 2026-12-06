@@ -88,7 +88,10 @@ export function WorkTray() {
           <PanelRightClose className="size-3.5 rtl:rotate-180" />
         </Button>
       </div>
-      <ScrollArea className="min-h-0 flex-1">
+      {/* Radix lays its content out as a table, as wide as the longest
+          title; block keeps rows to the tray's width, so titles truncate
+          and opening one never scrolls the tray sideways */}
+      <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
         <div className="flex flex-col gap-4 p-2">
           {groups.map(group => (
             <Group key={group.id} group={group} current={current} />

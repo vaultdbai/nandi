@@ -129,6 +129,36 @@ fn per_home_name_in(base: &str, scope: Option<&str>) -> String {
     }
 }
 
+/// Where this home's webview keeps its storage (`localStorage`, cookies):
+/// `None` for `~/.nandi`, which keeps the OS app data folder it always had
+/// (and so its UI settings), `<home>/local/webview` for any other home, so
+/// profiles don't share UI settings. Windows and Linux; macOS takes
+/// [`webview_store_id`].
+pub fn webview_data_dir() -> Option<PathBuf> {
+    webview_data_dir_in(&nandi_dir().ok()?, home_scope())
+}
+
+fn webview_data_dir_in(home: &Path, scope: Option<&str>) -> Option<PathBuf> {
+    scope.map(|_| home.join("local").join("webview"))
+}
+
+/// The same for WKWebView, which names a data store instead of a folder:
+/// `None` for `~/.nandi`, else an ID from the home's tag. Only macOS
+/// builds call it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn webview_store_id() -> Option<[u8; 16]> {
+    home_scope().map(webview_store_id_for)
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn webview_store_id_for(tag: &str) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("nandi-webview-{tag}").as_bytes());
+    let mut id = [0u8; 16];
+    id.copy_from_slice(&digest[..16]);
+    id
+}
+
 /// An exclusive OS lock on `<home>/local/.lock`, held while this process
 /// runs, so one home has one Nandi. The OS releases it when the process
 /// ends, crash included.
@@ -151,7 +181,7 @@ impl std::fmt::Display for HomeLockError {
         match self {
             Self::Held(home) => write!(
                 f,
-                "Another Nandi is already running on {}. Close it first, or set NANDI_HOME to another folder.",
+                "Nandi is already open on this profile ({}). Switch to that window, or open a different profile from it.",
                 home.display()
             ),
             Self::Io(e) => write!(f, "Could not lock the Nandi home: {e}"),
@@ -406,6 +436,31 @@ mod tests {
     }
 
     #[test]
+    fn only_a_home_other_than_the_default_gets_its_own_webview_storage() {
+        let home = Path::new("/home/u/.nandi-b");
+        assert_eq!(webview_data_dir_in(home, None), None);
+        assert_eq!(
+            webview_data_dir_in(home, Some("ab12cd34")),
+            Some(home.join("local").join("webview"))
+        );
+        assert_eq!(
+            webview_store_id_for("ab12cd34"),
+            webview_store_id_for("ab12cd34")
+        );
+        assert_ne!(
+            webview_store_id_for("ab12cd34"),
+            webview_store_id_for("ef56ab78")
+        );
+    }
+
+    #[test]
+    fn a_refused_launch_speaks_of_profiles() {
+        let text = HomeLockError::Held(PathBuf::from("/home/u/.nandi-b")).to_string();
+        assert!(text.contains("profile"), "{text}");
+        assert!(!text.contains("NANDI_HOME"), "{text}");
+    }
+
+    #[test]
     fn two_homes_keep_their_secrets_in_different_keychain_services() {
         let default = Path::new("/home/u/.nandi");
         let service =
@@ -476,7 +531,16 @@ mod tests {
         );
         let other = lock_home(b.path()).unwrap();
         drop(held);
-        let again = lock_home(a.path()).expect("free once the holder ends");
+        // Another test's child process can hold a copy of the lock's handle
+        // for a moment between fork and exec, so allow it a few tries
+        let again = (0..100)
+            .find_map(|_| {
+                lock_home(a.path()).ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    None
+                })
+            })
+            .expect("free once the holder ends");
         drop((other, again));
     }
 

@@ -374,28 +374,112 @@ pub struct FolderMount {
     pub read_only: bool,
 }
 
-/// A mount for each shared folder that exists on the host (`~` expanded)
+/// Why a shared folder is not in the container
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderSkip {
+    /// Nothing is there, or it isn't a folder
+    Missing,
+    /// A network share (`\\server\share`, or a mapped drive that is one):
+    /// Docker Desktop can't bind-mount it
+    NetworkShare,
+}
+
+/// A shared folder left out of the container, and why
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedFolder {
+    pub id: String,
+    pub path: String,
+    pub reason: FolderSkip,
+}
+
+/// The Docker source for a resolved host path: Windows' verbatim
+/// `\\?\C:\...` loses its prefix (Docker refuses it); a network share is
+/// skipped
+fn mount_source(resolved: &str) -> Result<String, FolderSkip> {
+    const VERBATIM: &str = r"\\?\";
+    let network = match resolved.strip_prefix(VERBATIM) {
+        Some(rest) => rest
+            .get(..4)
+            .is_some_and(|head| head.eq_ignore_ascii_case(r"UNC\")),
+        None => resolved.starts_with(r"\\") || resolved.starts_with("//"),
+    };
+    if network {
+        return Err(FolderSkip::NetworkShare);
+    }
+    Ok(resolved
+        .strip_prefix(VERBATIM)
+        .unwrap_or(resolved)
+        .to_string())
+}
+
+/// What each shared folder becomes: a mount when it exists on the host
+/// (`~` expanded) and Docker can bind it, otherwise a skip with the reason.
+/// Pure: it reports nothing.
+pub fn plan_folders(
+    folders: &[crate::services::connectors::folders::SharedFolder],
+) -> (Vec<FolderMount>, Vec<SkippedFolder>) {
+    use crate::services::connectors::folders::Access;
+    let mut mounts = Vec::new();
+    let mut skipped = Vec::new();
+    for folder in folders {
+        let skip = |reason| SkippedFolder {
+            id: folder.id.clone(),
+            path: folder.path.clone(),
+            reason,
+        };
+        let path = crate::services::connectors::expand_home(&folder.path);
+        let Some(resolved) = std::fs::canonicalize(path).ok().filter(|p| p.is_dir()) else {
+            skipped.push(skip(FolderSkip::Missing));
+            continue;
+        };
+        match mount_source(&resolved.display().to_string()) {
+            Ok(source) => mounts.push(FolderMount {
+                source,
+                target: format!("{FOLDERS_MOUNT}/{}", folder.id),
+                read_only: folder.access != Access::Write,
+            }),
+            Err(reason) => skipped.push(skip(reason)),
+        }
+    }
+    (mounts, skipped)
+}
+
+/// The mounts for an agent's shared folders (see [`plan_folders`])
 pub fn folder_mounts(
     folders: &[crate::services::connectors::folders::SharedFolder],
 ) -> Vec<FolderMount> {
-    use crate::services::connectors::folders::Access;
-    folders
-        .iter()
-        .filter_map(|folder| {
-            let path = crate::services::connectors::expand_home(&folder.path);
-            let path = std::fs::canonicalize(path).ok().filter(|p| p.is_dir())?;
-            // Docker refuses Windows' verbatim `\\?\C:\…` form
-            let path = path.display().to_string();
-            let path = path
-                .strip_prefix(r"\\?\")
-                .map_or(path.clone(), str::to_string);
-            Some(FolderMount {
-                source: path,
-                target: format!("{FOLDERS_MOUNT}/{}", folder.id),
-                read_only: folder.access != Access::Write,
-            })
-        })
-        .collect()
+    plan_folders(folders).0
+}
+
+/// [`folder_mounts`] for a run, putting each folder that can't be mounted on
+/// Home with the fix, and clearing the ones that mount again
+pub fn folder_mounts_reporting(
+    agent_id: &str,
+    folders: &[crate::services::connectors::folders::SharedFolder],
+) -> Vec<FolderMount> {
+    use crate::services::problems::{self, ProblemCode, Report};
+    let (mounts, skipped) = plan_folders(folders);
+    let source = |id: &str| format!("folder:{agent_id}:{id}");
+    for mount in &mounts {
+        if let Some(id) = mount.target.strip_prefix(&format!("{FOLDERS_MOUNT}/")) {
+            problems::clear_source(&source(id));
+        }
+    }
+    for folder in &skipped {
+        let why = match folder.reason {
+            FolderSkip::Missing => "it isn't there, or isn't a folder",
+            FolderSkip::NetworkShare => "Docker can't mount network drives",
+        };
+        problems::report(Report::new(
+            source(&folder.id),
+            ProblemCode::SharedFolderUnavailable,
+            format!(
+                "The shared folder \"{}\" ({}) isn't in the agent {agent_id}: {why}.",
+                folder.id, folder.path
+            ),
+        ));
+    }
+    mounts
 }
 
 #[cfg(test)]
@@ -484,6 +568,81 @@ mod tests {
             "missing folders aren't mounted"
         );
         assert!(!mounts[2].source.as_deref().unwrap().starts_with(r"\\?\"));
+    }
+
+    fn shared(
+        id: &str,
+        path: &std::path::Path,
+    ) -> crate::services::connectors::folders::SharedFolder {
+        crate::services::connectors::folders::SharedFolder {
+            id: id.into(),
+            path: path.display().to_string(),
+            access: crate::services::connectors::folders::Access::Read,
+        }
+    }
+
+    #[test]
+    fn a_missing_folder_is_reported_not_mounted() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file.txt");
+        std::fs::write(&file, "x").unwrap();
+        let folders = [
+            shared("gone", &dir.path().join("nope")),
+            shared("file", &file),
+            shared("ok", dir.path()),
+        ];
+        let (mounts, skipped) = plan_folders(&folders);
+        assert_eq!(mounts.len(), 1);
+        assert_eq!(mounts[0].target, "/agent/folders/ok");
+        let ids: Vec<_> = skipped.iter().map(|s| (s.id.as_str(), &s.reason)).collect();
+        assert_eq!(
+            ids,
+            [
+                ("gone", &FolderSkip::Missing),
+                ("file", &FolderSkip::Missing)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_network_share_is_skipped_and_a_local_path_loses_its_prefix() {
+        let (v, b) = (r"\\?\", chr_b());
+        let unc = format!("{v}UNC{b}srv{b}share{b}docs");
+        assert_eq!(mount_source(&unc), Err(FolderSkip::NetworkShare));
+        let lower = format!("{v}unc{b}srv{b}share");
+        assert_eq!(mount_source(&lower), Err(FolderSkip::NetworkShare));
+        let plain = format!("{b}{b}srv{b}share");
+        assert_eq!(mount_source(&plain), Err(FolderSkip::NetworkShare));
+        let local = format!("C:{b}Users{b}me");
+        assert_eq!(mount_source(&format!("{v}{local}")), Ok(local));
+        assert_eq!(mount_source("/home/me"), Ok("/home/me".to_string()));
+    }
+
+    fn chr_b() -> char {
+        '\\'
+    }
+
+    #[test]
+    fn a_folder_that_cannot_mount_is_on_home_until_it_mounts() {
+        use crate::services::problems::{self, ProblemCode};
+        let dir = tempfile::tempdir().unwrap();
+        let (agent, gone) = ("folders-test-agent", dir.path().join("nope"));
+        let source = format!("folder:{agent}:docs");
+        let mut docs = shared("docs", &gone);
+        assert!(folder_mounts_reporting(agent, &[docs.clone()]).is_empty());
+        let problem = problems::list()
+            .into_iter()
+            .find(|p| p.source == source)
+            .unwrap();
+        assert_eq!(problem.code, ProblemCode::SharedFolderUnavailable);
+        assert_eq!(
+            problem.help_topic.as_deref(),
+            Some("shared-folder-unavailable")
+        );
+        assert!(problem.message.contains("docs"));
+        docs.path = dir.path().display().to_string();
+        assert_eq!(folder_mounts_reporting(agent, &[docs]).len(), 1);
+        assert!(problems::list().iter().all(|p| p.source != source));
     }
 
     #[test]

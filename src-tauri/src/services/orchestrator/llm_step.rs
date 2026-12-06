@@ -63,6 +63,7 @@ pub(super) async fn llm_step(
 
     let mut pilot_tools = PilotToolset::default();
     let mut sensitive_tools = HashSet::new();
+    let mut tools_unavailable = None;
     // A2A: `delegate_to_agent`, when the agent may delegate
     let delegation = match &skill {
         Some(skill) => a2a::tool::policy(&deps.store, &skill.id),
@@ -183,6 +184,7 @@ pub(super) async fn llm_step(
                     }
                     Err(reason) => {
                         system.push_str(&no_tools_prompt(&reason));
+                        tools_unavailable = Some(reason);
                         Vec::new()
                     }
                 };
@@ -276,6 +278,21 @@ pub(super) async fn llm_step(
             let mut tools = tool_search::step_tools(&ctx.run_id, tools);
             // After deferral: never hidden behind `tool_search`
             offer_ask_requester(slots, &ctx.run_id, &ctx.agent_id, &mut tools).await;
+            // Asking the person for a pilot it doesn't list, in their own
+            // chats only (`pilots::request`); never hidden behind `tool_search`
+            if !tools.iter().any(|t| t.name == pilots::request::NAME) {
+                if let Some(spec) = pilots::request::offered(
+                    &deps.bus.db,
+                    &deps.store,
+                    &skill.id,
+                    &ctx.conversation_id,
+                    run_source(deps, &ctx.run_id).await,
+                )
+                .await
+                {
+                    tools.push(spec);
+                }
+            }
             // The weekly retro's tools (on the host), in that run only,
             // never hidden behind `tool_search`
             if skill.id == DEFAULT_AGENT && is_retro_run(deps, &ctx.run_id).await {
@@ -343,6 +360,10 @@ pub(super) async fn llm_step(
             (skill.model.clone(), system, tools)
         }
     };
+    // A replay run on another model the person chose (`run_replay`)
+    let model = crate::services::run_replay::model_for(&deps.bus.db, &ctx.run_id)
+        .await
+        .unwrap_or(model);
     // Switched off in the tool catalog: not offered, whatever the source
     let disabled = deps
         .bus
@@ -440,6 +461,7 @@ pub(super) async fn llm_step(
             })
             .collect(),
         reasoning: response.reasoning,
+        tools_unavailable,
     })
 }
 

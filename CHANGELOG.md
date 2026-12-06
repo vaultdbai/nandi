@@ -14,7 +14,9 @@ What changed in each Nandi release, grouped by what you notice. The release note
 - **Choose the image an agent runs in.** When you create an agent, and in its Settings › Image, pick Nandi's image, an image already on this computer, or your own image by name. Nandi downloads your image with your Docker sign-in and adds its layer on top, so agents can use the tools your team already has. You never write a Dockerfile.
 - **Open an agent's ports.** An agent that runs a dev server can open its ports on this computer. Type them under Ports to open, and Settings shows where to go ("Container 3000 → http://127.0.0.1:53124"). Nandi opens them on 127.0.0.1 only and picks a free port when yours is taken.
 - **Show results as a web page.** Ask an agent to show its results as a page. It writes the page and gives you a link on this computer, or opens it in its browser. Pages are read-only and can't reach the internet. Settings › Image has **Open its pages**.
+- **Run a run again from a step.** On a finished run's Timeline, **Run again from here** starts a new run from that step, with a changed instruction or another model if you like. Tools the first run already used are not run again: their recorded results are reused. From the step on it runs live, and anything that writes or sends asks for your approval as usual. The two runs link to each other.
 - **Hand work on for good.** On a to-do, **Always hand work like this…** sends that kind of work from mail, the calendar or the mail check to the agent you choose, without asking each time. Everything else stays a to-do for you. A to-do you hand to another agent now opens as a child chat of the to-do. Settings › Trust lists these rules and removes them.
+- **Give an agent a pilot from its Settings.** An agent's **Settings › Pilots** lists the pilots on this computer, like the browser. Switch one on and the agent can use it; switch it off and it can't. A pilot that isn't installed has **Install**. In a chat, an agent that needs a pilot it doesn't have asks you on a card ("Let Writer use the Browser pilot?"). Nothing changes unless you approve. It never asks in runs that started on their own.
 
 ### Changed
 
@@ -27,12 +29,18 @@ What changed in each Nandi release, grouped by what you notice. The release note
 ### Fixed
 
 - **Trust:** the daily mail check and other triggers no longer start work on their own. What they start waits for your yes on Home, and handing work to an agent from them always asks first, unless one of your automations covers it. The approval says which email or event it came from.
+- A shared folder that can't be mounted (missing, or a network drive Docker can't mount) now shows on Home with the reason and the fix, instead of silently vanishing from the agent.
 - On Windows, Nandi's Claude Code sign-in works again when Claude Code was installed with npm. Nandi now starts the program the `claude.cmd` shim points at, since Node refuses to start a `.cmd` file directly.
 
 - Opening a delegation to one of your own agents, or one that failed before anyone took it, no longer shows "Couldn't load this task" with an ID in red. It opens as a thread. A task that really isn't on this computer says so calmly.
 - **The browser no longer says "site not allowed" with no way in.** A site you add in an agent's Internet access now covers its `www.` twin, so a redirect from `example.com` to `www.example.com` opens. A site card you missed asks again on the next page instead of refusing. A site allowed for reading only now asks before the browser opens it. When a page fails because it needed another site, the card to allow it comes right away.
 - **Two Nandi homes on one computer no longer share the Bedrock gateway.** A second home runs its own gateway container on its own port, with its own AWS sign-in, and never stops the first one's.
 - **Email and schedules.** A daily trigger such as the 16:00 mail check, missed while Nandi was closed, now runs when you open it the next morning (it used to be dropped after 12 hours, and a trigger that had never fired was never caught up). The email check no longer stacks a new run while the last one still waits, and a mailbox Nandi isn't allowed to read now says so instead of silently never being checked. A bug in one email or calendar check no longer stops the checks that follow. A firing whose run went on after compaction, or succeeded on a retry, now shows how it ended.
+- **A run whose sandbox container didn't start now shows Failed, not Done.** The agent's text answer stays in the chat, and the run says it ran without its tools and why, so Retry is there once the cause is fixed.
+- **Profiles keep to themselves.** A profile other than Default keeps its own UI settings (its own webview storage; Default keeps yours). A second launch on a profile that is already open shows only a message that speaks of profiles, no empty window, and doesn't count as the profile's last use. Two homes no longer share the gateway's `nandi-harness` network.
+- "Always hand work like this" lists only agents that accept tasks, picks none for you, and says how to turn on Accepts tasks when none does.
+- New agent and Settings › Image keep Create and Save off until a local image is picked or your own image is confirmed with Use this image.
+- Delegations and child chats show agents by name and a text request as text, not instance IDs and JSON. A trigger's firing follows its run to the end live. History rows and the Work tray no longer run off the right edge or scroll sideways.
 
 ## 0.3.5 (2026-11-29)
 

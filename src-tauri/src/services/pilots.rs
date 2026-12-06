@@ -29,6 +29,7 @@
 //! Containers are never told a pilot's URL: a direct connection would skip
 //! consent, approval, and the audit log.
 
+pub mod agent_pilots;
 pub mod audit;
 pub mod browser;
 pub mod catalog;
@@ -41,6 +42,7 @@ mod mcp;
 pub mod my_browser;
 pub mod profiles;
 pub mod refusal;
+pub mod request;
 pub mod runtime;
 pub mod sites;
 pub mod store;

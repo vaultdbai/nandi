@@ -72,6 +72,7 @@ pub mod repo_store;
 pub mod repos;
 pub mod run_analysis;
 pub mod run_plan;
+pub mod run_replay;
 pub mod run_retry;
 pub mod run_trail;
 pub mod run_waiter;

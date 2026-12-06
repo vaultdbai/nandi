@@ -660,13 +660,13 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 
 ### TR-20 — Firings tab (history)
 
-- **What:** Every fire (columns Fired, Result, Request) with relative time (full time in a tooltip), status badge with its error: once the fire started a run, the run's status (Queued, Running, Waiting for approval, Completed, Failed, Cancelled; for a workflow also Waiting on a person, Paused), otherwise the fire's own (Rate limited, Error, Skipped). An agent run that compacted or failed and was retried is followed to the run that carries on, so a finished fire never stays Running. A link "Open <target>" to the run it started; selecting a row shows "What it received" (the payload).
+- **What:** Every fire (columns Fired, Result, Request) with relative time (full time in a tooltip), status badge with its error: once the fire started a run, the run's status (Queued, Running, Waiting for approval, Completed, Failed, Cancelled; for a workflow also Waiting on a person, Paused), otherwise the fire's own (Rate limited, Error, Skipped). An agent run that compacted or failed and was retried is followed to the run that carries on, so a finished fire never stays Running. The list refreshes when any run or workflow run ends, so an open Firings tab follows its run to the end without a reload. A link "Open <target>" to the run it started; selecting a row shows "What it received" (the payload).
 - **Where:** Trigger page → Firings; `TriggerDetailView.tsx` (`FiringsTable`, `FiringRow`), `trigger-ui.tsx` (`FireStatusBadge`); command `list_trigger_fires` (default 50); HTTP `POST /api/rpc/list_trigger_fires`.
 - **Preconditions:** A trigger that has fired.
 - **Steps:** Open Firings, select a row, click the link.
 - **Expected:** Payload JSON shown; link opens the agent Run Detail or the workflow run view.
 - **Edge / negative cases:** No fires: "This trigger hasn't fired yet.". Fires without a run show "—".
-- **Automation:** Covered by: `Triggers.test.tsx` ("lists firings with their results and what each received"), `trigger-ui.test.tsx`, `triggers/tests.rs` (`a_webhook_queues_a_run_with_its_source_and_payload`: the fire follows its run to Completed; `a_fire_reads_how_its_run_ended_through_compaction`), `studio/tools.rs` (`a_firing_says_how_its_run_went`: Nandi's triggers tool says ran, failed, cancelled, running or waiting to run) | Layer: unit | Gap: none.
+- **Automation:** Covered by: `Triggers.test.tsx` ("lists firings with their results and what each received"), `trigger-ui.test.tsx`, `agent-sync.wave1.test.ts` (firings refresh when a run ends), `triggers/tests.rs` (`a_webhook_queues_a_run_with_its_source_and_payload`: the fire follows its run to Completed; `a_fire_reads_how_its_run_ended_through_compaction`), `studio/tools.rs` (`a_firing_says_how_its_run_went`: Nandi's triggers tool says ran, failed, cancelled, running or waiting to run) | Layer: unit | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 

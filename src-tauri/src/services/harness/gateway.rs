@@ -5,8 +5,9 @@
 //!
 //! - container `nandi-litellm` on the `nandi-harness` Docker network (its way
 //!   to Bedrock), published on `127.0.0.1:4000` only. Another `NANDI_HOME`
-//!   runs its own, `nandi-litellm-<instance tag>` on a free loopback port
-//!   ([`GatewayHome`]), with its own config, key and AWS identity. A home
+//!   runs its own, `nandi-litellm-<instance tag>` on `nandi-harness-<instance
+//!   tag>` and a free loopback port ([`GatewayHome`]), with its own config,
+//!   key and AWS identity. A home
 //!   never removes another home's gateway. Coding agents never
 //!   reach it directly: the egress proxy fronts it on its `/anthropic`
 //!   route ([`GatewayService::session_upstream`]), checks the session's
@@ -45,7 +46,8 @@ use crate::services::AppState;
 pub const LITELLM_IMAGE: &str = "ghcr.io/berriai/litellm:v1.102.0";
 /// The default home's container; other homes add their tag
 pub const CONTAINER_NAME: &str = "nandi-litellm";
-/// The Docker network harness containers join to reach the gateway
+/// The default home's Docker network for the gateway; other homes add
+/// their tag
 pub const NETWORK: &str = "nandi-harness";
 /// The default home's port; other homes take a free one
 pub const PORT: u16 = 4000;
@@ -77,26 +79,30 @@ impl NandiEvent for LitellmGatewayStatus {
     const NAME: &'static str = super::BEDROCK_GATEWAY_STATUS;
 }
 
-/// Which gateway is this home's: its container name, and the loopback
-/// port it listens on (`None`: a free one, picked at each start)
+/// Which gateway is this home's: its container name, its network, and the
+/// loopback port it listens on (`None`: a free one, picked at each start)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatewayHome {
     pub container: String,
+    pub network: String,
     pub port: Option<u16>,
 }
 
 impl GatewayHome {
-    /// The default home: `nandi-litellm` on 4000, as always. Any other
-    /// home (`scope`, its instance tag): `nandi-litellm-<tag>` on a free
-    /// port, so it never takes the default home's port or container.
+    /// The default home: `nandi-litellm` on `nandi-harness` and 4000, as
+    /// always. Any other home (`scope`, its instance tag): `nandi-litellm-<tag>`
+    /// on `nandi-harness-<tag>` and a free port, so it never takes the
+    /// default home's port, container or network.
     pub fn for_scope(scope: Option<&str>) -> Self {
         match scope {
             None => Self {
                 container: CONTAINER_NAME.to_string(),
+                network: NETWORK.to_string(),
                 port: Some(PORT),
             },
             Some(tag) => Self {
                 container: format!("{CONTAINER_NAME}-{tag}"),
+                network: format!("{NETWORK}-{tag}"),
                 port: None,
             },
         }
@@ -220,6 +226,7 @@ fn container_env(keys: &GatewayAwsKeys, master_key: &str) -> Vec<String> {
 /// is only ever created through bollard, never on a command line.
 fn container_spec(
     model: &str,
+    network: &str,
     port: u16,
     config_file: &std::path::Path,
     env: Vec<String>,
@@ -229,7 +236,7 @@ fn container_spec(
         .writable_root()
         .label("nandi.harness", "1")
         .label("nandi.gateway.model", model)
-        .network(NETWORK)
+        .network(network)
         .loopback_port(port)
         .memory_mb(GATEWAY_MEMORY_MB)
         .bind(
@@ -245,10 +252,10 @@ fn docker() -> Result<Docker, String> {
     Docker::connect_with_local_defaults().map_err(|e| format!("Docker is not available: {e}"))
 }
 
-/// Creates the `nandi-harness` network if it's missing, keeping the
-/// problems record in step
+/// Creates this home's `nandi-harness` network if it's missing, keeping
+/// the problems record in step
 pub async fn ensure_network() -> Result<(), String> {
-    let result = create_network_if_missing().await;
+    let result = create_network_if_missing(&GatewayHome::current().network).await;
     let source = "network:harness";
     match &result {
         Ok(()) => problems::clear_source(source),
@@ -260,13 +267,13 @@ pub async fn ensure_network() -> Result<(), String> {
     result
 }
 
-async fn create_network_if_missing() -> Result<(), String> {
+async fn create_network_if_missing(network: &str) -> Result<(), String> {
     let docker = docker()?;
-    if docker.inspect_network(NETWORK, None).await.is_ok() {
+    if docker.inspect_network(network, None).await.is_ok() {
         return Ok(());
     }
     let request = NetworkCreateRequest {
-        name: NETWORK.to_string(),
+        name: network.to_string(),
         driver: Some("bridge".to_string()),
         labels: Some(HashMap::from([(
             "nandi.harness".to_string(),
@@ -277,8 +284,8 @@ async fn create_network_if_missing() -> Result<(), String> {
     match docker.create_network(request).await {
         Ok(_) => Ok(()),
         // Created concurrently
-        Err(_) if docker.inspect_network(NETWORK, None).await.is_ok() => Ok(()),
-        Err(e) => Err(format!("Could not create the {NETWORK} network: {e}")),
+        Err(_) if docker.inspect_network(network, None).await.is_ok() => Ok(()),
+        Err(e) => Err(format!("Could not create the {network} network: {e}")),
     }
 }
 
@@ -346,8 +353,14 @@ impl GatewayService {
         remove(&docker, name).await;
         let port = self.home.pick_port()?;
         let master_key = format!("sk-nandi-{}", uuid::Uuid::new_v4().simple());
-        let body = container_spec(model, port, &config_file, container_env(keys, &master_key))
-            .to_bollard();
+        let body = container_spec(
+            model,
+            &self.home.network,
+            port,
+            &config_file,
+            container_env(keys, &master_key),
+        )
+        .to_bollard();
         let options = CreateContainerOptions {
             name: Some(name.to_string()),
             ..Default::default()
@@ -535,6 +548,7 @@ mod tests {
     fn the_gateway_listens_on_loopback_only_and_reads_its_config() {
         let body = container_spec(
             "amazon.nova-pro-v1:0",
+            NETWORK,
             PORT,
             std::path::Path::new("/c/litellm.yaml"),
             vec!["LITELLM_MASTER_KEY=sk-nandi-x".to_string()],
@@ -596,18 +610,23 @@ mod tests {
         assert_eq!(default.pick_port(), Ok(PORT));
         let other = GatewayHome::for_scope(Some("ab12cd34"));
         assert_eq!(other.container, "nandi-litellm-ab12cd34");
+        assert_eq!(default.network, "nandi-harness");
+        assert_eq!(other.network, "nandi-harness-ab12cd34");
         assert_eq!(other.port, None, "never the default home's port");
         let picked = other.pick_port().unwrap();
         assert_ne!(picked, 0);
         // The picked port is listened on inside the container and on loopback
         let body = container_spec(
             "amazon.nova-pro-v1:0",
+            &other.network,
             picked,
             std::path::Path::new("/c"),
             vec![],
         )
         .to_bollard();
-        let bindings = body.host_config.unwrap().port_bindings.unwrap();
+        let host = body.host_config.unwrap();
+        assert_eq!(host.network_mode.as_deref(), Some("nandi-harness-ab12cd34"));
+        let bindings = host.port_bindings.unwrap();
         assert!(bindings.contains_key(&format!("{picked}/tcp")));
         assert!(body.cmd.unwrap().contains(&picked.to_string()));
     }

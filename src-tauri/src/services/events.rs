@@ -805,6 +805,7 @@ impl EventBus {
                             step,
                             planned_calls: vec![],
                             reasoning: None,
+                            tools_unavailable: None,
                         },
                     );
                     db::insert_message(conn, &message)?;

@@ -442,7 +442,7 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 - **Needs relay:** no
 - **Status:** Shipped (live test pending)
 
-### CP-42 — Add any MCP server: check, confirm tools, add
+### CP-43 — Add any MCP server: check, confirm tools, add
 
 - **What:** Library › Installed › **Add MCP server**: an `https://` address or a command (`npx`, `uvx`, `docker run`), hosts, env or headers. **Check** pins an exact version (npm latest or the highest in a range, PyPI latest; a uvx range or an untagged image is asked), starts it once (stdio in the connectors container, HTTP from the host) and lists the tools with `readOnlyHint` pre-ticked as "Only reads". **Add server** writes `connector.md` (`source: local`) and the `connectors.yaml` entry; values go to the keyring. No grants.
 - **Where:** `AddMcpServerDialog.tsx`, `add-server-model.ts`; `services/connectors/any_mcp.rs`, `domain/mcp_server.rs`, `domain/connector_package.rs` (local rules); commands `check_mcp_server`, `add_mcp_server`.
@@ -454,7 +454,7 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 - **Needs relay:** no
 - **Status:** Shipped (live test pending)
 
-### CP-43 — Find MCP servers in Claude Code and review them
+### CP-44 — Find MCP servers in Claude Code and review them
 
 - **What:** **Find in Claude Code** (offered once on first open) lists servers from `~/.claude.json` (user and projects), `.mcp.json` in shared folders and Claude Desktop's config as cards: **Needs review** or **Needs this computer**. **Review** opens Add MCP server pre-filled with names only; adding reads each env and header value from the file straight to the keyring.
 - **Where:** `FoundInClaudeCode.tsx`, `found-servers-model.ts`, `PackageConnectorsSection.tsx`; `any_mcp.rs` (`find_imports`); commands `find_claude_mcp_servers`, `claude_mcp_servers_offered`.
@@ -466,7 +466,7 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 - **Needs relay:** no
 - **Status:** Shipped (live test pending)
 
-### CP-44 — MCP server sign-in (OAuth) and status in the Library
+### CP-45 — MCP server sign-in (OAuth) and status in the Library
 
 - **What:** An HTTP server added with "It signs in with OAuth" shows **Sign in**: discovery (protected resource and authorization server metadata), dynamic client registration and PKCE in the browser, with the server as the `resource`. Then **Check tools**. Each card shows Ready, Needs sign-in or Failing (with the fix), tool counts and the agents granted. A failed start is on Home (problems, `connector:<id>`).
 - **Where:** `services/connectors/mcp_oauth.rs`, `auth/oauth.rs`, `server-status-model.ts`; commands `start_mcp_sign_in`, `poll_mcp_sign_in`.
@@ -728,6 +728,18 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 - **Expected:** The browser opens GitHub's new issue form with the title "Tracker: <host>" or "Not a tracker: <host>", the site and the version filled in, nothing else.
 - **Edge / negative cases:** The host is lowercased and URL-encoded; a host with spaces, a path, an IP or a local name gets no link. In the browser UI it opens a new tab.
 - **Automation:** Covered by: `tracker-report.test.ts` (4), `BlockedTrackers.test.tsx`, `AccessRequestCard.test.tsx` (only the host goes in the URL) | Layer: unit | Gap: GitHub filling in the form (manual).
+- **Needs relay:** no
+- **Status:** Shipped
+
+### CP-42 — Pilots on agents: Settings › Pilots and `request_pilot`
+
+- **What:** An agent's **Settings › Pilots** lists every pilot of this computer with a switch. On lists it in the agent's agent.md `pilots:` (through the agents repository and a commit) and grants all its capabilities; off takes it out and revokes them. A pilot that isn't installed shows **Not installed** and **Install** (the Library's install); switched on anyway, the agent offers its setup card. A pack's agent shows the list read-only. In the person's own chat, an agent made on this computer that lacks an installed pilot gets one tool, `request_pilot {pilot, reason}`: calling it shows an approval card "Let <agent> use the <pilot> pilot? <reason>". Approve lists and grants it, and its tools come from the next step. Reject changes nothing and the model reads the refusal. The model never grants: only the approval writes agent.md.
+- **Where:** `src/components/agents/AgentPilots.tsx` (in `AgentSettingsTab.tsx`), `src/hooks/usePilots.ts` (`useAgentPilotChoices`, `useSetAgentPilot`), `approval-model.ts` (`requestPilot`); commands `agent_pilot_choices`, `set_agent_pilot` (`rpc/pilots.rs`); `services/pilots/agent_pilots.rs`, `services/pilots/request.rs`, `orchestrator/llm_step.rs` (offered after deferral), `executor.rs` (`request::gate`), `call_gate.rs` (`proposal_refusal`), `tool_calls.rs` (`request::apply`), `own_devices/controls.rs` (never from a phone). Docs `docs/developer/pilots.md` › Adding a pilot to an agent.
+- **Preconditions:** An agent made on this computer with no `pilots:`; Browser (headless) installed (CP-26).
+- **Steps:** 1. Open the agent's Settings › Pilots, switch Browser (headless) on. 2. Open its agent.md and Permissions. 3. Switch it off. 4. In a chat with the agent, ask it to read a web page. 5. Approve the card. 6. Repeat with a fresh agent and Reject.
+- **Expected:** 1–2: agent.md lists `browser-headless`, Permissions shows it granted, the next chat uses its tools. 3: it's gone from agent.md and Permissions. 4: one card "Let <agent> use the Browser (headless) pilot? <reason>". 5: agent.md lists it, it's granted, and the agent browses on its next step. 6: agent.md unchanged, the agent says what is left undone.
+- **Edge / negative cases:** Not offered in a run a trigger, the email check or the calendar check started, in a chat asked from a phone, to Studio, or to a pack's agent. Not offered when every installed pilot is listed already (or none is installed). A call for a pilot that isn't installed or is listed already is refused before any card. The card's agent and pilot name come from Nandi, never the model.
+- **Automation:** Covered by: `pilots/tests.rs` (`settings_add_and_remove_a_pilot_through_agent_md`), `pilots/request.rs` (requestable, offered only in the person's chats, the card's names, the spec), `middleware_tests.rs` (`an_approved_pilot_request_lists_and_grants_the_pilot`, `a_denied_pilot_request_changes_nothing`, `a_pilot_request_for_nothing_requestable_never_reaches_the_person`, `request_pilot_is_offered_only_with_something_to_ask_for_in_a_chat`), `domain/agent.rs` (`pilots_are_added_and_removed_and_round_trip`), `approval-model.test.ts` (`requestPilot`) | Layer: unit + api | Gap: UI test of the Settings section.
 - **Needs relay:** no
 - **Status:** Shipped
 

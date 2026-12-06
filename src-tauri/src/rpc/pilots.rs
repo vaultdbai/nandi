@@ -1,6 +1,7 @@
 //! Pilot commands (`services::pilots`): install, run, and what each agent may use.
 
 use crate::services::pilots;
+use crate::services::pilots::agent_pilots::{self, AgentPilotChoice};
 use crate::services::pilots::profiles::BrowserKind;
 use crate::services::pilots::{AgentPilotPermission, NandiBrowser, PilotDefinition, PilotStatus};
 
@@ -33,6 +34,12 @@ super::commands! {
 
     /// The pilots the agent's agent.md declares, and what the user granted each
     fn agent_pilot_permissions(state, agent_id: String) -> Vec<AgentPilotPermission> => pilots::agent_pilot_permissions(&state, &agent_id).await;
+
+    /// Every pilot here, whether it's installed, and whether the agent lists it (Settings › Pilots)
+    fn agent_pilot_choices(state, agent_id: String) -> Vec<AgentPilotChoice> => agent_pilots::agent_pilot_choices(&state, &agent_id).await;
+
+    /// Lists a pilot in the agent's agent.md and grants it, or (`false`) takes it out and revokes it
+    fn set_agent_pilot(state, agent_id: String, pilot_id: String, listed: bool) -> () => agent_pilots::set_agent_pilot(&state, &agent_id, &pilot_id, listed).await;
 
     /// My Nandi browser for each browser type installed here (Settings › Browser)
     fn nandi_browsers(state) -> Vec<NandiBrowser> => pilots::nandi_browsers(&state).await;

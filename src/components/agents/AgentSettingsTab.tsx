@@ -6,6 +6,7 @@ import { AgentMemoryPanel } from '@/components/agent-console/AgentMemoryPanel'
 import { ConnectorsPanel } from '@/components/agent-console/ConnectorsPanel'
 import { DelegationPanel } from '@/components/agent-console/DelegationPanel'
 import { PermissionsPanel } from '@/components/agent-console/PermissionsPanel'
+import { AgentPilots } from './AgentPilots'
 import { AgentPolicies } from './AgentPolicies'
 import { AgentImageChooser } from './AgentImageChooser'
 import { AgentPagesLink } from './AgentPagesLink'
@@ -165,12 +166,16 @@ function SettingsForm({
   const [deleting, setDeleting] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [imageIncomplete, setImageIncomplete] = useState(false)
   const dirty = !sameDraft(draft, saved)
   const errors = validateDraft(draft)
   const memoryError = resourceError('memoryMb', draft.memoryMb)
   const cpuError = resourceError('cpu', draft.cpu)
   const invalid =
-    Object.keys(errors).length > 0 || memoryError !== null || cpuError !== null
+    Object.keys(errors).length > 0 ||
+    memoryError !== null ||
+    cpuError !== null ||
+    (imageIncomplete && !isCliRuntime(draft.runtime))
 
   useEffect(() => {
     onDirtyChange(dirty)
@@ -264,6 +269,10 @@ function SettingsForm({
           overridden={instructionsOverridden}
         />
 
+        <Section title={t('agentPage.pilots.title')}>
+          <AgentPilots agentId={agent.id} readOnly={readOnly} />
+        </Section>
+
         <Section
           title={t('agentPage.settings.permissions')}
           action={
@@ -299,6 +308,7 @@ function SettingsForm({
               disabled={readOnly}
               value={{ image: draft.image, baseImage: draft.baseImage }}
               onChange={fields => update(fields)}
+              onIncompleteChange={setImageIncomplete}
             />
           )}
           <AgentPortsField
@@ -408,6 +418,7 @@ function SettingsForm({
             variant="ghost"
             onClick={() => {
               update(saved)
+              setImageIncomplete(false)
               setRevision(current => current + 1)
             }}
           >
