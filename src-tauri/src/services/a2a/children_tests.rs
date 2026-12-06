@@ -1074,15 +1074,18 @@ async fn a_childs_approval_is_one_record_the_parent_is_told_and_no_tool_approves
             .any(|k| k == "agent://child_needs_approval")
     })
     .await;
-    let id = lead.clone();
-    let notes = state
-        .db()
-        .call(move |conn| db::list_run_messages(conn, &id))
-        .await
-        .unwrap();
-    assert!(notes
-        .iter()
-        .any(|m| m.is_continuation() && m.content.contains("you can't approve it")));
+    // The note is written just after the event, so wait for it too
+    wait_until("the parent's note", || async {
+        let id = lead.clone();
+        state
+            .db()
+            .call(move |conn| db::list_run_messages(conn, &id))
+            .await
+            .unwrap()
+            .iter()
+            .any(|m| m.is_continuation() && m.content.contains("you can't approve it"))
+    })
+    .await;
 
     // No supervise tool approves: after each, the approval still waits
     for (tool, args) in [
