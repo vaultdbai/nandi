@@ -208,6 +208,19 @@ pub(super) async fn llm_step(
                 if delegation.offered && !tools.iter().any(|t| t.name == a2a::tool::NAME) {
                     tools.push(a2a::tool::spec());
                 }
+                // Supervising the child chats it starts (`a2a::supervise`)
+                if delegation.offered {
+                    for spec in a2a::supervise::parent_specs() {
+                        if !tools.iter().any(|t| t.name == spec.name) {
+                            tools.push(spec);
+                        }
+                    }
+                }
+                if skill.id == DEFAULT_AGENT
+                    && !tools.iter().any(|t| t.name == a2a::supervise::RUNS_LIST)
+                {
+                    tools.push(a2a::supervise::runs_list_spec());
+                }
                 // Nandi supervises: it sees the user's other agents
                 if delegation.offered && skill.id == DEFAULT_AGENT {
                     system.push_str(&a2a::tool::local_agents_section(&deps.store, &skill.id));
@@ -383,11 +396,7 @@ pub(super) async fn llm_step(
     let messages = deps
         .bus
         .db
-        .call(move |conn| {
-            let rows = history_rows(conn, &conversation_id, &run_id)?;
-            let approvals = db::approvals_by_call(conn, &conversation_id)?;
-            Ok(history::build(&rows, &approvals))
-        })
+        .call(move |conn| history_for_step(conn, &conversation_id, &run_id))
         .await?;
 
     let request = LlmRequest {
@@ -465,7 +474,17 @@ pub(super) async fn llm_step(
     })
 }
 
-/// The system prompt with each middleware section appended, in order
+/// The model history the next step of `run_id` reads
+pub(crate) fn history_for_step(
+    conn: &rusqlite::Connection,
+    conversation_id: &str,
+    run_id: &str,
+) -> rusqlite::Result<Vec<llm::Message>> {
+    let rows = history_rows(conn, conversation_id, run_id)?;
+    let approvals = db::approvals_by_call(conn, conversation_id)?;
+    Ok(history::build(&rows, &approvals))
+}
+
 /// The conversation rows the model sees for a step of `run_id`.
 ///
 /// Normally the conversation's latest messages. For a run continuing a

@@ -43,6 +43,7 @@
 //! orchestrator keeps receiving commands (e.g. Cancel) while a run streams.
 
 mod actor;
+pub mod budget;
 mod call_gate;
 pub mod compaction;
 mod executor;
@@ -61,6 +62,8 @@ mod connector_tests;
 #[cfg(test)]
 mod middleware_tests;
 
+#[cfg(test)]
+pub(crate) use llm_step::history_for_step;
 #[cfg(test)]
 pub(crate) use llm_step::offer_ask_requester;
 pub use registry::Orchestrators;

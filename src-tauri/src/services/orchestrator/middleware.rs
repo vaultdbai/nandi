@@ -14,11 +14,14 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+pub use super::budget::TOKEN_BUDGET;
+use super::budget::{BudgetUsage, TokenBudgetMiddleware};
 use super::compaction::{CompactionMiddleware, CompactionPolicy};
 use super::run_plan::{FinishCheckMiddleware, PlanFirstMiddleware};
 use super::verify_on_stop::VerifyOnStopMiddleware;
 use super::RunDeps;
 use crate::services::agent_memory::MemoryMiddleware;
+use crate::services::domain::settings::MAX_BUDGET_TOKENS;
 use crate::services::events::NandiEvent;
 use crate::services::run_plan::{classify::Effect, RunPlan};
 
@@ -42,8 +45,7 @@ pub const FINISH_CHECK: &str = "finish_check";
 pub enum MiddlewareDecision {
     Continue,
     /// Block for human approval (the reason is shown); resume when granted
-    #[allow(dead_code)]
-    // The approval path is wired and tested; no shipped middleware pauses yet
+    /// (the budget caps)
     PauseForApproval(String),
     /// Stop the run cleanly with this message (`agent://turn_aborted`)
     Abort(String),
@@ -84,6 +86,8 @@ pub struct TurnContext {
     /// its messages, so it holds across a suspension)
     pub finish_check_fired: bool,
     pub policy: TurnPolicy,
+    /// What the run and its tree used and were allowed (the budget caps)
+    pub budget: BudgetUsage,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -132,6 +136,12 @@ pub trait TurnMiddleware: Send + Sync {
     fn blocks_call(&self, _call: &CallCheck<'_>) -> Option<String> {
         None
     }
+
+    /// Extra fields for the approval a `PauseForApproval` asks (the budget
+    /// wait's numbers); merged into its args
+    fn pause_details(&self, _ctx: &TurnContext) -> serde_json::Value {
+        serde_json::Value::Null
+    }
 }
 
 /// One tool call about to run, with what it does and the run's plan
@@ -151,6 +161,8 @@ pub struct CallCheck<'a> {
 /// middlewares: [verify_on_stop, compaction, plan_first, finish_check]   # [] disables them
 /// max_turns: 50
 /// max_cost_usd: 5.0
+/// max_run_tokens: 5000000     # omitted: Settings' budget
+/// max_tree_tokens: 10000000
 /// compaction: { trigger_tokens: null, preserve_recent_percent: 30, iterative_merge: true }
 /// memory_disabled: false
 /// ```
@@ -162,6 +174,10 @@ pub struct TurnPolicy {
     pub middlewares: Option<Vec<String>>,
     pub max_turns: u32,
     pub max_cost_usd: f64,
+    /// The run's token cap; `None`: Settings' `budget.run_tokens`
+    pub max_run_tokens: Option<u32>,
+    /// The tree's token cap; `None`: Settings' `budget.tree_tokens`
+    pub max_tree_tokens: Option<u32>,
     pub compaction: CompactionPolicy,
     pub memory_disabled: bool,
 }
@@ -172,6 +188,8 @@ impl Default for TurnPolicy {
             middlewares: None,
             max_turns: DEFAULT_MAX_TURNS,
             max_cost_usd: DEFAULT_MAX_COST_USD,
+            max_run_tokens: None,
+            max_tree_tokens: None,
             compaction: CompactionPolicy::default(),
             memory_disabled: false,
         }
@@ -197,6 +215,17 @@ impl TurnPolicy {
             match value.as_f64() {
                 Some(cost) if cost.is_finite() && cost >= 0.0 => policy.max_cost_usd = cost,
                 _ => invalid("max_cost_usd", value, DEFAULT_MAX_COST_USD),
+            }
+        }
+        for (key, cap) in [
+            ("max_run_tokens", &mut policy.max_run_tokens),
+            ("max_tree_tokens", &mut policy.max_tree_tokens),
+        ] {
+            if let Some(value) = extra.get(key) {
+                match value.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                    Some(n) if n > 0 && n <= MAX_BUDGET_TOKENS => *cap = Some(n),
+                    _ => invalid(key, value, "Settings' budget"),
+                }
             }
         }
         if let Some(value) = extra.get("compaction") {
@@ -296,7 +325,7 @@ pub const DEFAULT_MIDDLEWARES: [&str; 4] = [VERIFY_ON_STOP, COMPACTION, PLAN_FIR
 
 /// The middlewares that hold for every run, Studio included: limits that
 /// need no agent definition
-pub const BUILTIN_MIDDLEWARES: [&str; 3] = [TURN_LIMIT, COST_CAP, TOKEN_CAP];
+pub const BUILTIN_MIDDLEWARES: [&str; 4] = [TURN_LIMIT, COST_CAP, TOKEN_CAP, TOKEN_BUDGET];
 
 pub const TURN_LIMIT: &str = "turn_limit";
 pub const COST_CAP: &str = "cost_cap";
@@ -614,6 +643,16 @@ impl TurnMiddleware for ReadOnlyMiddleware {
 /// when enabled, plan first when enabled, then plan mode when
 /// declared. The finish check comes before verify-on-stop so its
 /// `post_turn` runs after it and joins their continuations.
+/// The budget caps a run of `policy`'s agent gets: agent.md's own, else
+/// Settings'
+pub fn budget_middleware(deps: &RunDeps, policy: &TurnPolicy) -> TokenBudgetMiddleware {
+    let defaults = deps.store.read(|repo| repo.settings().budget());
+    TokenBudgetMiddleware {
+        run_tokens: policy.max_run_tokens.unwrap_or(defaults.run_tokens),
+        tree_tokens: policy.max_tree_tokens.unwrap_or(defaults.tree_tokens),
+    }
+}
+
 pub fn register_default_middlewares(
     deps: &RunDeps,
     policy: &TurnPolicy,
@@ -626,6 +665,7 @@ pub fn register_default_middlewares(
             max_cost_usd: policy.max_cost_usd,
         }),
         Box::new(TokenCapMiddleware::default()),
+        Box::new(budget_middleware(deps, policy)),
     ];
     if !policy.memory_disabled {
         list.push(Box::new(MemoryMiddleware::new(deps.clone())));
@@ -678,6 +718,8 @@ mod tests {
             "middlewares: [read_only, compaction]\n\
              max_turns: 12\n\
              max_cost_usd: 1.5\n\
+             max_run_tokens: 40000\n\
+             max_tree_tokens: 90000\n\
              compaction: { trigger_tokens: 90000, preserve_recent_percent: 40, iterative_merge: false }\n\
              memory_disabled: true\n\
              unrelated: 1\n",
@@ -688,6 +730,8 @@ mod tests {
                 middlewares: Some(vec![READ_ONLY.into(), COMPACTION.into()]),
                 max_turns: 12,
                 max_cost_usd: 1.5,
+                max_run_tokens: Some(40_000),
+                max_tree_tokens: Some(90_000),
                 compaction: CompactionPolicy {
                     trigger_tokens: Some(90_000),
                     preserve_recent_percent: 40,
@@ -721,6 +765,8 @@ mod tests {
             "middlewares: read_only\n\
              max_turns: -3\n\
              max_cost_usd: lots\n\
+             max_run_tokens: 0\n\
+             max_tree_tokens: many\n\
              compaction: { trigger_tokens: big, preserve_recent_percent: 400, iterative_merge: maybe }\n\
              memory_disabled: sometimes\n",
         ));

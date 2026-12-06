@@ -267,6 +267,12 @@ pub(super) async fn drive_run(
 
         let step_index = steps.len() as u32;
         refresh_turn(&mut turn, &run, &messages, step_index);
+        // The budget caps check the usage recorded so far, before the call
+        let id = run_id.to_string();
+        turn.budget = bus
+            .db
+            .call(move |conn| super::budget::usage(conn, &id))
+            .await?;
 
         // --- pre_turn, in order -------------------------------------------
         let pauses = pause_statuses(bus, run_id, step_index, pipeline).await?;
@@ -288,7 +294,13 @@ pub(super) async fn drive_run(
                         .map(|(_, status)| *status);
                     match status {
                         None => {
-                            let call = pause_call(run_id, step_index, stop.middleware, &reason);
+                            let details = pipeline
+                                .iter()
+                                .find(|m| m.name() == stop.middleware)
+                                .map(|m| m.pause_details(&turn))
+                                .unwrap_or_default();
+                            let call =
+                                pause_call(run_id, step_index, stop.middleware, &reason, details);
                             bus.approval_request(&ctx, &call).await?;
                         }
                         Some(ApprovalStatus::Pending) => {}
@@ -488,11 +500,23 @@ pub(super) fn pause_call_id(run_id: &str, step_index: u32, middleware: &str) -> 
     format!("pause:{run_id}:{step_index}:{middleware}")
 }
 
-fn pause_call(run_id: &str, step_index: u32, middleware: &str, reason: &str) -> PlannedCall {
+fn pause_call(
+    run_id: &str,
+    step_index: u32,
+    middleware: &str,
+    reason: &str,
+    details: serde_json::Value,
+) -> PlannedCall {
+    let mut args = serde_json::json!({ "middleware": middleware, "reason": reason });
+    if let (Some(args), serde_json::Value::Object(details)) = (args.as_object_mut(), details) {
+        for (key, value) in details {
+            args.entry(key).or_insert(value);
+        }
+    }
     PlannedCall {
         id: pause_call_id(run_id, step_index, middleware),
         tool: PAUSE_TOOL.to_string(),
-        args: serde_json::json!({ "middleware": middleware, "reason": reason }),
+        args,
         requires_approval: true,
     }
 }

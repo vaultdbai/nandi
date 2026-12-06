@@ -28,6 +28,7 @@
 
 pub mod assignment;
 pub mod automations;
+pub mod child_control;
 pub mod children;
 pub mod delegator;
 pub mod executor;
@@ -36,6 +37,7 @@ pub mod people;
 pub mod returns;
 pub mod route;
 pub mod settings;
+pub mod supervise;
 pub mod tool;
 // Lifecycle, ETA, offline queue, restart resume, failover
 pub mod eta;

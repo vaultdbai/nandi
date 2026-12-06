@@ -276,6 +276,52 @@ export async function answerHandOver(
   return true
 }
 
+/** Stops one child chat for the person; its parent goes on */
+export async function stopChildChat(conversationId: string): Promise<boolean> {
+  const result = await client.stopChildChat(conversationId)
+  if (result.status === 'error') {
+    toast.error(result.error)
+    return false
+  }
+  return true
+}
+
+/** Stops every child chat a run waits on; the run goes on */
+export async function stopChildChats(runId: string): Promise<boolean> {
+  const result = await client.stopChildChats(runId)
+  if (result.status === 'error') {
+    toast.error(result.error)
+    return false
+  }
+  return true
+}
+
+/** The person's message to a working child chat, read at its next step */
+export async function messageChildChat(
+  conversationId: string,
+  text: string
+): Promise<boolean> {
+  const result = await client.messageChildChat(conversationId, text)
+  if (result.status === 'error') {
+    toast.error(result.error)
+    return false
+  }
+  return true
+}
+
+/** Answers a run's budget wait: allow `tokens` more, or stop it (null) */
+export async function answerBudgetWait(
+  approvalId: string,
+  tokens: number | null
+): Promise<boolean> {
+  const result = await client.answerBudgetWait(approvalId, tokens)
+  if (result.status === 'error') {
+    toast.error(result.error)
+    return false
+  }
+  return true
+}
+
 /**
  * `@Sam …` or `@Finance …`: the ask to a person or group, kept in the chat
  * (`conversationId`, or a new Nandi chat) with a card for each

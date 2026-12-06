@@ -35,6 +35,9 @@
 //!     - { id: a1b2c3d4, work: Supplier invoices to pay, agent: bookkeeper }
 //! connector_grants:                   # saved grants (`grant.rs`); local ones are in settings.local.yaml
 //!   - { agent: writer, connector: outlook, access: read }
+//! budget:                             # token caps (`Budget`); omitted: the defaults
+//!   run_tokens: 5000000               # one run
+//!   tree_tokens: 10000000             # a run and all its child chats
 //! ```
 //!
 //! Machine-specific preferences (the quick pane shortcut) stay in the local
@@ -399,6 +402,59 @@ impl DelegationPrefs {
     }
 }
 
+/// A run's default token cap (`budget.run_tokens`): generous, so normal
+/// use never meets it
+pub const DEFAULT_RUN_TOKENS: u32 = 5_000_000;
+/// A run tree's default token cap (`budget.tree_tokens`): the run and all
+/// its child chats together
+pub const DEFAULT_TREE_TOKENS: u32 = 10_000_000;
+/// The largest cap the file takes (a typo with too many zeros is refused)
+pub const MAX_BUDGET_TOKENS: u32 = 4_000_000_000;
+
+/// Token caps (`budget:`): before each model call, a run that has used its
+/// cap, or whose tree has, waits for the person to allow more or stop it.
+/// An agent's agent.md may set its own (`max_run_tokens`, `max_tree_tokens`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Budget {
+    /// Tokens one run may use (its compacted continuations count with it)
+    pub run_tokens: u32,
+    /// Tokens a run and every child chat under it may use together
+    pub tree_tokens: u32,
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self {
+            run_tokens: DEFAULT_RUN_TOKENS,
+            tree_tokens: DEFAULT_TREE_TOKENS,
+        }
+    }
+}
+
+impl Budget {
+    /// Both caps are whole token counts above zero, and not absurd
+    pub fn check(&self) -> DomainResult<()> {
+        for (field, value) in [
+            ("budget.run_tokens", self.run_tokens),
+            ("budget.tree_tokens", self.tree_tokens),
+        ] {
+            if value == 0 || value > MAX_BUDGET_TOKENS {
+                return Err(DomainError::invalid(
+                    "settings",
+                    field,
+                    format!("{value} must be between 1 and {MAX_BUDGET_TOKENS} tokens"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_default_budget(value: &Budget) -> bool {
+    *value == Budget::default()
+}
+
 /// Defaults new agents start with.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -426,6 +482,7 @@ pub struct Settings {
     delegation: DelegationPrefs,
     /// Saved connector grants: they travel with the repo
     connector_grants: Grants,
+    budget: Budget,
 }
 
 impl Default for Settings {
@@ -443,6 +500,7 @@ impl Default for Settings {
             consent: BTreeMap::new(),
             delegation: DelegationPrefs::default(),
             connector_grants: Grants::default(),
+            budget: Budget::default(),
         }
     }
 }
@@ -472,6 +530,8 @@ struct SettingsFile {
     delegation: DelegationPrefs,
     #[serde(default, skip_serializing_if = "Grants::is_empty")]
     connector_grants: Grants,
+    #[serde(default, skip_serializing_if = "is_default_budget")]
+    budget: Budget,
 }
 
 fn is_default_delegation(value: &DelegationPrefs) -> bool {
@@ -509,6 +569,7 @@ impl Settings {
             consent: file.consent,
             delegation: file.delegation,
             connector_grants: Grants::new(file.connector_grants.iter().cloned().collect())?,
+            budget: file.budget,
         };
         settings.check()?;
         Ok(settings)
@@ -516,6 +577,7 @@ impl Settings {
 
     fn check(&self) -> DomainResult<()> {
         self.marketplace.check()?;
+        self.budget.check()?;
         self.delegation.check()?;
         if let Some(id) = self
             .consent
@@ -582,8 +644,20 @@ impl Settings {
             consent: self.consent.clone(),
             delegation: self.delegation.clone(),
             connector_grants: self.connector_grants.clone(),
+            budget: self.budget,
         };
         serde_yaml::to_string(&file).unwrap_or_default()
+    }
+
+    /// The token caps runs get unless their agent.md sets its own
+    pub fn budget(&self) -> Budget {
+        self.budget
+    }
+
+    /// Sets the token caps; refused (and unchanged) when one is invalid
+    pub fn set_budget(&mut self, budget: Budget) -> DomainResult<()> {
+        let previous = std::mem::replace(&mut self.budget, budget);
+        self.check().inspect_err(|_| self.budget = previous)
     }
 
     pub fn set_theme(&mut self, theme: Theme) {
@@ -1059,5 +1133,65 @@ secret_refs:
             .set_secret_ref("BAD", SecretRef::parse("nandi.x").unwrap())
             .is_err());
         assert_eq!(settings.secret_refs().len(), 1);
+    }
+
+    #[test]
+    fn the_budget_defaults_on_reads_back_and_refuses_zero() {
+        let settings = Settings::from_yaml(
+            "theme: dark
+",
+        )
+        .unwrap();
+        assert_eq!(settings.budget(), Budget::default());
+        assert!(
+            !settings.to_yaml().contains("budget"),
+            "defaults aren't written"
+        );
+
+        let settings = Settings::from_yaml(
+            "budget:
+  run_tokens: 1000
+  tree_tokens: 3000
+",
+        )
+        .unwrap();
+        assert_eq!(
+            settings.budget(),
+            Budget {
+                run_tokens: 1000,
+                tree_tokens: 3000
+            }
+        );
+        let again = Settings::from_yaml(&settings.to_yaml()).unwrap();
+        assert_eq!(again.budget(), settings.budget());
+
+        // Only one key: the other keeps its default
+        let one = Settings::from_yaml(
+            "budget:
+  run_tokens: 7
+",
+        )
+        .unwrap();
+        assert_eq!(one.budget().tree_tokens, DEFAULT_TREE_TOKENS);
+
+        assert!(Settings::from_yaml(
+            "budget:
+  run_tokens: 0
+"
+        )
+        .is_err());
+        assert!(Settings::from_yaml(
+            "budget:
+  per_day: 5
+"
+        )
+        .is_err());
+        let mut settings = Settings::default();
+        let refused = settings.set_budget(Budget {
+            run_tokens: 10,
+            tree_tokens: 0,
+        });
+        assert!(refused.is_err());
+        assert_eq!(settings.budget(), Budget::default(), "unchanged");
     }
 }

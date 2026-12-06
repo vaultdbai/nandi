@@ -802,6 +802,7 @@ target:
                 || crate::services::problems::tool::is_problems_tool(name)
                 || crate::services::agent_pages::is_show_page(name)
                 || a2a::people::is_people_tool(name)
+                || a2a::supervise::is_supervise_tool(name)
                 || name == a2a::clarification::ASK_REQUESTER_TOOL
                 || crate::services::inbox::tool::is_decision_tool(name)
                 || crate::services::retro::tool::is_retro_tool(name)

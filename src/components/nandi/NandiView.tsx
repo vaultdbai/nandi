@@ -52,6 +52,7 @@ import { useNavigationStore } from '@/store/navigation-store'
 import { AgentMark, NandiMark } from './AgentMark'
 import { ChatStatePill } from './ChatStatePill'
 import { ChildChats } from './ChildChats'
+import { ChildMessageBox, StopChildrenButton } from './ChildControls'
 import { Examples } from './Examples'
 import {
   chatAgentId,
@@ -411,7 +412,16 @@ function ChatView({ conversationId }: { conversationId: string }) {
         title={title}
         titleAdornment={current && <LiveBadge status={current.status} />}
         subtitle={agent.name}
-        actions={current && <LiveStop runId={current.id} />}
+        actions={
+          current && (
+            <div className="flex items-center gap-2">
+              {current.status === 'awaitingChildren' && (
+                <StopChildrenButton runId={current.id} />
+              )}
+              <LiveStop runId={current.id} />
+            </div>
+          )
+        }
       />
       <BrowserQuestion />
       {conversation ? (
@@ -440,7 +450,17 @@ function ChatView({ conversationId }: { conversationId: string }) {
         </div>
       )}
       {child ? (
-        <WorkFor parent={parent} agents={agents} />
+        <div className="shrink-0 border-t">
+          {current && (
+            <div className="px-3 pt-3">
+              <ChildMessageBox
+                conversationId={conversationId}
+                agentName={agent.name}
+              />
+            </div>
+          )}
+          <WorkFor parent={parent} agents={agents} />
+        </div>
       ) : (
         <div className="shrink-0 space-y-3 border-t p-3">
           {conversation && messages.length === 0 && (
@@ -472,7 +492,7 @@ function WorkFor({
 }) {
   const { t } = useTranslation()
   return (
-    <p className="shrink-0 border-t p-3 text-center text-sm text-muted-foreground">
+    <p className="p-3 text-center text-sm text-muted-foreground">
       {parent ? (
         <>
           {t('nandiHome.workFor')}{' '}

@@ -338,6 +338,26 @@ pub(super) async fn run_call(
                 },
             }
         }
+        // Supervising child chats, and Nandi's runs list: on the host,
+        // scoped to this chat's own child chats (`a2a::supervise`)
+        _ if ctx.agent_id != STUDIO_AGENT_ID && a2a::supervise::is_supervise_tool(&call.tool) => {
+            match app_state(deps) {
+                Some(state) => {
+                    a2a::supervise::call(
+                        &state,
+                        &ctx.agent_id,
+                        &ctx.conversation_id,
+                        &call.tool,
+                        &call.args,
+                    )
+                    .await
+                }
+                None => ToolOutcome {
+                    result: format!("Tool '{}' is not available right now", call.tool),
+                    is_error: true,
+                },
+            }
+        }
         // Clarification: blocks until the requester answers
         _ if call.tool == a2a::tool::ASK_REQUESTER => {
             a2a::tool::ask_requester(

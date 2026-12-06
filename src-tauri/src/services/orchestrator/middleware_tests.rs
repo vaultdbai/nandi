@@ -1545,3 +1545,202 @@ fn a_compacted_run_sees_its_summary_and_kept_turns_not_the_originals() {
     let plain = history_rows(&conn, "c", "old").unwrap();
     assert!(plain.iter().any(|m| m.id == "p-a1"));
 }
+
+// --- Budget caps ----------------------------------------------------------
+
+/// A step that waits on the person (so the orchestrator holds the run),
+/// then the final answer
+fn asks_then_answers() -> Value {
+    json!({
+        "agent": [
+            {
+                "text": "Looking around.",
+                "toolCalls": [{
+                    "tool": "list_dir", "args": { "path": "." }, "result": "[]",
+                    "requiresApproval": true
+                }]
+            },
+            { "text": "All done." }
+        ]
+    })
+}
+
+async fn approval_of(state: &AppState, run_id: &str, call_id: &str) -> Option<ApprovalRow> {
+    let (run, id) = (run_id.to_string(), call_id.to_string());
+    state
+        .bus()
+        .db
+        .call(move |c| db::approval_for_call(c, &run, &id))
+        .await
+        .unwrap()
+}
+
+/// `writer` with a 100-token run cap; its run used 150 while it waited on
+/// a tool approval, so once that is approved it waits at the cap
+async fn over_budget(state: &AppState) -> (String, ApprovalRow) {
+    save_agent(
+        state,
+        "writer",
+        "middlewares: []
+max_run_tokens: 100
+",
+    );
+    let sent = crate::services::chat::send_message(
+        state,
+        "writer".into(),
+        "plan the change".into(),
+        vec![],
+        None,
+    )
+    .await
+    .unwrap();
+    let run = sent.run_id;
+    let first = loop {
+        let pending = state
+            .bus()
+            .db
+            .call(|c| db::pending_approvals(c, None))
+            .await
+            .unwrap();
+        if let Some(first) = pending.into_iter().find(|a| a.run_id == run) {
+            break first;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    let id = run.clone();
+    state
+        .bus()
+        .db
+        .call(move |c| db::add_run_usage(c, &id, "deepseek:x", 100, 50, Some(0.02)))
+        .await
+        .unwrap();
+    crate::services::chat::approve_action(state, None, first.id, ApprovalDecision::Approved)
+        .await
+        .unwrap();
+    let call = pause_call_id(&run, 1, budget::TOKEN_BUDGET);
+    for _ in 0..1200 {
+        if let Some(wait) = approval_of(state, &run, &call).await {
+            return (run, wait);
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("run {run} never waited at its cap");
+}
+
+async fn until_run(state: &AppState, run_id: &str, status: RunStatus) -> RunSummary {
+    for _ in 0..1200 {
+        let run = run_of(state, run_id).await;
+        if run.status == status {
+            return run;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let run = run_of(state, run_id).await;
+    panic!(
+        "run {run_id} never became {status:?}: {:?} {:?}",
+        run.status, run.summary
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_over_its_token_cap_waits_and_allowing_more_continues_it() {
+    let (state, sink) = setup(asks_then_answers());
+    let (r1, wait) = over_budget(&state).await;
+
+    // It waits before its next model call, for the person
+    until_run(&state, &r1, RunStatus::AwaitingApproval).await;
+    assert!(sink.names().contains(&"agent://approval_request"));
+    assert_eq!(wait.tool, PAUSE_TOOL);
+    assert_eq!(wait.args["scope"], "run");
+    assert_eq!(wait.args["used"], 150);
+    assert_eq!(wait.args["limit"], 100);
+    assert_eq!(wait.args["costUsd"], 0.02);
+    assert_eq!(wait.args["allowTokens"], 50);
+    assert!(wait.args["reason"]
+        .as_str()
+        .unwrap()
+        .contains("used 150 tokens of 100 (about $0.02)"));
+    assert_eq!(
+        messages_of(&state, &r1)
+            .await
+            .iter()
+            .filter(|m| m.role == role::ASSISTANT)
+            .count(),
+        1,
+        "no step ran after the cap"
+    );
+    // It is in the Inbox's list
+    let pending = crate::services::chat::list_pending_approvals(&state)
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+
+    // Allow 1,000 more: kept on the approval, and the run goes on
+    budget::answer(&state, wait.id.clone(), Some(1_000))
+        .await
+        .unwrap();
+    until_run(&state, &r1, RunStatus::Completed).await;
+    let decided = state
+        .bus()
+        .db
+        .call(move |c| db::get_approval(c, &wait.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(decided.status, ApprovalStatus::Approved);
+    assert_eq!(decided.args["allowTokens"], 1_000);
+    let usage = state
+        .bus()
+        .db
+        .call(move |c| budget::usage(c, &r1))
+        .await
+        .unwrap();
+    assert_eq!((usage.run_used, usage.run_allowed), (150, 1_000));
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stopping_at_the_token_cap_ends_the_run() {
+    let (state, _sink) = setup(asks_then_answers());
+    let (r1, wait) = over_budget(&state).await;
+
+    budget::answer(&state, wait.id, None).await.unwrap();
+    let run = until_run(&state, &r1, RunStatus::Failed).await;
+    let summary = run.summary.unwrap();
+    assert!(summary.contains("used 150 tokens") && summary.contains("not approved"));
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_budget_wait_survives_a_restart() {
+    let (state, _sink) = setup(asks_then_answers());
+    let (r1, wait) = over_budget(&state).await;
+    until_run(&state, &r1, RunStatus::AwaitingApproval).await;
+
+    // As at startup: runs left running fail, a wait doesn't
+    assert_eq!(
+        state.bus().fail_interrupted_runs(|_| "writer".into()),
+        Ok(0)
+    );
+    assert_eq!(
+        run_of(&state, &r1).await.status,
+        RunStatus::AwaitingApproval
+    );
+    let still = approval_of(&state, &r1, &wait.tool_call_id).await.unwrap();
+    assert_eq!(still.status, ApprovalStatus::Pending);
+    budget::answer(&state, wait.id, Some(500)).await.unwrap();
+    until_run(&state, &r1, RunStatus::Completed).await;
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn only_a_budget_wait_takes_a_budget_answer() {
+    let (state, _sink) = setup(two_steps());
+    start(&state, "writer", "r1").await;
+    let pipeline: Vec<Box<dyn TurnMiddleware>> = vec![Box::new(PauseFirst)];
+    drive(&state, "writer", "r1", &pipeline).await;
+    let other = pause_approval(&state, "r1").await;
+    let refused = budget::answer(&state, other.id, Some(10)).await;
+    assert!(refused.unwrap_err().contains("isn't a budget wait"));
+    state.shutdown();
+}

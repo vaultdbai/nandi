@@ -4,6 +4,7 @@
 
 use serde_json::{json, Value};
 
+use super::child_control;
 use super::children;
 use super::history;
 use super::tests::{eventually, save_agent, wait_until};
@@ -410,6 +411,69 @@ async fn a_childs_approval_is_its_own_and_leaves_the_parents_agent_free() {
     state.shutdown();
 }
 
+/// The budget's tree cap: a parent and its child chats count together
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_tree_cap_counts_the_child_chats() {
+    use crate::services::orchestrator::budget::{self, TokenBudgetMiddleware};
+    use crate::services::orchestrator::middleware::{
+        MiddlewareDecision, TurnContext, TurnMiddleware,
+    };
+
+    let state = AppState::for_tests(vec![]);
+    scripts(
+        &state,
+        json!({
+            "lead": delegating(vec![delegate("summarize", "the paper", None)]),
+            "papers": needs_approval(),
+        }),
+    )
+    .await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    let lead = lead_waits(&state, "Go").await;
+    let chat = child_chats(&state, &db::agent_conversation_id("lead"))
+        .await
+        .remove(0);
+    let child = child_run(&state, &chat).await;
+    let (lead_id, child_id) = (lead.clone(), child.id.clone());
+    let (lead_usage, child_usage) = state
+        .db()
+        .call(move |conn| {
+            db::add_run_usage(conn, &lead_id, "deepseek:x", 60, 40, None)?;
+            db::add_run_usage(conn, &child_id, "deepseek:x", 500, 100, Some(0.5))?;
+            Ok((
+                budget::usage(conn, &lead_id)?,
+                budget::usage(conn, &child_id)?,
+            ))
+        })
+        .await
+        .unwrap();
+    // Each run counts itself; the tree counts both, from either end
+    assert_eq!((lead_usage.run_used, lead_usage.tree_used), (100, 700));
+    assert_eq!((child_usage.run_used, child_usage.tree_used), (600, 700));
+    assert_eq!(child_usage.tree_cost, Some(0.5));
+
+    // Under its own cap, over the tree's: the child waits on the tree
+    let caps = TokenBudgetMiddleware {
+        run_tokens: 1_000,
+        tree_tokens: 650,
+    };
+    let mut turn = TurnContext {
+        budget: child_usage,
+        ..TurnContext::default()
+    };
+    let decision = caps.pre_turn(&mut turn).await.unwrap();
+    let MiddlewareDecision::PauseForApproval(reason) = decision else {
+        panic!("expected a wait, got {decision:?}");
+    };
+    assert!(
+        reason.contains("its child chats used 700 tokens of 650"),
+        "{reason}"
+    );
+    assert_eq!(caps.pause_details(&turn)["scope"], "tree");
+    state.shutdown();
+}
+
 /// What a trigger or a check read is untrusted: handing work on from
 /// such a run asks first, even for an agent whose agent.md lets it
 /// delegate without asking, and no child starts before the yes
@@ -661,4 +725,420 @@ fn no_tool_a_model_calls_writes_an_automation() {
     // The delegate tool only names a rule; it can't make one
     let schema = tool::spec().input_schema.to_string();
     assert!(schema.contains("automation"));
+}
+
+// --- Steer and stop (L) ---------------------------------------------------
+
+/// The lead waits on one child chat, which waits on an approval
+async fn lead_with_a_waiting_child(state: &AppState) -> (String, String, RunSummary) {
+    scripts(
+        state,
+        json!({
+            "lead": delegating(vec![delegate("summarize", "the paper", None)]),
+            "papers": needs_approval(),
+        }),
+    )
+    .await;
+    save_agent(state, "lead", LEAD);
+    save_agent(state, "papers", &provider("summarize"));
+    let lead = lead_waits(state, "Go").await;
+    let chat = child_chats(state, &db::agent_conversation_id("lead"))
+        .await
+        .remove(0);
+    let child = child_run(state, &chat).await;
+    until_status(state, &child.id, RunStatus::AwaitingApproval).await;
+    (lead, chat, child)
+}
+
+/// The kinds of `run_id`'s run events
+async fn event_kinds(state: &AppState, run_id: &str) -> Vec<String> {
+    let id = run_id.to_string();
+    state
+        .db()
+        .call(move |conn| {
+            let mut stmt = conn.prepare("SELECT kind FROM run_events WHERE run_id = ?1")?;
+            let rows = stmt.query_map([id], |row| row.get(0))?;
+            rows.collect()
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_person_stopping_a_child_gives_the_parent_stopped_and_it_goes_on() {
+    let state = AppState::for_tests(vec![]);
+    let (lead, chat, child) = lead_with_a_waiting_child(&state).await;
+
+    let outcome = child_control::stop_child_chat(&state, chat.clone(), "Dev".into())
+        .await
+        .unwrap();
+    assert_eq!(outcome.stopped, std::slice::from_ref(&child.id));
+    until_status(&state, &lead, RunStatus::Completed).await;
+    until_status(&state, &child.id, RunStatus::Cancelled).await;
+    let results = delegate_results(&state, &lead).await;
+    assert!(
+        results[0].1 && results[0].0.contains("Stopped by the person"),
+        "{results:?}"
+    );
+    // The child's approval closed with its run, as after any cancel
+    let pending = state
+        .db()
+        .call(|conn| db::pending_approvals(conn, None))
+        .await
+        .unwrap();
+    assert!(pending.is_empty());
+    // Kept in both runs' events
+    assert!(event_kinds(&state, &lead)
+        .await
+        .iter()
+        .any(|k| k == "agent://child_stopped"));
+    assert!(event_kinds(&state, &child.id)
+        .await
+        .iter()
+        .any(|k| k == "agent://child_stopped"));
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_stop_button_in_a_child_chat_is_a_stop_by_the_person() {
+    let state = AppState::for_tests(vec![]);
+    let (lead, _chat, child) = lead_with_a_waiting_child(&state).await;
+
+    crate::services::stop::stop_run(&state, child.id.clone(), "Dev".into())
+        .await
+        .unwrap();
+    until_status(&state, &lead, RunStatus::Completed).await;
+    let results = delegate_results(&state, &lead).await;
+    assert!(
+        results[0].0.contains("Stopped by the person"),
+        "{results:?}"
+    );
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_all_stops_every_child_and_the_parent_goes_on() {
+    let state = AppState::for_tests(vec![]);
+    scripts(
+        &state,
+        json!({
+            "lead": delegating(vec![
+                delegate("summarize", "the paper", None),
+                delegate("translate", "the abstract", None),
+            ]),
+            "papers": needs_approval(),
+            "linguist": needs_approval(),
+        }),
+    )
+    .await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    save_agent(&state, "linguist", &provider("translate"));
+    let lead = lead_waits(&state, "Go").await;
+    let chats = child_chats(&state, &db::agent_conversation_id("lead")).await;
+    assert_eq!(chats.len(), 2);
+    for chat in &chats {
+        let child = child_run(&state, chat).await;
+        until_status(&state, &child.id, RunStatus::AwaitingApproval).await;
+    }
+
+    let outcome = child_control::stop_child_chats(&state, lead.clone(), "Dev".into())
+        .await
+        .unwrap();
+    assert_eq!(outcome.stopped.len(), 2);
+    until_status(&state, &lead, RunStatus::Completed).await;
+    let results = delegate_results(&state, &lead).await;
+    assert_eq!(results.len(), 2);
+    assert!(
+        results
+            .iter()
+            .all(|(text, _)| text.contains("Stopped by the person")),
+        "{results:?}"
+    );
+    // Nothing left to stop
+    assert!(child_control::stop_child_chats(&state, lead, "Dev".into())
+        .await
+        .is_err());
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_persons_message_reaches_the_child_at_its_next_step_marked_as_theirs() {
+    let state = AppState::for_tests(vec![]);
+    let (lead, chat, child) = lead_with_a_waiting_child(&state).await;
+
+    let id = child_control::message_child(
+        &state,
+        chat.clone(),
+        "Only the abstract, please".into(),
+        child_control::MessageFrom::Person,
+        "Dev".into(),
+    )
+    .await
+    .unwrap();
+    // In the child chat, linked to the child's run, marked as the person's
+    let (chat_id, run_id) = (chat.clone(), child.id.clone());
+    let (rows, history) = state
+        .db()
+        .call(move |conn| {
+            let rows = db::list_run_messages(conn, &run_id)?;
+            let history = crate::services::orchestrator::history_for_step(conn, &chat_id, &run_id)?;
+            Ok((rows, history))
+        })
+        .await
+        .unwrap();
+    let row = rows.iter().find(|m| m.id == id).expect("the message");
+    assert_eq!(row.role, db::role::USER);
+    assert_eq!(row.metadata["from"], "person");
+    // What the model reads at the child's next step
+    let last_user = history
+        .iter()
+        .rev()
+        .find_map(|m| match m {
+            crate::llm::Message::User { content } => Some(content.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(last_user.contains("Only the abstract, please"));
+    assert!(last_user.contains("from the person, not from the agent that asked you"));
+    assert!(event_kinds(&state, &child.id)
+        .await
+        .iter()
+        .any(|k| k == "agent://child_messaged"));
+    assert!(event_kinds(&state, &lead)
+        .await
+        .iter()
+        .any(|k| k == "agent://child_messaged"));
+
+    // Approved, the child goes on and still reads it; then a message to the
+    // ended chat is refused
+    let pending = state
+        .db()
+        .call(|conn| db::pending_approvals(conn, None))
+        .await
+        .unwrap();
+    chat::approve_action(
+        &state,
+        None,
+        pending[0].id.clone(),
+        crate::model::ApprovalDecision::Approved,
+    )
+    .await
+    .unwrap();
+    until_status(&state, &lead, RunStatus::Completed).await;
+    assert!(child_control::message_child(
+        &state,
+        chat,
+        "more".into(),
+        child_control::MessageFrom::Person,
+        "Dev".into()
+    )
+    .await
+    .is_err());
+    state.shutdown();
+}
+
+// --- Nandi supervises its child chats (O) ----------------------------------
+
+async fn supervise_call(
+    state: &AppState,
+    agent: &str,
+    chat: &str,
+    tool: &str,
+    args: Value,
+) -> crate::engine::ToolOutcome {
+    super::supervise::call(state, agent, chat, tool, &args).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_supervise_tools_reach_only_this_chats_children() {
+    let state = AppState::for_tests(vec![]);
+    let (_lead, chat, _child) = lead_with_a_waiting_child(&state).await;
+    let lead_chat = db::agent_conversation_id("lead");
+
+    // From the lead's chat: its child is listed, waiting on the approval
+    let status = supervise_call(&state, "lead", &lead_chat, "children_status", json!({})).await;
+    assert!(!status.is_error, "{}", status.result);
+    let status: Value = serde_json::from_str(&status.result).unwrap();
+    let children = status["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["chat"], chat.as_str());
+    assert_eq!(children[0]["agent"], "papers");
+    assert_eq!(children[0]["state"], "waiting_for_approval");
+    assert_eq!(children[0]["waiting_on"], json!(["shell"]));
+
+    // From another chat: nothing listed, and its child is refused
+    let other = chat::create_chat(&state, "lead".into()).await.unwrap();
+    let status = supervise_call(&state, "lead", &other.id, "children_status", json!({})).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&status.result).unwrap()["children"],
+        json!([])
+    );
+    for (tool, args) in [
+        ("message_child", json!({ "chat": chat, "text": "hi" })),
+        ("stop_child", json!({ "chat": chat })),
+    ] {
+        let refused = supervise_call(&state, "lead", &other.id, tool, args).await;
+        assert!(
+            refused.is_error
+                && refused
+                    .result
+                    .contains("not one of this chat's child chats")
+        );
+    }
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn message_child_reaches_the_child_marked_as_from_the_parent() {
+    let state = AppState::for_tests(vec![]);
+    let (_lead, chat, child) = lead_with_a_waiting_child(&state).await;
+    let lead_chat = db::agent_conversation_id("lead");
+
+    let sent = supervise_call(
+        &state,
+        "lead",
+        &lead_chat,
+        "message_child",
+        json!({ "chat": chat, "text": "Shorter, please" }),
+    )
+    .await;
+    assert!(!sent.is_error, "{}", sent.result);
+    let (chat_id, run_id) = (chat.clone(), child.id.clone());
+    let (rows, history) = state
+        .db()
+        .call(move |conn| {
+            Ok((
+                db::list_run_messages(conn, &run_id)?,
+                crate::services::orchestrator::history_for_step(conn, &chat_id, &run_id)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert!(rows
+        .iter()
+        .any(|m| m.content == "Shorter, please" && m.metadata["from"] == "parentAgent"));
+    let told = history.iter().any(|m| {
+        matches!(m, crate::llm::Message::User { content }
+            if content.contains("Shorter, please")
+                && content.contains("from the agent that asked you"))
+    });
+    assert!(told, "{history:?}");
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_child_gives_the_parent_stopped() {
+    let state = AppState::for_tests(vec![]);
+    let (lead, chat, child) = lead_with_a_waiting_child(&state).await;
+    let lead_chat = db::agent_conversation_id("lead");
+
+    let stopped = supervise_call(
+        &state,
+        "lead",
+        &lead_chat,
+        "stop_child",
+        json!({ "chat": chat }),
+    )
+    .await;
+    assert!(!stopped.is_error, "{}", stopped.result);
+    until_status(&state, &lead, RunStatus::Completed).await;
+    until_status(&state, &child.id, RunStatus::Cancelled).await;
+    let results = delegate_results(&state, &lead).await;
+    assert!(
+        results[0].0.contains("Stopped from its parent chat"),
+        "{results:?}"
+    );
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_childs_approval_is_one_record_the_parent_is_told_and_no_tool_approves() {
+    let state = AppState::for_tests(vec![]);
+    let (lead, chat, child) = lead_with_a_waiting_child(&state).await;
+    let lead_chat = db::agent_conversation_id("lead");
+
+    // One pending record, in the child chat (the parent's card reads it)
+    let pending = state
+        .db()
+        .call(|conn| db::pending_approvals(conn, None))
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].conversation_id, chat);
+    // The parent's run is told, in its events and a note it reads later
+    wait_until("the parent to be told", || async {
+        event_kinds(&state, &lead)
+            .await
+            .iter()
+            .any(|k| k == "agent://child_needs_approval")
+    })
+    .await;
+    let id = lead.clone();
+    let notes = state
+        .db()
+        .call(move |conn| db::list_run_messages(conn, &id))
+        .await
+        .unwrap();
+    assert!(notes
+        .iter()
+        .any(|m| m.is_continuation() && m.content.contains("you can't approve it")));
+
+    // No supervise tool approves: after each, the approval still waits
+    for (tool, args) in [
+        ("children_status", json!({})),
+        ("message_child", json!({ "chat": chat, "text": "go ahead" })),
+        ("approve", json!({ "chat": chat })),
+    ] {
+        supervise_call(&state, "lead", &lead_chat, tool, args).await;
+    }
+    let names: Vec<String> = super::supervise::parent_specs()
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(names, super::supervise::PARENT_TOOLS);
+    let still = state
+        .db()
+        .call(|conn| db::pending_approvals(conn, None))
+        .await
+        .unwrap();
+    assert_eq!(still.len(), 1, "still the person's to answer");
+
+    // As after a restart: the record is still there; the person answers
+    // it (the parent chat's card sends the same call) and both go on
+    let delegator = state.a2a_delegator().unwrap().clone();
+    children::reconcile(&delegator, false).await;
+    assert_eq!(
+        run(&state, &child.id).await.status,
+        RunStatus::AwaitingApproval
+    );
+    chat::approve_action(
+        &state,
+        Some("papers"),
+        still[0].id.clone(),
+        crate::model::ApprovalDecision::Approved,
+    )
+    .await
+    .unwrap();
+    until_status(&state, &lead, RunStatus::Completed).await;
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn runs_list_shows_a_waiting_run_to_nandi_only() {
+    let state = AppState::for_tests(vec![]);
+    let (lead, _chat, child) = lead_with_a_waiting_child(&state).await;
+
+    let listed = supervise_call(&state, DEFAULT_AGENT, "chat:any", "runs_list", json!({})).await;
+    assert!(!listed.is_error, "{}", listed.result);
+    let runs: Value = serde_json::from_str(&listed.result).unwrap();
+    let runs = runs["runs"].as_array().unwrap();
+    let of = |id: &str| runs.iter().find(|r| r["run"] == id).cloned().unwrap();
+    assert_eq!(of(&child.id)["state"], "waiting_for_approval");
+    assert_eq!(of(&child.id)["waiting_on"], json!(["shell"]));
+    assert_eq!(of(&lead)["state"], "waiting_for_children");
+
+    let refused = supervise_call(&state, "lead", "chat:any", "runs_list", json!({})).await;
+    assert!(refused.is_error);
+    state.shutdown();
 }

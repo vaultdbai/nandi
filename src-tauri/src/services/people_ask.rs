@@ -148,6 +148,7 @@ pub async fn ask_in_chat(
         UserMeta {
             attachments: Vec::new(),
             asked,
+            from: None,
         },
     );
     let message = row.to_chat();
@@ -237,6 +238,7 @@ mod tests {
                     instance_id: "inst-sam".into(),
                     group: None,
                 }],
+                from: None,
             },
         );
         let ChatMessage::User { asked, .. } = row.to_chat() else {

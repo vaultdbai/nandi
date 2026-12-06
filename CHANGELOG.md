@@ -18,6 +18,10 @@ What changed in each Nandi release, grouped by what you notice. The release note
 - **Hand work on for good.** On a to-do, **Always hand work like this…** sends that kind of work from mail, the calendar or the mail check to the agent you choose, without asking each time. Everything else stays a to-do for you. A to-do you hand to another agent now opens as a child chat of the to-do. Settings › Trust lists these rules and removes them.
 - **Give an agent a pilot from its Settings.** An agent's **Settings › Pilots** lists the pilots on this computer, like the browser. Switch one on and the agent can use it; switch it off and it can't. A pilot that isn't installed has **Install**. In a chat, an agent that needs a pilot it doesn't have asks you on a card ("Let Writer use the Browser pilot?"). Nothing changes unless you approve. It never asks in runs that started on their own.
 
+- **Token limits.** A run that has used 5 million tokens, or a run and its child chats that used 10 million together, now waits for you before its next model call: allow more tokens, or stop it. The card shows the cost when the model's price is known, sits in the chat and the Inbox, and survives closing Nandi. Change the limits in Settings › Models › Token limits, or per agent with `max_run_tokens` and `max_tree_tokens` in its agent.md.
+- **Steer and stop child chats.** Type into a working child chat to tell it something: it reads your message at its next step, marked as yours. Stop one child from its card or its chat, or all of them from the parent chat. The parent goes on with "stopped by the person" for each. Both are kept in the runs' events.
+- **Nandi supervises its child chats.** Nandi can see how each child chat of the current chat stands, redirect one or stop one, and list every live run when you ask what your agents are doing. A child's approval now also shows in the parent chat: one card, answered from either chat. Nandi is told, and never approves for you.
+
 ### Changed
 
 - Nandi now speaks Latin American Spanish, next to English, French, Arabic and Japanese.
