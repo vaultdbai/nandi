@@ -772,7 +772,7 @@ async fn the_person_stopping_a_child_gives_the_parent_stopped_and_it_goes_on() {
     let outcome = child_control::stop_child_chat(&state, chat.clone(), "Dev".into())
         .await
         .unwrap();
-    assert_eq!(outcome.stopped, [child.id.clone()]);
+    assert_eq!(outcome.stopped, std::slice::from_ref(&child.id));
     until_status(&state, &lead, RunStatus::Completed).await;
     until_status(&state, &child.id, RunStatus::Cancelled).await;
     let results = delegate_results(&state, &lead).await;
