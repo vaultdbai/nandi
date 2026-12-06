@@ -13,7 +13,7 @@
 //!   [`FoundServer`] only until the review writes it to the keyring, and it
 //!   never serializes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -522,11 +522,7 @@ impl FoundServer {
 }
 
 /// The servers in one `mcpServers` object
-pub fn parse_mcp_servers(
-    servers: &Value,
-    origin: &ImportOrigin,
-    path: &PathBuf,
-) -> Vec<FoundServer> {
+pub fn parse_mcp_servers(servers: &Value, origin: &ImportOrigin, path: &Path) -> Vec<FoundServer> {
     let Some(map) = servers.as_object() else {
         return Vec::new();
     };
@@ -577,7 +573,7 @@ pub fn parse_mcp_servers(
         found.push(FoundServer {
             name: name.clone(),
             origin: origin.clone(),
-            path: path.clone(),
+            path: path.to_path_buf(),
             transport,
             secrets,
         });
@@ -586,7 +582,7 @@ pub fn parse_mcp_servers(
 }
 
 /// `~/.claude.json`: the user's servers and each project's
-pub fn parse_claude_json(json: &Value, path: &PathBuf) -> Vec<FoundServer> {
+pub fn parse_claude_json(json: &Value, path: &Path) -> Vec<FoundServer> {
     let mut found = parse_mcp_servers(&json["mcpServers"], &ImportOrigin::ClaudeCode, path);
     if let Some(projects) = json["projects"].as_object() {
         for (folder, project) in projects {

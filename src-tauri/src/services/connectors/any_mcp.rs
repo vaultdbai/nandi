@@ -640,7 +640,7 @@ fn shared_folders(state: &AppState) -> Vec<PathBuf> {
         .iter()
         .filter(|c| c.kind == "filesystem" || c.id.as_str() == super::catalog::FILESYSTEM)
         .flat_map(|decl| super::folders::shared_folders(decl).unwrap_or_default())
-        .map(|f| PathBuf::from(super::expand_home(&f.path)))
+        .map(|f| super::expand_home(&f.path))
         .collect()
 }
 

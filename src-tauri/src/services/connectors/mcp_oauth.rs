@@ -232,7 +232,7 @@ async fn challenge(
         .json(&serde_json::json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                       "clientInfo": {"name": "nandi", "version": env!("CARGO_PKG_VERSION")}}
+                       "clientInfo": {"name": "Nandi", "version": env!("CARGO_PKG_VERSION")}}
         }))
         .send()
         .await

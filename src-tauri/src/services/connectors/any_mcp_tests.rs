@@ -186,7 +186,11 @@ async fn adding_a_server_writes_a_local_package_with_values_only_in_the_keyring(
     );
     // No grants: the first call asks through connector_access
     for access in [GrantAccess::Read, GrantAccess::Write] {
-        assert!(!state.grants().allows("nandi", "acme-tracker", access));
+        assert!(!state.grants().allows(
+            crate::services::builtin_agents::DEFAULT_AGENT,
+            "acme-tracker",
+            access
+        ));
     }
     assert!(saved.check_public().is_err(), "never published");
     state.shutdown();
