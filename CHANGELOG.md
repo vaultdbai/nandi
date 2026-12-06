@@ -2,9 +2,17 @@
 
 What changed in each Nandi release, grouped by what you notice. The release notes for each version are in [docs/release-notes/](docs/release-notes/).
 
-## 0.3.6 (unreleased)
+## 0.3.6 (2026-12-05)
 
 ### New
+
+- **Build Nandi without the relay.** Clone `nandi` and build it on its own: the relay is an optional team layer, and the README says what you need.
+- **Problems show on Home, with the fix.** A failed image download, a Docker network, a container, the egress proxy or a trigger shows under "Needs attention" with what went wrong and how to fix it, plus Try again and Dismiss. With no model set, ask "something is broken" and Nandi answers from its own help.
+- **Profiles.** Settings › Profiles keeps several Nandi homes, each with its own agents, keys, containers and network. Open one in its own window; the last one you used opens next time. Two windows can't open the same profile.
+- **Chats grouped by state.** Nandi's chats sit under Live, Waiting (for your approval or an answer) and Done.
+- **Child chats.** A chat can hand parts of the work to parallel child chats (up to five at once, three levels deep). Open one to watch it work. The parent waits for them, even across a restart, then combines their answers.
+- **Nandi supervises your agents.** Nandi knows your agents and when to hand work to them, and checks what comes back.
+- **Agent tiles.** Agents shows your agents as tiles or as a list.
 
 - **Add any MCP server.** In Library › Installed, **Add MCP server** takes a server's address or the command that starts it (`npx`, `uvx`, `docker run`). Nandi pins an exact version, starts it once in its container and lists its tools. You confirm which only read; every other tool asks on every call. No agent has it until its first call asks you. Keys go to your keychain, never a file.
 - **Bring your servers from Claude Code.** **Find in Claude Code** lists the MCP servers in your Claude Code and Claude Desktop settings. Nothing runs until you review each one, and its keys move to your keychain. A server that needs a program or folder on this computer says **Needs this computer** and never runs.
