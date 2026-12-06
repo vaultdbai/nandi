@@ -131,6 +131,10 @@ To check your build without the app window: `cargo build --manifest-path src-tau
 
 The relay is optional. You don't need it to build or run Nandi. Only the maintainers' relay tests (`pnpm run test:relay`) use it.
 
+### Build for your company
+
+A plain build leaves Outlook and Google sign-in off. To turn them on with your company's own registered apps, copy `.env.example` to `.env.local` and fill in the IDs. [docs/developer/company-build.md](docs/developer/company-build.md) shows how to register each app, keep updates off the public release, and share the installer inside your company.
+
 ## Development
 
 | Command                  | What it does                                           |

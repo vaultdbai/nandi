@@ -22,17 +22,55 @@ fn main() {
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }
 
-/// Rebuilds when a value read with `option_env!` changes: the email
-/// sign-in client IDs (`services::email::provider`) and the addresses that
-/// turn on the free trial and the public relay (`utils::env::feature_url`)
+/// The values read with `option_env!`: the sign-in client IDs
+/// (`services::email::provider`, `services::auth::github`), a company's own
+/// relay (`relay-defaults.md`), and the addresses that turn on the free
+/// trial and the public relay (`utils::env::feature_url`). Never a secret
+/// the app must not carry, such as `NANDI_RELAY_SECRET`.
+const BUILD_ENV: [&str; 8] = [
+    "NANDI_MICROSOFT_CLIENT_ID",
+    "NANDI_GOOGLE_CLIENT_ID",
+    "NANDI_GOOGLE_CLIENT_SECRET",
+    "NANDI_GITHUB_CLIENT_ID",
+    "NANDI_DEFAULT_RELAY_URL",
+    "NANDI_RELAY_JOIN_CODE",
+    "NANDI_TRIAL_GATEWAY_URL",
+    "NANDI_PUBLIC_RELAY_URL",
+];
+
+/// Rebuilds when a value in [`BUILD_ENV`] changes, and reads the ones not
+/// set in the environment from `.env.local` at the repo root (ignored by
+/// git), so a company build keeps its IDs in one file
+/// (`docs/developer/company-build.md`)
 fn watch_build_env() {
-    for name in [
-        "NANDI_MICROSOFT_CLIENT_ID",
-        "NANDI_GOOGLE_CLIENT_ID",
-        "NANDI_GOOGLE_CLIENT_SECRET",
-        "NANDI_TRIAL_GATEWAY_URL",
-        "NANDI_PUBLIC_RELAY_URL",
-    ] {
+    for name in BUILD_ENV {
         println!("cargo:rerun-if-env-changed={name}");
+    }
+    let file = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("..")
+        .join(".env.local");
+    // Watching a missing file would rebuild every time, so a new
+    // `.env.local` is picked up by `cargo clean -p nandi` (company-build.md)
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return;
+    };
+    println!("cargo:rerun-if-changed={}", file.display());
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (name, value) = (name.trim(), value.trim().trim_matches('"'));
+        if !BUILD_ENV.contains(&name) {
+            if name.starts_with("NANDI_") {
+                println!("cargo:warning=.env.local: {name} isn't a build setting, so it's ignored");
+            }
+            continue;
+        }
+        if !value.is_empty() && std::env::var_os(name).is_none() {
+            println!("cargo:rustc-env={name}={value}");
+        }
     }
 }

@@ -214,7 +214,7 @@ The real reason is on the browser page ("Sign-in failed: <OAuth error>: <descrip
 
 ## Local builds with sign-in
 
-PowerShell, from the repo:
+Put the IDs in `.env.local` (from `.env.example`), or set them in the environment. A company's own build, with its own apps and updates: [company-build.md](company-build.md). PowerShell, from the repo:
 
 ```powershell
 $env:NANDI_MICROSOFT_CLIENT_ID = "c62fc612-7271-4856-8124-b224b381a3d5"

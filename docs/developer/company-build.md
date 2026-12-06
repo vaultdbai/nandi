@@ -1,0 +1,112 @@
+# Build Nandi for Your Company
+
+Build Nandi with your company's own sign-in apps for Outlook, Google and GitHub, and your own relay, then share the installer inside your company.
+
+A plain build from source works without any of this. It just leaves Outlook and Google sign-in off.
+
+## What a Build Can Carry
+
+Each value is baked in at build time (`option_env!`). Leave one empty to leave that feature off.
+
+| Setting                      | Turns on                                                 | Get it from                                            |
+| ---------------------------- | -------------------------------------------------------- | ------------------------------------------------------ |
+| `NANDI_MICROSOFT_CLIENT_ID`  | Outlook mail, calendar and OneDrive                      | [Microsoft Entra](#outlook-microsoft-entra)            |
+| `NANDI_GOOGLE_CLIENT_ID`     | Gmail, Google Calendar and Drive                         | [Google Cloud](#gmail-calendar-and-drive-google-cloud) |
+| `NANDI_GOOGLE_CLIENT_SECRET` | The same; Google asks for it even from desktop apps      | The same Google client                                 |
+| `NANDI_GITHUB_CLIENT_ID`     | GitHub sign-in with your own app. Empty uses Nandi's own | [GitHub](#github-optional)                             |
+| `NANDI_DEFAULT_RELAY_URL`    | Your relay, offered on first run                         | Your `nandi-relay` server                              |
+| `NANDI_RELAY_JOIN_CODE`      | The code a fresh install joins your relay with           | Your relay's join code                                 |
+
+The full list is `BUILD_ENV` in `src-tauri/build.rs`. Leave `NANDI_TRIAL_GATEWAY_URL` and `NANDI_PUBLIC_RELAY_URL` unset: they are VaultDB's.
+
+**API keys are never baked in.** Each person adds their own model key in Settings, and it goes to their OS keyring. Better still, they sign in with your company's identity (Claude Team or Enterprise, AWS SSO through Bedrock). A key inside an installer can be read by anyone who has the installer.
+
+| ✅ Do                                            | ❌ Don't                                                 |
+| ------------------------------------------------ | -------------------------------------------------------- |
+| Client IDs in `.env.local`                       | API keys, passwords or `NANDI_RELAY_SECRET` in any build |
+| Each person's key in their app, or company SSO   | One shared key for everyone                              |
+| Your own updater key, or updates off (see below) | Your build updating itself to the public release         |
+
+## Steps
+
+1. Register the apps you need (below).
+2. Copy `.env.example` to `.env.local` at the repo root and fill it in. Git ignores `.env.local`. A value set in the environment wins over the file. If you built before the file existed, run `cargo clean -p nandi --manifest-path src-tauri/Cargo.toml` once. After that, every change to the file is picked up.
+3. Turn the public updater off, or point it at your own (next section).
+4. Build:
+
+   ```powershell
+   pnpm install
+   pnpm tauri build --config src-tauri/tauri.company.conf.json
+   ```
+
+5. The installers are in `src-tauri/target/release/bundle/`: `nsis/*.exe` and `msi/*.msi` on Windows, `dmg/` on macOS, `appimage/` on Linux. Build on each OS you need. Share them on your intranet, a file share, or through Intune or Jamf.
+
+Check it: open the build, then **Settings › Email**. A provider whose ID the build lacks says "Not available in this build".
+
+## Updates
+
+The public build updates itself from `github.com/vaultdbai/nandi`. Left as it is, your build would replace itself with the public one, and lose your IDs. Make `src-tauri/tauri.company.conf.json` (your own file; it is merged over `tauri.conf.json`):
+
+**Updates off.** You ship each new version yourself:
+
+```json
+{
+  "bundle": { "createUpdaterArtifacts": false },
+  "plugins": { "updater": { "endpoints": [] } }
+}
+```
+
+The app's update check then fails quietly and never offers anything.
+
+**Your own updates.** Make your own key with `pnpm tauri signer generate -w company-updater.key`, and keep it in a vault, never in the repo. Put its public key and your own address here:
+
+```json
+{
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://intranet.example.com/nandi/latest.json"],
+      "pubkey": "<the contents of company-updater.key.pub>"
+    }
+  }
+}
+```
+
+Build with `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) set to that key. Then publish the installers, their `.sig` files and a `latest.json` at that address. `.github/workflows/release.yml` shows how VaultDB builds `latest.json`.
+
+The installer isn't code-signed unless you sign it. Windows then says "unknown publisher". Sign it with your company's certificate, or tell people to choose **More info › Run anyway**.
+
+## Outlook (Microsoft Entra)
+
+An Entra admin, or anyone allowed to register apps, does this once:
+
+1. [Entra admin center](https://entra.microsoft.com) › **App registrations › New registration**. Name it `Nandi`.
+2. **Supported account types:** _this organizational directory only_ for your company alone, or _any directory and personal accounts_ for both.
+3. **Register.** Then **Authentication › Add a platform › Mobile and desktop applications** › `http://localhost`. Not Web, not Single-page application.
+4. **Authentication › Allow public client flows: Yes › Save.**
+5. **API permissions › Microsoft Graph › Delegated:** `User.Read`, `Mail.Read`, `Calendars.Read`, `Files.Read`, `Files.Read.All`, `offline_access`. **Grant admin consent** so nobody is asked one by one.
+6. **Overview** › copy **Application (client) ID** into `NANDI_MICROSOFT_CLIENT_ID`. No secret is needed.
+
+Sign-in errors and their fixes: [email.md › When sign-in fails](email.md#when-sign-in-fails).
+
+## Gmail, Calendar and Drive (Google Cloud)
+
+1. [Google Cloud console](https://console.cloud.google.com) › a new project.
+2. **APIs & Services › Library:** enable **Gmail API**, **Google Calendar API** and **Google Drive API**.
+3. **OAuth consent screen:** **Internal** (Google Workspace, your company only) needs no review. Add the scopes `gmail.readonly`, `calendar.readonly` and `drive.readonly`.
+4. **Credentials › Create credentials › OAuth client ID › Desktop app.**
+5. Copy the client ID into `NANDI_GOOGLE_CLIENT_ID` and the secret into `NANDI_GOOGLE_CLIENT_SECRET`. Google treats a desktop app's secret as public, so it may sit in the build. Nandi signs in with PKCE.
+
+An **External** consent screen works too, but until Google verifies it, only the test users you list can sign in.
+
+## GitHub (Optional)
+
+1. GitHub › your organization › **Settings › Developer settings › OAuth Apps › New OAuth App**.
+2. Any homepage and callback URL (device flow doesn't use them). **Register**.
+3. **Enable Device Flow** › **Update application**.
+4. Copy the **Client ID** into `NANDI_GITHUB_CLIENT_ID`. No secret is needed.
+
+Details: [github-auth.md](github-auth.md).
+
+## Your Own Relay (Optional)
+
+Run `nandi-relay` for your team, then set `NANDI_DEFAULT_RELAY_URL` (for example `wss://relay.example.com/relay`) and `NANDI_RELAY_JOIN_CODE`. A fresh install offers to join it, and never joins without the person's yes. How the build's relay is used: [relay-defaults.md](relay-defaults.md). Nandi works fully without any relay.
