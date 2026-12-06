@@ -788,6 +788,187 @@ async fn a_proposed_playbook_is_written_once_approved() {
     state.shutdown();
 }
 
+// --- request_pilot (`pilots::request`) ------------------------------------
+
+fn request_pilot_script(pilot: &str) -> Value {
+    json!({
+        "agent": [
+            {
+                "text": "I need a browser for that.",
+                "toolCalls": [{
+                    "tool": "request_pilot",
+                    "args": { "pilot": pilot, "reason": "Read the docs site", "agent": "other-agent" },
+                    "result": "canned"
+                }]
+            },
+            { "text": "Done." }
+        ]
+    })
+}
+
+/// The headless browser, recorded as installed here
+fn install_headless(state: &AppState) {
+    let conn = state.bus().db.conn().unwrap();
+    crate::services::pilots::store::save_installed(&conn, "browser-headless", true).unwrap();
+}
+
+fn agent_md(state: &AppState, id: &str) -> String {
+    std::fs::read_to_string(state.store().layout().agent_md_path(id)).unwrap()
+}
+
+async fn headless_grants(state: &AppState, agent: &str) -> Vec<String> {
+    let agent = agent.to_string();
+    state
+        .bus()
+        .db
+        .call(move |c| crate::services::pilots::store::granted(c, &agent, "browser-headless"))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_approved_pilot_request_lists_and_grants_the_pilot() {
+    let (state, sink) = setup(request_pilot_script("browser-headless"));
+    save_agent(&state, "writer", "");
+    install_headless(&state);
+    let ctx = start(&state, "writer", "r1").await;
+    execute_run(&deps(&state), &DelegationSlot::default(), "writer", "r1")
+        .await
+        .unwrap();
+
+    // A card, and nothing changed before the person decides
+    assert_eq!(
+        run_of(&state, "r1").await.status,
+        RunStatus::AwaitingApproval
+    );
+    assert!(sink.names().contains(&"agent://approval_request"));
+    let approval = proposal_approval(&state, "r1").await;
+    assert_eq!(approval.tool, "request_pilot");
+    assert_eq!(approval.args["agent"], "writer", "Nandi names the agent");
+    assert_eq!(approval.args["pilotName"], "Browser (headless)");
+    assert!(!agent_md(&state, "writer").contains("browser-headless"));
+    assert!(headless_grants(&state, "writer").await.is_empty());
+
+    state
+        .bus()
+        .approval_closed(&ctx, approval, ApprovalStatus::Approved)
+        .await
+        .unwrap();
+    execute_run(&deps(&state), &DelegationSlot::default(), "writer", "r1")
+        .await
+        .unwrap();
+    let calls = tool_calls_of(&messages_of(&state, "r1").await);
+    assert!(!calls[0].is_error, "{:?}", calls[0].result);
+    assert!(agent_md(&state, "writer").contains("browser-headless"));
+    assert_eq!(headless_grants(&state, "writer").await, ["browser"]);
+    // The next step offers it: listed, installed, granted
+    let agent = state.store().agent("writer").unwrap();
+    let pilot = crate::services::pilots::catalog::find("browser-headless").unwrap();
+    let persisted = {
+        let conn = state.bus().db.conn().unwrap();
+        crate::services::pilots::store::load(&conn, "browser-headless").unwrap()
+    };
+    assert_eq!(
+        crate::services::pilots::tools::access(
+            &crate::services::pilots::tools::declared(&agent),
+            &pilot,
+            &persisted,
+            &headless_grants(&state, "writer").await,
+        ),
+        crate::services::pilots::tools::Access::Allowed
+    );
+    // Nothing more to ask for
+    assert!(crate::services::pilots::request::offered(
+        &state.bus().db,
+        state.store(),
+        "writer",
+        &ctx.conversation_id,
+        Some(SourceType::User),
+    )
+    .await
+    .is_none());
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_denied_pilot_request_changes_nothing() {
+    let (state, _) = setup(request_pilot_script("browser-headless"));
+    save_agent(&state, "writer", "");
+    install_headless(&state);
+    let before = agent_md(&state, "writer");
+    let ctx = start(&state, "writer", "r1").await;
+    execute_run(&deps(&state), &DelegationSlot::default(), "writer", "r1")
+        .await
+        .unwrap();
+    let approval = proposal_approval(&state, "r1").await;
+    state
+        .bus()
+        .approval_closed(&ctx, approval, ApprovalStatus::Rejected)
+        .await
+        .unwrap();
+    execute_run(&deps(&state), &DelegationSlot::default(), "writer", "r1")
+        .await
+        .unwrap();
+    assert_eq!(agent_md(&state, "writer"), before);
+    assert!(headless_grants(&state, "writer").await.is_empty());
+    state.shutdown();
+}
+
+/// A pilot that isn't installed (or is listed already) never reaches the
+/// person: the model reads why
+#[tokio::test]
+async fn a_pilot_request_for_nothing_requestable_never_reaches_the_person() {
+    let (state, sink) = setup(request_pilot_script("browser-headless"));
+    save_agent(&state, "writer", "");
+    start(&state, "writer", "r1").await;
+    execute_run(&deps(&state), &DelegationSlot::default(), "writer", "r1")
+        .await
+        .unwrap();
+    assert!(!sink.names().contains(&"agent://approval_request"));
+    let calls = tool_calls_of(&messages_of(&state, "r1").await);
+    assert!(calls[0].is_error);
+    assert!(calls[0]
+        .result
+        .as_deref()
+        .unwrap()
+        .contains("isn't a pilot you can ask for"));
+    assert!(!agent_md(&state, "writer").contains("browser-headless"));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn request_pilot_is_offered_only_with_something_to_ask_for_in_a_chat() {
+    let (state, _) = setup(json!({ "agent": [] }));
+    save_agent(&state, "writer", "");
+    let chat = db::agent_conversation_id("writer");
+    let offered = |source: Option<SourceType>| {
+        let (state, chat) = (state.clone(), chat.clone());
+        async move {
+            crate::services::pilots::request::offered(
+                &state.bus().db,
+                state.store(),
+                "writer",
+                &chat,
+                source,
+            )
+            .await
+        }
+    };
+    // Nothing installed: nothing to ask for
+    assert!(offered(Some(SourceType::User)).await.is_none());
+    install_headless(&state);
+    assert!(offered(Some(SourceType::User)).await.is_some());
+    // Unattended runs never offer it
+    for source in [
+        SourceType::Cron,
+        SourceType::Email,
+        SourceType::CalendarCheck,
+    ] {
+        assert!(offered(Some(source)).await.is_none(), "{source:?}");
+    }
+    state.shutdown();
+}
+
 #[tokio::test]
 async fn a_rejected_proposal_writes_nothing() {
     let (state, _) = setup(propose_script("pay-bills"));
@@ -1182,6 +1363,7 @@ fn the_turn_context_is_rebuilt_from_the_run() {
                 requires_approval: false,
             }],
             reasoning: None,
+            tools_unavailable: None,
         },
     );
     let call = MessageRow::new(
@@ -1362,4 +1544,203 @@ fn a_compacted_run_sees_its_summary_and_kept_turns_not_the_originals() {
     // A run without a parent keeps the plain conversation window
     let plain = history_rows(&conn, "c", "old").unwrap();
     assert!(plain.iter().any(|m| m.id == "p-a1"));
+}
+
+// --- Budget caps ----------------------------------------------------------
+
+/// A step that waits on the person (so the orchestrator holds the run),
+/// then the final answer
+fn asks_then_answers() -> Value {
+    json!({
+        "agent": [
+            {
+                "text": "Looking around.",
+                "toolCalls": [{
+                    "tool": "list_dir", "args": { "path": "." }, "result": "[]",
+                    "requiresApproval": true
+                }]
+            },
+            { "text": "All done." }
+        ]
+    })
+}
+
+async fn approval_of(state: &AppState, run_id: &str, call_id: &str) -> Option<ApprovalRow> {
+    let (run, id) = (run_id.to_string(), call_id.to_string());
+    state
+        .bus()
+        .db
+        .call(move |c| db::approval_for_call(c, &run, &id))
+        .await
+        .unwrap()
+}
+
+/// `writer` with a 100-token run cap; its run used 150 while it waited on
+/// a tool approval, so once that is approved it waits at the cap
+async fn over_budget(state: &AppState) -> (String, ApprovalRow) {
+    save_agent(
+        state,
+        "writer",
+        "middlewares: []
+max_run_tokens: 100
+",
+    );
+    let sent = crate::services::chat::send_message(
+        state,
+        "writer".into(),
+        "plan the change".into(),
+        vec![],
+        None,
+    )
+    .await
+    .unwrap();
+    let run = sent.run_id;
+    let first = loop {
+        let pending = state
+            .bus()
+            .db
+            .call(|c| db::pending_approvals(c, None))
+            .await
+            .unwrap();
+        if let Some(first) = pending.into_iter().find(|a| a.run_id == run) {
+            break first;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    let id = run.clone();
+    state
+        .bus()
+        .db
+        .call(move |c| db::add_run_usage(c, &id, "deepseek:x", 100, 50, Some(0.02)))
+        .await
+        .unwrap();
+    crate::services::chat::approve_action(state, None, first.id, ApprovalDecision::Approved)
+        .await
+        .unwrap();
+    let call = pause_call_id(&run, 1, budget::TOKEN_BUDGET);
+    for _ in 0..1200 {
+        if let Some(wait) = approval_of(state, &run, &call).await {
+            return (run, wait);
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("run {run} never waited at its cap");
+}
+
+async fn until_run(state: &AppState, run_id: &str, status: RunStatus) -> RunSummary {
+    for _ in 0..1200 {
+        let run = run_of(state, run_id).await;
+        if run.status == status {
+            return run;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let run = run_of(state, run_id).await;
+    panic!(
+        "run {run_id} never became {status:?}: {:?} {:?}",
+        run.status, run.summary
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_over_its_token_cap_waits_and_allowing_more_continues_it() {
+    let (state, sink) = setup(asks_then_answers());
+    let (r1, wait) = over_budget(&state).await;
+
+    // It waits before its next model call, for the person
+    until_run(&state, &r1, RunStatus::AwaitingApproval).await;
+    assert!(sink.names().contains(&"agent://approval_request"));
+    assert_eq!(wait.tool, PAUSE_TOOL);
+    assert_eq!(wait.args["scope"], "run");
+    assert_eq!(wait.args["used"], 150);
+    assert_eq!(wait.args["limit"], 100);
+    assert_eq!(wait.args["costUsd"], 0.02);
+    assert_eq!(wait.args["allowTokens"], 50);
+    assert!(wait.args["reason"]
+        .as_str()
+        .unwrap()
+        .contains("used 150 tokens of 100 (about $0.02)"));
+    assert_eq!(
+        messages_of(&state, &r1)
+            .await
+            .iter()
+            .filter(|m| m.role == role::ASSISTANT)
+            .count(),
+        1,
+        "no step ran after the cap"
+    );
+    // It is in the Inbox's list
+    let pending = crate::services::chat::list_pending_approvals(&state)
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+
+    // Allow 1,000 more: kept on the approval, and the run goes on
+    budget::answer(&state, wait.id.clone(), Some(1_000))
+        .await
+        .unwrap();
+    until_run(&state, &r1, RunStatus::Completed).await;
+    let decided = state
+        .bus()
+        .db
+        .call(move |c| db::get_approval(c, &wait.id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(decided.status, ApprovalStatus::Approved);
+    assert_eq!(decided.args["allowTokens"], 1_000);
+    let usage = state
+        .bus()
+        .db
+        .call(move |c| budget::usage(c, &r1))
+        .await
+        .unwrap();
+    assert_eq!((usage.run_used, usage.run_allowed), (150, 1_000));
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stopping_at_the_token_cap_ends_the_run() {
+    let (state, _sink) = setup(asks_then_answers());
+    let (r1, wait) = over_budget(&state).await;
+
+    budget::answer(&state, wait.id, None).await.unwrap();
+    let run = until_run(&state, &r1, RunStatus::Failed).await;
+    let summary = run.summary.unwrap();
+    assert!(summary.contains("used 150 tokens") && summary.contains("not approved"));
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_budget_wait_survives_a_restart() {
+    let (state, _sink) = setup(asks_then_answers());
+    let (r1, wait) = over_budget(&state).await;
+    until_run(&state, &r1, RunStatus::AwaitingApproval).await;
+
+    // As at startup: runs left running fail, a wait doesn't
+    assert_eq!(
+        state.bus().fail_interrupted_runs(|_| "writer".into()),
+        Ok(0)
+    );
+    assert_eq!(
+        run_of(&state, &r1).await.status,
+        RunStatus::AwaitingApproval
+    );
+    let still = approval_of(&state, &r1, &wait.tool_call_id).await.unwrap();
+    assert_eq!(still.status, ApprovalStatus::Pending);
+    budget::answer(&state, wait.id, Some(500)).await.unwrap();
+    until_run(&state, &r1, RunStatus::Completed).await;
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn only_a_budget_wait_takes_a_budget_answer() {
+    let (state, _sink) = setup(two_steps());
+    start(&state, "writer", "r1").await;
+    let pipeline: Vec<Box<dyn TurnMiddleware>> = vec![Box::new(PauseFirst)];
+    drive(&state, "writer", "r1", &pipeline).await;
+    let other = pause_approval(&state, "r1").await;
+    let refused = budget::answer(&state, other.id, Some(10)).await;
+    assert!(refused.unwrap_err().contains("isn't a budget wait"));
+    state.shutdown();
 }

@@ -451,6 +451,72 @@ async answerHandOver(approvalId: string, answer: HandOverAnswer) : Promise<Resul
 }
 },
 /**
+ * Stops one child chat for the person: its parent goes on with "stopped by the person"
+ */
+async stopChildChat(conversationId: string) : Promise<Result<StopOutcome, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_child_chat", { conversationId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops every child chat a run waits on; the run goes on with "stopped by the person" for each
+ */
+async stopChildChats(runId: string) : Promise<Result<StopOutcome, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_child_chats", { runId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The person's message to a working child chat: its run reads it at its next step, marked as theirs
+ */
+async messageChildChat(conversationId: string, text: string) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("message_child_chat", { conversationId, text }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Answers a run's budget wait: allow `allow_tokens` more tokens, or stop the run (null)
+ */
+async answerBudgetWait(approvalId: string, allowTokens: number | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("answer_budget_wait", { approvalId, allowTokens }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The token caps runs get unless their agent.md sets its own
+ */
+async getBudgetSettings() : Promise<Result<BudgetSettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_budget_settings") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Saves the token caps (settings.yaml)
+ */
+async setBudgetSettings(caps: BudgetSettings) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_budget_settings", { caps }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Every pending tool approval, oldest first, with when each expires
  */
 async listPendingApprovals() : Promise<Result<PendingApproval[], string>> {
@@ -1279,6 +1345,28 @@ async agentPilotPermissions(agentId: string) : Promise<Result<AgentPilotPermissi
 }
 },
 /**
+ * Every pilot here, whether it's installed, and whether the agent lists it (Settings › Pilots)
+ */
+async agentPilotChoices(agentId: string) : Promise<Result<AgentPilotChoice[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("agent_pilot_choices", { agentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Lists a pilot in the agent's agent.md and grants it, or (`false`) takes it out and revokes it
+ */
+async setAgentPilot(agentId: string, pilotId: string, listed: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_agent_pilot", { agentId, pilotId, listed }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Saves (or, empty, removes) a pilot secret the agent's agent.md names
  */
 async setPilotSecret(agentId: string, pilotId: string, name: string, value: string) : Promise<Result<null, string>> {
@@ -1427,6 +1515,29 @@ async listDelegatedRuns(runId: string) : Promise<Result<RunSummary[], string>> {
 async retryRun(runId: string) : Promise<Result<string, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("retry_run", { runId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Runs a finished run again from one of its steps, with an optional
+ * changed instruction or model; returns the new run's ID
+ */
+async replayRun(request: ReplayRequest) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("replay_run", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The run this one replays, and the runs that replay it
+ */
+async getReplayLinks(runId: string) : Promise<Result<ReplayLinks, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_replay_links", { runId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1705,6 +1816,76 @@ async scaffoldConnector(input: ScaffoldConnectorInput) : Promise<Result<Connecto
 async publishConnector(input: PublishConnectorInput) : Promise<Result<PublishConnectorResult, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("publish_connector", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Add MCP server: starts the server once (in its container; HTTP from
+ * the host) and lists its tools. Saves nothing
+ */
+async checkMcpServer(input: McpServerInput) : Promise<Result<McpServerCheck, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_mcp_server", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds the server with the tools the person confirmed (`source: local`);
+ * its env and header values go to the keyring. Grants nothing
+ */
+async addMcpServer(input: McpServerInput) : Promise<Result<ConnectorInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_mcp_server", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The MCP servers in Claude Code's and Claude Desktop's settings, with
+ * names only (never a value). Reading them runs nothing
+ */
+async findClaudeMcpServers() : Promise<Result<FoundServers, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("find_claude_mcp_servers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The connectors view offered the found servers once
+ */
+async claudeMcpServersOffered() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("claude_mcp_servers_offered") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Signs in to an HTTP MCP server with OAuth: discovery, registration
+ * and the browser (PKCE). Open `verificationUri`, then poll
+ */
+async startMcpSignIn(id: string) : Promise<Result<DeviceFlowState, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_mcp_sign_in", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Checks the sign-in once: `true` once the token is in the keyring
+ */
+async pollMcpSignIn(id: string) : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("poll_mcp_sign_in", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -5179,6 +5360,19 @@ avgDurationMs: number | null; costUsd: number;
  */
 days: AgentDay[]; lastRunAt: number | null }
 /**
+ * One pilot of this computer's catalog, as an agent's Settings › Pilots
+ * shows it
+ */
+export type AgentPilotChoice = { pilotId: string; name: string; description: string; 
+/**
+ * Installed on this computer (through Nandi, or found)
+ */
+installed: boolean; 
+/**
+ * The agent's agent.md lists it
+ */
+listed: boolean }
+/**
  * What an agent may do with each pilot it declares (for the agent's
  * Permissions view).
  */
@@ -5855,6 +6049,10 @@ export type BlockerWho = "me" | "them" | "nobody"
  * A browser type with its own shared profile
  */
 export type BrowserKind = "chrome" | "edge"
+/**
+ * The token caps, as Settings shows and sets them
+ */
+export type BudgetSettings = { runTokens: number; treeTokens: number }
 /**
  * One account's calendar check, for its row in Settings › Email
  */
@@ -6739,6 +6937,15 @@ export type Direction =
  */
 "outgoing"
 /**
+ * A tool the server listed, with what it says about itself
+ */
+export type DiscoveredTool = { name: string; description: string; 
+/**
+ * The server's `readOnlyHint`: a suggestion the person confirms, never
+ * trusted on its own
+ */
+readOnlyHint: boolean }
+/**
  * Linux distributions, grouped by how Docker installs on them
  */
 export type DistroFamily = 
@@ -6886,6 +7093,43 @@ agents: string[] }
  * A fork, and anything that still names the original.
  */
 export type ForkedAgent = { agent: AgentInfo; warnings: string[] }
+/**
+ * A server in Claude Code's settings, as the Library lists it: names
+ * only, never a value
+ */
+export type FoundServerInfo = { key: string; name: string; origin: ImportOrigin; file: string; transport: FoundTransport; envNames: string[]; headerNames: string[]; status: FoundStatus; 
+/**
+ * The Add MCP server dialog, pre-filled (names only)
+ */
+review: McpServerInput }
+/**
+ * The found servers and whether to offer them on its own
+ */
+export type FoundServers = { servers: FoundServerInfo[]; 
+/**
+ * The connectors view hasn't offered them yet
+ */
+offer: boolean }
+/**
+ * Where a found server stands
+ */
+export type FoundStatus = 
+/**
+ * Not added: review it to add it. Nothing runs until then
+ */
+{ kind: "needsReview" } | 
+/**
+ * Added already, as connector `id`
+ */
+{ kind: "added"; id: string } | 
+/**
+ * Runs only on this computer: listed, never run
+ */
+{ kind: "needsThisComputer"; reason: string }
+/**
+ * How a found server is reached
+ */
+export type FoundTransport = { type: "stdio"; command: string; args: string[] } | { type: "http"; url: string }
 /**
  * Work someone assigned to the owner, or a to-do, as the Inbox shows it
  */
@@ -7544,6 +7788,26 @@ export type ImportDone = { added: number; updated: number;
  */
 kept: number; skipped: number }
 /**
+ * Which settings file a server was found in
+ */
+export type ImportOrigin = 
+/**
+ * `~/.claude.json` `mcpServers`
+ */
+{ kind: "claudeCode" } | 
+/**
+ * `~/.claude.json` `projects.<folder>.mcpServers`
+ */
+{ kind: "claudeCodeProject"; folder: string } | 
+/**
+ * `.mcp.json` in a shared folder
+ */
+{ kind: "mcpJson"; folder: string } | 
+/**
+ * Claude Desktop's `claude_desktop_config.json`
+ */
+{ kind: "claudeDesktop" }
+/**
  * What importing a CSV would do
  */
 export type ImportPreview = { rows: ImportRow[]; skipped: Skipped[] }
@@ -8192,6 +8456,66 @@ name: string;
  */
 isDefault: boolean }
 /**
+ * What starting the server once showed
+ */
+export type McpServerCheck = { id: string; 
+/**
+ * The exact command or address that will run
+ */
+runs: string; 
+/**
+ * The version asked for (`latest`, `^1.2.0`) when Nandi pinned it
+ */
+pinnedFrom: string | null; 
+/**
+ * Why it can't run in the container (a program on this computer)
+ */
+needsThisComputer: string | null; 
+/**
+ * The server answered 401: sign in after adding it
+ */
+needsSignIn: boolean; 
+/**
+ * What starting it said, when it didn't start
+ */
+error: string | null; tools: DiscoveredTool[]; 
+/**
+ * The hosts it will reach: the person's, plus an HTTP server's own
+ */
+hosts: string[] }
+/**
+ * What the person typed in Add MCP server (or the review of a found one)
+ */
+export type McpServerInput = { 
+/**
+ * Empty: made from the name
+ */
+id?: string | null; name: string; description?: string; 
+/**
+ * `npx -y <package>[@version] …`, `uvx …` or `docker run <image> …`
+ */
+command?: string | null; 
+/**
+ * An `https://` address
+ */
+url?: string | null; 
+/**
+ * What the server may reach (its egress allow list)
+ */
+hosts?: string[]; env?: SecretField[]; headers?: SecretField[]; 
+/**
+ * An HTTP server that signs in with OAuth
+ */
+oauth?: boolean; 
+/**
+ * The tools the person confirmed; any other tool counts as write
+ */
+tools?: PackageTool[]; 
+/**
+ * The found server this reviews ([`FoundServerInfo::key`])
+ */
+importKey?: string | null }
+/**
  * One of a member's agents, online at the relay
  */
 export type MemberAgent = { card: AgentCard; 
@@ -8414,9 +8738,29 @@ commit: string | null; iconUrl: string | null; readmeUrl: string | null; registr
  */
 export type PackageInfo = { version: string; 
 /**
- * The registry it was installed from; `None`: made here (Studio)
+ * The registry it was installed from; `None`: made here (Studio) or
+ * added here (`local`)
  */
-registry: string | null; publisher: string | null; 
+registry: string | null; 
+/**
+ * Added in Library › Add MCP server or found in Claude Code
+ * (`source: local`); never published
+ */
+local: boolean; 
+/**
+ * The Claude Code server it was added from, when it was
+ */
+importedFrom: string | null; 
+/**
+ * A local server's env variables and headers (names; values are in
+ * the keyring)
+ */
+env: string[]; headers: string[]; 
+/**
+ * An HTTP server that signs in with OAuth: whether it holds a
+ * sign-in. `None` for every other server
+ */
+signedIn: boolean | null; publisher: string | null; 
 /**
  * `npx <package>@<version>`, `uvx …`, or the server's URL
  */
@@ -8713,7 +9057,17 @@ export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePull
  * An agent's own image (`image:`, `base_image:`) couldn't be pulled
  * or layered; the message says what to change
  */
-"agentImageFailed"
+"agentImageFailed" | 
+/**
+ * An installed or added MCP server didn't start; the message says
+ * what to do (sign in again, check it, or remove it)
+ */
+"connectorFailed" | 
+/**
+ * A shared folder can't be bound into an agent's container: missing,
+ * or a network share Docker Desktop can't mount
+ */
+"sharedFolderUnavailable"
 /**
  * Title, department and manager, each only when the directory has it
  */
@@ -9559,6 +9913,59 @@ localHead: string; remoteHead: string | null; ahead: number; behind: number;
  */
 conflicts: boolean; conflictedFiles: string[] }
 /**
+ * A run on the other side of a replay link
+ */
+export type ReplayLink = { runId: string; 
+/**
+ * The step the replay ran again from (0 for the first)
+ */
+fromStep: number; 
+/**
+ * The model chosen for the replay; `None`: the agent's own
+ */
+model: string | null; 
+/**
+ * The changed instruction added to the replay
+ */
+instruction: string | null; 
+/**
+ * The agent's definition changed after the replayed run: the replay
+ * used today's
+ */
+newDefinition: boolean; createdAt: number }
+/**
+ * Both directions of a run's replay links
+ */
+export type ReplayLinks = { 
+/**
+ * The run this one replays ("Replayed from …"); its `run_id` is the
+ * replayed run's
+ */
+replayedFrom: ReplayLink | null; 
+/**
+ * The runs that replay this one ("Replays: …"), oldest first; each
+ * `run_id` is a replay's
+ */
+replays: ReplayLink[] }
+/**
+ * "Run again from here": the run, the step (one of its assistant
+ * messages), and what to change
+ */
+export type ReplayRequest = { runId: string; 
+/**
+ * The assistant message of the step to run again
+ */
+fromMessageId: string; 
+/**
+ * Added as the person's message after the copied record
+ */
+instruction?: string | null; 
+/**
+ * `provider:model`, for every step of the new run; the agent's own
+ * when empty
+ */
+model?: string | null }
+/**
  * The file watcher saw a repo file change and reloaded its entity (or
  * checked its policy).
  */
@@ -10173,6 +10580,14 @@ export type SecondStep =
  * The password alone
  */
 "none"
+/**
+ * One env variable or header, as the dialog sends it
+ */
+export type SecretField = { name: string; 
+/**
+ * `None`: keep what's there (the imported value, or the keyring's)
+ */
+value?: string | null }
 export type SendMessageResult = { runId: string; 
 /**
  * The user message's ID (the client ID, if one was given). A queued

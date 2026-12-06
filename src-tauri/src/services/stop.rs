@@ -145,6 +145,18 @@ pub async fn stop_run(state: &AppState, run_id: String, by: String) -> Result<St
     let Some(first) = plan.cancel.first().cloned() else {
         return Err("This run has already ended".to_string());
     };
+    // A child chat's run: its parent reads "stopped by the person", not a
+    // plain cancel (`a2a::child_control`); already marked, it stays as is
+    if db::is_child_chat(&first.conversation_id) {
+        use crate::services::a2a::child_control::{mark_stopped, MessageFrom};
+        if let Err(e) = mark_stopped(state, &first.conversation_id, MessageFrom::Person, &by).await
+        {
+            log::warn!(
+                "Stop: couldn't mark child chat {} stopped: {e}",
+                first.conversation_id
+            );
+        }
+    }
     let mut outcome = StopOutcome::default();
     for run in &plan.cancel {
         let sent = state

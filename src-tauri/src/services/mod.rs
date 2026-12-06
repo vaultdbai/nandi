@@ -72,6 +72,7 @@ pub mod repo_store;
 pub mod repos;
 pub mod run_analysis;
 pub mod run_plan;
+pub mod run_replay;
 pub mod run_retry;
 pub mod run_trail;
 pub mod run_waiter;
@@ -175,6 +176,8 @@ struct Inner {
     connectors: Arc<ConnectorRegistry>,
     /// The GitHub sign-in in progress (`auth::github`)
     github_sign_in_flows: auth::oauth::OAuthFlows,
+    /// HTTP MCP servers' sign-ins in progress (`connectors::mcp_oauth`)
+    connector_sign_in_flows: auth::oauth::OAuthFlows,
     /// Reading the user's mail for Nandi
     email: Arc<email::EmailService>,
     workspace: Arc<workspace::WorkspaceService>,
@@ -638,6 +641,7 @@ impl AppState {
                 pilots,
                 connectors,
                 github_sign_in_flows: Default::default(),
+                connector_sign_in_flows: Default::default(),
                 email: Arc::new(email::EmailService::default()),
                 workspace: Arc::new(workspace::WorkspaceService::default()),
                 audit_store: Arc::new(AuditStore::new()),
@@ -715,6 +719,10 @@ impl AppState {
 
     pub fn github_sign_in_flows(&self) -> &auth::oauth::OAuthFlows {
         &self.0.github_sign_in_flows
+    }
+
+    pub fn connector_sign_in_flows(&self) -> &auth::oauth::OAuthFlows {
+        &self.0.connector_sign_in_flows
     }
 
     /// Per-agent tokens for the container-facing LLM proxy

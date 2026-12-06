@@ -17,8 +17,8 @@ use crate::model::ApprovalStatus;
 pub const MAX_TOOL_RESULT_CHARS: usize = 40_000;
 
 pub const REJECTED_RESULT: &str = "The user rejected this tool call.";
-const EXPIRED_RESULT: &str = "Not run: the run ended before the user decided.";
-const NOT_RUN_RESULT: &str = "Not run: the run was cancelled or interrupted.";
+pub const EXPIRED_RESULT: &str = "Not run: the run ended before the user decided.";
+pub const NOT_RUN_RESULT: &str = "Not run: the run was cancelled or interrupted.";
 
 fn truncate(text: &str) -> String {
     match text.char_indices().nth(MAX_TOOL_RESULT_CHARS) {
@@ -29,6 +29,19 @@ fn truncate(text: &str) -> String {
 
 /// `rows` are a conversation's messages, oldest first; `approvals` maps tool
 /// call IDs to their approval status.
+/// The line the model reads above a message sent into a working child
+/// chat, so the person's words never pass for the parent agent's
+pub fn from_note(from: crate::db::MessageFrom) -> &'static str {
+    match from {
+        crate::db::MessageFrom::Person => {
+            "[A message from the person, typed into this chat while you work. It comes from the person, not from the agent that asked you for this work.]"
+        }
+        crate::db::MessageFrom::ParentAgent => {
+            "[New direction from the agent that asked you for this work, sent while you work.]"
+        }
+    }
+}
+
 pub fn build(rows: &[MessageRow], approvals: &HashMap<String, ApprovalStatus>) -> Vec<Message> {
     let results: HashMap<&str, ToolCallMeta> = rows
         .iter()
@@ -54,7 +67,10 @@ pub fn build(rows: &[MessageRow], approvals: &HashMap<String, ApprovalStatus>) -
                 let meta =
                     serde_json::from_value::<UserMeta>(row.metadata.clone()).unwrap_or_default();
                 let attachments = meta.attachments;
-                let mut content = row.content.clone();
+                let mut content = match meta.from {
+                    Some(from) => format!("{}\n\n{}", from_note(from), row.content),
+                    None => row.content.clone(),
+                };
                 if !meta.asked.is_empty() {
                     let who: Vec<_> = meta.asked.iter().map(|a| a.who.as_str()).collect();
                     content.push_str(&format!(
@@ -144,6 +160,7 @@ mod tests {
                 step: 0,
                 planned_calls: calls,
                 reasoning: Some(format!("thinking about {id}")),
+                tools_unavailable: None,
             },
         )
     }
@@ -227,6 +244,7 @@ mod tests {
                     kind: AttachmentKind::File,
                     size_bytes: 10.0,
                 }],
+                from: None,
             },
         );
         let long = "x".repeat(MAX_TOOL_RESULT_CHARS + 10);

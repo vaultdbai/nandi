@@ -756,6 +756,7 @@ Notes that apply to the whole section:
 - **What:** One delegated task as a thread: delegated, state changes, progress (with %), status queries and responses with ETA, clarification requests and answers, notes, "Passed to X" when the relay failed it over, and "Reassigned to X by Y".
   - For a provider the relay picked, "Why {name}" lists the relay's reasons in your language ("Alice is away; Bob covers · Bob 3/3 busy (about 20 min wait)").
   - It shows a queued-offline banner and a partial-result line.
+  - Agents read by name ("Nandi asked PR Reviewer to review-pr"), never as an instance ID (`desktop-…/nandi`), and a text request (`{"text": …}`) shows as text, not JSON (`useAgentLabel`, `readableInput`).
   - The side panel shows source, attempt, priority, created, ETA, deadline, the clarification policy summary, Rerun, Details, previous attempt, provider and provider profile.
   - **Open as request** opens the Request page.
 - **Where:** Opened from Ask, Call dialog, the provider or task panels, and Request banners (`{kind:'delegation-thread', taskId}`). Code: `src/components/views/DelegationThreadView.tsx`. HTTP: `POST /api/rpc/get_task`, `/events`, `/messages`, `/status`, `POST /api/rpc/cancel_task`.

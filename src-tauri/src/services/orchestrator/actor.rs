@@ -206,6 +206,7 @@ impl Orchestrator {
                 UserMeta {
                     attachments,
                     asked: Vec::new(),
+                    from: None,
                 },
             );
             let ctx = RunContext {

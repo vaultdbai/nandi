@@ -562,6 +562,23 @@ impl EventBus {
             .await
     }
 
+    /// Adds `message` to the run's chat and records `event` (emitted) in
+    /// the run's log, in one transaction: a message someone sent into a
+    /// working child chat (`a2a::child_control`)
+    pub async fn add_message(
+        &self,
+        run_id: &str,
+        message: MessageRow,
+        event: AgentMessageAdded,
+    ) -> Result<(), String> {
+        let run_id = run_id.to_string();
+        self.commit(move |conn, outbox| {
+            db::insert_message(conn, &message)?;
+            outbox.record(conn, &run_id, &event)
+        })
+        .await
+    }
+
     /// Adds a `post_turn` continuation to the run as a user-role message
     /// and records it in the run's log, without emitting it: the user
     /// didn't write it (`MessageRow::is_continuation`).
@@ -701,6 +718,7 @@ impl EventBus {
                     UserMeta {
                         attachments: entry.attachments,
                         asked: Vec::new(),
+                        from: None,
                     },
                 );
                 db::insert_message(conn, &message)?;
@@ -805,6 +823,7 @@ impl EventBus {
                             step,
                             planned_calls: vec![],
                             reasoning: None,
+                            tools_unavailable: None,
                         },
                     );
                     db::insert_message(conn, &message)?;

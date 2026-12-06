@@ -10,6 +10,7 @@ import { ChildChatCard } from '@/components/nandi/ChildChats'
 import { childChatId } from '@/components/nandi/nandi-home-model'
 import { useAgents } from '@/hooks/useAgents'
 import { useChats } from '@/hooks/useChats'
+import { useAllPendingApprovals } from '@/hooks/useInbox'
 import { useDelegatedRuns } from '@/hooks/useRuns'
 import { useRunDetail } from '@/hooks/useSnapshots'
 import { decideApproval } from '@/lib/agent-actions'
@@ -49,8 +50,17 @@ export function DelegationBlock({
   const chats = useChats().data ?? []
   const agents = useAgents().data ?? []
   const { data } = useDelegatedRuns(message.runId)
+  const pending = useAllPendingApprovals().data ?? []
   const chat = chats.find(c => c.id === childChatId(message.id))
-  if (chat) return <ChildChatCard chat={chat} agents={agents} />
+  if (chat) {
+    return (
+      <ChildChatCard
+        chat={chat}
+        agents={agents}
+        approvals={pending.filter(a => a.conversationId === chat.id)}
+      />
+    )
+  }
   const children = runsOfCall(data ?? [], message.createdAt, until)
   if (children.length === 0) return <ToolCallCard message={message} />
   return (

@@ -274,6 +274,21 @@ pub(super) async fn run_call(
         _ if ctx.agent_id != STUDIO_AGENT_ID && playbooks::is_propose(&call.tool) => {
             playbooks::apply(&deps.store, &ctx.agent_id, &call.args)
         }
+        // A pilot the person let the agent use: agent.md and the grants,
+        // on the host (`pilots::request`)
+        _ if ctx.agent_id != STUDIO_AGENT_ID
+            && crate::services::pilots::request::is_request(&call.tool) =>
+        {
+            let state = app_state(deps);
+            crate::services::pilots::request::apply(
+                &deps.store,
+                &deps.bus.db,
+                state.as_ref(),
+                &ctx.agent_id,
+                &call.args,
+            )
+            .await
+        }
         // Playbooks (read-only): on the host, from the agent's `skills/`
         _ if ctx.agent_id != STUDIO_AGENT_ID && playbooks::is_playbook_tool(&call.tool) => {
             playbooks::call(&deps.store, &ctx.agent_id, &call.tool, &call.args)
@@ -316,6 +331,26 @@ pub(super) async fn run_call(
                 Some(state) => {
                     a2a::people::call(&state, &deps.store, &ctx.agent_id, &call.tool, &call.args)
                         .await
+                }
+                None => ToolOutcome {
+                    result: format!("Tool '{}' is not available right now", call.tool),
+                    is_error: true,
+                },
+            }
+        }
+        // Supervising child chats, and Nandi's runs list: on the host,
+        // scoped to this chat's own child chats (`a2a::supervise`)
+        _ if ctx.agent_id != STUDIO_AGENT_ID && a2a::supervise::is_supervise_tool(&call.tool) => {
+            match app_state(deps) {
+                Some(state) => {
+                    a2a::supervise::call(
+                        &state,
+                        &ctx.agent_id,
+                        &ctx.conversation_id,
+                        &call.tool,
+                        &call.args,
+                    )
+                    .await
                 }
                 None => ToolOutcome {
                     result: format!("Tool '{}' is not available right now", call.tool),

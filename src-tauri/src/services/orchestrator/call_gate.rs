@@ -39,7 +39,7 @@ use crate::services::own_devices::{
 use crate::services::{a2a, pilots, playbooks};
 
 use super::middleware::{self, CallCheck, TurnMiddleware};
-use super::{app_state, data_run, tool_search, RunDeps};
+use super::{app_state, data_run, run_source, tool_search, RunDeps};
 
 /// What the gate decided for one call
 #[derive(Debug)]
@@ -92,8 +92,9 @@ pub(super) trait CallChecks {
     async fn plan(&self, call: &PlannedCall) -> (PlanCheck, Option<String>);
     /// 4. Whether the agent may use the connectors the call reaches
     async fn access(&self, call: &PlannedCall) -> Result<AccessGate, String>;
-    /// 5. Why a proposed playbook is refused
-    async fn playbook_refusal(&self, call: &PlannedCall) -> Option<String>;
+    /// 5. Why a proposed playbook, or a pilot asked for, is refused
+    ///    before the person sees a card
+    async fn proposal_refusal(&self, call: &PlannedCall) -> Option<String>;
     /// 6. The approval found for the call's run and call ID
     async fn approval(&self, call: &PlannedCall) -> Result<Option<db::ApprovalRow>, String>;
     /// Asks the person to approve the call
@@ -132,7 +133,7 @@ impl<C: CallChecks> CallGate<C> {
             AccessGate::Wait => return Ok(Verdict::Wait),
             AccessGate::Refused(reason) => return Ok(Verdict::Refuse(reason)),
         };
-        if let Some(reason) = self.checks.playbook_refusal(call).await {
+        if let Some(reason) = self.checks.proposal_refusal(call).await {
             return Ok(Verdict::Refuse(reason));
         }
         if needs_approval(call) || phone_yes {
@@ -281,12 +282,26 @@ impl CallChecks for LiveChecks<'_> {
         }
     }
 
-    /// The domain rules, an agent made here, never in a check-started run
-    async fn playbook_refusal(&self, call: &PlannedCall) -> Option<String> {
+    /// The domain rules, an agent made here, never in a check-started run.
+    /// A pilot asked for: only in the person's own chat, and only one the
+    /// agent may ask for now (`pilots::request`)
+    async fn proposal_refusal(&self, call: &PlannedCall) -> Option<String> {
+        let (deps, ctx) = (self.deps, self.ctx);
+        if pilots::request::is_request(&call.tool) {
+            let source = run_source(deps, &ctx.run_id).await;
+            if !pilots::request::offered_in(&ctx.agent_id, &ctx.conversation_id, source) {
+                return Some(format!(
+                    "Tool '{}' is not available in this turn",
+                    call.tool
+                ));
+            }
+            return pilots::request::check(&deps.bus.db, &deps.store, &ctx.agent_id, &call.args)
+                .await
+                .err();
+        }
         if !playbooks::is_propose(&call.tool) {
             return None;
         }
-        let (deps, ctx) = (self.deps, self.ctx);
         if ctx.agent_id == STUDIO_AGENT_ID || data_run(deps, &ctx.run_id).await.is_some() {
             Some(format!(
                 "Tool '{}' is not available in this turn",
@@ -550,7 +565,7 @@ mod tests {
             })
         }
 
-        async fn playbook_refusal(&self, _: &PlannedCall) -> Option<String> {
+        async fn proposal_refusal(&self, _: &PlannedCall) -> Option<String> {
             self.read("playbook");
             self.playbook.map(str::to_string)
         }

@@ -121,38 +121,39 @@ These turned up while building the catalog. In each case the catalog follows the
 
 ## Summary
 
-591 features to test: all 654 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
+607 features to test: all 670 IDs, minus 43 duplicates that point to the entry where the feature is tested, minus 20 removed features.
 
 | Area                                        | File                                                               | Features |
 | ------------------------------------------- | ------------------------------------------------------------------ | -------- |
-| App shell, onboarding and settings          | [shell-onboarding-settings.md](./shell-onboarding-settings.md)     | 72       |
-| Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 94       |
-| Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 67       |
+| App shell, onboarding and settings          | [shell-onboarding-settings.md](./shell-onboarding-settings.md)     | 73       |
+| Agents, chat and runs                       | [agents-chat-runs.md](./agents-chat-runs.md)                       | 102      |
+| Runtimes, models and sandbox                | [runtimes-models-sandbox.md](./runtimes-models-sandbox.md)         | 70       |
 | Policies                                    | [policies.md](./policies.md)                                       | 16       |
 | Workflows, triggers, requests and Inbox     | [workflows-triggers-requests.md](./workflows-triggers-requests.md) | 94       |
-| Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 79       |
+| Library, capabilities, Studio and companion | [library-capabilities-studio.md](./library-capabilities-studio.md) | 83       |
 | Teams, network, delegation and relay        | [teams-network-relay.md](./teams-network-relay.md)                 | 86       |
 | Instance gateway                            | [gateway.md](./gateway.md)                                         | 20       |
 | Data, platform and quality gates            | [data-platform-quality.md](./data-platform-quality.md)             | 63       |
 
 | Status      | Count |
 | ----------- | ----- |
-| Shipped     | 563   |
+| Shipped     | 577   |
 | Removed     | 20    |
 | Partial     | 15    |
-| ?           | 11    |
+| ?           | 13    |
 | Known issue | 2     |
 
 | Best automation layer | Count |
 | --------------------- | ----- |
-| `unit`                | 345   |
-| `api`                 | 188   |
+| `unit`                | 357   |
+| `api`                 | 191   |
 | `manual`              | 33    |
 | `ui-e2e`              | 25    |
+| `?`                   | 1     |
 
 | Needs relay | Count |
 | ----------- | ----- |
-| no          | 496   |
+| no          | 512   |
 | yes         | 95    |
 
 ## Master index
@@ -260,6 +261,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | SH-39 | Ask box answers from the built-in help guide with no model               | Shipped                                              | unit       | no          |                                        |
 | SH-40 | A chat sent with no model also gets the help guide                       | Shipped                                              | unit       | no          |                                        |
 | SH-41 | Help window from the no-model and Docker notices                         | Shipped                                              | unit       | no          |                                        |
+| SH-43 | Profiles: separate homes, switch in a new window                         | Shipped                                              | unit       | no          |                                        |
 
 ### Agents, chat and runs
 
@@ -348,6 +350,11 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CH-39 | @people and @groups in the box                                          | ?                  | unit          | yes         |                                             |
 | CH-40 | Chats grouped by state                                                  | ?                  | unit          | no          |                                             |
 | CH-41 | Child chats, in parallel                                                | ?                  | unit          | no          |                                             |
+| CH-42 | Nandi as supervisor                                                     | Shipped            | ?             | no          |                                             |
+| CH-43 | From mail to work: to-dos, hand-overs and automations                   | Shipped            | unit          | no          |                                             |
+| CH-44 | Token limits per run and per tree                                       | Shipped            | unit          | no          |                                             |
+| CH-45 | Steer and stop child chats                                              | Shipped            | unit          | no          |                                             |
+| CH-46 | Nandi supervises its child chats                                        | Shipped            | unit          | no          |                                             |
 | RN-01 | Run Detail page and header                                              | Shipped            | unit + ui-e2e | no          |                                             |
 | RN-02 | Overview tab: key results                                               | Shipped            | unit          | no          |                                             |
 | RN-03 | Timeline tab                                                            | Shipped            | unit          | no          |                                             |
@@ -363,6 +370,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | RN-13 | Usage tokens and cost recording                                         | Shipped            | api + manual  | no          |                                             |
 | RN-14 | Global runs query API                                                   | Shipped            | api           | no          |                                             |
 | RN-15 | Audit log viewer                                                        | Shipped            | unit + api    | no          |                                             |
+| RN-16 | Run again from a step                                                   | Shipped            | unit + api    | no          |                                             |
 
 ### Runtimes, models and sandbox
 
@@ -371,6 +379,9 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | RT-01 | Sandbox image status panels                                                                | Shipped                                                                                    | api                 | no          |               |
 | RT-02 | Build the sandbox images here (advanced, optional)                                         | Shipped                                                                                    | manual              | no          |               |
 | RT-03 | Missing or outdated image pulled at container start                                        | Shipped                                                                                    | unit + manual       | no          |               |
+| RT-32 | Choose the image an agent runs in (Nandi's, one on this computer, or your own with Nand... | Shipped (0.3.6)                                                                            | unit                | no          |               |
+| RT-33 | Open an agent's container ports on 127.0.0.1                                               | Shipped (0.3.6)                                                                            | unit                | no          |               |
+| RT-34 | Show results as a web page (agent pages)                                                   | Shipped (0.3.6)                                                                            | unit + api          | no          |               |
 | RT-18 | Download the pinned sandbox image from GitHub's container registry                         | Shipped (needs the `images.yml` run that publishes `nandi-harness:sandbox-6` and `nandi... | unit                | no          |               |
 | RT-29 | Claude Code fetched on first use into a tools volume                                       | Shipped                                                                                    | unit + live         | no          |               |
 | RT-04 | Agent tool container lifecycle (start, stop, restart, reconcile)                           | Shipped                                                                                    | api                 | no          |               |
@@ -607,6 +618,9 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CP-38 | A mail grant names the mailboxes it covers                                                 | Shipped (live test pending)                                                    | unit + ui          | no          |                 |
 | CP-34 | Files and calendar with each account: OneDrive, Google Drive, Outlook calendar, Google ... | Shipped (live test pending)                                                    | unit               | no          |                 |
 | CP-35 | Nandi keeps My notes from the calendar                                                     | Shipped (live test pending)                                                    | unit               | no          |                 |
+| CP-43 | Add any MCP server: check, confirm tools, add                                              | Shipped (live test pending)                                                    | api                | no          |                 |
+| CP-44 | Find MCP servers in Claude Code and review them                                            | Shipped (live test pending)                                                    | api                | no          |                 |
+| CP-45 | MCP server sign-in (OAuth) and status in the Library                                       | Shipped (live test pending)                                                    | api                | no          |                 |
 | CP-04 | Shared folders on the Filesystem connector                                                 | Shipped                                                                        | unit               | no          |                 |
 | CP-05 | Per-agent connectors and folder grants                                                     | Shipped                                                                        | api                | no          |                 |
 | CP-06 | Connector tool calls: prefixing, approvals, audit log                                      | Shipped                                                                        | api                | no          |                 |
@@ -624,6 +638,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CP-39 | Browser trackers refused without asking                                                    | Shipped                                                                        | unit + integration | no          |                 |
 | CP-40 | Tracker list updates, signed, from the registry                                            | Shipped                                                                        | unit               | no          |                 |
 | CP-41 | Report as tracker, Not a tracker?                                                          | Shipped                                                                        | unit               | no          |                 |
+| CP-42 | Pilots on agents: Settings › Pilots and `request_pilot`                                    | Shipped                                                                        | unit + api         | no          |                 |
 | CP-11 | Capabilities list (Network › Sharing › Capabilities)                                       | Shipped (overlaps Network area)                                                | unit               | no          |                 |
 | CP-12 | Capability detail: overview and tabs                                                       | Shipped                                                                        | unit               | no          |                 |
 | CP-13 | Create, edit and delete capability definitions                                             | Shipped                                                                        | api                | no          |                 |

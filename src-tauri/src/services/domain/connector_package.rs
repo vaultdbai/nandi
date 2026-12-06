@@ -57,6 +57,9 @@ pub enum RunSpec {
     },
     /// A Streamable HTTP MCP server
     Url { url: String },
+    /// `docker run <image> [args…]`: the image's own server, pinned to a tag
+    /// or digest. Only for a server added here (`source: local`)
+    Image { image: String, args: Vec<String> },
 }
 
 #[derive(
@@ -152,6 +155,14 @@ pub struct ConnectorPackage {
     pub tags: Vec<String>,
     /// The body: plain instructions for agents
     pub instructions: String,
+    /// Added here (Library › Add MCP server, or found in Claude Code), not
+    /// installed from a registry: `source: local`. Never published
+    pub local: bool,
+    /// A local stdio server's environment variables, each value its own
+    /// keyring entry ([`super::mcp_server::secret_entry`])
+    pub env: Vec<String>,
+    /// A local HTTP server's headers, each value its own keyring entry
+    pub headers: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -182,6 +193,12 @@ struct Frontmatter {
     writes: Vec<String>,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    env: Vec<String>,
+    #[serde(default)]
+    headers: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -232,6 +249,12 @@ struct FrontmatterOut<'a> {
     writes: &'a [String],
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     tags: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<&'a str>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    env: &'a [String],
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    headers: &'a [String],
 }
 
 fn is_container(placement: &Placement) -> bool {
@@ -280,13 +303,28 @@ fn valid_package(name: &str) -> bool {
 }
 
 impl RunSpec {
-    /// `npx [-y] <package>@<version> [args…]` or `uvx <package>==<version> [args…]`
+    /// `npx [-y] <package>@<version> [args…]`, `uvx <package>==<version> [args…]`
+    /// or `docker run <image>:<tag> [args…]`
     pub fn parse_command(line: &str) -> Result<Self, String> {
         let mut words = line.split_whitespace();
         let runner = match words.next() {
             Some("npx") => PackageRunner::Npx,
             Some("uvx") => PackageRunner::Uvx,
-            _ => return Err("must start with npx or uvx".to_string()),
+            Some("docker") => {
+                if words.next() != Some("run") {
+                    return Err("must be docker run <image>".to_string());
+                }
+                let image = words.next().ok_or("names no image")?;
+                if image.starts_with('-') {
+                    return Err(format!("'{image}': Nandi sets docker's options itself"));
+                }
+                super::mcp_server::pinned_image(image)?;
+                return Ok(Self::Image {
+                    image: image.to_string(),
+                    args: words.map(str::to_string).collect(),
+                });
+            }
+            _ => return Err("must start with npx, uvx or docker run".to_string()),
         };
         let mut spec = words.next();
         if runner == PackageRunner::Npx && matches!(spec, Some("-y" | "--yes")) {
@@ -335,15 +373,31 @@ impl RunSpec {
     }
 
     fn to_frontmatter(&self) -> String {
-        match self.command_line() {
-            Some((command, args)) => format!("{command} {}", args.join(" ")),
-            None => String::new(),
+        match (self, self.command_line()) {
+            (Self::Image { image, args }, _) => {
+                let mut line = format!("docker run {image}");
+                for arg in args {
+                    line.push(' ');
+                    line.push_str(arg);
+                }
+                line
+            }
+            (_, Some((command, args))) => format!("{command} {}", args.join(" ")),
+            (_, None) => String::new(),
+        }
+    }
+
+    /// What the Library shows: the command line or the address
+    pub fn summary(&self) -> String {
+        match self {
+            Self::Url { url } => url.clone(),
+            run => run.to_frontmatter(),
         }
     }
 
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Package { .. } => "mcp-stdio",
+            Self::Package { .. } | Self::Image { .. } => "mcp-stdio",
             Self::Url { .. } => "mcp-http",
         }
     }
@@ -367,6 +421,7 @@ impl RunSpec {
                 run
             }
             Self::Url { url } => json!({ "url": url }),
+            Self::Image { image, args } => json!({ "image": image, "args": args }),
         }
     }
 }
@@ -393,6 +448,21 @@ pub fn valid_host(host: &str) -> bool {
         })
 }
 
+/// The `secret_refs` key of an HTTP server's OAuth sign-in
+pub const OAUTH_REF: &str = "oauth";
+
+/// The keyring entry of connector `id`'s OAuth sign-in
+pub fn oauth_entry(id: &str) -> String {
+    format!("nandi.connector.{}.oauth", id.to_ascii_lowercase())
+}
+
+/// Any environment variable a server reads (`GITHUB_PERSONAL_ACCESS_TOKEN`,
+/// `Path`): letters, digits and `_`, not starting with a digit
+fn local_env_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 fn env_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_uppercase())
         && name
@@ -409,6 +479,16 @@ impl ConnectorPackage {
         let frontmatter = frontmatter.ok_or_else(|| invalid("frontmatter", "is missing"))?;
         let front: Frontmatter =
             serde_yaml::from_str(frontmatter).map_err(|e| DomainError::parse(FILE, e))?;
+        let local = match front.source.as_deref().map(str::trim) {
+            None => false,
+            Some("local") => true,
+            Some(other) => {
+                return Err(invalid(
+                    "source",
+                    format!("'{other}' isn't a source (only local)"),
+                ))
+            }
+        };
         let run = match (front.run.as_deref(), front.url.as_deref()) {
             (Some(run), None) => RunSpec::parse_command(run).map_err(|e| invalid("run", e))?,
             (None, Some(url))
@@ -473,6 +553,9 @@ impl ConnectorPackage {
             writes: front.writes,
             tags: front.tags,
             instructions: body.trim().to_string(),
+            local,
+            env: front.env,
+            headers: front.headers,
         };
         package.check()?;
         Ok(package)
@@ -495,6 +578,49 @@ impl ConnectorPackage {
             if self.placement == Placement::Host {
                 return Err(invalid("placement", "an HTTP server has no placement"));
             }
+        }
+        if matches!(self.run, RunSpec::Image { .. }) {
+            if !self.local {
+                return Err(invalid(
+                    "run",
+                    "docker run is only for a server added here (source: local)",
+                ));
+            }
+            if self.image.is_some() {
+                return Err(invalid("image", "docker run already names the image"));
+            }
+            if self.placement == Placement::Host {
+                return Err(invalid("placement", "an image runs only in a container"));
+            }
+        }
+        if !self.local && !(self.env.is_empty() && self.headers.is_empty()) {
+            return Err(invalid(
+                "env",
+                "env and headers are only for a server added here (source: local)",
+            ));
+        }
+        if let Some(var) = self.env.iter().find(|v| !local_env_name(v)) {
+            return Err(invalid(
+                "env",
+                format!("'{var}' isn't an environment variable name"),
+            ));
+        }
+        if matches!(self.run, RunSpec::Url { .. }) && !self.env.is_empty() {
+            return Err(invalid("env", "an HTTP server takes headers, not env"));
+        }
+        if !matches!(self.run, RunSpec::Url { .. }) && !self.headers.is_empty() {
+            return Err(invalid("headers", "a stdio server takes env, not headers"));
+        }
+        if let Some(header) = self.headers.iter().find(|h| {
+            h.is_empty()
+                || !h
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        }) {
+            return Err(invalid(
+                "headers",
+                format!("'{header}' isn't a header name"),
+            ));
         }
         if let Some(host) = self.hosts.iter().find(|h| !valid_host(h)) {
             return Err(invalid("hosts", format!("'{host}' isn't a host name")));
@@ -538,7 +664,9 @@ impl ConnectorPackage {
                 ));
             }
         }
-        if self.tools.is_empty() {
+        // A server added here may list no tools yet (it needs a sign-in
+        // first): every tool then counts as write and asks on each call
+        if self.tools.is_empty() && !self.local {
             return Err(invalid(
                 "tools",
                 "list every tool, with read or write access",
@@ -556,6 +684,12 @@ impl ConnectorPackage {
     /// What the public registry refuses (decision 2): a connector that runs
     /// on the host
     pub fn check_public(&self) -> Result<(), String> {
+        if self.local {
+            return Err(format!(
+                "'{}' was added on this computer (source: local): make it in Studio to publish it",
+                self.id
+            ));
+        }
         if self.placement == Placement::Host {
             return Err(format!(
                 "'{}' runs on the host: the public registry lists container connectors only. \
@@ -579,6 +713,12 @@ impl ConnectorPackage {
         format!("nandi.connector.{}.key", self.id)
     }
 
+    /// The keyring entry of an OAuth sign-in (`auth: oauth` on an HTTP
+    /// server): the token, refreshed on the host
+    pub fn oauth_entry(&self) -> String {
+        oauth_entry(self.id.as_str())
+    }
+
     /// The `connectors.yaml` declaration that runs it. Read tools are
     /// `safe_tools`; everything else asks for each call's approval
     pub fn declaration(&self, source: Option<&PackageSource>) -> Connector {
@@ -597,6 +737,10 @@ impl ConnectorPackage {
             RunSpec::Url { url } => {
                 config.insert("url".into(), text(url));
             }
+            RunSpec::Image { image, args } => {
+                config.insert("image".into(), text(image));
+                config.insert("args".into(), list(args));
+            }
         }
         if let Some(image) = &self.image {
             config.insert("image".into(), text(image));
@@ -611,6 +755,9 @@ impl ConnectorPackage {
         config.insert("safe_tools".into(), list(&safe));
         let mut package = serde_yaml::Mapping::new();
         package.insert(text("version"), text(&self.version.to_string()));
+        if self.local {
+            package.insert(text("source"), text("local"));
+        }
         if let Some(source) = source {
             package.insert(text("registry"), text(&source.registry));
             package.insert(text("publisher"), text(&source.publisher));
@@ -622,7 +769,7 @@ impl ConnectorPackage {
             let entry =
                 SecretRef::parse(self.key_entry()).expect("connector key entries are valid");
             match &self.run {
-                RunSpec::Package { .. } => {
+                RunSpec::Package { .. } | RunSpec::Image { .. } => {
                     for var in &self.auth.env {
                         secret_refs.insert(var.clone(), entry.clone());
                     }
@@ -631,6 +778,24 @@ impl ConnectorPackage {
                     secret_refs.insert("bearer_token".to_string(), entry);
                 }
             }
+        }
+        let secret = |entry: String| SecretRef::parse(entry).expect("connector entries are valid");
+        for var in &self.env {
+            let slot = super::mcp_server::SecretSlot::Env(var.clone());
+            secret_refs.insert(
+                var.clone(),
+                secret(super::mcp_server::secret_entry(self.id.as_str(), &slot)),
+            );
+        }
+        for header in &self.headers {
+            let slot = super::mcp_server::SecretSlot::Header(header.clone());
+            secret_refs.insert(
+                format!("{}{header}", super::mcp_server::HEADER_REF_PREFIX),
+                secret(super::mcp_server::secret_entry(self.id.as_str(), &slot)),
+            );
+        }
+        if self.auth.kind == AuthKind::Oauth && matches!(self.run, RunSpec::Url { .. }) {
+            secret_refs.insert(OAUTH_REF.to_string(), secret(self.oauth_entry()));
         }
         Connector {
             id: self.id.clone(),
@@ -731,10 +896,10 @@ impl ConnectorPackage {
             name: &self.name,
             description: &self.description,
             version: self.version.to_string(),
-            run: matches!(self.run, RunSpec::Package { .. }).then(|| self.run.to_frontmatter()),
+            run: (!matches!(self.run, RunSpec::Url { .. })).then(|| self.run.to_frontmatter()),
             url: match &self.run {
                 RunSpec::Url { url } => Some(url),
-                RunSpec::Package { .. } => None,
+                RunSpec::Package { .. } | RunSpec::Image { .. } => None,
             },
             image: self.image.as_deref(),
             placement: self.placement,
@@ -748,6 +913,9 @@ impl ConnectorPackage {
             reads: &self.reads,
             writes: &self.writes,
             tags: &self.tags,
+            source: self.local.then_some("local"),
+            env: &self.env,
+            headers: &self.headers,
         };
         let yaml = serde_yaml::to_string(&front).unwrap_or_default();
         format!("---\n{yaml}---\n\n{}\n", self.instructions.trim())
@@ -925,6 +1093,109 @@ Use it to read a page the person names.
         let mut changed = entry;
         changed["tools"][1]["access"] = json!("read");
         assert!(p.matches_entry(&changed).unwrap_err().contains("tools"));
+    }
+
+    const LOCAL_IMAGE: &str = r#"---
+name: GitHub (Docker)
+description: Added by hand.
+version: 0.1.0
+run: docker run ghcr.io/github/github-mcp-server:v0.5.0 stdio
+hosts: [api.github.com]
+tools: []
+reads: []
+writes: []
+source: local
+env: [GITHUB_PERSONAL_ACCESS_TOKEN]
+---
+"#;
+
+    #[test]
+    fn a_local_server_may_run_an_image_with_its_env_in_the_keyring() {
+        let p = ConnectorPackage::parse("github-docker", LOCAL_IMAGE).unwrap();
+        assert!(p.local);
+        assert_eq!(
+            p.run,
+            RunSpec::Image {
+                image: "ghcr.io/github/github-mcp-server:v0.5.0".into(),
+                args: vec!["stdio".into()],
+            }
+        );
+        assert!(
+            p.check_public().is_err(),
+            "local servers are never published"
+        );
+        // No tools confirmed yet: every tool is write
+        assert_eq!(p.tool_access("anything"), GrantAccess::Write);
+        let decl = p.declaration(None);
+        assert_eq!(
+            decl.config["image"],
+            "ghcr.io/github/github-mcp-server:v0.5.0"
+        );
+        assert!(!decl.config.contains_key("command"));
+        assert_eq!(decl.config["package"]["source"], "local");
+        assert_eq!(
+            decl.secret_refs["GITHUB_PERSONAL_ACCESS_TOKEN"].as_str(),
+            "nandi.connector.github-docker.env.github_personal_access_token"
+        );
+        // Round trip
+        let again = ConnectorPackage::parse("github-docker", &p.to_markdown()).unwrap();
+        assert_eq!(again, p);
+    }
+
+    #[test]
+    fn local_only_rules_stay_local() {
+        let registry = LOCAL_IMAGE.replace("source: local\n", "");
+        let err = ConnectorPackage::parse("x", &registry)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("docker run"), "{err}");
+        let no_tools = FETCH.replace(
+            "tools:\n  - { name: fetch, description: Fetch a URL and return its text, access: read }\n  - { name: post, description: Post a form, access: write }\n",
+            "tools: []\n",
+        );
+        assert!(
+            ConnectorPackage::parse("x", &no_tools).is_err(),
+            "registry packages list tools"
+        );
+        let with_env = FETCH.replace("tags: [web]", "tags: [web]\nenv: [A]");
+        assert!(ConnectorPackage::parse("x", &with_env).is_err());
+        let latest = LOCAL_IMAGE.replace(":v0.5.0", ":latest");
+        assert!(
+            ConnectorPackage::parse("x", &latest).is_err(),
+            "pinned images only"
+        );
+        let other = LOCAL_IMAGE.replace("source: local", "source: elsewhere");
+        assert!(ConnectorPackage::parse("x", &other).is_err());
+    }
+
+    #[test]
+    fn a_local_http_server_keeps_headers_and_its_oauth_sign_in_in_the_keyring() {
+        let md = r#"---
+name: Linear
+description: Added by hand.
+version: 0.1.0
+url: https://mcp.linear.app/mcp
+auth: oauth
+hosts: [mcp.linear.app]
+tools: []
+reads: []
+writes: []
+source: local
+headers: [X-Team]
+---
+"#;
+        let p = ConnectorPackage::parse("linear", md).unwrap();
+        let decl = p.declaration(None);
+        assert_eq!(
+            decl.secret_refs["header:X-Team"].as_str(),
+            "nandi.connector.linear.header.x-team"
+        );
+        assert_eq!(
+            decl.secret_refs[OAUTH_REF].as_str(),
+            "nandi.connector.linear.oauth"
+        );
+        let bad = md.replace("headers: [X-Team]", "env: [A]");
+        assert!(ConnectorPackage::parse("linear", &bad).is_err());
     }
 
     /// For connector authors: `NANDI_CONNECTORS_DIR=<checkout> cargo test

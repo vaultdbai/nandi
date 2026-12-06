@@ -35,6 +35,7 @@ pub mod ids;
 pub mod installed;
 pub mod lock_box;
 pub mod lock_box_vault;
+pub mod mcp_server;
 pub mod note_guard;
 pub mod password_csv;
 pub mod playbook;

@@ -25,6 +25,7 @@
 //! The types below are the contract between the backend and the UI:
 //! fields may be added, never renamed or removed.
 
+pub mod any_mcp;
 pub mod audit;
 mod aws;
 mod backup_triggers;
@@ -33,6 +34,7 @@ mod filesystem;
 pub mod folders;
 mod github;
 mod mcp;
+pub mod mcp_oauth;
 mod s3_backup;
 mod tools;
 mod web_search;
@@ -173,8 +175,21 @@ pub struct ConnectorInfo {
 #[serde(rename_all = "camelCase")]
 pub struct PackageInfo {
     pub version: String,
-    /// The registry it was installed from; `None`: made here (Studio)
+    /// The registry it was installed from; `None`: made here (Studio) or
+    /// added here (`local`)
     pub registry: Option<String>,
+    /// Added in Library › Add MCP server or found in Claude Code
+    /// (`source: local`); never published
+    pub local: bool,
+    /// The Claude Code server it was added from, when it was
+    pub imported_from: Option<String>,
+    /// A local server's env variables and headers (names; values are in
+    /// the keyring)
+    pub env: Vec<String>,
+    pub headers: Vec<String>,
+    /// An HTTP server that signs in with OAuth: whether it holds a
+    /// sign-in. `None` for every other server
+    pub signed_in: Option<bool>,
     pub publisher: Option<String>,
     /// `npx <package>@<version>`, `uvx …`, or the server's URL
     pub runs: String,
@@ -199,18 +214,16 @@ impl PackageInfo {
                 .and_then(serde_yaml::Value::as_str)
                 .map(str::to_string)
         };
-        let runs = match &package.run {
-            domain::connector_package::RunSpec::Url { url } => url.clone(),
-            run => run
-                .command_line()
-                .map(|(command, args)| format!("{command} {}", args.join(" ")))
-                .unwrap_or_default(),
-        };
         Self {
             version: package.version.to_string(),
             registry: source("registry"),
+            local: package.local,
+            imported_from: source("import"),
+            env: package.env.clone(),
+            headers: package.headers.clone(),
+            signed_in: None,
             publisher: source("publisher"),
-            runs,
+            runs: package.run.summary(),
             placement: package.placement,
             image: package.image.clone(),
             auth: package.auth.clone(),
@@ -283,6 +296,12 @@ pub struct ToolDef {
 /// registry can list tools from, call, and health-check.
 pub trait Connector: Send + Sync {
     fn list_tools(&self) -> Vec<ToolDef>;
+
+    /// The tools the server itself says only read (MCP `readOnlyHint`). A
+    /// suggestion for the person to confirm, never trusted on its own
+    fn read_only_hints(&self) -> Vec<String> {
+        Vec::new()
+    }
 
     /// `Err` is a tool failure the model sees (`is_error`), not a crash.
     fn call_tool<'a>(
@@ -489,9 +508,13 @@ impl ConnectorRegistry {
             Ok(connector) => connector,
             Err(e) => {
                 self.set_error(&key, Some(e.clone()));
+                if decl.config.contains_key("package") {
+                    crate::services::problems::report(problem_report(decl, &e));
+                }
                 return Err(e);
             }
         };
+        crate::services::problems::clear_source(&problem_source(id));
         if self.is_running(&key) {
             // Started concurrently; keep the first one
             connector.shutdown().await;
@@ -508,7 +531,7 @@ impl ConnectorRegistry {
         &self,
         decl: &ConnectorDecl,
         secrets: &Secrets,
-    ) -> Result<Vec<ToolDef>, String> {
+    ) -> Result<Vec<domain::mcp_server::DiscoveredTool>, String> {
         let placement = mcp::Placement::Container {
             proxy_token: self
                 .proxy_tokens
@@ -526,7 +549,16 @@ impl ConnectorRegistry {
         let built = catalog::build(decl, &definition, secrets, &placement).await;
         let tools = match built {
             Ok(connector) => {
-                let tools = connector.list_tools();
+                let hints = connector.read_only_hints();
+                let tools = connector
+                    .list_tools()
+                    .into_iter()
+                    .map(|t| domain::mcp_server::DiscoveredTool {
+                        read_only_hint: hints.contains(&t.name),
+                        description: domain::mcp_server::tool_description(&t.name, &t.description),
+                        name: t.name,
+                    })
+                    .collect();
                 connector.shutdown().await;
                 Ok(tools)
             }
@@ -1108,7 +1140,11 @@ pub async fn list_connectors(state: &AppState) -> Result<Vec<ConnectorInfo>, Str
                 })
                 .collect();
         }
-        info.package = Some(PackageInfo::of(&package, manifest.get(&info.id)));
+        let mut package_info = PackageInfo::of(&package, manifest.get(&info.id));
+        if package.auth.kind == domain::connector_package::AuthKind::Oauth {
+            package_info.signed_in = Some(mcp_oauth::signed_in(&info.id, state.secrets()));
+        }
+        info.package = Some(package_info);
     }
     Ok(infos)
 }
@@ -1157,6 +1193,57 @@ pub async fn install_package(
     Ok(())
 }
 
+/// The problems record's source for connector `id`
+pub(crate) fn problem_source(id: &str) -> String {
+    format!("connector:{id}")
+}
+
+/// A package connector that didn't start, with the fix in plain words
+fn problem_report(decl: &ConnectorDecl, error: &str) -> crate::services::problems::Report {
+    let name = catalog::config_str(decl, "name").unwrap_or_else(|| decl.id.to_string());
+    let fix = if any_mcp::needs_sign_in(error) {
+        "Sign in again in Library › Installed."
+    } else {
+        "Check it again in Library › Installed (Check tools), or remove it."
+    };
+    crate::services::problems::Report::new(
+        problem_source(decl.id.as_str()),
+        crate::services::problems::ProblemCode::ConnectorFailed,
+        format!("The {name} connector didn't start: {error}. {fix}"),
+    )
+}
+
+/// Remembers which Claude Code server an added one came from
+/// (`config.package.import`), so Found in Claude Code shows it as added
+pub(crate) fn mark_imported(state: &AppState, id: &str, key: &str) -> Result<(), String> {
+    let connectors: Vec<ConnectorDecl> = manifest(state)
+        .connectors()
+        .iter()
+        .cloned()
+        .map(|mut decl| {
+            if decl.id.as_str() == id {
+                if let Some(serde_yaml::Value::Mapping(package)) = decl.config.get_mut("package") {
+                    package.insert("import".into(), key.into());
+                }
+            }
+            decl
+        })
+        .collect();
+    save_manifest(state, connectors)
+}
+
+/// Found-in-Claude-Code keys of the servers added from them, to their ids
+pub(crate) fn imported_keys(state: &AppState) -> BTreeMap<String, String> {
+    manifest(state)
+        .connectors()
+        .iter()
+        .filter_map(|decl| {
+            let key = decl.config.get("package")?.get("import")?.as_str()?;
+            Some((key.to_string(), decl.id.to_string()))
+        })
+        .collect()
+}
+
 /// Removes an installed connector: its declaration, its package file, its
 /// key and every grant on it
 pub async fn remove_connector(state: &AppState, id: &str) -> Result<(), String> {
@@ -1185,6 +1272,8 @@ pub async fn remove_connector(state: &AppState, id: &str) -> Result<(), String> 
     for entry in decl.secret_refs.values() {
         let _ = state.secrets().delete(entry.as_str());
     }
+    let _ = mcp_oauth::forget(id, state.secrets());
+    crate::services::problems::clear_source(&problem_source(id));
     for gone in state.grants().revoke_connector(id)? {
         crate::services::grants::record(state, "removed", &gone, Some("The connector was removed"));
     }

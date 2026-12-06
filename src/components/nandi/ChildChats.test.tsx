@@ -42,6 +42,49 @@ describe('ChildChatCard', () => {
   })
 })
 
+describe('ChildChatCard stop', () => {
+  it('stops a working child from its card, and offers no stop once done', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<ChildChatCard chat={flights} agents={[]} />)
+    await user.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(commands.stopChildChat).toHaveBeenCalledWith('child:call-1')
+    unmount()
+    render(<ChildChatCard chat={{ ...flights, state: 'done' }} agents={[]} />)
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  })
+})
+
+describe('ChildChatCard approvals', () => {
+  it('shows the child’s waiting approval as the same card, answered here', async () => {
+    const user = userEvent.setup()
+    render(
+      <ChildChatCard
+        chat={flights}
+        agents={[]}
+        approvals={[
+          {
+            id: 'ap-1',
+            agentId: 'travel',
+            runId: 'r-child',
+            conversationId: 'child:call-1',
+            tool: 'shell',
+            args: { cmd: 'ls' },
+            createdAt: Date.now(),
+            expiresAt: null,
+          },
+        ]}
+      />
+    )
+    expect(screen.getByTestId('approval-card')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(commands.approveAction).toHaveBeenCalledWith(
+      'travel',
+      'ap-1',
+      'approved'
+    )
+  })
+})
+
 describe('ChildChats', () => {
   it('folds a chat’s children until asked', async () => {
     const user = userEvent.setup()

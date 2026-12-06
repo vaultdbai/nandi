@@ -84,6 +84,7 @@ pub fn never_from_a_phone(tool: &str) -> bool {
         || tool == crate::services::access::ACCESS_TOOL
         || tool == crate::services::inbox::tool::PROPOSE
         || crate::services::playbooks::is_propose(tool)
+        || crate::services::pilots::request::is_request(tool)
 }
 
 /// The tools that only read what the agent may already read: its sandbox's

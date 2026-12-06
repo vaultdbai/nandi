@@ -120,7 +120,7 @@ loop:
   post_turn × N, in reverse ─▶ continue_with? append it and loop : (text-only? completed)
 ```
 
-**Pipeline order** (`register_default_middlewares`): `turn_limit`, `cost_cap`, `token_cap` (always), `memory` (unless `memory_disabled`), `compaction`, `finish_check` and `verify_on_stop` (when enabled), `plan_first` (when enabled), `read_only` (when declared). See [Run plans](#run-plans). Studio, and agent IDs with no definition, keep only the three built-in limits, since the others work on an agent folder.
+**Pipeline order** (`register_default_middlewares`): `turn_limit`, `cost_cap`, `token_cap`, `token_budget` (always), `memory` (unless `memory_disabled`), `compaction`, `finish_check` and `verify_on_stop` (when enabled), `plan_first` (when enabled), `read_only` (when declared). See [Run plans](#run-plans). Studio, and agent IDs with no definition, keep only the four built-in limits, since the others work on an agent folder.
 
 **agent.md keys** (unknown frontmatter, read from `Agent::extra()`; an invalid value logs a warning and takes its default):
 
@@ -129,6 +129,8 @@ loop:
 | `middlewares`     | not declared: `verify_on_stop`, `compaction`, `plan_first`, `finish_check`     | `[]` disables them; `[read_only]` is plan mode              |
 | `max_turns`       | 50                                                                             | Steps per run (a positive integer)                          |
 | `max_cost_usd`    | 5.0                                                                            | Stops once the run's summed `cost_usd` passes it            |
+| `max_run_tokens`  | Settings' `budget.run_tokens` (5,000,000)                                      | The run's token cap ([Budget caps](#budget-caps))           |
+| `max_tree_tokens` | Settings' `budget.tree_tokens` (10,000,000)                                    | The tree's token cap                                        |
 | `compaction`      | `{ trigger_tokens: null, preserve_recent_percent: 30, iterative_merge: true }` | Each key falls back on its own; `null`: window minus buffer |
 | `memory_disabled` | false                                                                          |                                                             |
 
@@ -144,6 +146,48 @@ loop:
 **Plan mode** (`read_only`) blocks `write_file`, `edit_file`, `create_file`, `append_file`, `delete_file`, `remove_file`, `move_file`, `rename_file`, `copy_file`, `make_dir`, `apply_patch`, `shell`, and `run_command`, matched after any connector prefix (`filesystem__write_file`). A blocked call is recorded with the error result "Blocked by plan mode (read-only): …" so the model reads why; it's never offered for approval.
 
 **Limits.** `turn_limit` aborts before step `max_turns` (a run takes at most `max_turns` steps; this replaced the old fixed 25-step cap), `cost_cap` once the cost is over `max_cost_usd`, and `token_cap` once the estimate is over the context window (a hard stop; compaction normally starts a child run well before).
+
+### Steering and Stopping Child Chats
+
+`a2a/child_control.rs`. Serves state: the parent's record says who stopped its child, and the person's words are never passed off as the parent agent's.
+
+| Action                         | What happens                                                                                                                                                                                                                                 |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stop one (`stop_child_chat`)   | `mark_stopped` ends the child's `delegations` row as cancelled with "Stopped by the person …" (`children::end_stopped`) **before** the run is cancelled, so `settle` later finds no open row. Then `stop::stop_run` cancels it like any stop |
+| Stop all (`stop_child_chats`)  | The same for every open child of the run                                                                                                                                                                                                     |
+| The header Stop in a child     | `stop::stop_run` marks the row first when the run is in a child chat                                                                                                                                                                         |
+| Message (`message_child_chat`) | A user-role row in the child chat, `run_id` the child's live run, metadata `from: person` (`db::MessageFrom`). `history::build` puts `history::from_note` above it, so the next step reads who sent it                                       |
+
+Both record `agent://child_stopped` / `agent://child_messaged` on the child's run and the parent's. A message to a child with no live run is refused.
+
+### Supervising Child Chats
+
+`a2a/supervise.rs`. Offered with `delegate_to_agent` (`llm_step.rs`), run on the host (`tool_calls.rs`).
+
+| Tool              | Who         | Does                                                                                            |
+| ----------------- | ----------- | ----------------------------------------------------------------------------------------------- |
+| `children_status` | a delegator | Each child chat under the calling chat (`descendant_chats`): state, waits on, last step, tokens |
+| `message_child`   | a delegator | `child_control::message_child` with `MessageFrom::ParentAgent`                                  |
+| `stop_child`      | a delegator | `child_control::mark_stopped` (parent agent), then `stop::stop_run`                             |
+| `runs_list`       | Nandi only  | Every live run: agent, state, waits on, started. Read-only                                      |
+
+- Scope is the calling **chat**, not the run: a run that waits on children frees its agent, so the person's next message in that chat is a new run, and that run supervises the waiting one's children. Another chat is refused.
+- A child's approval stays one record (`approvals`), answered by the person from the child chat or the parent's card (`DelegationBlock` passes the child's pending approvals to `ChildChatCard`). `children::watch` hears `agent://approval_request` from a child chat and records `agent://child_needs_approval` on the parent's run, with a continuation note it reads when it goes on. No tool decides an approval.
+
+### Budget caps
+
+`orchestrator/budget.rs`. A token limit per run and per tree (a run and every child chat under it), checked before each model call from the usage runs already record (`runs.input_tokens + output_tokens`). Serves trust: a runaway run can't spend without the person.
+
+| Cap  | Counts                                                                                                              | Set by                                                                   |
+| ---- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| run  | the run and the runs it was compacted from (`parent_run_id` chain)                                                  | agent.md `max_run_tokens`, else `settings.yaml` `budget.run_tokens` (5M) |
+| tree | the root (`budget::tree_root`: up through `delegations.child_conversation_id`) and every run under it (`tree_runs`) | agent.md `max_tree_tokens`, else `budget.tree_tokens` (10M)              |
+
+- `drive_run` loads `budget::usage` into `TurnContext::budget` before the `pre_turn`s. `TokenBudgetMiddleware` returns `PauseForApproval` once used ≥ cap + allowed.
+- The wait is the normal middleware pause (`continue_run`, call `pause:<run>:<step>:token_budget`), so it is durable, in the Inbox and on the run, and survives a restart. `pause_details` adds `{ scope, used, limit, costUsd, allowTokens }` to its args; `costUsd` is the summed `cost_usd` (null when no price is known: the card then shows tokens only).
+- The person answers with `answer_budget_wait(approval_id, allow_tokens)`: a number is written to the approval's `args.allowTokens` (`budget::set_allowance`) and then approved; `null` rejects, so the run ends "… (not approved)". An expired wait ends it too.
+- Allowances are read back from the approved waits themselves (`budget::allowed`): one allowance raises that run's cap and its tree's. No table of its own: the approval is the record of who allowed how much.
+- Harness runs (`runtime:` other than native) don't pass through the pipeline, so the caps don't cover them yet.
 
 **Compaction seam.** A `pre_turn` that replaces `ctx.run_id` (compaction's child run) makes the child task return `RunEnd::ContinuedIn(new_id)`. The orchestrator moves its current turn to the child run (so the queue keeps waiting and Approve/Cancel target the child) and starts executing it. The middleware must persist the child run as `running` and end the parent itself (e.g. as `compacted`).
 
@@ -206,6 +250,19 @@ An agent's playbooks are skill files next to its `agent.md`: `skills/<name>.md`,
 - **Installs.** A pack or published agent brings `skills/*.md` (no sub-folders, nothing else; `install.rs` `agent_file_allowed`).
 - **Tests.** The shipped playbooks parse, stay under 600 words and name only real tools (`builtin_agents.rs`, like the Studio guides' test, sharing `studio::guides::known_names`).
 - **UI.** The agent page's Playbooks tab (`AgentPlaybooksTab.tsx`, rules in `playbooks-model.ts`, data from `usePlaybooks`, keyed under `['agent-definition', id]` so file changes refresh it).
+
+## Replay from a step
+
+"Run again from here" on a finished run's step (`services::run_replay`, Verification) starts a new run that copies the first run's record up to that step and goes on live.
+
+- **The copy.** `run_replay::store::copy_until` copies the run's user, assistant and tool-call rows before the step's assistant row into a new chat (`chat:<uuid>`, titled "↻ <ask>"), with the new run's ID. Approval and error rows stay with the first run. Each copy's metadata has `replayCopyOf` (the original row's ID).
+- **No tool runs again.** A tool call's ID is also its result row's ID, so copies get their own (`<id>_r<8 chars of the new run ID>`, letters, digits and `_` only) in both the step's `plannedCalls` and the result row. Every copied call is `done`: a call that never ran (rejected, expired, interrupted) gets the result the model saw then (`history::REJECTED_RESULT`, `EXPIRED_RESULT`, `NOT_RUN_RESULT`). `run_call` skips a call whose result row is `done`, so the executor goes straight to the step.
+- **Then live.** The step and everything after it run through the normal `drive_run`: call gate, approvals, sandbox, allowed sites. A write or send after the step asks again.
+- **What can change.** The person's message after the copy is the changed instruction, or "Go on from here.". From the first step nothing is copied and the first run's ask is sent again, with the instruction after it. A chosen model (`provider:model`, checked with `llm::parse_model`) is read each step by `llm_step` through `run_replay::model_for`.
+- **Today's definition.** The replay uses the agent as it is now. `new_definition` is set when its agent.md (or instructions) changed after the first run started (`Agent::updated_at`), and Run detail says so.
+- **The link.** `run_replays` (migration 019) is written before the run starts, so the first step already reads the model. `get_replay_links` gives both directions. Run detail shows "Replayed from run X, step N" and "Replays: …" (`ReplayLinks.tsx`), and the Timeline's agent steps get **Run again from here** (`RunTimeline.tsx`, `ReplayDialog.tsx`, rules in `run-replay-model.ts`).
+- **Not replayed.** Ask's chats, agents on a harness runtime, runs that compaction continued, and runs not finished (`completed`, `failed`, `cancelled` only). Earlier turns of the first run's chat are not copied: the replay sees only that run's record.
+- **Tests.** `run_replay/tests.rs`: the copy matches the record, no earlier tool runs again, a changed instruction and another model reach the model call, the link is recorded both ways, a tool after the step asks for approval again. The upgrade test is `a_0_3_5_database_has_no_replays_yet_and_keeps_every_run`.
 
 ## Schema
 

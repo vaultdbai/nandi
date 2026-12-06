@@ -270,6 +270,24 @@ impl CapabilitySet {
         &self.pilots
     }
 
+    /// Lists `pilot` (with no options). `false`: it was listed already
+    pub fn add_pilot(&mut self, pilot: PilotRef) -> bool {
+        if self.pilots.iter().any(|p| p == &pilot) {
+            return false;
+        }
+        self.pilots.push(pilot);
+        true
+    }
+
+    /// Stops listing `pilot`, and drops its options. `false`: it wasn't
+    /// listed
+    pub fn remove_pilot(&mut self, pilot: &str) -> bool {
+        let before = self.pilots.len();
+        self.pilots.retain(|p| p.as_str() != pilot);
+        self.pilot_options.remove(pilot);
+        self.pilots.len() != before
+    }
+
     /// The options agent.md gives a pilot it lists, if any
     pub fn pilot_options(&self, pilot: &str) -> Option<&PilotOptions> {
         self.pilot_options.get(pilot)
