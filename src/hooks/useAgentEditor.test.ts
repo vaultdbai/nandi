@@ -93,7 +93,7 @@ describe('environment variables', () => {
     const input = toDefinitionInput(
       draft({ env: rows(['DEVELOPMENT', 'true'], ['', ''], [' LOG ', 'x']) })
     )
-    expect(input.env).toEqual({ DEVELOPMENT: 'true' })
+    expect(input.env).toEqual({ DEVELOPMENT: 'true', LOG: 'x' })
     expect(
       validateDraft(draft({ env: rows(['DEVELOPMENT', 'true']) }))
     ).toEqual({})
