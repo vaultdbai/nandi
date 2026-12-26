@@ -714,8 +714,8 @@ mod tests {
         let both = [docs.clone(), notes.clone()];
         assert!(!mounts_differ(&both, &[notes.clone(), docs.clone()]));
         assert!(!mounts_differ(&[], &[]));
-        assert!(mounts_differ(&[docs.clone()], &both));
-        assert!(mounts_differ(&both, &[docs.clone()]));
+        assert!(mounts_differ(std::slice::from_ref(&docs), &both));
+        assert!(mounts_differ(&both, std::slice::from_ref(&docs)));
         assert!(mounts_differ(&[docs], &[mount("docs", false)]));
     }
 
@@ -726,7 +726,7 @@ mod tests {
         let (agent, gone) = ("folders-test-agent", dir.path().join("nope"));
         let source = format!("folder:{agent}:docs");
         let mut docs = shared("docs", &gone);
-        assert!(folder_mounts_reporting(agent, &[docs.clone()]).is_empty());
+        assert!(folder_mounts_reporting(agent, std::slice::from_ref(&docs)).is_empty());
         let problem = problems::list()
             .into_iter()
             .find(|p| p.source == source)

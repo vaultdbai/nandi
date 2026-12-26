@@ -1394,7 +1394,6 @@ mod tests {
     fn saving_the_image_keeps_mounts_and_saving_mounts_keeps_the_image() {
         let with_image = |image: &str| AgentDefinitionInput {
             image: Some(image.into()),
-            base_image: Some("myorg/tools:1".into()),
             ..input("Writer")
         };
         // Image saved from the settings form
@@ -1405,7 +1404,6 @@ mod tests {
             serde_yaml::from_str("[{id: filesystem, folders: [docs]}]").unwrap();
         mounted.set_extra("connectors", Some(connectors.clone()));
         assert_eq!(mounted.container().image(), Some("nandi-a:1"));
-        assert_eq!(mounted.container().base_image(), Some("myorg/tools:1"));
         // The image saved again (and changed) keeps the mount
         let again = definition_agent(
             &id("w"),

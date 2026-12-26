@@ -278,16 +278,13 @@ impl Orchestrator {
             return;
         };
         let (agent_id, run) = (self.agent_id.clone(), run_id.to_string());
-        let live = match self
+        // Unknown on error: don't risk a live run's container
+        let live = self
             .bus
             .db
             .call(move |conn| db::has_other_live_run(conn, &agent_id, &run))
             .await
-        {
-            Ok(live) => live,
-            // Unknown: don't risk a live run's container
-            Err(_) => true,
-        };
+            .unwrap_or(true);
         self.deps.runtimes.refresh_folders(&skill, live).await;
     }
 

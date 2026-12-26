@@ -659,7 +659,10 @@ mod tests {
             redact_text("//registry.npmjs.org/:_auth=dXNlcjpwYXNz"),
             "//registry.npmjs.org/:_auth=[redacted]"
         );
-        assert_eq!(redact_text("_password=aHVudGVyMg=="), "_password=[redacted]");
+        assert_eq!(
+            redact_text("_password=aHVudGVyMg=="),
+            "_password=[redacted]"
+        );
         assert_eq!(
             redact_text(r#"{"identitytoken": "abc123"}"#),
             r#"{"identitytoken": "[redacted]"}"#

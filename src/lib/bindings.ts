@@ -917,6 +917,17 @@ async setAwsRegion(region: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Removes Nandi's own containers and networks, then makes the agent network and relay again. Refuses while a run is active.
+ */
+async resetSandbox() : Promise<Result<SandboxReset, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("reset_sandbox") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getWorkflow(id: string) : Promise<Result<Workflow, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_workflow", { id }) };
@@ -10614,6 +10625,14 @@ export type SandboxImage =
  * Published MCP connectors (Node, Python, uv)
  */
 "connectors"
+/**
+ * What a reset removed
+ */
+export type SandboxReset = { containersRemoved: number; networksRemoved: number; 
+/**
+ * Things Docker wouldn't remove (the sandbox is still made again)
+ */
+warnings: string[] }
 /**
  * What a `nandi_save_artifact` call would do, for its card: what it
  * creates (or replaces) and what it may reach. Read from the call's own

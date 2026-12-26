@@ -76,7 +76,10 @@ export function usePilots() {
 
 type PilotAction = 'install' | 'start' | 'stop'
 
-type PilotActionVars = { pilotId: string; action: PilotAction }
+interface PilotActionVars {
+  pilotId: string
+  action: PilotAction
+}
 
 /**
  * A failed pilot action as a toast: the first line is the headline, the

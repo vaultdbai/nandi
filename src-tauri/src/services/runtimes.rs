@@ -410,10 +410,14 @@ mod tests {
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let docs = shared("docs", a.path(), Access::Read);
         let notes = shared("notes", b.path(), Access::Read);
-        let made_with = runtime::folder_mounts(&[docs.clone()]);
+        let made_with = runtime::folder_mounts(std::slice::from_ref(&docs));
 
         // Same folders, any order: keep it
-        assert!(!container_is_stale(&made_with, &[docs.clone()], false));
+        assert!(!container_is_stale(
+            &made_with,
+            std::slice::from_ref(&docs),
+            false
+        ));
         // A folder added after it was created: replace it
         let both = [docs.clone(), notes.clone()];
         assert!(container_is_stale(&made_with, &both, false));
@@ -421,7 +425,11 @@ mod tests {
         assert!(!container_is_stale(&made_with, &both, true));
         // A folder removed, or its access changed
         let both_made = runtime::folder_mounts(&both);
-        assert!(container_is_stale(&both_made, &[docs.clone()], false));
+        assert!(container_is_stale(
+            &both_made,
+            std::slice::from_ref(&docs),
+            false
+        ));
         let writable = shared("docs", a.path(), Access::Write);
         assert!(container_is_stale(&made_with, &[writable], false));
         // Order does not matter
