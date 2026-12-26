@@ -581,7 +581,7 @@ fn is_role_arn(arn: &str) -> bool {
 }
 
 /// `us-east-1`, `eu-central-2`, `us-gov-west-1`
-fn is_region(region: &str) -> bool {
+pub(crate) fn is_region(region: &str) -> bool {
     let parts: Vec<&str> = region.split('-').collect();
     parts.len() >= 3
         && parts.len() <= 4

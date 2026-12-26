@@ -1,5 +1,7 @@
 //! AWS Signature V4 for model calls the host makes on a session's behalf
-//! (`model_proxy`'s Bedrock route).
+//! (`model_proxy`'s Bedrock route), and for agents' AWS calls through the
+//! endpoint (`aws_sigv4_proxy`: checking the client's signature, signing
+//! the call again with the agent's session).
 //!
 //! The keys are the user's own AWS identity, resolved on the host (SSO,
 //! static keys, assume-role, `credential_process`) and reused until shortly
@@ -22,7 +24,7 @@ const REFRESH_MARGIN: Duration = Duration::from_secs(60);
 /// Signs requests to one AWS service in one region as the host's identity
 #[derive(Clone)]
 pub struct AwsSigner {
-    service: &'static str,
+    service: String,
     region: String,
     profile: Option<String>,
     resolve: SignInFn,
@@ -51,14 +53,9 @@ impl PartialEq for AwsSigner {
 
 impl AwsSigner {
     /// `resolve` gives `profile`'s keys (`aws_auth::agent_sign_in`)
-    pub fn new(
-        service: &'static str,
-        region: &str,
-        profile: Option<String>,
-        resolve: SignInFn,
-    ) -> Self {
+    pub fn new(service: &str, region: &str, profile: Option<String>, resolve: SignInFn) -> Self {
         Self {
-            service,
+            service: service.to_string(),
             region: region.to_string(),
             profile,
             resolve,
@@ -77,15 +74,20 @@ impl AwsSigner {
         body: &[u8],
     ) -> Result<Vec<(String, String)>, String> {
         let keys = self.keys().await?;
+        let headers: Vec<(&str, &str)> = content_type
+            .map(|content_type| ("content-type", content_type))
+            .into_iter()
+            .collect();
         sign_with(
             &keys,
-            self.service,
+            &self.service,
             &self.region,
             method,
             url,
-            content_type,
+            &headers,
             body,
             SystemTime::now(),
+            SigningSettings::default(),
         )
     }
 
@@ -110,22 +112,67 @@ impl AwsSigner {
     }
 }
 
-/// SigV4 headers for one request (pure, so a fixed clock tests it)
+/// SigV4 headers for one request (pure, so a fixed clock tests it): the
+/// `authorization`, `x-amz-date` and, for temporary keys,
+/// `x-amz-security-token` headers to add. Every header in `headers` is
+/// signed; `host` comes from `url` unless `headers` names it.
 #[allow(clippy::too_many_arguments)]
-fn sign_with(
+pub fn sign_with(
     keys: &SignInKeys,
     service: &str,
     region: &str,
     method: &str,
     url: &str,
-    content_type: Option<&str>,
+    headers: &[(&str, &str)],
     body: &[u8],
     time: SystemTime,
+    settings: SigningSettings,
 ) -> Result<Vec<(String, String)>, String> {
-    let host = reqwest::Url::parse(url)
+    signed(
+        keys, service, region, method, url, headers, body, time, settings,
+    )
+    .map(|(headers, _signature)| headers)
+}
+
+/// The SigV4 signature (lowercase hex) of one request, signed as
+/// [`sign_with`] would sign it. Checks a signature a client sent.
+#[allow(clippy::too_many_arguments)]
+pub fn signature_with(
+    keys: &SignInKeys,
+    service: &str,
+    region: &str,
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    time: SystemTime,
+    settings: SigningSettings,
+) -> Result<String, String> {
+    signed(
+        keys, service, region, method, url, headers, body, time, settings,
+    )
+    .map(|(_headers, signature)| signature)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn signed(
+    keys: &SignInKeys,
+    service: &str,
+    region: &str,
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    time: SystemTime,
+    settings: SigningSettings,
+) -> Result<(Vec<(String, String)>, String), String> {
+    if reqwest::Url::parse(url)
         .ok()
         .and_then(|u| u.host_str().map(str::to_string))
-        .ok_or_else(|| format!("'{url}' has no host"))?;
+        .is_none()
+    {
+        return Err(format!("'{url}' has no host"));
+    }
     let identity = Credentials::new(
         &keys.access_key,
         &keys.secret_key,
@@ -139,23 +186,25 @@ fn sign_with(
         .region(region)
         .name(service)
         .time(time)
-        .settings(SigningSettings::default())
+        .settings(settings)
         .build()
         .map_err(|e| format!("Could not sign the AWS call: {e}"))?
         .into();
-    let mut headers = vec![("host", host.as_str())];
-    if let Some(content_type) = content_type {
-        headers.push(("content-type", content_type));
-    }
-    let request = SignableRequest::new(method, url, headers.into_iter(), SignableBody::Bytes(body))
-        .map_err(|e| format!("Could not sign the AWS call: {e}"))?;
-    let (instructions, _signature) = sign(request, &params)
+    let request = SignableRequest::new(
+        method,
+        url,
+        headers.iter().copied(),
+        SignableBody::Bytes(body),
+    )
+    .map_err(|e| format!("Could not sign the AWS call: {e}"))?;
+    let (instructions, signature) = sign(request, &params)
         .map_err(|e| format!("Could not sign the AWS call: {e}"))?
         .into_parts();
-    Ok(instructions
+    let headers = instructions
         .headers()
         .map(|(name, value)| (name.to_string(), value.to_string()))
-        .collect())
+        .collect();
+    Ok((headers, signature))
 }
 
 #[cfg(test)]
@@ -189,9 +238,10 @@ mod tests {
             "us-east-1",
             "POST",
             url,
-            Some("application/json"),
+            &[("content-type", "application/json")],
             b"{}",
             time,
+            SigningSettings::default(),
         )
         .unwrap();
 
@@ -209,9 +259,10 @@ mod tests {
             "us-east-1",
             "POST",
             url,
-            Some("application/json"),
+            &[("content-type", "application/json")],
             b"{}",
             time,
+            SigningSettings::default(),
         )
         .unwrap();
         assert_eq!(headers, again);

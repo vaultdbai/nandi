@@ -24,6 +24,7 @@
 
 mod address;
 mod aws_proxy;
+mod aws_sigv4_proxy;
 pub mod capabilities;
 pub mod credentials;
 pub mod door;
@@ -345,6 +346,7 @@ fn routes() -> Vec<EgressRoute> {
         (EgressKind::Llm, "POST", "/anthropic/v1/messages"),
         (EgressKind::Llm, "POST", "/bedrock/model/{model}/{action}"),
         (EgressKind::Aws, "POST", "/aws/{service}/{action}"),
+        (EgressKind::Aws, "ANY", "/aws/sigv4/{*rest}"),
         (EgressKind::Fetch, "POST", "/fetch"),
         (EgressKind::Tunnel, "CONNECT", "host:443"),
     ]
@@ -635,6 +637,10 @@ pub fn start_server(state: &AppState) {
             model_proxy::ModelSessions::global().clone(),
         )))
         .merge(aws_proxy::router(context.clone(), state.egress().clone()))
+        .merge(aws_sigv4_proxy::router(
+            context.clone(),
+            state.egress().clone(),
+        ))
         .merge(http_proxy::router(context.clone()));
 
     let listener = match bind_proxy_listener().and_then(|listener| {
