@@ -286,8 +286,12 @@ fn reason_text(args: &Value) -> Result<&str, String> {
 fn date_arg(args: &Value, key: &str) -> Result<Option<chrono::NaiveDate>, String> {
     opt_str(args, key)
         .map(|text| {
+            // Exactly a date: no padding or trailing control characters
+            let exact = args[key].as_str() == Some(text);
             chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
-                .map_err(|_| format!("'{key}' must be a date like 2026-10-31"))
+                .ok()
+                .filter(|_| exact)
+                .ok_or_else(|| format!("'{key}' must be a date like 2026-10-31"))
         })
         .transpose()
 }
