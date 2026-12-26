@@ -67,6 +67,11 @@ fn open() -> std::sync::MutexGuard<'static, OpenPorts> {
     OPEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Forgets every open port (their relays were removed with a sandbox reset)
+pub fn forget_all() {
+    open().clear();
+}
+
 /// The agent's open ports, for its page. Empty when its container isn't
 /// running or it opens none.
 pub fn mappings(agent_id: &str) -> Vec<PortMapping> {
@@ -172,6 +177,8 @@ async fn start_relay(
     mapping: &PortMapping,
 ) -> Result<(), String> {
     let name = relay_name(agent_container, mapping.container_port);
+    // The network may have been pruned since the agent started
+    crate::services::egress::relay::ensure_agent_network().await?;
     remove(docker, &name).await;
     let created = docker
         .create_container(

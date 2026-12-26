@@ -31,6 +31,7 @@ mod http_proxy;
 mod llm_proxy;
 pub mod model_proxy;
 pub mod relay;
+pub mod reset;
 pub mod sigv4;
 mod tunnel;
 

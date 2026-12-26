@@ -9,6 +9,7 @@
 import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { MACHINE_POLL_MS } from '@/components/machine/machine-model'
 import { client } from '@/lib/client'
 import type { MachineReport, ReadyProgress, ReadyStep } from '@/lib/bindings'
@@ -101,4 +102,36 @@ export function useSetStartDockerOnOpen() {
     (start: boolean) => client.setStartDockerOnOpen(start),
     { invalidates: machineQueryKeys.settings }
   )
+}
+
+/**
+ * Reset sandbox: removes Nandi's own containers and networks and makes
+ * them again (refused while a run is active, which comes back as the error)
+ */
+export function useResetSandbox() {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  return useClientMutation(() => client.resetSandbox(), {
+    onSuccess: report => {
+      void queryClient.invalidateQueries({ queryKey: machineQueryKeys.report })
+      toast.success(
+        t('machine.reset.done', {
+          containers: report.containersRemoved,
+          networks: report.networksRemoved,
+        }),
+        report.warnings.length > 0
+          ? {
+              description: t('machine.reset.warning', {
+                items: report.warnings.join('; '),
+              }),
+            }
+          : undefined
+      )
+    },
+    onError: error =>
+      toastError(
+        error,
+        t('machine.reset.failed', { error: plainError(error) })
+      ),
+  })
 }
