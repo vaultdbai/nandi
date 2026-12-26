@@ -12,7 +12,7 @@ const LLM_MAX_TOKENS: u32 = 16_384;
 const AGENT_PROMPT: &str = "You are running as an agent inside Nandi, a desktop app for local AI agents. \
 Your tools run in a sandboxed container; file paths are relative to /agent/workdir. \
 Some tools need the user's approval before they run; if the user rejects a call, adjust your plan rather than retrying it. \
-Reply in Markdown.";
+Reply in Markdown. Answer briefly; give detail only when asked.";
 
 const NO_TOOLS_PROMPT: &str =
     "\n\nYour tools are unavailable right now (the sandbox container couldn't start). \
@@ -504,7 +504,9 @@ pub(crate) fn history_for_step(
 ) -> rusqlite::Result<Vec<llm::Message>> {
     let rows = history_rows(conn, conversation_id, run_id)?;
     let approvals = db::approvals_by_call(conn, conversation_id)?;
-    Ok(history::build(&rows, &approvals))
+    let mut history = history::build(&rows, &approvals);
+    history::trim_old_tool_results(&mut history);
+    Ok(history)
 }
 
 /// The conversation rows the model sees for a step of `run_id`.
@@ -780,4 +782,14 @@ async fn forward_tokens(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod token_savings_tests {
+    use super::AGENT_PROMPT;
+
+    #[test]
+    fn the_prompt_asks_for_brief_answers() {
+        assert!(AGENT_PROMPT.contains("Answer briefly; give detail only when asked."));
+    }
 }

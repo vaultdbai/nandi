@@ -69,6 +69,20 @@ pub(super) async fn run_call(
         Verdict::Declined => return Ok(Called::Done),
     };
 
+    // The same call already failed in this run: say so instead of paying
+    // for it again (approved or not, it would fail the same way)
+    if let Some(reason) = repeated_failure(messages, &ctx.run_id, call) {
+        if existing.is_none() {
+            bus.tool_call(ctx, call).await?;
+        }
+        let outcome = ToolOutcome {
+            result: reason,
+            is_error: true,
+        };
+        bus.tool_result(ctx, call, &outcome).await?;
+        return Ok(Called::Done);
+    }
+
     if existing.is_none() {
         bus.tool_call(ctx, call).await?;
     }
@@ -405,6 +419,32 @@ pub(super) async fn run_call(
     Ok(Called::Done)
 }
 
+/// When a call with this tool and these exact arguments already failed
+/// earlier in `run_id`, the refusal to send back (calls that succeeded are
+/// never refused: reading again is legitimate)
+fn repeated_failure(messages: &[MessageRow], run_id: &str, call: &PlannedCall) -> Option<String> {
+    messages
+        .iter()
+        .filter(|m| m.role == role::TOOL_CALL && m.run_id.as_deref() == Some(run_id))
+        .filter_map(|m| serde_json::from_value::<ToolCallMeta>(m.metadata.clone()).ok())
+        .find(|meta| {
+            meta.status == ToolCallStatus::Done
+                && meta.is_error
+                && meta.tool == call.tool
+                && meta.args == call.args
+        })
+        .map(|meta| {
+            let first_line = meta
+                .result
+                .as_deref()
+                .and_then(|text| text.lines().next())
+                .unwrap_or("(no message)");
+            format!(
+                "This exact call already failed in this run: {first_line}. Change the input or try another approach."
+            )
+        })
+}
+
 /// Answers a planned call with an error without running it (a step's
 /// delegations past `a2a::children::MAX_FAN_OUT`)
 pub(super) async fn refuse_call(
@@ -534,5 +574,93 @@ pub(super) async fn execute_tool(
             deps.runtimes.invalidate(&ctx.agent_id).await;
             Err(e.0)
         }
+    }
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn done(
+        id: &str,
+        run: &str,
+        tool: &str,
+        args: Value,
+        result: &str,
+        is_error: bool,
+    ) -> MessageRow {
+        MessageRow::new(
+            id,
+            "c",
+            Some(run),
+            role::TOOL_CALL,
+            "",
+            ToolCallMeta {
+                tool: tool.into(),
+                args,
+                status: ToolCallStatus::Done,
+                result: Some(result.into()),
+                is_error,
+            },
+        )
+    }
+
+    fn planned(tool: &str, args: Value) -> PlannedCall {
+        PlannedCall {
+            id: "new".into(),
+            tool: tool.into(),
+            args,
+            requires_approval: false,
+        }
+    }
+
+    #[test]
+    fn an_identical_failed_call_is_refused_with_the_first_error_line() {
+        let rows = vec![done(
+            "t1",
+            "r",
+            "list_dir",
+            json!({"path": "/nope", "depth": 1}),
+            "no such directory
+more detail",
+            true,
+        )];
+        let again = planned("list_dir", json!({"depth": 1, "path": "/nope"}));
+        let reason = repeated_failure(&rows, "r", &again).expect("refused");
+        assert_eq!(
+            reason,
+            "This exact call already failed in this run: no such directory. Change the input or try another approach."
+        );
+    }
+
+    #[test]
+    fn successes_other_inputs_other_tools_and_other_runs_are_allowed() {
+        let rows = vec![
+            done("t1", "r", "read_file", json!({"path": "a"}), "ok", false),
+            done(
+                "t2",
+                "r",
+                "list_dir",
+                json!({"path": "/nope"}),
+                "boom",
+                true,
+            ),
+        ];
+        assert!(
+            repeated_failure(&rows, "r", &planned("read_file", json!({"path": "a"}))).is_none()
+        );
+        assert!(
+            repeated_failure(&rows, "r", &planned("list_dir", json!({"path": "/yes"}))).is_none()
+        );
+        assert!(
+            repeated_failure(&rows, "r", &planned("shell", json!({"path": "/nope"}))).is_none()
+        );
+        assert!(repeated_failure(
+            &rows,
+            "other",
+            &planned("list_dir", json!({"path": "/nope"}))
+        )
+        .is_none());
     }
 }
