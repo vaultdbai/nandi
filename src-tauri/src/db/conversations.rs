@@ -87,6 +87,18 @@ pub fn is_child_chat(conversation_id: &str) -> bool {
     conversation_id.starts_with("child:")
 }
 
+/// The chat `conversation_id` is a child of, if it is one
+pub fn parent_of(conn: &Connection, conversation_id: &str) -> rusqlite::Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT parent_id FROM conversations WHERE id = ?1",
+            [conversation_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// Opens a child chat of `parent_id` for `agent_id`. Idempotent.
 pub fn ensure_child_conversation(
     conn: &Connection,
