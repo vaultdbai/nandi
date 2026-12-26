@@ -16,7 +16,7 @@ use specta::Type;
 use crate::db::Db;
 use crate::services::agents::{describe_error, AgentInfo};
 use crate::services::domain::agent::split_frontmatter;
-use crate::services::domain::capability::{HostRule, NetworkPolicy};
+use crate::services::domain::capability::{AwsMode, HostRule, NetworkPolicy};
 use crate::services::domain::playbook::Playbook;
 use crate::services::domain::repo::Severity;
 use crate::services::domain::{Agent, AgentId, ChangedBy, EntityKind, TriggerId, WorkflowId};
@@ -126,6 +126,21 @@ pub struct AgentDefinitionInput {
     /// `None`: Settings' access key, else the sign-in profile
     #[serde(default)]
     pub aws_profile: Option<String>,
+    /// `aws.mode`: `proxy` (or `None`) or `keys`
+    #[serde(default)]
+    pub aws_mode: Option<String>,
+    /// `aws.role`, a role ARN the host assumes for temporary sign-in keys
+    #[serde(default)]
+    pub aws_role: Option<String>,
+    /// `aws.session_minutes` (keys mode, 30 to 60); `None`: the default
+    #[serde(default)]
+    pub aws_session_minutes: Option<u32>,
+    /// `aws.regions`; empty means any
+    #[serde(default)]
+    pub aws_regions: Vec<String>,
+    /// `aws.allow_changes` (keys mode only; read-only otherwise)
+    #[serde(default)]
+    pub aws_allow_changes: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
@@ -654,25 +669,53 @@ pub fn definition_agent(
         (runtime.is_some() && !runtime_config.is_empty()).then_some(Value::Mapping(runtime_config)),
     );
 
-    // `aws.profile`; an `aws` with neither grants nor a profile goes
+    // The `aws` settings; an `aws` with no grants and no setting goes
     let mut aws = frontmatter
         .get("aws")
         .and_then(Value::as_mapping)
         .cloned()
         .unwrap_or_default();
-    match input.aws_profile.as_deref().and_then(text) {
-        Some(profile) => {
-            aws.insert(Value::from("profile"), profile);
-        }
-        None => {
-            aws.remove("profile");
+    let keys_mode = input.aws_mode.as_deref().map(str::trim) == Some("keys");
+    let regions: Vec<Value> = input
+        .aws_regions
+        .iter()
+        .filter_map(|region| text(region))
+        .collect();
+    let settings = [
+        ("profile", input.aws_profile.as_deref().and_then(text)),
+        ("mode", keys_mode.then(|| Value::from("keys"))),
+        ("role", input.aws_role.as_deref().and_then(text)),
+        (
+            "session_minutes",
+            input
+                .aws_session_minutes
+                .filter(|_| keys_mode)
+                .map(Value::from),
+        ),
+        (
+            "regions",
+            (!regions.is_empty()).then(|| Value::Sequence(regions)),
+        ),
+        (
+            "allow_changes",
+            (keys_mode && input.aws_allow_changes).then(|| Value::from(true)),
+        ),
+    ];
+    for (key, value) in settings {
+        match value {
+            Some(value) => {
+                aws.insert(Value::from(key), value);
+            }
+            None => {
+                aws.remove(key);
+            }
         }
     }
     let grants = aws
         .get("services")
         .and_then(Value::as_sequence)
         .is_some_and(|services| !services.is_empty());
-    if !grants && !aws.contains_key("profile") {
+    if !grants && aws.keys().all(|key| key.as_str() == Some("services")) {
         frontmatter.remove("aws");
     } else {
         frontmatter.insert(Value::from("aws"), Value::Mapping(aws));
@@ -711,6 +754,7 @@ fn definition_json(
     agent_md: &str,
     source_path: &Path,
 ) -> Value {
+    let aws = agent.capabilities().aws();
     let input = AgentDefinitionInput {
         name: agent.name().to_string(),
         description: agent.description().to_string(),
@@ -753,6 +797,14 @@ fn definition_json(
             .capabilities()
             .aws()
             .and_then(|aws| aws.profile.clone()),
+        aws_mode: aws.map(|aws| match aws.mode {
+            AwsMode::Proxy => "proxy".to_string(),
+            AwsMode::Keys => "keys".to_string(),
+        }),
+        aws_role: aws.and_then(|aws| aws.role.clone()),
+        aws_session_minutes: aws.and_then(|aws| aws.session_minutes),
+        aws_regions: aws.map(|aws| aws.regions.clone()).unwrap_or_default(),
+        aws_allow_changes: aws.is_some_and(|aws| aws.allow_changes),
     };
     let mut value = serde_json::to_value(input).unwrap_or_default();
     if let Some(object) = value.as_object_mut() {
@@ -1344,6 +1396,11 @@ mod tests {
             runtime: None,
             runtime_model: None,
             aws_profile: None,
+            aws_mode: None,
+            aws_role: None,
+            aws_session_minutes: None,
+            aws_regions: Vec::new(),
+            aws_allow_changes: false,
         }
     }
 
@@ -1469,6 +1526,60 @@ mod tests {
             ..input("Ops")
         };
         assert!(definition_agent(&id("ops"), None, &spaced).is_err());
+    }
+
+    #[test]
+    fn the_aws_keys_settings_are_saved_and_read_back() {
+        let keys = AgentDefinitionInput {
+            aws_mode: Some("keys".into()),
+            aws_role: Some(" arn:aws:iam::123456789012:role/nandi-agents ".into()),
+            aws_session_minutes: Some(45),
+            aws_regions: vec!["us-east-1".into(), " ".into()],
+            aws_allow_changes: true,
+            ..input("Ops")
+        };
+        let agent = definition_agent(&id("ops"), None, &keys).unwrap();
+        let aws = agent.capabilities().aws().unwrap();
+        assert_eq!(aws.mode, AwsMode::Keys);
+        assert_eq!(
+            aws.role.as_deref(),
+            Some("arn:aws:iam::123456789012:role/nandi-agents")
+        );
+        assert_eq!(aws.session_minutes, Some(45));
+        assert_eq!(aws.regions, ["us-east-1"]);
+        assert!(aws.allow_changes);
+
+        // Proxy mode drops the keys-only settings
+        let proxy = AgentDefinitionInput {
+            aws_mode: Some("proxy".into()),
+            aws_role: keys.aws_role.clone(),
+            aws_session_minutes: Some(45),
+            aws_allow_changes: true,
+            ..input("Ops")
+        };
+        let agent = definition_agent(&id("ops"), Some(&agent.to_agent_md()), &proxy).unwrap();
+        let aws = agent.capabilities().aws().unwrap();
+        assert_eq!(aws.mode, AwsMode::Proxy);
+        assert!(aws.session_minutes.is_none() && !aws.allow_changes);
+        assert!(aws.role.is_some());
+
+        for bad in [
+            AgentDefinitionInput {
+                aws_role: Some("not-an-arn".into()),
+                ..input("Ops")
+            },
+            AgentDefinitionInput {
+                aws_mode: Some("keys".into()),
+                aws_session_minutes: Some(5),
+                ..input("Ops")
+            },
+            AgentDefinitionInput {
+                aws_regions: vec!["mars".into()],
+                ..input("Ops")
+            },
+        ] {
+            assert!(definition_agent(&id("ops"), None, &bad).is_err());
+        }
     }
 
     #[test]

@@ -5262,7 +5262,27 @@ runtimeModel?: string | null;
  * The AWS profile the agent's AWS calls run as (`aws.profile`);
  * `None`: Settings' access key, else the sign-in profile
  */
-awsProfile?: string | null }
+awsProfile?: string | null; 
+/**
+ * `aws.mode`: `proxy` (or `None`) or `keys`
+ */
+awsMode?: string | null; 
+/**
+ * `aws.role`, a role ARN the host assumes for temporary sign-in keys
+ */
+awsRole?: string | null; 
+/**
+ * `aws.session_minutes` (keys mode, 30 to 60); `None`: the default
+ */
+awsSessionMinutes?: number | null; 
+/**
+ * `aws.regions`; empty means any
+ */
+awsRegions?: string[]; 
+/**
+ * `aws.allow_changes` (keys mode only; read-only otherwise)
+ */
+awsAllowChanges?: boolean }
 /**
  * An agent's delegation settings, shown in the agent's DelegationPanel.
  */
