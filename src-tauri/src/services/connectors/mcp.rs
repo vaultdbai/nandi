@@ -32,6 +32,7 @@ use tokio::process::Child;
 use super::catalog::{config_list, config_str, ConnectorDefinition};
 use super::{Connector, ConnectorDecl, ToolDef};
 use crate::sandbox::{SandboxSpec, Tmpfs};
+use crate::services::domain::agent::image_ref;
 use crate::services::domain::connector_package::OAUTH_REF;
 use crate::services::domain::mcp_server::HEADER_REF_PREFIX;
 use crate::services::secrets::Secrets;
@@ -479,11 +480,21 @@ fn headers(
     Ok(out)
 }
 
+/// The arguments of `docker pull` for `image`. The name is checked
+/// (`domain::agent::image_ref`) and follows `--`, so it can't be read as an
+/// option.
+fn pull_args(image: &str) -> Result<[String; 4], String> {
+    let image = image_ref("image", Some(image.to_string()))?
+        .ok_or_else(|| "The connector names no image to download".to_string())?;
+    Ok(["pull".into(), "--quiet".into(), "--".into(), image])
+}
+
 /// `docker pull` for a connector that names its own image
 async fn pull_image(image: &str) -> Result<(), String> {
+    let args = pull_args(image)?;
     log::info!("Pulling the connector image {image}");
     let mut cmd = tokio::process::Command::new("docker");
-    cmd.args(["pull", "--quiet", image])
+    cmd.args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     #[cfg(windows)]
@@ -625,6 +636,17 @@ impl Connector for McpConnector {
 pub(crate) mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pull_refuses_an_image_name_that_looks_like_an_option() {
+        for bad in ["--help", "-oops", "", "  "] {
+            assert!(pull_args(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            pull_args(" ghcr.io/acme/tools:1.4 ").unwrap(),
+            ["pull", "--quiet", "--", "ghcr.io/acme/tools:1.4"]
+        );
+    }
 
     #[test]
     fn placement_debug_never_shows_the_proxy_token() {
