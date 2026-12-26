@@ -327,6 +327,7 @@ impl CredentialsManager {
 
     /// Tests: a fake federation issuer; assuming a role is refused, so no
     /// test reaches AWS by accident.
+    #[cfg(test)]
     pub fn with_issuer(secrets: Secrets, issue: IssueFn) -> Self {
         Self::with_issuers(
             secrets,
