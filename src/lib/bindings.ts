@@ -9883,7 +9883,7 @@ export type RegistryKind = "docker" | "pip" | "npm"
 /**
  * What a registry test found, in words for the person
  */
-export type RegistryTest = {
+export type RegistryTest = { 
 /**
  * The registry answered and the sign-in or Lock box entry worked
  */

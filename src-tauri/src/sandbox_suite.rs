@@ -1771,7 +1771,8 @@ async fn the_registry_token_is_never_in_an_image() {
         relay::ensure_ready(RelayImage::Runtime).await.unwrap();
 
         let session = crate::services::egress::build_registries::start("layer")
-            .expect("the proxy runs and registries are set");
+            .expect("the proxy runs")
+            .expect("registries are set");
         let args = session.build_args();
         let proxy_url = args["HTTP_PROXY"].clone();
         let proxy_token = proxy_url
