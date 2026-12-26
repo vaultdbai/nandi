@@ -478,6 +478,10 @@ pub fn docker_args(
         .init()
         .name(name)
         .label("nandi.harness", "1")
+        .label(
+            crate::services::agents::INSTANCE_LABEL,
+            crate::utils::nandi_config::instance_tag(),
+        )
         .pids(512)
         .memory_mb(*memory_mb)
         .cpus(*cpu)
@@ -591,6 +595,8 @@ impl LiveSession {
     ) -> Result<Self, HarnessError> {
         use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
+        // A sandbox reset in progress finishes first
+        let _start = crate::services::egress::reset::starting().await;
         // Its network and the relay out of it, or it doesn't start at all
         crate::services::egress::relay::ensure_ready(
             crate::services::egress::relay::RelayImage::Harness,

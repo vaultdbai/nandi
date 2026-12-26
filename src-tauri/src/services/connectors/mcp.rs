@@ -405,6 +405,10 @@ fn container_args(
         .init()
         .name(name)
         .label("nandi.connector", id)
+        .label(
+            crate::services::agents::INSTANCE_LABEL,
+            crate::utils::nandi_config::instance_tag(),
+        )
         .tmpfs(Tmpfs::scratch("/tmp", 512))
         // `exec`: Docker mounts a tmpfs noexec by default, and uvx runs the
         // server it installs into ~/.cache

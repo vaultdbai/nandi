@@ -131,6 +131,10 @@ fn relay_config(
             target.as_str(),
         ])
         .label(FOR_LABEL, container_id)
+        .label(
+            crate::services::agents::INSTANCE_LABEL,
+            crate::utils::nandi_config::instance_tag(),
+        )
         .user(AgentUser::IMAGE)
         .network(BRIDGE_NETWORK)
         .loopback_port(mapping.host_port)

@@ -244,9 +244,34 @@ async fn ensure_relay(docker: &Docker, image: RelayImage) -> Result<(), String> 
     Ok(())
 }
 
-/// Whether a container's endpoints include 
-ame on the network that has\n/// 
-etwork_id now. After docker network prune and a re-create, the name\n/// is the same but the ID differs, and the container is on a dead network.\nfn attached_to(\n    networks: &HashMap<String, EndpointSettings>,\n    name: &str,\n    network_id: Option<&str>,\n) -> bool {\n    networks.get(name).is_some_and(|endpoint| {\n        network_id.is_none_or(|id| endpoint.network_id.as_deref() == Some(id))\n    })\n}\n\n/// Whether Docker's error says a network is gone (pruned or removed under a\n/// container that still names it)\npub(crate) fn network_is_gone(error: &str) -> bool {\n    let error = error.to_lowercase();\n    error.contains(\ [`RELAY_HOST`]
+/// Whether a container's endpoints include `name` on the network that has
+/// `network_id` now. After `docker network prune` and a re-create, the name
+/// is the same but the ID differs, and the container is on a dead network.
+fn attached_to(
+    networks: &HashMap<String, EndpointSettings>,
+    name: &str,
+    network_id: Option<&str>,
+) -> bool {
+    networks.get(name).is_some_and(|endpoint| {
+        network_id.is_none_or(|id| endpoint.network_id.as_deref() == Some(id))
+    })
+}
+
+/// Whether Docker's error says a network is gone (pruned or removed under a
+/// container that still names it)
+pub(crate) fn network_is_gone(error: &str) -> bool {
+    let error = error.to_lowercase();
+    error.contains("network") && (error.contains("not found") || error.contains("no such network"))
+}
+
+/// Whether a failed container start is worth one more try: the network is
+/// gone and this was the first try. Then Nandi removes its container, makes
+/// the network again (`ensure_ready`) and creates the container afresh.
+pub(crate) fn should_recreate(error: &str, already_retried: bool) -> bool {
+    !already_retried && network_is_gone(error)
+}
+
+/// The relay joins its home's agent network under [`RELAY_HOST`]
 fn relay_endpoint(container: String) -> NetworkConnectRequest {
     NetworkConnectRequest {
         container,
@@ -263,6 +288,10 @@ fn relay_config(image: RelayImage, target_port: u16) -> ContainerCreateBody {
         .entrypoint("")
         .command(image.command(target_port))
         .label("nandi.egress", "1")
+        .label(
+            crate::services::agents::INSTANCE_LABEL,
+            crate::utils::nandi_config::instance_tag(),
+        )
         .label(TARGET_LABEL, &target_port.to_string())
         // The default bridge: its way to the host
         .network(BRIDGE_NETWORK)

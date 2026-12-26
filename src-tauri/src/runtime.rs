@@ -243,6 +243,8 @@ async fn create_container(
     proxy_token: &str,
     egress: &EgressState,
 ) -> Result<AgentContainer, String> {
+    // A sandbox reset in progress finishes first
+    let _start = crate::services::egress::reset::starting().await;
     let docker = connect_docker()?;
     let image = agent_image(skill).await?;
     let image = image.as_str();

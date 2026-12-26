@@ -14,16 +14,17 @@ use specta::Type;
 
 use super::relay::{self, RelayImage};
 use crate::db;
+use crate::services::agents::INSTANCE_LABEL;
 use crate::services::AppState;
 
 /// A label on every container Nandi creates (agent, egress relay,
-/// harness and gateway, connector, pilot, port relay)
-const CONTAINER_LABELS: [&str; 6] = [
+/// harness and gateway, connector, port relay). Each also carries
+/// [`INSTANCE_LABEL`], so homes sharing one Docker never reset each other.
+const CONTAINER_LABELS: [&str; 5] = [
     crate::services::agents::AGENT_ID_LABEL,
     "nandi.egress",
     "nandi.harness",
     "nandi.connector",
-    "nandi.pilot",
     "org.nandi.port-for",
 ];
 
@@ -37,14 +38,14 @@ pub struct SandboxReset {
     pub warnings: Vec<String>,
 }
 
-/// Whether a container is Nandi's: it carries one of Nandi's labels, and
-/// if it names an instance, that is this one
+/// Whether a container is this home's: it carries one of Nandi's labels
+/// and this instance's tag. No instance label means not ours (containers
+/// from before the label are left alone).
 pub(crate) fn is_nandi_container(labels: &HashMap<String, String>, instance: &str) -> bool {
     let ours = CONTAINER_LABELS.iter().any(|key| labels.contains_key(*key));
-    let instance_ok = labels
-        .get(crate::services::agents::INSTANCE_LABEL)
-        .is_none_or(|tag| tag == instance);
-    ours && instance_ok
+    ours && labels
+        .get(INSTANCE_LABEL)
+        .is_some_and(|tag| tag == instance)
 }
 
 /// Whether a network is one of this home's: its name is one `own` names
@@ -58,15 +59,30 @@ pub(crate) fn is_nandi_network(
         && (labels.contains_key("nandi.agents") || labels.contains_key("nandi.harness"))
 }
 
+/// Starts of containers (a run, a harness session, the gateway) hold this
+/// for reading while they create theirs; a reset holds it for writing. So a
+/// start waits for a reset, and a reset waits for starts under way.
+static RESET_LOCK: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
+/// Held by whatever creates a Nandi container; waits while a reset runs
+pub async fn starting() -> tokio::sync::RwLockReadGuard<'static, ()> {
+    RESET_LOCK.read().await
+}
+
+async fn exclusive() -> tokio::sync::RwLockWriteGuard<'static, ()> {
+    RESET_LOCK.write().await
+}
+
 /// Why a reset must wait, or `None` when it may go ahead
-pub(crate) fn refusal(active_runs: usize) -> Option<String> {
-    (active_runs > 0).then(|| {
-        let runs = if active_runs == 1 {
-            "1 run is".to_string()
+pub(crate) fn refusal(active_runs: usize, live_sessions: usize) -> Option<String> {
+    let busy = active_runs + live_sessions;
+    (busy > 0).then(|| {
+        let what = if busy == 1 {
+            "1 run or session is".to_string()
         } else {
-            format!("{active_runs} runs are")
+            format!("{busy} runs or sessions are")
         };
-        format!("{runs} still going. Stop or finish it, then reset the sandbox.")
+        format!("{what} still going. Stop or finish it, then reset the sandbox.")
     })
 }
 
@@ -96,12 +112,17 @@ fn nandi_networks(all: Vec<Network>, own: &[String]) -> Vec<String> {
 /// creates the agent network and the egress relay again. Refuses while a
 /// run is active.
 pub async fn reset_sandbox(state: &AppState) -> Result<SandboxReset, String> {
-    let active = state
-        .db()
-        .call(|conn| db::active_runs(conn))
+    // Nothing starts a container from here until the reset is over
+    let _exclusive = exclusive().await;
+    let active = state.db().call(|conn| db::active_runs(conn)).await?.len();
+    let sessions = state
+        .harnesses()
+        .sessions(None, Some(1_000))
         .await?
-        .len();
-    if let Some(reason) = refusal(active) {
+        .iter()
+        .filter(|s| s.status.is_live())
+        .count();
+    if let Some(reason) = refusal(active, sessions) {
         return Err(reason);
     }
     let docker = Docker::connect_with_local_defaults()
@@ -166,18 +187,26 @@ mod tests {
 
     #[test]
     fn only_containers_with_nandi_labels_are_selected() {
-        assert!(is_nandi_container(&labels(&[("nandi.agent.id", "a")]), "me"));
-        assert!(is_nandi_container(&labels(&[("nandi.egress", "1")]), "me"));
-        assert!(is_nandi_container(&labels(&[("nandi.harness", "1")]), "me"));
-        assert!(is_nandi_container(
-            &labels(&[("org.nandi.port-for", "abc")]),
+        for key in CONTAINER_LABELS {
+            let ours = labels(&[(key, "1"), ("nandi.instance", "me")]);
+            assert!(is_nandi_container(&ours, "me"), "{key}");
+        }
+        assert!(!is_nandi_container(&labels(&[]), "me"));
+        assert!(!is_nandi_container(
+            &labels(&[("nandi.instance", "me")]),
             "me"
         ));
-        assert!(!is_nandi_container(&labels(&[]), "me"));
         assert!(!is_nandi_container(
             &labels(&[("com.docker.compose.project", "x")]),
             "me"
         ));
+    }
+
+    #[test]
+    fn a_container_without_an_instance_label_is_left_alone() {
+        for key in CONTAINER_LABELS {
+            assert!(!is_nandi_container(&labels(&[(key, "1")]), "me"), "{key}");
+        }
     }
 
     #[test]
@@ -208,7 +237,7 @@ mod tests {
         };
         let picked = nandi_containers(
             vec![
-                container("a", &[("nandi.agent.id", "x")]),
+                container("a", &[("nandi.agent.id", "x"), ("nandi.instance", "me")]),
                 container("b", &[]),
             ],
             "me",
@@ -233,8 +262,19 @@ mod tests {
 
     #[test]
     fn a_reset_waits_for_active_runs() {
-        assert_eq!(refusal(0), None);
-        assert!(refusal(1).unwrap().starts_with("1 run is still going"));
-        assert!(refusal(3).unwrap().starts_with("3 runs are still going"));
+        assert_eq!(refusal(0, 0), None);
+        assert!(refusal(1, 0).unwrap().starts_with("1 run or session is"));
+        assert!(refusal(2, 1).unwrap().starts_with("3 runs or sessions are"));
+    }
+
+    #[tokio::test]
+    async fn a_start_waits_while_a_reset_runs() {
+        use std::time::Duration;
+        let reset = exclusive().await;
+        let waiting = tokio::time::timeout(Duration::from_millis(50), starting()).await;
+        assert!(waiting.is_err(), "a start must wait for the reset");
+        drop(reset);
+        let go = tokio::time::timeout(Duration::from_millis(500), starting()).await;
+        assert!(go.is_ok(), "and goes ahead once it is over");
     }
 }

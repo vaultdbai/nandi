@@ -235,6 +235,10 @@ fn container_spec(
         .image_user()
         .writable_root()
         .label("nandi.harness", "1")
+        .label(
+            crate::services::agents::INSTANCE_LABEL,
+            crate::utils::nandi_config::instance_tag(),
+        )
         .label("nandi.gateway.model", model)
         .network(network)
         .loopback_port(port)
@@ -341,6 +345,8 @@ impl GatewayService {
             .await
             .map_err(|e| format!("Could not write the gateway config: {e}"))?;
 
+        // A sandbox reset in progress finishes first
+        let _start = crate::services::egress::reset::starting().await;
         let docker = docker()?;
         if docker.inspect_image(LITELLM_IMAGE).await.is_err() {
             return Err(format!(

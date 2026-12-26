@@ -5080,7 +5080,7 @@
   "machine.startOnOpen.label": "Start Docker when Nandi opens",
   "machine.startOnOpen.hint": "Nandi starts Docker Desktop in the background. Nothing waits for it.",
   "machine.reset.label": "Reset sandbox",
-  "machine.reset.hint": "If agents say their network does not exist, or will not start, this removes Nandi's own containers and networks and makes them again. Other containers, volumes and images are not touched.",
+  "machine.reset.hint": "If agents say their network does not exist, or will not start, this removes Nandi's own containers and networks and makes them again. Other containers, volumes and images are not touched. Containers made by an older Nandi version are not reset.",
   "machine.reset.confirmTitle": "Reset the sandbox?",
   "machine.reset.confirmDescription": "Nandi stops and removes its own agent containers and its networks, then makes the network and relay again. Nothing else in Docker is touched. Your agents and files are kept. It is refused while a run is active.",
   "machine.reset.cancel": "Cancel",
