@@ -547,7 +547,17 @@ fn shim_step(path: &Path) -> Option<PathBuf> {
                 None => Some(PathBuf::from(quoted)).filter(|target| target.is_absolute()),
             }
         })
-        .find(|target| target.is_file() && target != path)
+        .find(|target| names_claude(target) && target.is_file() && target != path)
+}
+
+/// Only Claude Code's own files: a shim that runs `cmd.exe /c ...` must not
+/// resolve to `cmd.exe`
+fn names_claude(target: &Path) -> bool {
+    target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|name| name.contains("claude") || name.ends_with("cli.js"))
 }
 
 /// Says so when Claude Code is still a shim after `shim_target`, instead of
@@ -634,6 +644,17 @@ mod tests {
         let selfish = dir.path().join("self.cmd");
         std::fs::write(&selfish, format!("@\"{}\" %*\r\n", selfish.display())).unwrap();
         assert_eq!(shim_target(&selfish), selfish);
+        // A shim that runs some other program is not resolved to it
+        let cmd_exe = dir.path().join("cmd.exe");
+        std::fs::write(&cmd_exe, "").unwrap();
+        let wrapper = dir.path().join("wrapper.cmd");
+        std::fs::write(
+            &wrapper,
+            format!("@\"{}\" /c claude %*\r\n", cmd_exe.display()),
+        )
+        .unwrap();
+        assert_eq!(shim_target(&wrapper), wrapper);
+        assert!(launchable(&wrapper).is_err());
     }
 
     #[test]
@@ -642,7 +663,10 @@ mod tests {
         let shim = dir.path().join("claude.cmd");
         std::fs::write(&shim, "@call %SOME_TOOL% claude %*\r\n").unwrap();
         let error = launchable(&shim).unwrap_err().to_string();
-        assert!(error.contains("claude.cmd") && error.contains("native installer"), "{error}");
+        assert!(
+            error.contains("claude.cmd") && error.contains("native installer"),
+            "{error}"
+        );
         let readiness = Readiness {
             claude: Some(shim),
             node: Some("node".into()),
