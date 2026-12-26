@@ -491,6 +491,74 @@ mod tests {
         assert_eq!(CAPS.suggested(BudgetScope::Run), 50);
     }
 
+    fn run_in(id: &str, chat: &str, started_at: f64, tokens: u32) -> crate::model::RunSummary {
+        crate::model::RunSummary {
+            id: id.into(),
+            agent_id: "papers".into(),
+            conversation_id: chat.into(),
+            status: crate::model::RunStatus::Completed,
+            input: String::new(),
+            summary: None,
+            started_at,
+            ended_at: None,
+            input_tokens: tokens,
+            output_tokens: 0,
+            cost_usd: None,
+            model: None,
+            source_type: crate::model::SourceType::User,
+            source_id: None,
+            source_label: None,
+            priority: 100,
+            queued_at: None,
+            parent_run_id: None,
+            compaction_summary: None,
+        }
+    }
+
+    /// A task of child chat `chat`, started at `started_at` by `parent_run`'s call
+    fn task_row(conn: &Connection, id: &str, chat: &str, parent_run: &str, started_at: i64) {
+        conn.execute(
+            "INSERT INTO delegations (id, direction, capability, target_agent, requester_agent,
+                 input, status, started_at, child_conversation_id, parent_run_id, parent_call_id)
+             VALUES (?1, 'outbound', 'summarize', 'papers', 'lead', '{}', 'completed', ?2, ?3, ?4, ?5)",
+            params![id, started_at, chat, parent_run, format!("call-{id}")],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_reused_chat_counts_each_tasks_runs_once() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        // Two runs of the lead's chat each hand a task to the same child
+        // chat: the second one continues it
+        for (id, started, tokens) in [("p1", 100.0, 10), ("p2", 500.0, 20)] {
+            db::insert_run(&conn, &run_in(id, "agent:lead", started, tokens)).unwrap();
+        }
+        db::insert_run(&conn, &run_in("c1", "child:call-t1", 200.0, 100)).unwrap();
+        db::insert_run(&conn, &run_in("c2", "child:call-t1", 600.0, 1000)).unwrap();
+        for (id, tokens) in [("p1", 10), ("p2", 20), ("c1", 100), ("c2", 1000)] {
+            conn.execute(
+                "UPDATE runs SET input_tokens = ?2 WHERE id = ?1",
+                params![id, tokens],
+            )
+            .unwrap();
+        }
+        task_row(&conn, "t1", "child:call-t1", "p1", 150);
+        task_row(&conn, "t2", "child:call-t1", "p2", 550);
+
+        // Each child run belongs to the task that started before it
+        assert_eq!(tree_root(&conn, "c1").unwrap(), "p1");
+        assert_eq!(tree_root(&conn, "c2").unwrap(), "p2");
+        assert_eq!(tree_runs(&conn, "p1").unwrap(), ["p1", "c1"]);
+        assert_eq!(tree_runs(&conn, "p2").unwrap(), ["p2", "c2"]);
+        // And each tree counts its own runs once
+        assert_eq!(usage(&conn, "p1").unwrap().tree_used, 110);
+        assert_eq!(usage(&conn, "c1").unwrap().tree_used, 110);
+        assert_eq!(usage(&conn, "p2").unwrap().tree_used, 1020);
+        assert_eq!(usage(&conn, "c2").unwrap().tree_used, 1020);
+    }
+
     #[test]
     fn the_reason_says_used_of_limit_and_the_cost_when_known() {
         assert_eq!(

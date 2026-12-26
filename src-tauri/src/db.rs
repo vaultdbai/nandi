@@ -365,6 +365,37 @@ pub(crate) mod tests {
         assert!(active_run(&conn, "chat:top").unwrap().is_some());
     }
 
+    #[test]
+    fn list_chats_lists_every_call_of_a_reused_chat() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+        insert_chat_conversation(&conn, "writer", "chat:top").unwrap();
+        let reused = child_conversation_id("call-1");
+        ensure_child_conversation(&conn, &reused, "papers", "chat:top", "summarize").unwrap();
+        let single = child_conversation_id("call-3");
+        ensure_child_conversation(&conn, &single, "papers", "chat:top", "other").unwrap();
+        // The follow-up's row (call-2) started after the first's (call-1)
+        for (id, chat, call, started) in [
+            ("t2", &reused, "call-2", 200),
+            ("t1", &reused, "call-1", 100),
+            ("t3", &single, "call-3", 150),
+        ] {
+            conn.execute(
+                "INSERT INTO delegations (id, direction, capability, target_agent, requester_agent,
+                     input, status, started_at, child_conversation_id, parent_run_id, parent_call_id)
+                 VALUES (?1, 'outbound', 'summarize', 'papers', 'writer', '{}', 'completed', ?2, ?3, 'r', ?4)",
+                params![id, started, chat, call],
+            )
+            .unwrap();
+        }
+
+        let chats = list_chats(&conn).unwrap();
+        let find = |id: &str| chats.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(find(&reused).call_ids, ["call-1", "call-2"]);
+        assert_eq!(find(&single).call_ids, ["call-3"]);
+        assert!(find("chat:top").call_ids.is_empty());
+    }
+
     /// A run in `chat` with `status`, started at `at` ms
     fn chat_run(conn: &Connection, chat: &str, id: &str, status: RunStatus, at: i64) {
         let mut run = RunSummary {

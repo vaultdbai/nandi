@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 
 use super::child_control;
-use super::children;
+use super::children::{self, ChatChoice};
 use super::history;
 use super::tests::{eventually, save_agent, wait_until};
 use super::*;
@@ -1143,5 +1143,417 @@ async fn runs_list_shows_a_waiting_run_to_nandi_only() {
 
     let refused = supervise_call(&state, "lead", "chat:any", "runs_list", json!({})).await;
     assert!(refused.is_error);
+    state.shutdown();
+}
+
+// ---------------------------------------------------------------------------
+// Follow-ups continue the same child chat
+// ---------------------------------------------------------------------------
+
+/// `lead` ends its run at once, so the tests can make calls from its chat
+fn quiet_lead() -> Value {
+    json!([{ "text": "Ok." }])
+}
+
+/// A finished run of `lead` whose chat is the parent of the calls a test makes
+async fn lead_parent(state: &AppState) -> children::ParentCall {
+    let sent = chat::send_message(state, "lead".into(), "Go".into(), vec![], None)
+        .await
+        .unwrap();
+    until_status(state, &sent.run_id, RunStatus::Completed).await;
+    children::ParentCall {
+        agent_id: "lead".into(),
+        run_id: sent.run_id,
+        call_id: String::new(),
+        conversation_id: db::agent_conversation_id("lead"),
+    }
+}
+
+/// `lead`'s call `call_id` to `target`, or to whoever serves `summarize`
+async fn start(
+    state: &AppState,
+    parent: &children::ParentCall,
+    call_id: &str,
+    target: Option<&str>,
+    choice: ChatChoice,
+) -> children::ChildStart {
+    let delegator = state.a2a_delegator().unwrap().clone();
+    let request = DelegationRequest {
+        task_id: None,
+        requester_agent: Some("lead".into()),
+        capability: "summarize".into(),
+        input: json!({ "text": format!("task of {call_id}") }),
+        target: target.map(str::to_string),
+    };
+    let call = children::ParentCall {
+        call_id: call_id.into(),
+        ..parent.clone()
+    };
+    delegator
+        .start_child(request, call, choice)
+        .await
+        .unwrap()
+        .expect("a local agent takes it")
+}
+
+/// The chat a call started or continued
+fn started_chat(started: &children::ChildStart) -> String {
+    match started {
+        children::ChildStart::Started {
+            conversation_id, ..
+        } => conversation_id.clone(),
+        other => panic!("expected a started child chat, got {other:?}"),
+    }
+}
+
+/// Waits for the task `started` names to end
+async fn until_task_ends(state: &AppState, started: &children::ChildStart) {
+    let children::ChildStart::Started { task_id, .. } = started else {
+        panic!("not started: {started:?}");
+    };
+    wait_until(&format!("task {task_id} ended"), || async {
+        history::get(state.db(), task_id)
+            .await
+            .unwrap()
+            .is_some_and(|row| row.status != TaskStatus::Running)
+    })
+    .await;
+}
+
+/// The history rows of child chat `chat`, oldest first: (status, started_at)
+async fn tasks_of(state: &AppState, chat: &str) -> Vec<(String, i64)> {
+    let chat = chat.to_string();
+    state
+        .db()
+        .call(move |conn| {
+            let mut stmt = conn.prepare(
+                "SELECT status, started_at FROM delegations
+                  WHERE child_conversation_id = ?1 ORDER BY started_at, rowid",
+            )?;
+            let rows = stmt.query_map([chat], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect()
+        })
+        .await
+        .unwrap()
+}
+
+fn refusal(started: &children::ChildStart) -> &str {
+    match started {
+        children::ChildStart::Refused(reason) => reason,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_follow_up_continues_the_targets_finished_chat() {
+    let state = AppState::for_tests(vec![]);
+    scripts(
+        &state,
+        json!({
+            "lead": delegating(vec![delegate("summarize", "the paper", None)]),
+        }),
+    )
+    .await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+
+    // Two runs of the lead's chat each hand `papers` a task
+    let first = chat::send_message(&state, "lead".into(), "Go".into(), vec![], None)
+        .await
+        .unwrap();
+    until_status(&state, &first.run_id, RunStatus::Completed).await;
+    let second = chat::send_message(&state, "lead".into(), "Again".into(), vec![], None)
+        .await
+        .unwrap();
+    until_status(&state, &second.run_id, RunStatus::Completed).await;
+
+    let chats = child_chats(&state, &db::agent_conversation_id("lead")).await;
+    assert_eq!(chats.len(), 1, "the follow-up reused the chat: {chats:?}");
+    let tasks = tasks_of(&state, &chats[0]).await;
+    assert_eq!(tasks.len(), 2, "{tasks:?}");
+    assert!(tasks.iter().all(|(status, _)| status == "completed"));
+    assert!(tasks[1].1 > tasks[0].1, "the follow-up started later");
+    // Both tasks ran in that chat
+    let chat_runs = {
+        let chat = chats[0].clone();
+        state
+            .db()
+            .call(move |conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM runs WHERE conversation_id = ?1",
+                    [chat],
+                    |row| row.get::<_, u32>(0),
+                )
+            })
+            .await
+            .unwrap()
+    };
+    assert_eq!(chat_runs, 2);
+    // Each call's result names the chat it went to: the reused one
+    for run in [&first.run_id, &second.run_id] {
+        let results = delegate_results(&state, run).await;
+        assert_eq!(results.len(), 1);
+        assert!(!results[0].1, "{results:?}");
+        let answer: Value = serde_json::from_str(&results[0].0).unwrap();
+        assert_eq!(answer["chat"], chats[0], "{answer}");
+    }
+    // The chat lists both calls
+    let listed = state.db().call(|conn| db::list_chats(conn)).await.unwrap();
+    let listed = listed.iter().find(|c| c.id == chats[0]).unwrap();
+    assert_eq!(listed.call_ids.len(), 2, "{:?}", listed.call_ids);
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chat_new_always_starts_a_fresh_chat() {
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({ "lead": quiet_lead() })).await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    let parent = lead_parent(&state).await;
+
+    let one = start(&state, &parent, "c1", None, ChatChoice::Latest).await;
+    until_task_ends(&state, &one).await;
+    let two = start(&state, &parent, "c2", None, ChatChoice::New).await;
+    until_task_ends(&state, &two).await;
+    assert_ne!(started_chat(&one), started_chat(&two));
+    // Left out then continues the newest chat, not the oldest
+    let three = start(&state, &parent, "c3", None, ChatChoice::Latest).await;
+    until_task_ends(&state, &three).await;
+    assert_eq!(started_chat(&three), started_chat(&two));
+    assert_eq!(child_chats(&state, &parent.conversation_id).await.len(), 2);
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn naming_a_chat_continues_it_with_its_agent() {
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({ "lead": quiet_lead() })).await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    let parent = lead_parent(&state).await;
+
+    let one = start(&state, &parent, "c1", None, ChatChoice::Latest).await;
+    until_task_ends(&state, &one).await;
+    let two = start(&state, &parent, "c2", None, ChatChoice::New).await;
+    until_task_ends(&state, &two).await;
+    // The older chat, named: no target needed, its agent takes it
+    let named = start(
+        &state,
+        &parent,
+        "c3",
+        None,
+        ChatChoice::Chat(started_chat(&one)),
+    )
+    .await;
+    until_task_ends(&state, &named).await;
+    assert_eq!(started_chat(&named), started_chat(&one));
+    assert_eq!(tasks_of(&state, &started_chat(&one)).await.len(), 2);
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn naming_a_chat_with_a_different_target_is_refused() {
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({ "lead": quiet_lead() })).await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    save_agent(&state, "linguist", &provider("summarize"));
+    let parent = lead_parent(&state).await;
+    let one = start(&state, &parent, "c1", Some("papers"), ChatChoice::Latest).await;
+    until_task_ends(&state, &one).await;
+
+    let refused = start(
+        &state,
+        &parent,
+        "c2",
+        Some("linguist"),
+        ChatChoice::Chat(started_chat(&one)),
+    )
+    .await;
+    assert_eq!(refusal(&refused), children::CHAT_OF_ANOTHER_AGENT);
+    // Nothing was switched or started
+    assert_eq!(tasks_of(&state, &started_chat(&one)).await.len(), 1);
+    assert_eq!(child_chats(&state, &parent.conversation_id).await.len(), 1);
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chat_from_another_parent_is_refused() {
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({ "lead": quiet_lead() })).await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    let parent = lead_parent(&state).await;
+    let one = start(&state, &parent, "c1", None, ChatChoice::Latest).await;
+    until_task_ends(&state, &one).await;
+
+    // The same chat named from another chat's call, and one that doesn't exist
+    let elsewhere = children::ParentCall {
+        conversation_id: "chat:somebody-else".into(),
+        ..parent.clone()
+    };
+    let taken = start(
+        &state,
+        &elsewhere,
+        "c2",
+        None,
+        ChatChoice::Chat(started_chat(&one)),
+    )
+    .await;
+    assert_eq!(refusal(&taken), children::CHAT_NOT_YOURS);
+    let unknown = start(
+        &state,
+        &parent,
+        "c3",
+        Some("papers"),
+        ChatChoice::Chat("child:nope".into()),
+    )
+    .await;
+    assert_eq!(refusal(&unknown), children::CHAT_NOT_YOURS);
+    assert_eq!(tasks_of(&state, &started_chat(&one)).await.len(), 1);
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_working_chat_named_explicitly_is_refused() {
+    let state = AppState::for_tests(vec![]);
+    scripts(
+        &state,
+        json!({ "lead": quiet_lead(), "papers": needs_approval() }),
+    )
+    .await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    let parent = lead_parent(&state).await;
+    let one = start(&state, &parent, "c1", None, ChatChoice::Latest).await;
+    let chat = started_chat(&one);
+    let child = child_run(&state, &chat).await;
+    until_status(&state, &child.id, RunStatus::AwaitingApproval).await;
+
+    let busy = start(&state, &parent, "c2", None, ChatChoice::Chat(chat.clone())).await;
+    assert_eq!(refusal(&busy), children::CHAT_BUSY);
+    // Left out, it opens a new chat instead of piling onto the working one
+    let other = start(&state, &parent, "c3", None, ChatChoice::Latest).await;
+    assert_ne!(started_chat(&other), chat);
+    assert_eq!(tasks_of(&state, &chat).await.len(), 1);
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_parallel_calls_to_one_agent_get_two_chats() {
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({ "lead": quiet_lead() })).await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    let parent = lead_parent(&state).await;
+    // `papers` has one finished chat all the calls could continue
+    let first = start(&state, &parent, "c0", None, ChatChoice::Latest).await;
+    until_task_ends(&state, &first).await;
+    let finished = started_chat(&first);
+
+    // Six calls at once, each on its own pooled connection: one claims the
+    // finished chat, the rest see its `running` row and open their own
+    let calls = ["a", "b", "c", "d", "e", "f"].map(|id| {
+        let (state, parent) = (state.clone(), parent.clone());
+        async move { start(&state, &parent, id, None, ChatChoice::Latest).await }
+    });
+    let started = futures_util::future::join_all(calls).await;
+    let mut chats: Vec<String> = started.iter().map(started_chat).collect();
+    assert_eq!(
+        chats.iter().filter(|chat| **chat == finished).count(),
+        1,
+        "only one call continues the finished chat: {chats:?}"
+    );
+    chats.sort();
+    chats.dedup();
+    assert_eq!(chats.len(), 6, "every call has a chat of its own");
+    for started in &started {
+        until_task_ends(&state, started).await;
+    }
+    // Each chat holds only its own tasks
+    for chat in &chats {
+        let tasks = tasks_of(&state, chat).await.len();
+        assert_eq!(tasks, if *chat == finished { 2 } else { 1 }, "{chat}");
+    }
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_old_runs_late_end_never_closes_the_new_task() {
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({ "lead": quiet_lead() })).await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    let parent = lead_parent(&state).await;
+    let one = start(&state, &parent, "c1", None, ChatChoice::Latest).await;
+    until_task_ends(&state, &one).await;
+    let chat = started_chat(&one);
+    let old = child_run(&state, &chat).await;
+    // The parent is still working: its calls are what the rows wait for
+    let run = parent.run_id.clone();
+    state
+        .db()
+        .call(move |conn| conn.execute("UPDATE runs SET status = 'running' WHERE id = ?1", [run]))
+        .await
+        .unwrap();
+
+    // A follow-up claimed the chat; its run has not started yet
+    let task_id = "follow-up".to_string();
+    let mut row = history::placeholder(&task_id, "summarize", &json!({}), Some("papers"));
+    row.started_at = old.started_at + 1.0;
+    {
+        let (row, chat, run) = (row.clone(), chat.clone(), parent.run_id.clone());
+        state
+            .db()
+            .call(move |conn| {
+                history::insert_row(conn, &row)?;
+                conn.execute(
+                    "UPDATE delegations SET child_conversation_id = ?2, parent_run_id = ?3,
+                            parent_call_id = 'c2' WHERE id = ?1",
+                    [row.task_id.clone(), chat, run],
+                )
+            })
+            .await
+            .unwrap();
+    }
+    let status_of = |id: String| {
+        let state = state.clone();
+        async move { history::get(state.db(), &id).await.unwrap().unwrap().status }
+    };
+
+    // The old run's turn_done arriving late, or the events lagging: the old
+    // run's answer is not the follow-up's
+    let delegator = state.a2a_delegator().unwrap().clone();
+    children::settle(&delegator, &old.id).await;
+    children::reconcile(&delegator, false).await;
+    assert_eq!(
+        status_of(task_id.clone()).await,
+        TaskStatus::Running,
+        "the follow-up is still open"
+    );
+
+    // Its own run starts and ends: that closes it
+    let id = format!("run-of-{task_id}");
+    {
+        let (id, chat, old) = (id.clone(), chat.clone(), old.clone());
+        let started = row.started_at + 5.0;
+        state
+            .db()
+            .call(move |conn| {
+                let mut run = old;
+                run.id = id.clone();
+                run.conversation_id = chat;
+                run.status = RunStatus::Running;
+                run.started_at = started;
+                db::insert_run(conn, &run)?;
+                db::set_run_status(conn, &id, RunStatus::Completed, Some("done"))?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    children::settle(&delegator, &id).await;
+    assert_eq!(status_of(task_id).await, TaskStatus::Completed);
     state.shutdown();
 }

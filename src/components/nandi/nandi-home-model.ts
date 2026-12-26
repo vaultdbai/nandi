@@ -133,6 +133,19 @@ export function childChatId(callId: string): string {
   return `child:${callId}`
 }
 
+/**
+ * The child chat that `callId`'s `delegate_to_agent` call gave work to: its
+ * own (`child:<call id>`), or a chat a follow-up call continued
+ */
+export function chatForCall(
+  chats: readonly ChatSummary[],
+  callId: string
+): ChatSummary | undefined {
+  return chats.find(
+    chat => chat.id === childChatId(callId) || chat.callIds.includes(callId)
+  )
+}
+
 /** A chat one of the person's agents started for a task (watch-only) */
 export function isChildChat(chat: Pick<ChatSummary, 'id'>): boolean {
   return chat.id.startsWith('child:')

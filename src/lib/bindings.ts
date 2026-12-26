@@ -6326,7 +6326,13 @@ state: ChatState;
  * A child chat's parent: the chat whose `delegate_to_agent` call
  * started it (`a2a::children`). `None` for the person's own chats
  */
-parentId: string | null }
+parentId: string | null; 
+/**
+ * The `delegate_to_agent` calls that gave a child chat work, oldest
+ * first: a chat continued by follow-ups has one per task. Empty for
+ * the person's own chats
+ */
+callIds: string[] }
 export type CheckId = "dockerInstalled" | "dockerRunning" | "wsl" | "virtualization" | "disk" | "images"
 /**
  * Why a check is in its state: the UI picks its sentence and steps by it
