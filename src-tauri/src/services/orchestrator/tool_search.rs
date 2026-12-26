@@ -269,6 +269,12 @@ pub fn call(bus: &EventBus, ctx: &RunContext, args: &Value) -> ToolOutcome {
         };
         let index = build_index(&run.all);
         let matches: Vec<ToolDef> = search(&index, query, limit).into_iter().cloned().collect();
+        if let Some(line) = already_loaded_line(&matches, &run.loaded) {
+            return ToolOutcome {
+                result: line,
+                is_error: false,
+            };
+        }
         run.loaded
             .extend(matches.iter().map(|tool| tool.name.clone()));
         matches
@@ -304,6 +310,20 @@ pub fn call(bus: &EventBus, ctx: &RunContext, args: &Value) -> ToolOutcome {
         result: format!("Loaded {count} tool(s); you can call them from your next step:\n{body}"),
         is_error: false,
     }
+}
+
+/// The one-line answer when every match is already callable in this run
+/// (loaded earlier, or core), so the schemas aren't sent again
+fn already_loaded_line(matches: &[ToolDef], loaded: &BTreeSet<String>) -> Option<String> {
+    if matches.is_empty()
+        || !matches
+            .iter()
+            .all(|tool| loaded.contains(&tool.name) || is_core(&tool.name))
+    {
+        return None;
+    }
+    let names: Vec<&str> = matches.iter().map(|tool| tool.name.as_str()).collect();
+    Some(format!("Already loaded: {}", names.join(", ")))
 }
 
 /// `agent://tools_loaded`: `tool_search` added tools to the run
@@ -498,5 +518,22 @@ mod tests {
         assert!(call(&bus, &unknown, &json!({"query": "extra"})).is_error);
         assert!(loaded_tools(&ctx.run_id).is_empty());
         assert!(sink.take().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_repeated_search_answers_in_one_line() {
+        let (bus, sink) = bus();
+        let ctx = ctx("run-repeat");
+        step_tools(&ctx.run_id, many(20));
+        let first = call(&bus, &ctx, &json!({"query": "number 7", "limit": 1}));
+        assert!(first.result.contains("input_schema"));
+        let again = call(&bus, &ctx, &json!({"query": "number 7", "limit": 1}));
+        assert!(!again.is_error);
+        assert_eq!(again.result, "Already loaded: extra_07");
+        // Only the first search announced a load
+        assert_eq!(sink.take().len(), 1);
+        // A search that finds something new still loads it
+        let other = call(&bus, &ctx, &json!({"query": "number 8", "limit": 1}));
+        assert!(other.result.contains("input_schema"));
     }
 }
