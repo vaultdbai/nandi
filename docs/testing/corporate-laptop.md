@@ -1,0 +1,119 @@
+# Corporate Laptop Test (0.3.7)
+
+A hand test of the 0.3.7 corporate fixes on a company laptop: a proxy, a company package registry, company AWS sign-in and a company Docker image. Anyone can run it. It takes about two hours.
+
+For each step, write **pass** or **FAIL** with a short note and a screenshot of any error. Send the notes and the app log (**Settings › This computer › Open logs folder**, or `~/.nandi/logs/`) back to the team.
+
+## Before You Start
+
+| Need                                                                | Check                                                                                  |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Windows, macOS or Linux laptop                                      | The one people really use at work                                                      |
+| Docker Desktop (or another engine) running                          | `docker info` answers                                                                  |
+| Node 22+, pnpm, Rust (from `rust-toolchain.toml`)                   | Only for building from source                                                          |
+| A company package registry token (JFrog or similar)                 | A read token for pip and npm                                                           |
+| The company AWS sign-in tool                                        | It works in a terminal on the laptop (`aws sts get-caller-identity` with your profile) |
+| A company Docker image                                              | One you can `docker pull`                                                              |
+| An internal site that asks for a username and password (basic auth) | Optional                                                                               |
+
+Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an empty folder before starting (PowerShell: `$env:NANDI_HOME = "D:\nandi-test"`).
+
+## The Tests
+
+### 1. Build and start
+
+1. `git pull` on `main`, then `pnpm install` and `pnpm run tauri:dev`.
+2. **Expected:** the app starts. No `spawn EINVAL` anywhere. If something fails (a download, an install, a container), an error shows on screen with what to do, not only in the log.
+
+### 2. Agent with a company image and a folder
+
+1. Create an agent. Under **Image**, choose **Your own image** and type your company image. Add a folder.
+2. Press **Build and test**, then save. Close the agent and open it again.
+3. **Expected:** the image and the folder are still there. The test says the image works. A chat with the agent can run a command from your image (for example `python --version`).
+
+### 3. Install and test Claude Code
+
+1. **Settings › Models & runtimes › Coding agents**: install Claude Code, sign in, press **Test**.
+2. **Expected:** it installs through the company proxy or registry and the test passes. Antigravity shows a note (no headless CLI yet). Gemini shows "Not supported yet".
+
+### 4. Company package registry
+
+1. **Settings › Package registries**: add your registry's pip and npm addresses. Put the token in the Lock box as a **Token**.
+2. In an agent's chat, ask it to `pip install requests` and `npm install left-pad`.
+3. **Expected:** both install from your registry. Ask the agent to print its environment and its `pip.conf` and `.npmrc`: the token is not in any of them.
+
+### 5. Lock box
+
+1. Add one entry of each kind: **Login**, **API key**, **Token**, **SSH key**, **Note**. Give the Login a username, password and website.
+2. Reveal one, then lock the box.
+3. **Expected:** the list is clear, the reveal hides again when the box locks, and an agent never sees the values.
+
+### 6. Basic-auth login (optional)
+
+1. Save a **Login** for an internal site that asks for a username and password. Allow the agent to use it, and add the site to its allowed sites.
+2. Ask the agent to open the site and read the page title.
+3. **Expected:** it gets in. The password never shows in the chat, even if the site prints it back. The same login is not sent to any other site.
+
+### 7. Settings for each agent's container
+
+1. In the agent's settings, under **Environment variables**, add `DEVELOPMENT=true`. Then try to add `PATH=/tmp`.
+2. **Expected:** the agent sees `DEVELOPMENT=true`. `PATH` is refused with a reason.
+
+### 8. AWS with your company sign-in
+
+1. Sign in with the company AWS tool in a terminal on the laptop.
+2. In the agent's settings, under **AWS**, pick your profile, set **How this agent reaches AWS** to **Short-lived keys**, and set a role. Leave **Allow changes** off.
+3. Ask the agent to run `aws s3 ls` and `aws sts get-caller-identity`. Then ask it to create an S3 bucket.
+4. Switch to **Proxy** and ask it to list CloudWatch log groups, Batch jobs and this month's cost.
+5. **Expected:**
+   - The read commands work.
+   - The bucket creation is refused, or shows an approval card with the full request.
+   - Denying the card stops it.
+   - No AWS keys or SSO cache files are inside the container. Check `~/.aws` in the container and the agent's environment.
+
+### 9. Browser research
+
+1. Allow an agent the browser and a few sites. Ask it to research something across several pages.
+2. **Expected:** you approve once (or press **Always allow**), not on every click.
+
+### 10. Child chats and "where am I"
+
+1. In one long chat, ask the agent to hand part of the work to another agent, then ask a follow-up about that part.
+2. Ask: "Which chat is this, who started it, and what are you allowed to do?"
+3. **Expected:** the follow-up continues the same child chat instead of making a new one. The agent answers the question correctly and briefly.
+
+### 11. New folders on disk
+
+1. With a chat open, create a folder inside a mounted folder (in Explorer, or by `git pull`).
+2. Ask the chat to list it straight away.
+3. **Expected:** the new folder is found without restarting.
+
+### 12. Docker trouble
+
+1. Quit Nandi. Run `docker network rm nandi-agents` (only if no other Nandi is running), then start Nandi and run an agent.
+2. **Expected:** Nandi creates the network again, or shows the "network" help with the steps. It never shows a bare "network doesn't exist".
+
+### 13. Token use
+
+1. Run a long chat (20 or more turns, with tools).
+2. **Expected:** answers stay short. A tool that fails the same way three times in a row is stopped, not retried forever.
+
+## Reporting
+
+| Step | Result | Note |
+| ---- | ------ | ---- |
+| 1    |        |      |
+| 2    |        |      |
+| 3    |        |      |
+| 4    |        |      |
+| 5    |        |      |
+| 6    |        |      |
+| 7    |        |      |
+| 8    |        |      |
+| 9    |        |      |
+| 10   |        |      |
+| 11   |        |      |
+| 12   |        |      |
+| 13   |        |      |
+
+Never paste tokens, passwords or AWS keys into the notes. Redact company names and hosts if the report leaves the company.
