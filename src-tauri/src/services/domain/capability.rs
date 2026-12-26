@@ -509,7 +509,7 @@ pub struct AwsPolicy {
     /// sets; marketplace agents never do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
-    /// How long a keys-mode session lasts, 15 to 60 minutes
+    /// How long a keys-mode session lasts, 30 to 60 minutes
     #[serde(
         default,
         rename = "session_minutes",
@@ -535,8 +535,9 @@ pub enum AwsMode {
     /// Only through the host's `/aws` proxy; no credentials in the container
     #[default]
     Proxy,
-    /// Short-lived credentials scoped to the grants are injected at start
-    Sts,
+    /// The container fetches short-lived credentials scoped to the grants
+    /// from the host as it needs them; none are stored in it
+    Keys,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -550,7 +551,9 @@ pub struct AwsGrant {
 }
 
 /// A keys-mode session lasts this many minutes at least and at most
-pub const MIN_SESSION_MINUTES: u32 = 15;
+/// (botocore refreshes at 15 minutes left and fails under 10, so shorter
+/// sessions would break)
+pub const MIN_SESSION_MINUTES: u32 = 30;
 pub const MAX_SESSION_MINUTES: u32 = 60;
 
 /// `arn:aws[-partition]:iam::<12 digits>:role/<path and name>`
@@ -630,7 +633,7 @@ impl AwsPolicy {
             return Err(DomainError::invalid(
                 "capabilities",
                 "aws.session_minutes",
-                "must be between 15 and 60",
+                "must be between 30 and 60",
             ));
         }
         for region in &mut self.regions {
@@ -715,7 +718,7 @@ mod tests {
         );
         assert!(dup.is_err());
         let aws = AwsPolicy {
-            mode: AwsMode::Sts,
+            mode: AwsMode::Keys,
             services: vec![AwsGrant {
                 service: " ".into(),
                 actions: vec![],
@@ -769,7 +772,7 @@ mod tests {
     #[test]
     fn agent_md_spells_the_new_fields_with_underscores() {
         let policy: AwsPolicy = serde_yaml::from_str(
-            "mode: sts\nsession_minutes: 30\nallow_changes: true\nregions: [us-east-1]\n",
+            "mode: keys\nsession_minutes: 30\nallow_changes: true\nregions: [us-east-1]\n",
         )
         .unwrap();
         assert_eq!(policy.session_minutes, Some(30));
@@ -781,10 +784,10 @@ mod tests {
 
     #[test]
     fn session_minutes_and_regions_validated() {
-        for minutes in [15, 30, 60] {
+        for minutes in [30, 45, 60] {
             assert!(aws_with(|p| p.session_minutes = Some(minutes)).is_ok());
         }
-        for minutes in [0, 14, 61, 720] {
+        for minutes in [0, 15, 29, 61, 720] {
             assert!(aws_with(|p| p.session_minutes = Some(minutes)).is_err());
         }
         let policy =

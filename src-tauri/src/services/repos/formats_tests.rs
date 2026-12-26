@@ -178,6 +178,88 @@ fn an_old_file_upgrades_and_commits_once() {
     );
 }
 
+const STS_AGENT: &str = "---
+name: Ops
+aws:
+  mode: sts
+  services:
+    - service: s3
+      actions: [GetObject]
+---
+Body
+";
+
+#[test]
+fn agent_md_sts_upgrades_to_keys() {
+    // In memory: the domain sees `keys`, and `sts` the IAM service stays
+    let read = AGENT.read(STS_AGENT).unwrap();
+    assert!(
+        read.contains("mode: keys") && !read.contains("mode: sts"),
+        "{read}"
+    );
+    assert!(
+        read.contains("service: s3") && read.contains("Body"),
+        "{read}"
+    );
+    let agent = crate::services::domain::Agent::from_agent_md(
+        crate::services::domain::AgentId::parse("ops").unwrap(),
+        &read,
+    )
+    .unwrap();
+    assert_eq!(
+        agent.capabilities().aws().unwrap().mode,
+        crate::services::domain::capability::AwsMode::Keys
+    );
+    // A file already at format 2, and one without an `aws` block, are fine
+    let no_aws = "---
+name: Ops
+---
+Body
+";
+    assert!(AGENT.read(no_aws).unwrap().contains("name: Ops"));
+    let proxy = STS_AGENT.replace("mode: sts", "mode: proxy");
+    assert!(AGENT.read(&proxy).unwrap().contains("mode: proxy"));
+
+    // On disk at startup: written back at format 2, committed, once
+    let file = ".nandi/agents/ops/agent.md";
+    let (_tmp, layout, path) = repo_with(file, STS_AGENT);
+    let repos = Repos::new(layout.clone());
+    let upgrade = repos.upgrade_formats();
+    assert_eq!(upgrade.paths, std::slice::from_ref(&path));
+    commit_format_upgrade(&layout, upgrade).unwrap().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.starts_with(
+            "---
+format_version: 2
+"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("mode: keys") && !text.contains("mode: sts"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "---
+Body
+"
+        ),
+        "{text}"
+    );
+    assert!(
+        repos.upgrade_formats().is_empty(),
+        "a second start does nothing"
+    );
+    // The loaded agent saves again at format 2 with one version line
+    let id = crate::services::domain::AgentId::parse("ops").unwrap();
+    let agent = repos.agents.load(&id).unwrap();
+    repos.agents.save(&agent).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(saved.matches("format_version").count(), 1, "{saved}");
+}
+
 #[test]
 fn current_and_newer_files_are_never_rewritten() {
     let cases = [
@@ -226,14 +308,16 @@ fn a_definition_from_a_newer_nandi_is_refused_with_a_calm_message() {
 }
 
 #[test]
-fn today_every_definition_kind_is_at_format_1_and_listed() {
+fn today_only_agents_are_past_format_1_and_every_kind_is_listed() {
     let tmp = tempfile::tempdir().unwrap();
     let layout = RepoLayout::new(tmp.path().join("repo"), tmp.path().join("trash"));
     repo_bootstrap::bootstrap(&layout).unwrap();
     let repos = Repos::new(layout);
-    for format in [&AGENT, &WORKFLOW, &TRIGGER, &SETTINGS, &CONNECTORS] {
+    for format in [&WORKFLOW, &TRIGGER, &SETTINGS, &CONNECTORS] {
         assert_eq!(format.current(), 1, "{}", format.noun);
     }
+    // Format 2: `aws.mode: sts` became `keys`
+    assert_eq!(AGENT.current(), 2);
     let listed: Vec<&str> = repos
         .definition_files()
         .iter()

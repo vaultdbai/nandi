@@ -1442,7 +1442,7 @@ mod tests {
 
     #[test]
     fn the_aws_profile_is_set_and_cleared_without_touching_the_grants() {
-        let existing = "---\nname: Ops\naws:\n  mode: sts\n  services:\n    - service: s3\n      actions: [GetObject]\n---\n\nBody\n";
+        let existing = "---\nname: Ops\naws:\n  mode: keys\n  services:\n    - service: s3\n      actions: [GetObject]\n---\n\nBody\n";
         let with_profile = AgentDefinitionInput {
             aws_profile: Some(" work ".into()),
             ..input("Ops")

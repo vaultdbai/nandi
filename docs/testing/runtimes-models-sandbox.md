@@ -751,7 +751,7 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 
 ### SB-06 — HTTPS tunnel (`CONNECT` via `HTTPS_PROXY`)
 
-- **What:** Tools honoring `HTTPS_PROXY` tunnel through the relay and the proxy (Basic auth password = token) to allowed hosts on 443 (or the rule's port); hosts whose rule limits methods are refused (methods not visible in TLS); `sts` agents can also tunnel to `*.amazonaws.com`; a coding agent's model hosts are added for its run (SB-15). Since #9 the tunnel is enforced, not advisory: the container has no other route out (SB-13).
+- **What:** Tools honoring `HTTPS_PROXY` tunnel through the relay and the proxy (Basic auth password = token) to allowed hosts on 443 (or the rule's port); hosts whose rule limits methods are refused (methods not visible in TLS); `keys` agents can also tunnel to `*.amazonaws.com`; a coding agent's model hosts are added for its run (SB-15). Since #9 the tunnel is enforced, not advisory: the container has no other route out (SB-13).
 - **Where:** `services/egress/tunnel.rs`, `services/egress/mod.rs` (`start_server` sends `CONNECT` to `tunnel::handle_connect`).
 - **Preconditions:** Agent with an unrestricted `network.allow` host.
 - **Steps:** Follow `docs/developer/sandbox-test-checklist.md` 4.3 (the images have no `curl`: use the Python `urllib` line) and 4.4: 1. Fetch an allowed host. 2. Fetch an unlisted host. 3. Fetch a method-limited host. 4. Repeat 1 with the proxy variables unset (`env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy`).
@@ -763,10 +763,10 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 
 ### SB-07 — AWS proxy and scoped STS sessions
 
-- **What:** `POST /aws/{service}/{action}` runs AWS calls (MVP: S3 GetObject/PutObject/ListObjects) under a GetFederationToken session limited to the agent's `aws` grants (1 h, cached per agent+policy hash until 60 s before expiry); `aws.mode: sts` instead injects 12 h scoped credentials as `AWS_*` env at container start (start fails without an AWS key).
+- **What:** `POST /aws/{service}/{action}` runs AWS calls (MVP: S3 GetObject/PutObject/ListObjects) under a GetFederationToken session limited to the agent's `aws` grants (1 h, cached per agent+policy hash until 60 s before expiry); `aws.mode: keys` instead gives the container no key: its AWS config runs a helper that fetches scoped, short-lived keys from `GET /aws/credentials` as the SDK needs them (start fails without an AWS sign-in).
 - **Where:** `services/egress/aws_proxy.rs`, `credentials.rs` (`CredentialsManager::assume_role`), `capabilities.rs` (`session_policy`).
 - **Preconditions:** AWS access key set (SB-08), agent with `aws` grants.
-- **Steps:** 1. Get an allowed object. 2. Get one outside `resources`. 3. Start an `sts` agent with no key.
+- **Steps:** 1. Get an allowed object. 2. Get one outside `resources`. 3. Start a `keys` agent with no key.
 - **Expected:** 1 ok; 2 denied by the proxy (and by AWS); 3 start error.
 - **Edge / negative cases:** `ListObjects` needs the bucket ARN; changing key/region clears the cache.
 - **Automation:** Covered by: `aws_proxy.rs`, `credentials.rs`, `capabilities.rs` tests | Layer: api (injected executors) + manual (real AWS) | Gap: none.
@@ -792,14 +792,14 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
   2. The access key in Settings → Cloud credentials.
   3. The sign-in profile there (`AWS_PROFILE`, else the SDK's default chain).
 
-  Long-term keys (the access key, or a profile with static keys) are narrowed to the agent's grants with STS GetFederationToken. Temporary keys (SSO, assume-role, credential_process) can't be narrowed, so they serve only the `/aws` proxy, which checks every call against the grants. An `sts`-mode agent with only temporary keys doesn't start, and says why. Sessions are cached per agent, grants and profile.
+  Long-term keys (the access key, or a profile with static keys) are narrowed to the agent's grants with STS GetFederationToken. Temporary keys (SSO, assume-role, credential_process) can't be narrowed, so they serve only the `/aws` proxy, which checks every call against the grants. A `keys`-mode agent with only temporary keys needs `aws.role`; without one it doesn't start, and says why. Sessions are cached per agent, grants and profile.
 
 - **Where:** `services/egress/credentials.rs` (`CredentialsManager::session`, `SessionUse`, `SignInKeys`), `harness/aws_auth.rs` (`agent_keys`, `agent_sign_in`), `aws_proxy.rs`, `egress/mod.rs` (`container_env`), `repo_service.rs` (`aws_profile`), `src/components/agents/AwsProfileField.tsx`, `AgentSettingsTab.tsx`.
 - **Preconditions:** Two AWS profiles (one SSO, one with static keys), an agent with an `aws:` section granting `s3:ListObjects` on a bucket.
 - **Steps:**
   1. Remove the access key. Sign in with the SSO profile on Cloud credentials. Ask the agent to list the bucket.
   2. On the agent's Settings, choose the static-keys profile; save; ask again.
-  3. Set `aws.mode: sts` and choose the SSO profile; start the agent.
+  3. Set `aws.mode: keys` and choose the SSO profile; start the agent.
   4. Clear the profile and add an access key; ask again.
 - **Expected:**
   - Step 1: listed with the sign-in.
@@ -861,7 +861,7 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 
 ### SB-11 — Egress environment injected into agent containers
 
-- **What:** Native and (since #9) coding-agent containers get `NANDI_LLM_PROXY`, `NANDI_LLM_PROXY_URL` (`http://nandi-egress:11435/llm`), `NANDI_LLM_PROXY_TOKEN`, `NANDI_AWS_PROXY`, `NANDI_FETCH_PROXY`, `HTTPS_PROXY`/`https_proxy` and `HTTP_PROXY`/`http_proxy` (`http://nandi:<token>@nandi-egress:11435`), `NO_PROXY`/`no_proxy` (`nandi-egress,localhost,127.0.0.1`), and `AWS_*` for `sts` native agents. Only `NANDI_*` names.
+- **What:** Native and (since #9) coding-agent containers get `NANDI_LLM_PROXY`, `NANDI_LLM_PROXY_URL` (`http://nandi-egress:11435/llm`), `NANDI_LLM_PROXY_TOKEN`, `NANDI_AWS_PROXY`, `NANDI_FETCH_PROXY`, `HTTPS_PROXY`/`https_proxy` and `HTTP_PROXY`/`http_proxy` (`http://nandi:<token>@nandi-egress:11435`), `NO_PROXY`/`no_proxy` (`nandi-egress,localhost,127.0.0.1`), and, for `keys` native agents, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE=/dev/null`, `AWS_REGION`: never a key. Only `NANDI_*` names otherwise.
 - **Where:** `services/egress/mod.rs` (`proxy_env`, `container_env`), `runtime.rs` (`start_container`), `services/orchestrator/runtime_router.rs` (`plan`, for harness containers).
 - **Preconditions:** Running native container.
 - **Steps:** 1. Run `env` via a native agent's shell tool. 2. Ask a claude-code agent to run `env`.

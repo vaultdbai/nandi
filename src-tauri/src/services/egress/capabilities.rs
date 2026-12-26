@@ -2,7 +2,7 @@
 //!
 //! ```yaml
 //! aws:
-//!   mode: proxy            # or `sts`: the container gets scoped credentials
+//!   mode: proxy            # or `keys`: the container gets scoped credentials
 //!   profile: work          # optional: the AWS profile its calls run as
 //!   services:
 //!     - service: s3
@@ -45,7 +45,7 @@ pub struct AwsCapabilities {
     /// A role to assume with the profile's keys (`arn:aws:iam::…:role/…`)
     #[serde(default)]
     pub role: Option<String>,
-    /// Keys-mode session length, 15 to 60 minutes
+    /// Keys-mode session length, 30 to 60 minutes
     #[serde(default)]
     pub session_minutes: Option<u32>,
     /// Regions its calls may go to; empty means any
@@ -63,8 +63,9 @@ pub enum AwsMode {
     /// Only through the host's `/aws` proxy; no credentials in the container
     #[default]
     Proxy,
-    /// Short-lived credentials scoped to the grants are injected at start
-    Sts,
+    /// The container fetches short-lived credentials scoped to the grants
+    /// from the host as it needs them; none are stored in it
+    Keys,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -107,7 +108,7 @@ impl From<&crate::services::domain::CapabilitySet> for Capabilities {
             aws: set.aws().map(|aws| AwsCapabilities {
                 mode: match aws.mode {
                     domain::AwsMode::Proxy => AwsMode::Proxy,
-                    domain::AwsMode::Sts => AwsMode::Sts,
+                    domain::AwsMode::Keys => AwsMode::Keys,
                 },
                 services: aws
                     .services
@@ -159,7 +160,7 @@ impl Capabilities {
         let aws = self.aws.map(|aws| domain::AwsPolicy {
             mode: match aws.mode {
                 AwsMode::Proxy => domain::AwsMode::Proxy,
-                AwsMode::Sts => domain::AwsMode::Sts,
+                AwsMode::Keys => domain::AwsMode::Keys,
             },
             services: aws
                 .services
@@ -193,12 +194,12 @@ impl Capabilities {
     /// allow tunnels; method-limited hosts must go through `/fetch`.
     pub fn allows_tunnel(&self, host: &str, port: u16) -> bool {
         let port = Self::tunnel_port(port);
-        // STS agents call AWS directly with their scoped credentials
+        // Keys agents call AWS directly with their scoped credentials
         let sts_endpoint = port.is_none()
             && self
                 .aws
                 .as_ref()
-                .is_some_and(|aws| aws.mode == AwsMode::Sts)
+                .is_some_and(|aws| aws.mode == AwsMode::Keys)
             && host
                 .trim_end_matches('.')
                 .to_ascii_lowercase()
@@ -531,7 +532,7 @@ mod tests {
 
     const SAMPLE: &str = r#"
 aws:
-  mode: sts
+  mode: keys
   services:
     - service: S3
       actions: [GetObject, ListObjects]
@@ -548,7 +549,7 @@ network:
     fn parses_and_normalizes() {
         let caps = parse(SAMPLE);
         let aws = caps.aws.as_ref().unwrap();
-        assert_eq!(aws.mode, AwsMode::Sts);
+        assert_eq!(aws.mode, AwsMode::Keys);
         assert_eq!(aws.services[0].service, "s3");
         assert_eq!(caps.network.allow[0].host, "api.github.com");
         assert_eq!(caps.network.allow[0].methods, ["GET"]);
@@ -687,7 +688,7 @@ aws:
 
     const MIXED: &str = r#"
 aws:
-  mode: sts
+  mode: keys
   services:
     - service: s3
       actions: [GetObject, PutObject, ListObjects, DeleteObject]
@@ -755,8 +756,8 @@ aws:
     #[test]
     fn allow_changes_leaves_the_policy_unchanged() {
         let caps = parse(&MIXED.replace(
-            "mode: sts",
-            "mode: sts
+            "mode: keys",
+            "mode: keys
   allowChanges: true",
         ));
         assert!(caps.aws.as_ref().unwrap().allow_changes);
@@ -774,7 +775,7 @@ aws:
         let caps = parse(
             r#"
 aws:
-  mode: sts
+  mode: keys
   services:
     - service: s3
       actions: [PutObject]
@@ -819,7 +820,7 @@ aws:
         let caps = parse(
             r#"
 aws:
-  mode: sts
+  mode: keys
   allowChanges: true
   regions: [eu-west-1]
   services:
@@ -856,7 +857,7 @@ aws:
         let wild = parse(
             r#"
 aws:
-  mode: sts
+  mode: keys
   regions: [eu-west-1]
   services:
     - service: s3

@@ -309,7 +309,7 @@ fn aws(policy: &domain_caps::AwsPolicy) -> AwsCapabilities {
     AwsCapabilities {
         mode: match policy.mode {
             domain_caps::AwsMode::Proxy => AwsMode::Proxy,
-            domain_caps::AwsMode::Sts => AwsMode::Sts,
+            domain_caps::AwsMode::Keys => AwsMode::Keys,
         },
         services: policy
             .services

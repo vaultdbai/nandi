@@ -5903,7 +5903,7 @@ profile?: string | null;
  */
 role?: string | null; 
 /**
- * Keys-mode session length, 15 to 60 minutes
+ * Keys-mode session length, 30 to 60 minutes
  */
 sessionMinutes?: number | null; 
 /**
@@ -5944,9 +5944,10 @@ export type AwsMode =
  */
 "proxy" | 
 /**
- * Short-lived credentials scoped to the grants are injected at start
+ * The container fetches short-lived credentials scoped to the grants
+ * from the host as it needs them; none are stored in it
  */
-"sts"
+"keys"
 /**
  * A profile from `~/.aws/config` + `~/.aws/credentials`. Never carries
  * key material: only whether it has some.

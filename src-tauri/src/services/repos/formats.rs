@@ -27,7 +27,7 @@ use serde_yaml::{Mapping, Value};
 use crate::services::domain::agent::split_frontmatter;
 
 /// The key that holds a file's format version.
-pub const VERSION_KEY: &str = "format_version";
+pub const VERSION_KEY: &str = crate::services::domain::agent::FORMAT_VERSION_KEY;
 
 /// One upgrade, from version N to N+1, of a file's YAML mapping.
 pub type Step = fn(&mut Mapping) -> Result<(), String>;
@@ -53,7 +53,12 @@ pub struct FileFormat {
 }
 
 /// An agent's `agent.md` (its frontmatter)
-pub const AGENT: FileFormat = FileFormat::new("agent", "agents", Syntax::Frontmatter, &[]);
+pub const AGENT: FileFormat = FileFormat::new(
+    "agent",
+    "agents",
+    Syntax::Frontmatter,
+    &[aws_mode_sts_to_keys],
+);
 /// A workflow's `.yaml`, global or agent-scoped
 pub const WORKFLOW: FileFormat = FileFormat::new("workflow", "workflows", Syntax::Yaml, &[]);
 /// A trigger's `.yaml`
@@ -64,6 +69,20 @@ pub const SETTINGS: FileFormat =
 /// `.nandi/connectors.yaml`
 pub const CONNECTORS: FileFormat =
     FileFormat::new("connectors file", "connectors files", Syntax::Yaml, &[]);
+
+/// Format 1 to 2: `aws.mode: sts` is now `aws.mode: keys`, because the
+/// container no longer gets keys at start but fetches them as it needs them.
+fn aws_mode_sts_to_keys(yaml: &mut Mapping) -> Result<(), String> {
+    let Some(Value::Mapping(aws)) = yaml.get_mut("aws") else {
+        return Ok(());
+    };
+    if let Some(mode) = aws.get_mut("mode") {
+        if mode.as_str() == Some("sts") {
+            *mode = Value::String("keys".to_string());
+        }
+    }
+    Ok(())
+}
 
 /// Why a file's format can't be read.
 #[derive(Debug, Clone, PartialEq, Eq)]

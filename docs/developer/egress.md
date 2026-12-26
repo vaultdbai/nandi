@@ -63,7 +63,7 @@ where the key would go (`services/egress/model_proxy.rs`):
 
 ```yaml
 aws:
-  mode: proxy # default. `sts` also injects scoped credentials at container start
+  mode: proxy # default. `keys`: the container fetches scoped, short-lived keys from the host (see Keys mode)
   services:
     - service: s3
       actions: [GetObject, PutObject, ListObjects]
@@ -80,7 +80,7 @@ network:
 - Users set the hosts on the agent page (Settings › Internet access: none, a list, or any site; `NetworkAccess.tsx`) or with **Allow** on a blocked request in Settings › Internet access (`useAllowSite`). Both save through `repo_save_agent`, which edits hosts only: each kept host keeps its `methods`.
 - Omitting `methods` allows any method; omitting `resources` allows any resource of the listed actions.
 - `ListObjects` is authorized by IAM's `s3:ListBucket` on the **bucket** ARN, so list both `arn:aws:s3:::bucket` and `arn:aws:s3:::bucket/*`.
-- **Tunnels can't see methods** inside TLS, so `CONNECT` is allowed only for hosts whose rule has no `methods` limit. Method-limited hosts must use `/fetch`. Tunnels go to port 443 unless the rule names a port. `sts` agents can also tunnel to `*.amazonaws.com`.
+- **Tunnels can't see methods** inside TLS, so `CONNECT` is allowed only for hosts whose rule has no `methods` limit. Method-limited hosts must use `/fetch`. Tunnels go to port 443 unless the rule names a port. `keys` agents can also tunnel to `*.amazonaws.com`.
 - Parsed capabilities are stored in `agent_state.capabilities` (on start and snapshot) and returned as `AgentSnapshot.capabilities` for the Permissions panel.
 
 ## AWS sessions
@@ -94,12 +94,26 @@ network:
 Profiles resolve on the host through `aws_auth::agent_keys` (the same SDK chain Bedrock uses), wired in at start-up with `set_sign_in`.
 
 - **Long-term keys** (the keychain key, or a profile's static keys) go through STS **GetFederationToken**, so no role ARN is needed. The session gets the intersection of the key's permissions and a session policy generated from the agent's grants (`Capabilities::session_policy`).
-- **Temporary keys** (SSO, assume-role, `credential_process`) can't call GetFederationToken, and narrowing them would need a role to assume. They're used as they are for `SessionUse::Proxy` only: the proxy's grant check is then the only one. `SessionUse::Container` refuses them, so an `sts` agent never holds keys wider than its grants.
+- **Temporary keys** (SSO, assume-role, `credential_process`) can't call GetFederationToken, and narrowing them would need a role to assume. They're used as they are for `SessionUse::Proxy` only: the proxy's grant check is then the only one. A keys-mode agent with temporary keys needs `aws.role` (AssumeRole with the session policy), or it doesn't start and says why.
 
 Sessions are cached per `(agent_id, sha256(policy), profile)` until 60s before they expire, with whether they're narrowed: a proxy-only session is never handed to a container. Changing the key or region clears the cache. The region is the key's (Settings) or the profile's.
 
 - Proxied calls use 1-hour sessions. With long-term keys, AWS enforces the grants a second time, after the proxy's own check.
-- `sts`-mode containers get 12-hour sessions as `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` / `AWS_REGION`. A container that outlives its session needs a restart. Starting an `sts` agent fails without a key or long-term profile keys.
+- Keys-mode sessions last `aws.session_minutes` (30 to 60, default 60; botocore refreshes at 15 minutes left and fails under 10). They never enter the container as environment or files: see Keys mode.
+
+## Keys mode
+
+A `mode: keys` container holds no AWS key (`services/egress/aws_helper.rs`, `aws_credentials.rs`).
+
+| Piece                                   | What it does                                                                                                                                                                                                                                  |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `~/.nandi/local/aws-helper/`            | Written by the host (only when it changed): `config`, the launcher `nandi-aws-creds` (POSIX `sh`) and `nandi-aws-creds.py` (standard library only). Bound read-only at `/agent/aws`. Source: `runtimes/nandi-aws-creds/`                      |
+| `AWS_CONFIG_FILE=/agent/aws/config`     | One `[default]` profile: `credential_process = /bin/sh /agent/aws/nandi-aws-creds`, `retry_mode = standard`, `max_attempts = 10`. No host profile, SSO setting or `credential_process` line is ever written. `AWS_SHARED_CREDENTIALS_FILE=/dev/null` |
+| `GET /aws/credentials?agent=<id>`       | Bearer proxy token. 401 without a valid token or when the sign-in expired (`EXPIRED_MESSAGE`), 403 for another agent's name, an identity with `:` in it (browser pilots, connectors), an agent not in keys mode, or no usable grant, 502 otherwise |
+| Reply                                   | `credential_process` JSON: `Version`, `AccessKeyId`, `SecretAccessKey`, `SessionToken`, `Expiration`. The session is cached per agent, and handed out only while more than 20 minutes remain, so the SDK always has time to refresh          |
+| `EgressState::container_env`            | Still issues a session at start (a missing sign-in fails the start with the reason, and the first fetch finds it cached), but returns only the config pointers and `AWS_REGION`, `AWS_DEFAULT_REGION`                                          |
+
+Every call to the route is written to `egress.log` as target `credentials`, with no key material.
 
 ## Container environment
 
