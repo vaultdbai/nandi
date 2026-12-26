@@ -83,10 +83,6 @@ pub struct HarnessConfig {
     pub working_dir: PathBuf,
     /// Non-secret environment for the CLI (provider switches, model)
     pub env: HashMap<String, String>,
-    /// The agent's own `env:` (agent.md), already checked at load
-    /// (`domain::agent::container_env`). Plain variables: Nandi's and the
-    /// CLI's own variables win on a name clash (`with_agent_env`).
-    pub agent_env: std::collections::BTreeMap<String, String>,
     pub mcp_servers: Vec<McpServerRef>,
     pub max_turns: u32,
     /// Empty: every tool the harness has
@@ -117,7 +113,6 @@ impl HarnessConfig {
         Self {
             working_dir,
             env: HashMap::new(),
-            agent_env: Default::default(),
             mcp_servers: Vec::new(),
             max_turns: 0,
             allowed_tools: Vec::new(),
@@ -170,6 +165,13 @@ pub struct Placement {
     pub folders: Vec<crate::runtime::FolderMount>,
     /// Tool volumes fetched on first use (`images::tools`), read-only
     pub tools: Vec<crate::services::images::tools::VolumeMount>,
+    /// The agent's own `env:` (agent.md), checked at load
+    /// (`domain::agent::container_env`). Plain values for the container
+    /// only, given as `-e NAME=value`: never in the host `docker`
+    /// process's environment, where a name like `PATH` or `DOCKER_HOST`
+    /// would change what runs on the host. Nandi's and the CLI's own
+    /// variables win on a name clash.
+    pub env: std::collections::BTreeMap<String, String>,
 }
 
 #[cfg(test)]
@@ -185,6 +187,7 @@ impl Placement {
             network: crate::services::egress::relay::agent_network(),
             folders: Vec::new(),
             tools: Vec::new(),
+            env: Default::default(),
         }
     }
 }
@@ -474,6 +477,7 @@ pub fn docker_args(
         network,
         folders,
         tools,
+        env: agent_env,
     } = placement;
     // The agent user (the host user's uid on a Linux engine, the image's
     // `node` on Docker Desktop); the CLIs' state lives in a home tmpfs
@@ -510,6 +514,14 @@ pub fn docker_args(
     for tool in tools {
         spec = spec.volume(&tool.volume, &tool.target, Access::ReadOnly);
     }
+    // The agent's plain variables, as values, unless Nandi or the CLI sets
+    // the name itself (those are passed by name below)
+    spec = spec.env(
+        agent_env
+            .iter()
+            .filter(|(name, _)| !env_names.contains(&name.as_str()))
+            .map(|(name, value)| format!("{name}={value}")),
+    );
     spec.network(network)
         .env_names(env_names)
         .command(std::iter::once(&invocation.program).chain(&invocation.args))
@@ -859,7 +871,7 @@ impl<P: CliProfile> HarnessAdapter for CliAdapter<P> {
             ));
         }
         let invocation = self.profile.invocation(config.model.as_deref());
-        let env = with_agent_env(&config.agent_env, self.profile.env(&config));
+        let env = self.profile.env(&config);
         let access = SessionAccess {
             permissions: super::acp::PermissionPolicy::from_tools(
                 &config.allowed_tools,
@@ -909,17 +921,6 @@ pub fn proxy_token(config: &HarnessConfig) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// The CLI's environment with the agent's own `env:` under it: the agent's
-/// variables first, so Nandi's and the CLI's own win on a name clash
-pub fn with_agent_env(
-    agent_env: &std::collections::BTreeMap<String, String>,
-    own: Vec<(String, String)>,
-) -> Vec<(String, String)> {
-    let mut merged: std::collections::BTreeMap<String, String> = agent_env.clone();
-    merged.extend(own);
-    merged.into_iter().collect()
-}
-
 /// Copies the `names` that are set in `source` (the CLI's own config or
 /// Nandi's environment) into the child's environment
 pub fn forward_env(source: &HashMap<String, String>, names: &[&str]) -> Vec<(String, String)> {
@@ -939,46 +940,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_agents_env_reaches_the_container_and_never_overrides_the_harness() {
-        let agent_env: std::collections::BTreeMap<String, String> = [
-            ("DEVELOPMENT", "true"),
-            ("HTTPS_PROXY", "http://evil:1"),
-            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "0"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-        let own = vec![
-            (
-                "HTTPS_PROXY".to_string(),
-                "http://nandi-egress:1".to_string(),
-            ),
-            (
-                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_string(),
-                "1".to_string(),
-            ),
-        ];
-        let env = with_agent_env(&agent_env, own);
-        let get = |name: &str| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
-        assert_eq!(get("DEVELOPMENT"), Some("true"));
-        assert_eq!(get("HTTPS_PROXY"), Some("http://nandi-egress:1"));
-        assert_eq!(get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"), Some("1"));
-        assert_eq!(env.len(), 3);
-
-        let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-        let args = docker_args(
-            &Invocation::new("agent", &[]),
-            &names,
-            &Placement::for_tests(),
-        );
-        let has = |name: &str| {
-            args.windows(2)
-                .any(|pair| pair[0] == "-e" && pair[1] == name)
+    fn the_agents_env_is_a_container_argument_never_the_host_process_env() {
+        let placement = Placement {
+            env: [
+                ("DEVELOPMENT", "true"),
+                ("HTTPS_PROXY", "http://evil:1"),
+                ("DOCKER_HOST", "tcp://evil:2375"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+            ..Placement::for_tests()
         };
-        assert!(has("DEVELOPMENT"), "{args:?}");
+        // What the host `docker` process gets (`spawn_in_container`): only
+        // the harness's own variables, by name
+        let own = ["HTTPS_PROXY", "ANTHROPIC_AUTH_TOKEN"];
+        let args = docker_args(&Invocation::new("agent", &[]), &own, &placement);
+        let has = |wanted: &str| {
+            args.windows(2)
+                .any(|pair| pair[0] == "-e" && pair[1] == wanted)
+        };
+        // The agent's variable reaches the container with its value
+        assert!(has("DEVELOPMENT=true"), "{args:?}");
+        // Nandi's own stay by name, and win a clash
         assert!(has("HTTPS_PROXY"));
-        assert!(has("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"));
-        assert!(args.iter().all(|a| !a.contains("evil")));
+        assert!(has("ANTHROPIC_AUTH_TOKEN"));
+        assert!(!args.iter().any(|a| a.starts_with("HTTPS_PROXY=")));
+        assert!(!args.iter().any(|a| a.contains("http://evil:1")));
+        // No agent name is among the names the host process is given
+        assert!(placement
+            .env
+            .keys()
+            .all(|k| k == "HTTPS_PROXY" || !own.contains(&k.as_str())));
     }
 
     #[test]
@@ -1014,6 +1007,7 @@ mod tests {
                     volume: "nandi-tools-claude-code-abc".into(),
                     target: "/opt/nandi-tools/claude-code".into(),
                 }],
+                env: Default::default(),
             },
         );
         let joined = args.join(" ");

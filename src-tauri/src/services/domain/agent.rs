@@ -232,6 +232,23 @@ const NANDI_OWNED_ENV: &[&str] = &[
     "ALL_PROXY",
 ];
 
+/// Variables that decide which program the container or its shell runs, or
+/// where Docker or a coding agent looks for its setup. Nandi manages these.
+const MANAGED_ENV: &[&str] = &[
+    "PATH",
+    "BASH_ENV",
+    "ENV",
+    "SHELL",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "PYTHONHOME",
+];
+
+/// Prefixes of the same kind: Docker, the dynamic linker, the coding agents
+const MANAGED_ENV_PREFIXES: &[&str] = &["DOCKER_", "LD_", "DYLD_", "CLAUDE_", "CODEX_"];
+
 /// Variables that point a client at its own certificate authorities or turn
 /// certificate checks off. The egress proxy's tunnel and the sandbox image
 /// rely on the system's, so setting these breaks every HTTPS call.
@@ -338,6 +355,13 @@ pub fn container_env(env: BTreeMap<String, String>) -> DomainResult<BTreeMap<Str
             return invalid(format!(
                 "{name} is set by Nandi or reaches a cloud or model provider, so an agent can't override it. \
                  Keys and tokens belong in the Lock box"
+            ));
+        }
+        if MANAGED_ENV.contains(&upper.as_str())
+            || MANAGED_ENV_PREFIXES.iter().any(|p| upper.starts_with(p))
+        {
+            return invalid(format!(
+                "{name} is a variable Nandi manages: it decides which programs run in the container or how Docker and the coding agents start, so an agent can't set it"
             ));
         }
         if TLS_ENV.contains(&upper.as_str()) {
@@ -1998,6 +2022,33 @@ Body";
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn env_refuses_what_decides_which_programs_run() {
+        for name in [
+            "PATH",
+            "path",
+            "DOCKER_HOST",
+            "DOCKER_CONFIG",
+            "BASH_ENV",
+            "ENV",
+            "NODE_OPTIONS",
+            "NODE_PATH",
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "DYLD_INSERT_LIBRARIES",
+            "PYTHONPATH",
+            "PYTHONSTARTUP",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+        ] {
+            let err = container_env(env_of(&[(name, "x")]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("Nandi manages"), "{name}: {err}");
+        }
+        assert!(container_env(env_of(&[("PATH_PREFIX", "/app"), ("ENVIRONMENT", "dev")])).is_ok());
     }
 
     #[test]
