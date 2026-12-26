@@ -552,6 +552,10 @@ Covers the Library page and the marketplace behind it (registries, install, cons
   - `aws__ecs_services`: a cluster's services (first 10, or the ones named): desired / running / pending, task definition, the PRIMARY deployment's rollout state and the latest five events
   - `aws__ec2_status`: instance state, system and instance checks and scheduled events; by default only instances with a failing check or an event
   - `aws__ecs_redeploy`: forces a new deployment of an ECS service with its current task definition. It is sensitive, so it waits for approval.
+  - `aws__s3_list`: buckets, or the objects in a bucket under a prefix (capped at 200, says when there is more)
+  - `aws__cost_summary`: Cost Explorer (always us-east-1) for a date range, default the last 30 days, at most 12 months, DAILY or MONTHLY, optionally per service (the 30 biggest per period)
+  - `aws__lambda_list` and `aws__cloudformation_stacks`: functions, and stacks with status and reason (capped at 200)
+  - `aws__batch_terminate`: terminates a Batch job by ID with a reason. It is sensitive, so it waits for approval. IDs, bucket names, prefixes, dates and reasons are validated before the CLI runs.
   - Health is the AWS CLI being on PATH; no AWS call, since the CLI starts too slowly for the 2 s health check. CLI errors come back with the next step: SSO expired, unknown profile, no credentials, not allowed.
 - **Where:** `src-tauri/src/services/connectors/aws.rs` (`AwsConnector`, `CliRunner`, `explain_error`), `catalog.rs` (`AWS`, `declaration` defaults). The AWS Ops Analyst agent in `vaultdbai/nandi-dev-pack` uses it.
 - **Preconditions:** The AWS CLI. A profile that can read CloudWatch, Logs and Batch (and `batch:SubmitJob` to restart). A Batch queue with a failed job.
