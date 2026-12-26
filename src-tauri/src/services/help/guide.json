@@ -906,6 +906,7 @@
           "own image",
           "custom image",
           "my image",
+          "my own image",
           "agent image",
           "build and test",
           "team image",
@@ -1168,6 +1169,7 @@
       "keywords": {
         "en": [
           "delegate",
+          "delegate to",
           "delegation",
           "delegations",
           "hand work to another agent",

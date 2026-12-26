@@ -317,6 +317,11 @@ mod tests {
 
     /// `run` of `chat`, started by source `source`
     fn add_run(conn: &rusqlite::Connection, id: &str, chat: &str, source: SourceType, at: f64) {
+        conn.execute(
+            "INSERT OR IGNORE INTO conversations (id, agent_id, created_at) VALUES (?1, 'writer', 0)",
+            [chat],
+        )
+        .unwrap();
         db::insert_run(conn, &run_in(id, chat, source, at)).unwrap();
     }
 

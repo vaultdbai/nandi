@@ -343,6 +343,7 @@ pub enum SealedKind {
     /// A Login's password (`sealed_as = password`)
     Password,
     /// An entry's notes (`lock_box_entries.notes`)
+    #[allow(dead_code)]
     Notes,
 }
 
