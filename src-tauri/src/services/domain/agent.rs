@@ -1765,7 +1765,7 @@ Body";
         let keys: Vec<&str> = AGENT_FRONTMATTER_KEYS.iter().map(|(k, _)| *k).collect();
         // Every documented key is one the parser reads (none land in `extra`)
         let yaml = "name: A\ndescription: d\nmodel: claude:claude-sonnet-5\nimage: img\nbase_image: base\n\
-            memory_mb: 512\ncpu: 1\nshell_timeout_s: 120\nports: [3000]\nallowed-tools: [shell]\nrequires_approval: [shell]\n\
+            memory_mb: 512\ncpu: 1\nshell_timeout_s: 120\nports: [3000]\nenv: {LANG: en_GB}\nallowed-tools: [shell]\nrequires_approval: [shell]\n\
             pilots: []\naws: {services: []}\nnetwork: {allow: []}\n\
             serves: [{name: x, description: y}]\nprovides: [z]\naccepts_delegation: true\n\
             max_delegation_concurrent: 2\nruntime: claude-code\nruntime_config: {model: sonnet}\n\
