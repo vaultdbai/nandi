@@ -1373,6 +1373,34 @@ mod tests {
     }
 
     #[test]
+    fn saving_the_image_keeps_mounts_and_saving_mounts_keeps_the_image() {
+        let with_image = |image: &str| AgentDefinitionInput {
+            image: Some(image.into()),
+            base_image: Some("myorg/tools:1".into()),
+            ..input("Writer")
+        };
+        // Image saved from the settings form
+        let first = definition_agent(&id("w"), None, &with_image("nandi-a:1")).unwrap();
+        // A shared folder saved on its own rewrites agent.md (set_agent_connectors)
+        let mut mounted = first;
+        let connectors: serde_yaml::Value =
+            serde_yaml::from_str("[{id: filesystem, folders: [docs]}]").unwrap();
+        mounted.set_extra("connectors", Some(connectors.clone()));
+        assert_eq!(mounted.container().image(), Some("nandi-a:1"));
+        assert_eq!(mounted.container().base_image(), Some("myorg/tools:1"));
+        // The image saved again (and changed) keeps the mount
+        let again = definition_agent(
+            &id("w"),
+            Some(&mounted.to_agent_md()),
+            &with_image("nandi-b:2"),
+        )
+        .unwrap();
+        assert_eq!(again.container().image(), Some("nandi-b:2"));
+        assert_eq!(again.extra().get("connectors"), Some(&connectors));
+        assert!(again.to_agent_md().contains("docs"));
+    }
+
+    #[test]
     fn the_aws_profile_is_set_and_cleared_without_touching_the_grants() {
         let existing = "---\nname: Ops\naws:\n  mode: sts\n  services:\n    - service: s3\n      actions: [GetObject]\n---\n\nBody\n";
         let with_profile = AgentDefinitionInput {

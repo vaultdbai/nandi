@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   isValidHost,
   parseAgentDefinition,
+  rebaseDraft,
   toDefinitionInput,
   validateDraft,
   type EditorDraft,
@@ -187,5 +188,24 @@ describe('AWS profile', () => {
       'work'
     )
     expect(toDefinitionInput(draft({ awsProfile: ' ' })).awsProfile).toBeNull()
+  })
+})
+
+describe('rebaseDraft', () => {
+  it('keeps an unsaved image when the saved definition changes under it', () => {
+    const before = draft()
+    // The person picked an image; a mount was saved on its own meanwhile
+    const typed = draft({ image: 'nandi-a:1', baseImage: 'myorg/tools:1' })
+    const after = draft({ description: 'Now with a folder' })
+    const next = rebaseDraft(typed, before, after)
+    expect(next.image).toBe('nandi-a:1')
+    expect(next.baseImage).toBe('myorg/tools:1')
+    // What they hadn't touched follows the saved definition
+    expect(next.description).toBe('Now with a folder')
+  })
+
+  it('is unchanged when nothing was saved under it', () => {
+    const typed = draft({ name: 'Other' })
+    expect(rebaseDraft(typed, draft(), draft())).toEqual(typed)
   })
 })

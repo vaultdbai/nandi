@@ -2502,6 +2502,8 @@
   "agentPage.image.errors.digest": "ダイジェストは sha256: に続く 64 桁の 16 進数です。",
   "agentPage.image.errors.lowercase": "イメージ名は小文字にしてください。タグには大文字も使えます。",
   "agentPage.image.cliNote": "コーディングエージェント（Claude Code、Codex、Gemini CLI）は Nandi のコーディング用サンドボックスで動きます。この選択は Nandi 自身が動かすエージェント向けです。",
+  "agentPage.image.waitConfirm": "保存するにはイメージの参照を確認してください。",
+  "agentPage.image.waitLocal": "保存するにはローカルのイメージを選んでください。",
   "agentPage.image.check.button": "ビルドしてテスト",
   "agentPage.image.check.running": "ビルドしてテスト中…",
   "agentPage.image.check.hint": "イメージを今すぐ準備し(ダウンロードとNandiのレイヤー)、ネットワークなしで簡単なテストを実行します。先に保存する必要はありません。",

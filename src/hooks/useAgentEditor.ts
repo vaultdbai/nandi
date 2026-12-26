@@ -180,6 +180,25 @@ export function toDefinitionInput(draft: EditorDraft): AgentDefinitionInput {
   }
 }
 
+/**
+ * The draft after the saved definition moved from `before` to `after`
+ * (mounts or connectors saved on their own, Studio saved): fields the person
+ * hasn't touched follow the new saved value, fields they have keep their edit.
+ */
+export function rebaseDraft(
+  draft: EditorDraft,
+  before: EditorDraft,
+  after: EditorDraft
+): EditorDraft {
+  const next = { ...draft }
+  for (const key of Object.keys(after) as (keyof EditorDraft)[]) {
+    if (JSON.stringify(draft[key]) === JSON.stringify(before[key])) {
+      Object.assign(next, { [key]: after[key] })
+    }
+  }
+  return next
+}
+
 // ---------------------------------------------------------------------------
 // Validation (mirrors the domain's rules, so most errors show before saving)
 // ---------------------------------------------------------------------------

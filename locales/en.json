@@ -2502,6 +2502,8 @@
   "agentPage.image.errors.digest": "A digest is sha256: followed by 64 hex digits.",
   "agentPage.image.errors.lowercase": "The image's name must be lowercase. The tag may have capitals.",
   "agentPage.image.cliNote": "Coding agents (Claude Code, Codex, Gemini CLI) run in Nandi's coding sandbox. This choice is for agents Nandi runs itself.",
+  "agentPage.image.waitConfirm": "Confirm the image reference to save.",
+  "agentPage.image.waitLocal": "Pick a local image to save.",
   "agentPage.image.check.button": "Build and test",
   "agentPage.image.check.running": "Building and testing…",
   "agentPage.image.check.hint": "Gets the image ready now (download and Nandi's layer), then runs a quick test in it with no network. Saving isn't needed first.",
