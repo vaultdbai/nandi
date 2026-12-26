@@ -322,5 +322,7 @@ fn answer_for(
     }
 }
 
+pub mod tool;
+
 #[cfg(test)]
 mod tests;

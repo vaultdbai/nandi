@@ -104,6 +104,8 @@ pub fn only_reads(tool: &str) -> bool {
             | "todo_list"
             // What is wrong on this computer
             | "problems_list"
+            // Nandi's own help guide
+            | "help_topics"
     ) || tool == crate::services::orchestrator::tool_search::TOOL_SEARCH_NAME
         || crate::services::email::tool::is_mail_tool(tool)
         || crate::services::workspace::tool::is_workspace_tool(tool)

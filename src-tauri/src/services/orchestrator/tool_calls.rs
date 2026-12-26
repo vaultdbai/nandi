@@ -205,6 +205,12 @@ pub(super) async fn run_call(
                 }
             }
         }
+        // Nandi reads the built-in help guide: on the host, read-only
+        _ if ctx.agent_id == DEFAULT_AGENT
+            && crate::services::help::tool::is_help_tool(&call.tool) =>
+        {
+            crate::services::help::tool::call(&call.args)
+        }
         // The weekly retro's tools: on the host, in that run only
         _ if ctx.agent_id == DEFAULT_AGENT
             && crate::services::retro::tool::is_retro_tool(&call.tool) =>

@@ -898,6 +898,486 @@
           "label": "settings"
         }
       ]
+    },
+    {
+      "id": "agent-images",
+      "keywords": {
+        "en": [
+          "own image",
+          "custom image",
+          "my image",
+          "agent image",
+          "build and test",
+          "team image",
+          "docker image for an agent"
+        ],
+        "fr": [
+          "image personnalisée",
+          "ma propre image",
+          "image de l'agent",
+          "image de mon équipe",
+          "construire et tester"
+        ],
+        "es": [
+          "imagen propia",
+          "imagen personalizada",
+          "mi propia imagen",
+          "imagen del agente",
+          "imagen de mi equipo",
+          "construir y probar"
+        ],
+        "ar": [
+          "صورة خاصة",
+          "صورتي الخاصة",
+          "صورة الوكيل",
+          "صورة مخصصة",
+          "بناء واختبار"
+        ],
+        "ja": [
+          "独自のイメージ",
+          "自分のイメージ",
+          "エージェントのイメージ",
+          "カスタムイメージ",
+          "ビルドしてテスト"
+        ]
+      },
+      "links": [
+        {
+          "target": "agents",
+          "label": "agents"
+        }
+      ]
+    },
+    {
+      "id": "shared-folders",
+      "keywords": {
+        "en": [
+          "shared folder",
+          "share a folder",
+          "add a folder",
+          "give an agent a folder",
+          "agent access to files",
+          "folder access",
+          "read only folder"
+        ],
+        "fr": [
+          "dossier partagé",
+          "dossiers partagés",
+          "partager un dossier",
+          "ajouter un dossier",
+          "accès aux fichiers"
+        ],
+        "es": [
+          "carpeta compartida",
+          "carpetas compartidas",
+          "compartir una carpeta",
+          "añadir una carpeta",
+          "acceso a archivos"
+        ],
+        "ar": [
+          "مجلد مشترك",
+          "المجلدات المشتركة",
+          "مشاركة مجلد",
+          "إضافة مجلد",
+          "وصول إلى الملفات"
+        ],
+        "ja": [
+          "共有フォルダ",
+          "フォルダを共有",
+          "フォルダを追加",
+          "ファイルへのアクセス"
+        ]
+      },
+      "links": [
+        {
+          "target": "library",
+          "label": "library"
+        },
+        {
+          "target": "agents",
+          "label": "agents"
+        }
+      ]
+    },
+    {
+      "id": "mcp-servers",
+      "keywords": {
+        "en": [
+          "mcp",
+          "mcp server",
+          "mcp servers",
+          "add an mcp server",
+          "connector",
+          "connectors",
+          "custom connector"
+        ],
+        "fr": [
+          "serveur mcp",
+          "serveurs mcp",
+          "mcp",
+          "connecteur",
+          "connecteurs",
+          "ajouter un serveur mcp"
+        ],
+        "es": [
+          "servidor mcp",
+          "servidores mcp",
+          "mcp",
+          "conector",
+          "conectores",
+          "añadir un servidor mcp"
+        ],
+        "ar": [
+          "خادم mcp",
+          "خوادم mcp",
+          "mcp",
+          "موصل",
+          "الموصلات",
+          "إضافة خادم mcp"
+        ],
+        "ja": [
+          "mcpサーバー",
+          "mcp",
+          "コネクタ",
+          "コネクター",
+          "mcpサーバーを追加"
+        ]
+      },
+      "links": [
+        {
+          "target": "library",
+          "label": "library"
+        }
+      ]
+    },
+    {
+      "id": "aws",
+      "keywords": {
+        "en": [
+          "aws",
+          "amazon web services",
+          "bedrock",
+          "aws sso",
+          "aws connector",
+          "cloudwatch",
+          "ecs",
+          "aws profile",
+          "aws credentials"
+        ],
+        "fr": [
+          "aws",
+          "amazon web services",
+          "bedrock",
+          "connecteur aws",
+          "cloudwatch",
+          "profil aws",
+          "identifiants aws"
+        ],
+        "es": [
+          "aws",
+          "amazon web services",
+          "bedrock",
+          "conector de aws",
+          "conector aws",
+          "cloudwatch",
+          "perfil de aws",
+          "credenciales de aws"
+        ],
+        "ar": [
+          "aws",
+          "أمازون ويب سيرفيسز",
+          "bedrock",
+          "موصل aws",
+          "cloudwatch",
+          "ملف aws",
+          "بيانات اعتماد aws"
+        ],
+        "ja": [
+          "aws",
+          "bedrock",
+          "awsコネクタ",
+          "cloudwatch",
+          "awsプロファイル",
+          "aws認証情報"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:cloud",
+          "label": "cloudCredentials"
+        },
+        {
+          "target": "library",
+          "label": "library"
+        }
+      ]
+    },
+    {
+      "id": "lock-box",
+      "keywords": {
+        "en": [
+          "lock box",
+          "lockbox",
+          "api key for an agent",
+          "store a key",
+          "agent password",
+          "keys agents can use",
+          "vault",
+          "keychain"
+        ],
+        "fr": [
+          "coffre",
+          "coffre-fort",
+          "clé pour un agent",
+          "stocker une clé",
+          "mot de passe d'un agent",
+          "trousseau"
+        ],
+        "es": [
+          "caja fuerte",
+          "guardar una clave",
+          "contraseña de un agente",
+          "claves que usan los agentes",
+          "llavero",
+          "bóveda"
+        ],
+        "ar": [
+          "صندوق المفاتيح",
+          "خزنة",
+          "تخزين مفتاح",
+          "كلمة مرور الوكيل",
+          "سلسلة المفاتيح"
+        ],
+        "ja": [
+          "ロックボックス",
+          "金庫",
+          "キーを保存",
+          "エージェントのパスワード",
+          "キーチェーン"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:lockBox",
+          "label": "lockBox"
+        }
+      ]
+    },
+    {
+      "id": "delegation",
+      "keywords": {
+        "en": [
+          "delegate",
+          "delegation",
+          "delegations",
+          "hand work to another agent",
+          "child chat",
+          "child chats",
+          "agent to agent",
+          "accepts tasks"
+        ],
+        "fr": [
+          "déléguer",
+          "délégation",
+          "déléguer à un agent",
+          "chat enfant",
+          "conversation enfant",
+          "d'agent à agent"
+        ],
+        "es": [
+          "delegar",
+          "delegación",
+          "delegar a otro agente",
+          "chat hijo",
+          "chats hijos",
+          "de agente a agente"
+        ],
+        "ar": [
+          "تفويض",
+          "تفويض مهمة",
+          "محادثة فرعية",
+          "المحادثات الفرعية",
+          "من وكيل إلى وكيل"
+        ],
+        "ja": [
+          "委任",
+          "別のエージェントに任せる",
+          "子チャット",
+          "エージェント間"
+        ]
+      },
+      "links": [
+        {
+          "target": "agents",
+          "label": "agents"
+        }
+      ]
+    },
+    {
+      "id": "pilots-and-browser",
+      "keywords": {
+        "en": [
+          "pilot",
+          "pilots",
+          "browser pilot",
+          "let an agent use the browser",
+          "control my computer",
+          "allow a pilot",
+          "browse the web"
+        ],
+        "fr": [
+          "pilote",
+          "pilotes",
+          "pilote navigateur",
+          "navigateur",
+          "contrôler mon ordinateur",
+          "autoriser un pilote"
+        ],
+        "es": [
+          "piloto",
+          "pilotos",
+          "piloto de navegador",
+          "navegador",
+          "controlar mi ordenador",
+          "permitir un piloto"
+        ],
+        "ar": [
+          "الطيار",
+          "الطيارون",
+          "طيار المتصفح",
+          "المتصفح",
+          "التحكم في حاسوبي",
+          "السماح بطيار"
+        ],
+        "ja": [
+          "パイロット",
+          "ブラウザパイロット",
+          "ブラウザ",
+          "パソコンを操作",
+          "パイロットを許可"
+        ]
+      },
+      "links": [
+        {
+          "target": "library",
+          "label": "library"
+        },
+        {
+          "target": "agents",
+          "label": "agents"
+        }
+      ]
+    },
+    {
+      "id": "playbooks",
+      "keywords": {
+        "en": [
+          "playbook",
+          "playbooks",
+          "step by step guide",
+          "teach an agent how",
+          "remember how i want",
+          "skill file"
+        ],
+        "fr": [
+          "playbook",
+          "playbooks",
+          "guide pas à pas",
+          "apprendre à un agent",
+          "souviens-toi comment je veux"
+        ],
+        "es": [
+          "playbook",
+          "playbooks",
+          "guía paso a paso",
+          "enseñar a un agente",
+          "recuerda cómo quiero"
+        ],
+        "ar": [
+          "دليل العمل",
+          "أدلة العمل",
+          "دليل خطوة بخطوة",
+          "تعليم وكيل",
+          "تذكر كيف أريد"
+        ],
+        "ja": [
+          "プレイブック",
+          "手順書",
+          "エージェントに教える",
+          "やり方を覚えて"
+        ]
+      },
+      "links": [
+        {
+          "target": "agents",
+          "label": "agents"
+        }
+      ]
+    },
+    {
+      "id": "automations-and-triggers",
+      "keywords": {
+        "en": [
+          "trigger",
+          "triggers",
+          "schedule",
+          "run every day",
+          "run automatically",
+          "cron",
+          "webhook",
+          "workflow",
+          "workflows",
+          "automate"
+        ],
+        "fr": [
+          "déclencheur",
+          "déclencheurs",
+          "planifier",
+          "planification",
+          "tous les jours",
+          "automatiquement",
+          "webhook",
+          "workflow",
+          "workflows",
+          "automatiser"
+        ],
+        "es": [
+          "disparador",
+          "disparadores",
+          "programar",
+          "cada día",
+          "automáticamente",
+          "webhook",
+          "flujo de trabajo",
+          "flujos de trabajo",
+          "automatizar"
+        ],
+        "ar": [
+          "المشغّل",
+          "المشغلات",
+          "جدولة",
+          "كل يوم",
+          "تلقائياً",
+          "ويب هوك",
+          "سير العمل",
+          "أتمتة"
+        ],
+        "ja": [
+          "トリガー",
+          "スケジュール",
+          "毎日実行",
+          "自動で実行",
+          "ウェブフック",
+          "ワークフロー",
+          "自動化"
+        ]
+      },
+      "links": [
+        {
+          "target": "automations",
+          "label": "automations"
+        }
+      ]
     }
   ]
 }

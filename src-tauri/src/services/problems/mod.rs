@@ -13,7 +13,7 @@
 //! connected" state (see `services/relay/unavailable.rs`).
 
 mod codes;
-mod suggestions;
+pub(crate) mod suggestions;
 #[cfg(test)]
 mod tests;
 pub mod tool;

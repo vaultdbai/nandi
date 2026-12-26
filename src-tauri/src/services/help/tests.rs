@@ -249,3 +249,126 @@ fn a_fix_names_this_home_s_own_docker_names() {
         assert!(!answer.contains("`nandi-agents`"), "{language}");
     }
 }
+
+/// A locale file's text, by language
+fn locale(language: &str) -> std::collections::HashMap<String, String> {
+    let text = match language {
+        "en" => include_str!("../../../../locales/en.json"),
+        "fr" => include_str!("../../../../locales/fr.json"),
+        "es" => include_str!("../../../../locales/es.json"),
+        "ar" => include_str!("../../../../locales/ar.json"),
+        "ja" => include_str!("../../../../locales/ja.json"),
+        other => panic!("no locale {other}"),
+    };
+    serde_json::from_str(text).expect("the locale is valid")
+}
+
+#[test]
+fn every_topic_has_its_words_in_every_language_and_no_words_are_orphans() {
+    let ids: std::collections::BTreeSet<String> =
+        guide().topics.iter().map(|t| t.id.clone()).collect();
+    for language in ["en", "fr", "es", "ar", "ja"] {
+        let words = locale(language);
+        for id in &ids {
+            for part in ["title", "answer"] {
+                let text = words.get(&format!("help.topics.{id}.{part}"));
+                assert!(
+                    text.is_some_and(|t| !t.trim().is_empty()),
+                    "{language} lacks help.topics.{id}.{part}"
+                );
+            }
+        }
+        let in_locale: std::collections::BTreeSet<String> = words
+            .keys()
+            .filter_map(|k| k.strip_prefix("help.topics."))
+            .filter_map(|k| k.rsplit_once('.').map(|(id, _)| id.to_string()))
+            .collect();
+        for id in &in_locale {
+            assert!(
+                ids.contains(id),
+                "{language} has words for unknown topic {id}"
+            );
+        }
+        for topic in &guide().topics {
+            for link in &topic.links {
+                assert!(
+                    words.contains_key(&format!("help.links.{}", link.label)),
+                    "{language} lacks help.links.{}",
+                    link.label
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_new_topics_are_found_from_english_and_other_languages() {
+    let cases = [
+        (
+            "agent-images",
+            "how do I use my own image for an agent",
+            "comment utiliser ma propre image",
+        ),
+        (
+            "shared-folders",
+            "how do I share a folder with an agent",
+            "ajouter un dossier partagé",
+        ),
+        ("mcp-servers", "add an MCP server", "añadir un servidor mcp"),
+        ("aws", "set up AWS SSO", "تثبيت aws"),
+        ("lock-box", "where is the lock box", "ロックボックスはどこ"),
+        (
+            "delegation",
+            "how does an agent delegate to another",
+            "子チャットとは",
+        ),
+        (
+            "pilots-and-browser",
+            "allow the browser pilot",
+            "autoriser un pilote",
+        ),
+        ("playbooks", "what is a playbook", "手順書とは"),
+        (
+            "automations-and-triggers",
+            "run this every day with a trigger",
+            "disparador cada día",
+        ),
+    ];
+    for (id, english, other) in cases {
+        assert_eq!(best(english).as_deref(), Some(id), "{english}");
+        assert_eq!(best(other).as_deref(), Some(id), "{other}");
+    }
+}
+
+#[test]
+fn the_help_tool_returns_the_matching_topic_with_its_words() {
+    let found = tool::lookup("how do I add a shared folder", ALL);
+    let topics = found["topics"].as_array().unwrap();
+    assert_eq!(topics[0]["id"], "shared-folders");
+    assert!(topics[0]["answer"]
+        .as_str()
+        .unwrap()
+        .contains("Add a folder"));
+    assert!(topics.len() <= 1 + MAX_RELATED);
+    // A question in another language finds the same topic
+    let french = tool::lookup("ajouter un dossier partagé", ALL);
+    assert_eq!(french["topics"][0]["id"], "shared-folders");
+}
+
+#[test]
+fn the_help_tool_lists_every_topic_when_nothing_matches() {
+    let none = tool::lookup("zzzz qqqq", ALL);
+    assert!(none["topics"].as_array().unwrap().is_empty());
+    let index = none["index"].as_array().unwrap();
+    assert_eq!(index.len(), topics_for(ALL).len());
+    assert!(index.iter().any(|t| t["id"] == "lock-box"));
+    let outcome = tool::call(&serde_json::json!({}));
+    assert!(!outcome.is_error);
+}
+
+#[test]
+fn the_help_tool_is_offered_only_to_nandi_when_listed() {
+    assert!(tool::is_help_tool("help_topics"));
+    assert!(!tool::is_help_tool("problems_list"));
+    assert_eq!(tool::spec().name, "help_topics");
+}
