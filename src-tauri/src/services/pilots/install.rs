@@ -105,7 +105,7 @@ pub async fn run(bus: &EventBus, pilot_id: &str, line: &str) -> Result<(), Strin
 fn error_tail(stderr: VecDeque<String>, stdout: VecDeque<String>) -> String {
     let lines = if stderr.is_empty() { stdout } else { stderr };
     let text = lines.into_iter().collect::<Vec<_>>().join("\n");
-    crate::audit::redact_text(text.trim())
+    text.trim().to_string()
 }
 
 async fn pump(
@@ -118,6 +118,8 @@ async fn pump(
     let Some(reader) = reader else { return tail };
     let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {
+        // The log on screen and the error both show the masked line
+        let line = crate::audit::redact_text(&line);
         if tail.len() == ERROR_TAIL_LINES {
             tail.pop_front();
         }
@@ -169,6 +171,23 @@ mod tests {
 
         let error = run(&bus, "p", "exit 3").await.unwrap_err();
         assert!(error.contains("code 3"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn live_output_is_masked_before_it_is_emitted() {
+        let (bus, sink) = bus();
+        run(&bus, "p", "echo //r/:_authToken=supersecret123")
+            .await
+            .unwrap();
+        let shown = sink
+            .take()
+            .into_iter()
+            .filter(|(name, _)| *name == "pilot://install_output")
+            .map(|(_, payload)| payload["line"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(shown.contains("[redacted]"), "{shown}");
+        assert!(!shown.contains("supersecret123"), "{shown}");
     }
 
     #[tokio::test]

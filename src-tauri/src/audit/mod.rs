@@ -328,6 +328,11 @@ fn secret_patterns() -> &'static [(Regex, &'static str)] {
             (r"\bsk-[A-Za-z0-9_-]{16,}", REDACTED),
             (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", REDACTED),
             (r"\bgh[pousr]_[A-Za-z0-9]{20,}", REDACTED),
+            (r"\bnpm_[A-Za-z0-9]{36}\b", REDACTED),
+            // `//registry/:_authToken=…` in an `.npmrc`
+            (r"(?i)(authtoken\s*[=:]\s*)\S+", "$1[redacted]"),
+            // A Docker `config.json` credential: `"auth": "<base64>"`
+            (r#"(?i)("auth"\s*:\s*)"[^"]+""#, r#"$1"[redacted]""#),
         ]
         .into_iter()
         .map(|(pattern, replacement)| (Regex::new(pattern).expect("valid regex"), replacement))
@@ -622,5 +627,23 @@ mod tests {
         assert_eq!(redacted["gh"], REDACTED);
         assert_eq!(redacted["note"], "password = [redacted]");
         assert_eq!(redacted["plain"], "nothing secret here");
+    }
+
+    #[test]
+    fn redacts_npm_and_docker_credentials_in_text() {
+        let npm = format!("npm_{}", "a1B2c3D4e5".repeat(4).get(..36).unwrap());
+        assert_eq!(
+            redact_text(&format!("publish with {npm} now")),
+            "publish with [redacted] now"
+        );
+        assert_eq!(
+            redact_text("//registry.npmjs.org/:_authToken=abc123"),
+            "//registry.npmjs.org/:_authToken=[redacted]"
+        );
+        assert_eq!(
+            redact_text(r#"  "auth": "dXNlcjpwYXNz","#),
+            r#"  "auth": "[redacted]","#
+        );
+        assert_eq!(redact_text("author: me"), "author: me");
     }
 }
