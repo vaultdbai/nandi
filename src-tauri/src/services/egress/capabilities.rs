@@ -42,6 +42,18 @@ pub struct AwsCapabilities {
     /// else the sign-in profile
     #[serde(default)]
     pub profile: Option<String>,
+    /// A role to assume with the profile's keys (`arn:aws:iam::…:role/…`)
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Keys-mode session length, 15 to 60 minutes
+    #[serde(default)]
+    pub session_minutes: Option<u32>,
+    /// Regions its calls may go to; empty means any
+    #[serde(default)]
+    pub regions: Vec<String>,
+    /// Whether keys mode may include changing actions
+    #[serde(default)]
+    pub allow_changes: bool,
 }
 
 /// How an agent reaches AWS.
@@ -107,6 +119,10 @@ impl From<&crate::services::domain::CapabilitySet> for Capabilities {
                     })
                     .collect(),
                 profile: aws.profile.clone(),
+                role: aws.role.clone(),
+                session_minutes: aws.session_minutes,
+                regions: aws.regions.clone(),
+                allow_changes: aws.allow_changes,
             }),
             network: NetworkCapabilities {
                 allow: set
@@ -155,6 +171,10 @@ impl Capabilities {
                 })
                 .collect(),
             profile: aws.profile,
+            role: aws.role,
+            session_minutes: aws.session_minutes,
+            regions: aws.regions,
+            allow_changes: aws.allow_changes,
         });
         let set = domain::CapabilitySet::new(domain::ToolPolicy::default(), vec![], network, aws)?;
         Ok(Self::from(&set))
@@ -239,30 +259,226 @@ impl Capabilities {
     /// An IAM session policy granting exactly the AWS grants, or `None` if
     /// there are none. Used to scope STS credentials.
     pub fn session_policy(&self) -> Option<String> {
+        self.build_session_policy(false)
+    }
+
+    /// The session policy for credentials that enter a container: without
+    /// `allow_changes`, only reading actions (see [`aws_action_kind`]).
+    pub fn container_session_policy(&self) -> Option<String> {
+        let read_only = !self.aws.as_ref()?.allow_changes;
+        self.build_session_policy(read_only)
+    }
+
+    fn build_session_policy(&self, read_only: bool) -> Option<String> {
         let aws = self.aws.as_ref()?;
-        let statements: Vec<Value> = aws
-            .services
-            .iter()
-            .filter(|grant| !grant.actions.is_empty())
-            .map(|grant| {
-                let mut actions: Vec<String> = grant
+        let mut statements: Vec<Value> = Vec::new();
+        for grant in aws.services.iter().filter(|g| !g.actions.is_empty()) {
+            let service = grant.service.to_ascii_lowercase();
+            let actions: Vec<String> = if read_only {
+                grant
                     .actions
                     .iter()
-                    .map(|action| iam_action(&grant.service, action))
+                    .flat_map(|action| read_only_actions(&service, action))
+                    .collect()
+            } else {
+                grant.actions.clone()
+            };
+            let resources = if grant.resources.is_empty() {
+                vec!["*".to_string()]
+            } else {
+                grant.resources.clone()
+            };
+            // Global and fixed-region calls carry no region of their own
+            let (global, regional) = if aws.regions.is_empty() {
+                (Vec::new(), actions)
+            } else {
+                split_global(&service, actions)
+            };
+            let mut push = |actions: Vec<String>, region_limited: bool| {
+                let mut names: Vec<String> = actions
+                    .iter()
+                    .map(|action| iam_action(&service, action))
                     .collect();
-                actions.sort();
-                actions.dedup();
-                let resources = if grant.resources.is_empty() {
-                    vec!["*".to_string()]
-                } else {
-                    grant.resources.clone()
-                };
-                json!({ "Effect": "Allow", "Action": actions, "Resource": resources })
-            })
-            .collect();
-        (!statements.is_empty())
-            .then(|| json!({ "Version": "2012-10-17", "Statement": statements }).to_string())
+                names.sort();
+                names.dedup();
+                if names.is_empty() {
+                    return;
+                }
+                let mut statement =
+                    json!({ "Effect": "Allow", "Action": names, "Resource": resources });
+                if region_limited && !aws.regions.is_empty() {
+                    statement["Condition"] =
+                        json!({ "StringEquals": { "aws:RequestedRegion": aws.regions } });
+                }
+                statements.push(statement);
+            };
+            push(regional, true);
+            push(global, false);
+        }
+        if statements.is_empty() {
+            return None;
+        }
+        if read_only {
+            // Reading actions that still hand out secrets or credentials
+            statements.push(json!({
+                "Effect": "Deny",
+                "Action": ALWAYS_CHANGE_DENY,
+                "Resource": "*"
+            }));
+        }
+        Some(json!({ "Version": "2012-10-17", "Statement": statements }).to_string())
     }
+
+    /// Drops what only the company can decide (`aws.profile`, `aws.role`):
+    /// an agent installed from a pack or the registry never brings its own.
+    pub fn without_company_identity(mut self) -> Self {
+        if let Some(aws) = &mut self.aws {
+            aws.profile = None;
+            aws.role = None;
+        }
+        self
+    }
+}
+
+/// Whether an AWS action only reads or can change things.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AwsActionKind {
+    Read,
+    Change,
+}
+
+/// Action-name prefixes that only read
+const READ_PREFIXES: [&str; 11] = [
+    "Describe", "Get", "List", "Head", "Lookup", "Search", "Scan", "Query", "BatchGet", "Select",
+    "Filter",
+];
+
+/// Reading actions that don't start with a reading prefix: `(service, action)`
+const READ_ACTIONS: [(&str, &str); 2] = [("logs", "StartQuery"), ("logs", "StopQuery")];
+
+/// Denied next to a read-only grant, so a wildcard like `ssm:Get*` can't
+/// reach them
+const ALWAYS_CHANGE_DENY: [&str; 7] = [
+    "sts:*",
+    "iam:*",
+    "kms:*",
+    "secretsmanager:GetSecretValue",
+    "ssm:GetParameter*",
+    "ecr:GetAuthorizationToken",
+    "cognito-identity:GetCredentialsForIdentity",
+];
+
+/// Services whose calls aren't tied to the region they're sent to
+const GLOBAL_SERVICES: [&str; 14] = [
+    "iam",
+    "sts",
+    "organizations",
+    "ce",
+    "cur",
+    "budgets",
+    "route53",
+    "route53domains",
+    "cloudfront",
+    "account",
+    "billing",
+    "pricing",
+    "support",
+    "health",
+];
+
+/// Whether `service:action` reads or changes. Pure and fail-closed:
+/// 1. Always a change: `sts:*`, `iam:*`, `kms:*`,
+///    `secretsmanager:GetSecretValue`, `ssm:GetParameter*`,
+///    `ecr:GetAuthorizationToken`, `cognito-identity:GetCredentialsForIdentity`,
+///    and anything with `Credentials` or `Token` in its name.
+/// 2. A read: a reading prefix (`Describe`, `Get`, `List`, `Head`, `Lookup`,
+///    `Search`, `Scan`, `Query`, `BatchGet`, `Select`, `Filter`) or an
+///    explicit reading action (`logs:StartQuery`, `logs:StopQuery`).
+/// 3. Everything else changes.
+pub fn aws_action_kind(service: &str, action: &str) -> AwsActionKind {
+    let (service, action) = (service.to_ascii_lowercase(), action.to_ascii_lowercase());
+    let always_change = matches!(service.as_str(), "sts" | "iam" | "kms")
+        || (service == "secretsmanager" && action == "getsecretvalue")
+        || (service == "ssm" && action.starts_with("getparameter"))
+        || (service == "ecr" && action == "getauthorizationtoken")
+        || (service == "cognito-identity" && action == "getcredentialsforidentity")
+        || action.contains("credentials")
+        || action.contains("token");
+    let reads = READ_PREFIXES
+        .iter()
+        .any(|prefix| action.starts_with(&prefix.to_ascii_lowercase()))
+        || READ_ACTIONS
+            .iter()
+            .any(|(s, a)| *s == service && a.to_ascii_lowercase() == action);
+    if reads && !always_change {
+        AwsActionKind::Read
+    } else {
+        AwsActionKind::Change
+    }
+}
+
+/// The part of a grant's `action` (a name, or a `*` pattern) that only
+/// reads. A pattern becomes reading patterns: `*` gives `Describe*`,
+/// `Get*`, `List*` and so on, and `Get*` stays as it is. A pattern that
+/// can't be narrowed this way (`*Instances`) gives nothing: it fails closed.
+fn read_only_actions(service: &str, action: &str) -> Vec<String> {
+    let Some(first_wildcard) = action.find(['*', '?']) else {
+        return (aws_action_kind(service, action) == AwsActionKind::Read)
+            .then(|| action.to_string())
+            .into_iter()
+            .collect();
+    };
+    if matches!(service, "sts" | "iam" | "kms") {
+        return Vec::new();
+    }
+    let literal = action[..first_wildcard].to_ascii_lowercase();
+    if READ_PREFIXES
+        .iter()
+        .any(|prefix| literal.starts_with(&prefix.to_ascii_lowercase()))
+    {
+        return vec![action.to_string()];
+    }
+    if &action[first_wildcard..] != "*" {
+        return Vec::new();
+    }
+    let mut names: Vec<String> = READ_PREFIXES
+        .iter()
+        .filter(|prefix| prefix.to_ascii_lowercase().starts_with(&literal))
+        .map(|prefix| format!("{prefix}*"))
+        .collect();
+    names.extend(
+        READ_ACTIONS
+            .iter()
+            .filter(|(s, a)| *s == service && a.to_ascii_lowercase().starts_with(&literal))
+            .map(|(_, a)| (*a).to_string()),
+    );
+    names
+}
+
+/// `(global, regional)`: the actions a region condition would break
+/// (every action of a global service, and `s3:ListAllMyBuckets`, which
+/// goes to one fixed endpoint) and the rest.
+fn split_global(service: &str, actions: Vec<String>) -> (Vec<String>, Vec<String>) {
+    if GLOBAL_SERVICES.contains(&service) {
+        return (actions, Vec::new());
+    }
+    if service != "s3" {
+        return (Vec::new(), actions);
+    }
+    const LIST_ALL: &str = "ListAllMyBuckets";
+    let reaches_list_all =
+        |action: &String| glob_match(&action.to_ascii_lowercase(), &LIST_ALL.to_ascii_lowercase());
+    let global: Vec<String> = actions
+        .iter()
+        .any(reaches_list_all)
+        .then(|| LIST_ALL.to_string())
+        .into_iter()
+        .collect();
+    let regional = actions
+        .into_iter()
+        .filter(|action| !action.eq_ignore_ascii_case(LIST_ALL))
+        .collect();
+    (global, regional)
 }
 
 /// The IAM action that authorizes an API action. Most share the name;
@@ -418,6 +634,267 @@ network:
             json!(["s3:GetObject", "s3:ListBucket"])
         );
         assert_eq!(statement["Resource"][1], "arn:aws:s3:::reports/*");
+    }
+
+    #[test]
+    fn role_minutes_and_regions_come_through_validated() {
+        let caps = parse(
+            r#"
+aws:
+  mode: proxy
+  role: " arn:aws:iam::123456789012:role/nandi-agents "
+  sessionMinutes: 30
+  regions: [US-East-1]
+  services:
+    - service: ec2
+      actions: ["Describe*"]
+"#,
+        );
+        let aws = caps.aws.as_ref().unwrap();
+        assert_eq!(
+            aws.role.as_deref(),
+            Some("arn:aws:iam::123456789012:role/nandi-agents")
+        );
+        assert_eq!(aws.session_minutes, Some(30));
+        assert_eq!(aws.regions, ["us-east-1"]);
+        assert!(!aws.allow_changes);
+
+        // The regions limit the session policy too
+        let policy: Value = serde_json::from_str(&caps.session_policy().unwrap()).unwrap();
+        assert_eq!(
+            policy["Statement"][0]["Condition"],
+            json!({ "StringEquals": { "aws:RequestedRegion": ["us-east-1"] } })
+        );
+        // Without regions there is no condition
+        let plain: Value = serde_json::from_str(&parse(SAMPLE).session_policy().unwrap()).unwrap();
+        assert!(plain["Statement"][0].get("Condition").is_none());
+
+        for bad in [
+            "role: not-an-arn",
+            "sessionMinutes: 90",
+            "regions: [nowhere]",
+        ] {
+            let yaml = format!(
+                "aws:
+  {bad}
+  services: []
+"
+            );
+            let parsed = serde_yaml::from_str::<Capabilities>(&yaml).unwrap();
+            assert!(parsed.validate().is_err(), "{bad}");
+        }
+    }
+
+    const MIXED: &str = r#"
+aws:
+  mode: sts
+  services:
+    - service: s3
+      actions: [GetObject, PutObject, ListObjects, DeleteObject]
+    - service: ec2
+      actions: ["*"]
+    - service: ssm
+      actions: ["Get*"]
+    - service: iam
+      actions: ["*"]
+    - service: logs
+      actions: [StartQuery, PutLogEvents]
+"#;
+
+    fn statements(policy: Option<String>) -> Vec<Value> {
+        let policy: Value = serde_json::from_str(&policy.unwrap()).unwrap();
+        policy["Statement"].as_array().unwrap().clone()
+    }
+
+    fn allowed(statements: &[Value]) -> Vec<String> {
+        statements
+            .iter()
+            .filter(|s| s["Effect"] == "Allow")
+            .flat_map(|s| s["Action"].as_array().unwrap().clone())
+            .map(|a| a.as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn keys_policy_without_allow_changes_has_no_change_actions() {
+        let caps = parse(MIXED);
+        let statements = statements(caps.container_session_policy());
+        let allowed = allowed(&statements);
+        // Reads stay
+        for read in ["s3:GetObject", "s3:ListBucket", "logs:StartQuery"] {
+            assert!(allowed.iter().any(|a| a == read), "{read} in {allowed:?}");
+        }
+        // The `*` grant becomes reading patterns only
+        for read in ["ec2:Describe*", "ec2:Get*", "ec2:List*"] {
+            assert!(allowed.iter().any(|a| a == read), "{read} in {allowed:?}");
+        }
+        // Changes and always-change services are gone
+        for change in [
+            "s3:PutObject",
+            "s3:DeleteObject",
+            "logs:PutLogEvents",
+            "ec2:*",
+        ] {
+            assert!(
+                !allowed.iter().any(|a| a == change),
+                "{change} in {allowed:?}"
+            );
+        }
+        assert!(
+            allowed.iter().all(|a| !a.starts_with("iam:")),
+            "{allowed:?}"
+        );
+        // Reading wildcards that reach secrets are denied
+        let deny = statements.last().unwrap();
+        assert_eq!(deny["Effect"], "Deny");
+        let denied = deny["Action"].as_array().unwrap();
+        assert!(denied.contains(&json!("ssm:GetParameter*")));
+        assert!(denied.contains(&json!("secretsmanager:GetSecretValue")));
+    }
+
+    #[test]
+    fn allow_changes_leaves_the_policy_unchanged() {
+        let caps = parse(&MIXED.replace(
+            "mode: sts",
+            "mode: sts
+  allowChanges: true",
+        ));
+        assert!(caps.aws.as_ref().unwrap().allow_changes);
+        assert_eq!(caps.container_session_policy(), caps.session_policy());
+        let allowed = allowed(&statements(caps.container_session_policy()));
+        assert!(allowed.iter().any(|a| a == "s3:PutObject"));
+        assert!(allowed.iter().any(|a| a == "ec2:*"));
+        // Without it, the same grants lose their changing actions
+        let reading = parse(SAMPLE);
+        assert!(reading.container_session_policy().unwrap().contains("Deny"));
+    }
+
+    #[test]
+    fn read_only_policy_is_none_when_nothing_reads() {
+        let caps = parse(
+            r#"
+aws:
+  mode: sts
+  services:
+    - service: s3
+      actions: [PutObject]
+"#,
+        );
+        assert!(caps.session_policy().is_some());
+        assert!(caps.container_session_policy().is_none());
+    }
+
+    #[test]
+    fn classifies_aws_actions() {
+        use AwsActionKind::{Change, Read};
+        for (service, action, kind) in [
+            ("ec2", "DescribeInstances", Read),
+            ("s3", "getobject", Read),
+            ("s3", "ListObjectsV2", Read),
+            ("dynamodb", "BatchGetItem", Read),
+            ("dynamodb", "Query", Read),
+            ("athena", "Select", Read),
+            ("logs", "StartQuery", Read),
+            ("logs", "StopQuery", Read),
+            ("ec2", "TerminateInstances", Change),
+            ("s3", "PutObject", Change),
+            ("batch", "UnknownVerb", Change),
+            ("sts", "GetCallerIdentity", Change),
+            ("iam", "ListUsers", Change),
+            ("kms", "Decrypt", Change),
+            ("secretsmanager", "GetSecretValue", Change),
+            ("secretsmanager", "ListSecrets", Read),
+            ("ssm", "GetParameters", Change),
+            ("ssm", "DescribeParameters", Read),
+            ("ecr", "GetAuthorizationToken", Change),
+            ("cognito-identity", "GetCredentialsForIdentity", Change),
+            ("s3", "GetSessionToken", Change),
+        ] {
+            assert_eq!(aws_action_kind(service, action), kind, "{service}:{action}");
+        }
+    }
+
+    #[test]
+    fn region_limits_skip_global_services() {
+        let caps = parse(
+            r#"
+aws:
+  mode: sts
+  allowChanges: true
+  regions: [eu-west-1]
+  services:
+    - service: ec2
+      actions: [DescribeInstances]
+    - service: ce
+      actions: [GetCostAndUsage]
+    - service: iam
+      actions: [GetRole]
+    - service: s3
+      actions: [ListAllMyBuckets, GetObject]
+"#,
+        );
+        let statements = statements(caps.session_policy());
+        let limited = |action: &str| -> Option<bool> {
+            statements
+                .iter()
+                .find(|s| {
+                    s["Action"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|a| a.as_str() == Some(action))
+                })
+                .map(|s| s.get("Condition").is_some())
+        };
+        assert_eq!(limited("ec2:DescribeInstances"), Some(true));
+        assert_eq!(limited("s3:GetObject"), Some(true));
+        assert_eq!(limited("ce:GetCostAndUsage"), Some(false));
+        assert_eq!(limited("iam:GetRole"), Some(false));
+        assert_eq!(limited("s3:ListAllMyBuckets"), Some(false));
+
+        // A wildcard that reaches ListAllMyBuckets gets it without the limit
+        let wild = parse(
+            r#"
+aws:
+  mode: sts
+  regions: [eu-west-1]
+  services:
+    - service: s3
+      actions: ["List*"]
+"#,
+        );
+        let statements = statements(wild.container_session_policy());
+        let global = statements
+            .iter()
+            .find(|s| s["Action"] == json!(["s3:ListAllMyBuckets"]))
+            .unwrap();
+        assert!(global.get("Condition").is_none());
+    }
+
+    #[test]
+    fn packs_bring_no_company_identity() {
+        let caps = parse(
+            r#"
+aws:
+  mode: proxy
+  profile: corp-prod
+  role: arn:aws:iam::123456789012:role/nandi-agents
+  regions: [us-east-1]
+  services:
+    - service: ec2
+      actions: [DescribeInstances]
+"#,
+        );
+        let stripped = caps.clone().without_company_identity();
+        let aws = stripped.aws.as_ref().unwrap();
+        assert_eq!((aws.profile.as_deref(), aws.role.as_deref()), (None, None));
+        // The rest of the grant stays
+        assert_eq!(aws.regions, ["us-east-1"]);
+        assert_eq!(aws.services, caps.aws.unwrap().services);
+        assert_eq!(
+            Capabilities::default().without_company_identity(),
+            Capabilities::default()
+        );
     }
 
     #[test]

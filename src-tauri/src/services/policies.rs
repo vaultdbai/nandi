@@ -321,6 +321,10 @@ fn aws(policy: &domain_caps::AwsPolicy) -> AwsCapabilities {
             })
             .collect(),
         profile: policy.profile.clone(),
+        role: policy.role.clone(),
+        session_minutes: policy.session_minutes,
+        regions: policy.regions.clone(),
+        allow_changes: policy.allow_changes,
     }
 }
 

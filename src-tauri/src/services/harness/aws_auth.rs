@@ -19,7 +19,7 @@
 //! environment or the egress layer. What the UI gets
 //! (`CredentialStatus`, `AwsProfile`, …) holds no key material.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -41,7 +41,7 @@ use super::detection::{self, DetectEnv};
 use super::gateway::GatewayAwsKeys;
 use crate::db::{now_ms, ts, Db};
 use crate::model::Timestamp;
-use crate::services::egress::credentials::{SignInFn, SignInKeys};
+use crate::services::egress::credentials::{AwsKeysError, SignInFn, SignInKeys};
 use crate::services::egress::model_proxy::{ModelUpstream, Secret, UpstreamAuth};
 use crate::services::egress::sigv4::AwsSigner;
 use crate::services::events::{self, EventBus, NandiEvent};
@@ -240,6 +240,9 @@ pub struct AwsAuthService {
     setups: Mutex<HashMap<String, setup::Setup>>,
     /// IAM Identity Center's sign-in and accounts (a fake in tests)
     sso: Arc<dyn setup::SsoDirectory>,
+    /// Profiles (`None`: the sign-in profile) whose current expiry
+    /// `aws://credentials_expired` has gone out for
+    expiry_announced: Mutex<HashSet<Option<String>>>,
 }
 
 fn not_empty(value: Option<&String>) -> Option<String> {
@@ -285,6 +288,7 @@ impl AwsAuthService {
             logins: Mutex::default(),
             setups: Mutex::default(),
             sso: setup::aws_sso(),
+            expiry_announced: Mutex::default(),
         }
     }
 
@@ -714,19 +718,45 @@ impl AwsAuthService {
     }
 
     /// The keys an agent's AWS calls start from: `profile`'s, else the
-    /// sign-in profile's (`AWS_PROFILE`, else the SDK's default chain)
-    pub async fn agent_keys(&self, profile: Option<String>) -> Result<SignInKeys, String> {
+    /// sign-in profile's (`AWS_PROFILE`, else the SDK's default chain).
+    /// A login that needs renewing is [`AwsKeysError::Expired`], and
+    /// `aws://credentials_expired` goes out once until a resolve succeeds.
+    pub async fn agent_keys(&self, profile: Option<String>) -> Result<SignInKeys, AwsKeysError> {
         let profile = self.profile_name(profile);
         match self.resolve(profile.as_deref(), None).await {
-            Ok(resolved) => Ok(SignInKeys {
-                access_key: resolved.credentials.access_key_id().to_string(),
-                secret_key: resolved.credentials.secret_access_key().to_string(),
-                session_token: resolved.credentials.session_token().map(str::to_string),
-                expires_at: resolved.credentials.expiry(),
-                region: resolved.region,
-            }),
-            Err(error) => Err(self.explain(profile, error).await),
+            Ok(resolved) => {
+                self.announced().remove(&profile);
+                Ok(SignInKeys {
+                    access_key: resolved.credentials.access_key_id().to_string(),
+                    secret_key: resolved.credentials.secret_access_key().to_string(),
+                    session_token: resolved.credentials.session_token().map(str::to_string),
+                    expires_at: resolved.credentials.expiry(),
+                    region: resolved.region,
+                })
+            }
+            Err(error) => {
+                let kind = self.kind_of(profile.as_deref()).await;
+                if !needs_login(kind, &error) {
+                    return Err(AwsKeysError::Other(error));
+                }
+                if self.announced().insert(profile.clone()) {
+                    events::emit(
+                        &self.bus,
+                        &AwsCredentialsExpired {
+                            profile,
+                            error: Some(error),
+                        },
+                    );
+                }
+                Err(AwsKeysError::Expired)
+            }
         }
+    }
+
+    fn announced(&self) -> std::sync::MutexGuard<'_, HashSet<Option<String>>> {
+        self.expiry_announced
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// A resolution error, with how to log in again when that fixes it
@@ -1137,6 +1167,51 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.contains("aws sso login --profile sso"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn expired_source_says_log_in_again_and_emits_once() {
+        use crate::services::egress::credentials::{
+            AwsIdentity, CredentialsManager, EXPIRED_MESSAGE,
+        };
+        use crate::services::secrets::Secrets;
+        let f = fixture(&[], None);
+        let service = Arc::new(f.service);
+
+        // The typed error, and one event however often it's asked
+        for _ in 0..2 {
+            assert_eq!(
+                service.agent_keys(Some("sso".into())).await.unwrap_err(),
+                AwsKeysError::Expired
+            );
+        }
+        let expired = |names: Vec<&str>| {
+            names
+                .iter()
+                .filter(|n| **n == super::super::AWS_CREDENTIALS_EXPIRED)
+                .count()
+        };
+        assert_eq!(expired(f.sink.names()), 1);
+
+        // Through the manager: one fixed message, no raw SDK text
+        let manager = CredentialsManager::new(Secrets::in_memory());
+        manager.set_sign_in(agent_sign_in(service.clone()));
+        let identity = AwsIdentity {
+            profile: Some("sso".into()),
+            role: Some("arn:aws:iam::123456789012:role/nandi-agents".into()),
+        };
+        let err = manager
+            .session("writer", &identity, "{}", 3600)
+            .await
+            .unwrap_err();
+        assert_eq!(err, EXPIRED_MESSAGE);
+        assert!(!err.contains("aws sso login"), "{err}");
+        assert_eq!(expired(f.sink.names()), 1, "still once");
+
+        // Another profile working doesn't re-arm this one's event
+        service.agent_keys(Some("keys".into())).await.unwrap();
+        service.agent_keys(Some("sso".into())).await.unwrap_err();
+        assert_eq!(expired(f.sink.names()), 1);
     }
 
     #[tokio::test]

@@ -5886,7 +5886,23 @@ export type AwsCapabilities = { mode?: AwsMode; services?: AwsServiceGrant[];
  * The AWS profile its calls run as; `None`: Settings' access key,
  * else the sign-in profile
  */
-profile?: string | null }
+profile?: string | null; 
+/**
+ * A role to assume with the profile's keys (`arn:aws:iam::…:role/…`)
+ */
+role?: string | null; 
+/**
+ * Keys-mode session length, 15 to 60 minutes
+ */
+sessionMinutes?: number | null; 
+/**
+ * Regions its calls may go to; empty means any
+ */
+regions?: string[]; 
+/**
+ * Whether keys mode may include changing actions
+ */
+allowChanges?: boolean }
 export type AwsCliInfo = { installed: boolean; version: string | null; path: string | null; 
 /**
  * SSO needs AWS CLI v2
