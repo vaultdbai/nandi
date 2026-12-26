@@ -36,7 +36,12 @@ enum Backend {
 }
 
 #[derive(Clone)]
-pub struct Secrets(Backend);
+pub struct Secrets(
+    Backend,
+    /// For tests: how many more `set`s work before one fails
+    #[cfg(test)]
+    Arc<Mutex<Option<usize>>>,
+);
 
 const OPEN_FAILED: &str = "Failed to open the system keychain";
 /// For tests: a stored value that reads as an error
@@ -88,15 +93,23 @@ fn fits(secret: &str) -> bool {
 }
 
 impl Secrets {
+    fn new(backend: Backend) -> Self {
+        Self(
+            backend,
+            #[cfg(test)]
+            Arc::default(),
+        )
+    }
+
     pub fn keychain(service: impl Into<String>) -> Self {
-        Self(Backend::Keychain {
+        Self::new(Backend::Keychain {
             service: service.into(),
         })
     }
 
     /// Secrets held only in this process, never in the keychain
     pub fn in_memory() -> Self {
-        Self(Backend::Memory(Arc::default()))
+        Self::new(Backend::Memory(Arc::default()))
     }
 
     // --- One credential each -------------------------------------------
@@ -211,7 +224,28 @@ impl Secrets {
         }
     }
 
+    /// For tests: `set` works `ok` more times, then fails (`None`: never)
+    #[cfg(test)]
+    pub fn fail_sets_after(&self, ok: Option<usize>) {
+        *self.1.lock().unwrap_or_else(|e| e.into_inner()) = ok;
+    }
+
+    #[cfg(test)]
+    fn injected_failure(&self) -> Result<(), String> {
+        let mut left = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        match *left {
+            Some(0) => Err("Couldn't save to the test keychain: injected failure".to_string()),
+            Some(n) => {
+                *left = Some(n - 1);
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
     pub fn set(&self, user: &str, secret: &str) -> Result<(), String> {
+        #[cfg(test)]
+        self.injected_failure()?;
         let before = self.stored_chunks(user);
         let after = if fits(secret) {
             self.raw_set(user, secret)?;

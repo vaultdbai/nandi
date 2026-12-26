@@ -82,6 +82,107 @@ async fn setting_up_seals_every_key_in_place_and_unlocks_the_box() {
     state.shutdown();
 }
 
+/// The words `finish_setup` asks for
+fn asked_words(phrase: &vault::SetupPhrase) -> Vec<String> {
+    phrase
+        .ask
+        .iter()
+        .map(|place| phrase.words[*place as usize - 1].clone())
+        .collect()
+}
+
+async fn assert_originals_readable(state: &AppState, names: &[&str]) {
+    for name in names {
+        let entry = keychain_entry(name);
+        assert_eq!(state.secrets().get(&entry).unwrap().as_deref(), Some(VALUE));
+        assert_eq!(state.secrets().get(&format!("{entry}:staging")).unwrap(), None);
+    }
+    assert!(!vault::status(state).await.unwrap().set_up);
+}
+
+#[tokio::test]
+async fn a_failure_halfway_through_sealing_leaves_every_original_readable() {
+    let state = state_with_agent();
+    key_from_before(&state, "github").await;
+    key_from_before(&state, "gitlab").await;
+    let phrase = vault::start_setup(&state, BOX_PASSWORD.into())
+        .await
+        .unwrap();
+
+    // The first staging write works, the second fails
+    state.secrets().fail_sets_after(Some(1));
+    let failed = vault::finish_setup(&state, asked_words(&phrase)).await;
+    assert!(failed.unwrap_err().contains("injected"));
+    state.secrets().fail_sets_after(None);
+    assert_originals_readable(&state, &["github", "gitlab"]).await;
+
+    // Starting again works
+    set_up(&state).await;
+    for name in ["github", "gitlab"] {
+        let sealed = state.secrets().get(&keychain_entry(name)).unwrap().unwrap();
+        assert!(sealed.starts_with("v1."), "{sealed}");
+    }
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_failed_header_write_leaves_every_original_readable() {
+    let state = state_with_agent();
+    key_from_before(&state, "github").await;
+    key_from_before(&state, "gitlab").await;
+    let phrase = vault::start_setup(&state, BOX_PASSWORD.into())
+        .await
+        .unwrap();
+    // Another header got in first: this set-up's header is refused
+    let other = crypto::VaultHeader::create(
+        BOX_PASSWORD,
+        crypto::KdfParams::current(),
+        &mut rand_core::OsRng,
+    )
+    .unwrap();
+    state
+        .db()
+        .call(move |conn| store::insert_header(conn, &other.header, 15, db::now_ms()))
+        .await
+        .unwrap();
+
+    let failed = vault::finish_setup(&state, asked_words(&phrase)).await;
+    assert!(failed.unwrap_err().contains("already set up"));
+    for name in ["github", "gitlab"] {
+        let entry = keychain_entry(name);
+        assert_eq!(state.secrets().get(&entry).unwrap().as_deref(), Some(VALUE));
+        assert_eq!(state.secrets().get(&format!("{entry}:staging")).unwrap(), None);
+    }
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn leftover_staging_entries_are_finished_or_cleared() {
+    let state = state_with_agent();
+    key_from_before(&state, "github").await;
+    let entry = keychain_entry("github");
+    let staging = format!("{entry}:staging");
+
+    // A crash before the header: the staged value was never committed
+    state.secrets().set(&staging, "v1.never-committed").unwrap();
+    vault::start_setup(&state, BOX_PASSWORD.into()).await.unwrap();
+    assert_eq!(state.secrets().get(&staging).unwrap(), None);
+    assert_eq!(state.secrets().get(&entry).unwrap().as_deref(), Some(VALUE));
+
+    // A crash after the header: the next unlock finishes the copy
+    set_up(&state).await;
+    state.secrets().set(&staging, "v1.committed").unwrap();
+    vault::open_with_password(&state, BOX_PASSWORD.into())
+        .await
+        .unwrap();
+    assert_eq!(state.secrets().get(&staging).unwrap(), None);
+    assert_eq!(
+        state.secrets().get(&entry).unwrap().as_deref(),
+        Some("v1.committed")
+    );
+    state.shutdown();
+}
+
 #[tokio::test]
 async fn setting_up_wants_a_strong_password_and_three_words_of_the_phrase() {
     let state = state_with_agent();

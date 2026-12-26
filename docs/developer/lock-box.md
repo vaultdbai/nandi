@@ -72,8 +72,9 @@ What still breaks it: a weak password, or malware on the computer while the box 
 ```text
 set up:    password (twice, the rule) ─▶ start_setup: box key + phrase, kept in memory
            the phrase shown once ─▶ 3 of its words back ─▶ finish_setup:
-             every key's plain value sealed in place (a failure puts them back)
-             ─▶ the header saved ─▶ the box unlocked
+             every key's value sealed into a `<entry>:staging` entry (a failure deletes them)
+             ─▶ the header saved (the commit) ─▶ staged values copied over the real entries
+             ─▶ the box unlocked
 unlock:    password ─▶ open_with_password ─▶ second_step::verify ─▶ keep_open
            for the unlock time (15 minutes, 1 to 240), then a timer drops the key
 lock:      Lock now, the time running out, and quitting (`AppState::shutdown`) drop it
@@ -81,7 +82,9 @@ forgot:    the phrase opens the box key ─▶ a new password wraps it ─▶ un
 lost both: Reset (typed `RESET`) deletes every key, password and the header
 ```
 
-`vault::open_with_password` returns the box key and keeps nothing; `vault::unlock` keeps it only after the second step. Setting up and the recovery phrase open the box without a second step: the person just made the box, or holds its 256-bit phrase.
+`vault::open_with_password` returns the box key and keeps nothing; `vault::unlock` keeps it only after the second step. A crash between the header and the copy leaves staging entries: the next set-up or unlock finishes the copy (header saved) or deletes them (no header), `vault::settle_staging`.
+
+Setting up and the recovery phrase open the box without a second step: the person just made the box, or holds its 256-bit phrase.
 
 ## The second step
 
@@ -178,7 +181,7 @@ The agent's system prompt lists the keys it may use (name and sites only, `lock_
 - `lock_box/tests.rs`: every rule at release time, each lock level (with a fake `SystemUnlock` and a clock that moves), relock, the record, the prompt. `add_key` sets the box up and unlocks it for 240 minutes first (`open_the_box`).
 - `domain/lock_box_vault.rs`: seal and open round trip, a wrong password or phrase, a changed byte, another entry's name or kind, a new password from the phrase, the password rule.
 - `domain/password_csv.rs`: Chrome, Edge, Firefox, Bitwarden and 1Password exports, skipped rows by line, a file without the columns.
-- `lock_box/vault_tests.rs`: set-up seals every key in place, the 3 words, nothing added or released while not set up or locked, the unlock time, quitting, recovery, reset, the CSV import (sealed, never in the record or the logs).
+- `lock_box/vault_tests.rs`: set-up seals every key (a failure halfway, or a refused header, leaves every original readable; leftover staging entries are finished or cleared), the 3 words, nothing added or released while not set up or locked, the unlock time, quitting, recovery, reset, the CSV import (sealed, never in the record or the logs).
 - `db/migrations_tests.rs`: `a_0_3_4_database_keeps_its_keys_and_waits_for_the_lock_box_to_be_set_up`.
 - `lock_box/second_step_tests.rs`: Windows Hello after the password, a declined or unavailable one with no fallback to the phone, the phone approving, declining or not answering, an unreachable phone, neither.
 - `own_devices/tests.rs`: `the_phone_approves_unlocking_the_lock_box_with_its_pin` (a real relay, a wrong PIN first).
