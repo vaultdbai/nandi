@@ -177,19 +177,31 @@ impl AgentRuntimes {
         let slot = self.slot(&skill.id);
         let mut current = slot.lock().await;
         if let Some(runtime) = current.as_ref() {
-            // Mounts are fixed when the container is created. A folder added
-            // since needs a new container, but never under a step still using
-            // this one: that step finishes, the next call restarts.
-            let in_use = Arc::strong_count(runtime) > 1;
-            if !container_is_stale(&runtime.mounts, &skill.folders, in_use) {
-                return Ok(runtime.clone());
-            }
-            log::info!(
-                "Agent '{}' shared folders changed; restarting its container",
-                skill.id
-            );
+            return Ok(runtime.clone());
         }
         self.replace(&mut current, skill).await
+    }
+
+    /// Before a run starts: drops the agent's container if it was made
+    /// without the folders the agent has now (mounts are fixed at creation),
+    /// so the first tool call starts one with them. `other_run_live`: the
+    /// agent has another run going, which keeps its container as it is.
+    pub async fn refresh_folders(&self, skill: &SkillConfig, other_run_live: bool) {
+        let slot = self.slot(&skill.id);
+        let mut current = slot.lock().await;
+        let stale = current
+            .as_ref()
+            .is_some_and(|r| container_is_stale(&r.mounts, &skill.folders, other_run_live));
+        if !stale {
+            return;
+        }
+        log::info!(
+            "Agent '{}' shared folders changed; replacing its container",
+            skill.id
+        );
+        let old = current.take();
+        drop(current);
+        self.teardown(&skill.id, old).await;
     }
 
     /// Replaces any running runtime with a fresh one.
@@ -313,13 +325,14 @@ impl AgentRuntimes {
 }
 
 /// Whether a container made with `created_with` must be replaced for the
-/// agent's current shared folders. Never while a step uses it.
-fn container_is_stale(
+/// agent's current shared folders. Never while another run of the agent
+/// is live.
+pub(crate) fn container_is_stale(
     created_with: &[runtime::FolderMount],
     folders: &[crate::services::connectors::folders::SharedFolder],
-    in_use: bool,
+    other_run_live: bool,
 ) -> bool {
-    !in_use && runtime::mounts_differ(created_with, &runtime::folder_mounts(folders))
+    !other_run_live && runtime::mounts_differ(created_with, &runtime::folder_mounts(folders))
 }
 
 async fn start(
@@ -389,7 +402,7 @@ mod tests {
         // A folder added after it was created: replace it
         let both = [docs.clone(), notes.clone()];
         assert!(container_is_stale(&made_with, &both, false));
-        // ...but not under a step that is using it
+        // ...but not while another run of the agent is live
         assert!(!container_is_stale(&made_with, &both, true));
         // A folder removed, or its access changed
         let both_made = runtime::folder_mounts(&both);
