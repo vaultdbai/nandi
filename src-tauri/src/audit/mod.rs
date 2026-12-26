@@ -330,7 +330,13 @@ fn secret_patterns() -> &'static [(Regex, &'static str)] {
             (r"\bgh[pousr]_[A-Za-z0-9]{20,}", REDACTED),
             (r"\bnpm_[A-Za-z0-9]{36}\b", REDACTED),
             // `//registry/:_authToken=…` in an `.npmrc`
-            (r"(?i)(authtoken\s*[=:]\s*)\S+", "$1[redacted]"),
+            (r"(?i)(authtoken[ \t]*[=:][ \t]*)\S+", "$1[redacted]"),
+            // `_auth=` and `_password=` in an `.npmrc` (`\bpassword` misses
+            // the underscore)
+            (r"(?i)(\b_auth[ \t]*=[ \t]*)\S+", "$1[redacted]"),
+            (r"(?i)(_password[ \t]*=[ \t]*)\S+", "$1[redacted]"),
+            // A Docker `config.json` `"identitytoken": "…"`
+            (r#"(?i)("identitytoken"\s*:\s*)"[^"]+""#, r#"$1"[redacted]""#),
             // A Docker `config.json` credential: `"auth": "<base64>"`
             (r#"(?i)("auth"\s*:\s*)"[^"]+""#, r#"$1"[redacted]""#),
         ]
@@ -645,5 +651,40 @@ mod tests {
             r#"  "auth": "[redacted]","#
         );
         assert_eq!(redact_text("author: me"), "author: me");
+    }
+
+    #[test]
+    fn redacts_npmrc_auth_password_and_docker_identity_token() {
+        assert_eq!(
+            redact_text("//registry.npmjs.org/:_auth=dXNlcjpwYXNz"),
+            "//registry.npmjs.org/:_auth=[redacted]"
+        );
+        assert_eq!(redact_text("_password=aHVudGVyMg=="), "_password=[redacted]");
+        assert_eq!(
+            redact_text(r#"{"identitytoken": "abc123"}"#),
+            r#"{"identitytoken": "[redacted]"}"#
+        );
+    }
+
+    #[test]
+    fn authtoken_redaction_stays_on_its_line() {
+        assert_eq!(
+            redact_text("_authToken=abc123\nnext line"),
+            "_authToken=[redacted]\nnext line"
+        );
+        assert_eq!(redact_text("authToken\nsecond"), "authToken\nsecond");
+    }
+
+    #[test]
+    fn leaves_lookalikes_alone() {
+        for text in [
+            r#""auths": {}"#,
+            r#""authority": "x""#,
+            "npm_config_prefix=/usr",
+            "authToken",
+            "_authority=x",
+        ] {
+            assert_eq!(redact_text(text), text);
+        }
     }
 }
