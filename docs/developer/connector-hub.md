@@ -92,6 +92,14 @@ POST initialize without a token ─▶ 401 WWW-Authenticate resource_metadata="�
 - The token is at `nandi.connector.<id>.oauth`, the registration at `….oauth-client`, both in the keyring. `secret_refs.oauth` points at the token.
 - An HTTP server's MCP client runs in Nandi on the host and sends the token itself; `mcp_oauth::access_token` refreshes it there. No container holds it: agents reach the tools only through Nandi's tool calls, so no egress injection is needed.
 - A server without dynamic client registration says so ("Nandi can't sign in to it yet").
+- The host sends tokens and secret headers, so every remote address goes through `connectors/remote.rs` `RemoteGuard::CHECKED`: `https://` only, the name resolved and every address checked (`domain/net_guard.rs`), the client pinned to the checked addresses and following no redirects. What each address may reach (`Reach`), mirroring egress (a person's choice may reach their network, untrusted input may not):
+
+  | Address                                                                                    | This computer, link-local and cloud metadata, multicast, reserved | Private network (RFC 1918, CGNAT, unique-local) |
+  | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ----------------------------------------------- |
+  | The server the person saved (`plan_url` at save, `McpConnector::connect`)                  | never                                                             | allowed                                         |
+  | An address a server's answer names (`resource_metadata`, issuer, endpoints, token refresh) | never                                                             | only on the saved server's own host             |
+
+  Only the loopback redirect listener (`127.0.0.1:<port>`) is local. Token refresh posts to the stored `token_url` through the same check (`oauth::fresh_access_token_with`). Tests reach their `http://127.0.0.1` servers through `RemoteGuard::TEST_LOOPBACK`, which exists only in test builds.
 
 ### Library list
 

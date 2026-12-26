@@ -123,10 +123,13 @@ async fn discovery_finds_the_server_and_registers_nandi() {
     let router = auth_server(base.clone(), seen.clone(), true);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-    let registration =
-        discover_and_register(&format!("{base}/mcp"), "http://127.0.0.1:5555/callback")
-            .await
-            .unwrap();
+    let registration = discover_and_register_with(
+        RemoteGuard::TEST_LOOPBACK,
+        &format!("{base}/mcp"),
+        "http://127.0.0.1:5555/callback",
+    )
+    .await
+    .unwrap();
     assert_eq!(registration.client_id, "nandi-client-1");
     assert_eq!(registration.token_url, format!("{base}/token"));
     assert_eq!(registration.scopes, ["tickets:read", "offline"]);
@@ -144,11 +147,169 @@ async fn a_server_without_registration_says_so() {
     let (listener, base) = listen().await;
     let router = auth_server(base.clone(), Arc::default(), false);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let err = discover_and_register(&format!("{base}/mcp"), "http://127.0.0.1:1/callback")
+    let err = discover_and_register_with(
+        RemoteGuard::TEST_LOOPBACK,
+        &format!("{base}/mcp"),
+        "http://127.0.0.1:1/callback",
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(err.contains("register"), "{err}");
+}
+
+async fn serve(router: Router) -> String {
+    let (listener, base) = listen().await;
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    base
+}
+
+async fn discover(guard: RemoteGuard, server: &str) -> String {
+    discover_and_register_with(guard, server, "http://127.0.0.1:1/callback")
         .await
         .err()
-        .unwrap();
-    assert!(err.contains("register"), "{err}");
+        .unwrap()
+}
+
+#[tokio::test]
+async fn discovery_never_reaches_metadata_this_computer_or_plain_http() {
+    // Refused before anything is sent: no server listens at these
+    for server in [
+        "http://mcp.example.com/mcp",
+        "http://10.0.0.5/mcp",
+        "https://169.254.169.254/mcp",
+        "https://[fe80::1]/mcp",
+        "https://[::ffff:127.0.0.1]/mcp",
+        "https://localhost/mcp",
+    ] {
+        let err = discover(RemoteGuard::CHECKED, server).await;
+        assert!(
+            err.contains("https://")
+                || err.contains("cloud metadata")
+                || err.contains("this computer"),
+            "{server}: {err}"
+        );
+    }
+    // A test server on loopback http passes only the test guard
+    let base = serve(auth_server(String::new(), Arc::default(), true)).await;
+    let err = discover(RemoteGuard::CHECKED, &format!("{base}/mcp")).await;
+    assert!(err.contains("https://"), "{err}");
+}
+
+/// An MCP server whose 401 names `prm` (if any) and whose authorization
+/// server metadata is `doc`
+fn pointing_server(prm: Option<&str>, doc: Value) -> Router {
+    let challenge = match prm {
+        Some(prm) => format!(r#"Bearer resource_metadata="{prm}""#),
+        None => "Bearer".to_string(),
+    };
+    Router::new()
+        .route(
+            "/mcp",
+            post(move || {
+                let challenge = challenge.clone();
+                async move {
+                    let mut headers = HeaderMap::new();
+                    headers.insert("www-authenticate", challenge.parse().unwrap());
+                    (StatusCode::UNAUTHORIZED, headers).into_response()
+                }
+            }),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(move || {
+                let doc = doc.clone();
+                async move { Json(doc) }
+            }),
+        )
+}
+
+#[tokio::test]
+async fn a_401_pointing_at_cloud_metadata_is_refused() {
+    let base = serve(pointing_server(
+        Some("https://169.254.169.254/latest/meta-data/iam"),
+        json!({}),
+    ))
+    .await;
+    let err = discover(RemoteGuard::TEST_LOOPBACK, &format!("{base}/mcp")).await;
+    assert!(err.contains("point to"), "{err}");
+    assert!(err.contains("cloud metadata"), "{err}");
+}
+
+#[tokio::test]
+async fn a_401_pointing_at_another_private_host_is_refused() {
+    // The server is 127.0.0.1: a private address on another host is the
+    // server's word, not the person's choice
+    let base = serve(pointing_server(
+        Some("https://10.0.0.5/.well-known/oauth-protected-resource"),
+        json!({}),
+    ))
+    .await;
+    let err = discover(RemoteGuard::TEST_LOOPBACK, &format!("{base}/mcp")).await;
+    assert!(err.contains("point to"), "{err}");
+    assert!(err.contains("private network"), "{err}");
+}
+
+#[tokio::test]
+async fn sign_in_endpoints_inside_the_network_are_refused() {
+    let endpoints = [
+        ("authorization_endpoint", "https://10.0.0.5/authorize"),
+        ("token_endpoint", "http://localhost:8080/token"),
+        ("registration_endpoint", "https://[fe80::1]/register"),
+        ("token_endpoint", "http://auth.example.com/token"),
+    ];
+    for (field, bad) in endpoints {
+        let mut doc = json!({
+            "authorization_endpoint": "https://93.184.216.34/authorize",
+            "token_endpoint": "https://93.184.216.34/token",
+            "registration_endpoint": "https://93.184.216.34/register",
+            "code_challenge_methods_supported": ["S256"],
+        });
+        doc[field] = json!(bad);
+        // No resource metadata: the server's own origin is the issuer
+        let base = serve(pointing_server(None, doc)).await;
+        let err = discover(RemoteGuard::TEST_LOOPBACK, &format!("{base}/mcp")).await;
+        assert!(err.contains("can't be used"), "{field} {bad}: {err}");
+        assert!(err.contains(bad), "{field} {bad}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn discovery_follows_no_redirect() {
+    let hits = Arc::new(Mutex::new(0));
+    let counted = hits.clone();
+    let trap = serve(Router::new().route(
+        "/prm",
+        get(move || {
+            *counted.lock().unwrap() += 1;
+            async { Json(json!({"authorization_servers": []})) }
+        }),
+    ))
+    .await;
+    // Its resource metadata redirects elsewhere, as an https server
+    // redirecting to http or to an internal address would
+    let base = serve(
+        Router::new()
+            .route(
+                "/mcp",
+                post(|| async {
+                    let mut headers = HeaderMap::new();
+                    headers.insert("www-authenticate", "Bearer".parse().unwrap());
+                    (StatusCode::UNAUTHORIZED, headers).into_response()
+                }),
+            )
+            .route(
+                "/.well-known/oauth-protected-resource/mcp",
+                get(move || {
+                    let to = format!("{trap}/prm");
+                    async move { axum::response::Redirect::temporary(&to) }
+                }),
+            ),
+    )
+    .await;
+    let err = discover(RemoteGuard::TEST_LOOPBACK, &format!("{base}/mcp")).await;
+    assert!(err.contains("publishes no sign-in details"), "{err}");
+    assert_eq!(*hits.lock().unwrap(), 0, "the redirect was followed");
 }
 
 #[tokio::test]
@@ -186,7 +347,9 @@ async fn the_token_refreshes_on_the_host_for_the_server_as_resource() {
         .unwrap();
     assert!(signed_in("tickets", &secrets));
     assert_eq!(
-        access_token("tickets", &secrets).await.unwrap(),
+        access_token_with(RemoteGuard::TEST_LOOPBACK, "tickets", &secrets)
+            .await
+            .unwrap(),
         "fresh-access"
     );
     let form = seen.lock().unwrap()[0].clone();
@@ -194,6 +357,70 @@ async fn the_token_refreshes_on_the_host_for_the_server_as_resource() {
     assert_eq!(form["resource"], format!("{base}/mcp"), "RFC 8707 resource");
     forget("tickets", &secrets).unwrap();
     assert!(!signed_in("tickets", &secrets));
+}
+
+#[tokio::test]
+async fn a_refresh_never_goes_to_cloud_metadata() {
+    // A stored token address is checked again before the refresh token is
+    // sent: no request reaches it
+    let secrets = Secrets::in_memory();
+    let registration = Registration {
+        authorize_url: "https://mcp.example.com/authorize".into(),
+        token_url: "https://169.254.169.254/token".into(),
+        client_id: "nandi-client-1".into(),
+        client_secret: None,
+        scopes: vec![],
+        resource: "https://93.184.216.34/mcp".into(),
+    };
+    secrets
+        .set(
+            &client_entry("tickets"),
+            &serde_json::to_string(&registration).unwrap(),
+        )
+        .unwrap();
+    secrets
+        .set(
+            &oauth_entry("tickets"),
+            &json!({"access_token": "old", "refresh_token": "r1", "expires_at": 1}).to_string(),
+        )
+        .unwrap();
+    match access_token("tickets", &secrets).await {
+        Err(TokenError::NeedsSignIn(reason)) => {
+            assert!(reason.contains("cloud metadata"), "{reason}")
+        }
+        other => panic!("{:?}", other.map(|_| "a token")),
+    }
+}
+
+#[tokio::test]
+async fn a_valid_token_is_used_without_reaching_the_token_address() {
+    // Nothing is resolved or checked until a refresh is due: a token
+    // address that would be refused doesn't stop a valid token
+    let secrets = Secrets::in_memory();
+    let registration = Registration {
+        authorize_url: "https://mcp.example.com/authorize".into(),
+        token_url: "https://169.254.169.254/token".into(),
+        client_id: "nandi-client-1".into(),
+        client_secret: None,
+        scopes: vec![],
+        resource: "https://93.184.216.34/mcp".into(),
+    };
+    secrets
+        .set(
+            &client_entry("tickets"),
+            &serde_json::to_string(&registration).unwrap(),
+        )
+        .unwrap();
+    secrets
+        .set(
+            &oauth_entry("tickets"),
+            &json!({"access_token": "still-good", "refresh_token": "r1"}).to_string(),
+        )
+        .unwrap();
+    assert_eq!(
+        access_token("tickets", &secrets).await.unwrap(),
+        "still-good"
+    );
 }
 
 #[test]

@@ -15,8 +15,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::remote::RemoteGuard;
 use crate::services::auth::oauth::{self, LoopbackRedirect, OAuthProvider, TokenError};
 use crate::services::domain::connector_package::oauth_entry;
+use crate::services::domain::net_guard::{self, Reach};
 use crate::services::secrets::Secrets;
 
 /// The keyring entry of the client Nandi registered with the server
@@ -62,11 +64,34 @@ impl Registration {
 /// A usable access token for connector `id`: the stored one while it's
 /// valid, else one renewed with the refresh token. Runs on the host only
 pub async fn access_token(id: &str, secrets: &Secrets) -> Result<String, TokenError> {
+    access_token_with(RemoteGuard::CHECKED, id, secrets).await
+}
+
+/// The refresh goes to the stored token address through `guard`, as
+/// discovery did: pinned to its checked addresses, no redirects
+async fn access_token_with(
+    guard: RemoteGuard,
+    id: &str,
+    secrets: &Secrets,
+) -> Result<String, TokenError> {
     let registration = load(id, secrets).ok_or_else(|| {
         TokenError::NeedsSignIn("Not signed in: sign in from Library › Connectors".into())
     })?;
+    let entry = oauth_entry(id);
+    // A valid token needs no network: the token address is checked only
+    // when it's reached
+    if let Some(token) = oauth::stored_access_token(&entry, secrets) {
+        return Ok(token);
+    }
     let provider = registration.provider(id, LoopbackRedirect::CALLBACK);
-    oauth::fresh_access_token(&oauth_entry(id), &provider, secrets).await
+    let sites = SignInSites::new(guard, &registration.resource)
+        .await
+        .map_err(TokenError::Unavailable)?;
+    let http = sites
+        .client(&registration.token_url)
+        .await
+        .map_err(|e| TokenError::NeedsSignIn(format!("The sign-in can't be renewed: {e}")))?;
+    oauth::fresh_access_token_with(&entry, &provider, secrets, &http).await
 }
 
 fn load(id: &str, secrets: &Secrets) -> Option<Registration> {
@@ -197,33 +222,67 @@ struct RegisteredClient {
     client_secret: Option<String>,
 }
 
-fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .user_agent(concat!("nandi/", env!("CARGO_PKG_VERSION")))
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())
+/// The addresses one sign-in reaches: the server the person chose, which
+/// may be on their private network, and the addresses its answers name,
+/// which may be private only on the server's own host (`remote.rs`)
+struct SignInSites {
+    guard: RemoteGuard,
+    server: reqwest::Url,
 }
 
-async fn get_json<T: serde::de::DeserializeOwned>(http: &reqwest::Client, url: &str) -> Option<T> {
-    let response = http
-        .get(url)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .await
-        .ok()?;
-    if !response.status().is_success() {
-        return None;
+impl SignInSites {
+    async fn new(guard: RemoteGuard, server: &str) -> Result<Self, String> {
+        let (server, _) = guard.check(server, Reach::PrivateNetwork).await?;
+        Ok(Self { guard, server })
     }
-    response.json().await.ok()
+
+    fn reach(&self, url: &str) -> Reach {
+        net_guard::answer_reach(&self.server, url)
+    }
+
+    async fn check(&self, url: &str) -> Result<(), String> {
+        self.guard.check(url, self.reach(url)).await.map(|_| ())
+    }
+
+    /// A client for `url` once it passes: pinned to its checked addresses
+    /// and following no redirects
+    async fn client(&self, url: &str) -> Result<reqwest::Client, String> {
+        self.guard
+            .builder(url, self.reach(url))
+            .await?
+            .user_agent(concat!("nandi/", env!("CARGO_PKG_VERSION")))
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .map_err(|e| e.to_string())
+    }
+
+    /// `url`'s JSON, or `None` when it isn't there. A redirect counts as
+    /// not there
+    async fn get_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> Option<T> {
+        let response = self
+            .client(url)
+            .await
+            .ok()?
+            .get(url)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.json().await.ok()
+    }
 }
 
 /// Asks the MCP server without a token: its 401 says where to sign in
 async fn challenge(
-    http: &reqwest::Client,
+    sites: &SignInSites,
     server: &str,
 ) -> Result<(Option<String>, Option<String>), String> {
-    let response = http
+    let response = sites
+        .client(server)
+        .await?
         .post(server)
         .header(
             reqwest::header::ACCEPT,
@@ -257,15 +316,33 @@ pub async fn discover_and_register(
     server: &str,
     redirect_uri: &str,
 ) -> Result<Registration, String> {
-    let http = client()?;
-    let server_url =
-        reqwest::Url::parse(server).map_err(|_| format!("'{server}' isn't an address"))?;
-    let (named, challenge_scope) = challenge(&http, server).await?;
+    discover_and_register_with(RemoteGuard::CHECKED, server, redirect_uri).await
+}
+
+/// Every address discovery reaches or hands on (the server, its resource
+/// metadata, the authorization server and its endpoints) passes `guard`:
+/// the server within the person's private network, what its answers name
+/// on the internet unless it's the server's own host
+async fn discover_and_register_with(
+    guard: RemoteGuard,
+    server: &str,
+    redirect_uri: &str,
+) -> Result<Registration, String> {
+    let sites = SignInSites::new(guard, server).await?;
+    let server_url = sites.server.clone();
+    let (named, challenge_scope) = challenge(&sites, server).await?;
+    // The 401 is the server's word: where it points must pass too
+    if let Some(named) = &named {
+        sites
+            .check(named)
+            .await
+            .map_err(|e| format!("The server's sign-in details point to {named}: {e}"))?;
+    }
     let mut candidates: Vec<String> = named.into_iter().collect();
     candidates.extend(resource_metadata_urls(&server_url));
     let mut resource: Option<ResourceMetadata> = None;
     for url in &candidates {
-        if let Some(found) = get_json::<ResourceMetadata>(&http, url).await {
+        if let Some(found) = sites.get_json::<ResourceMetadata>(url).await {
             resource = Some(found);
             break;
         }
@@ -276,9 +353,13 @@ pub async fn discover_and_register(
         .as_ref()
         .and_then(|r| r.authorization_servers.first().cloned())
         .unwrap_or_else(|| server_url.origin().ascii_serialization());
+    sites
+        .check(&issuer)
+        .await
+        .map_err(|e| format!("The sign-in server {issuer} can't be used: {e}"))?;
     let mut metadata = None;
     for url in metadata_urls(&issuer) {
-        if let Some(found) = get_json::<ServerMetadata>(&http, &url).await {
+        if let Some(found) = sites.get_json::<ServerMetadata>(&url).await {
             metadata = Some(found);
             break;
         }
@@ -302,22 +383,22 @@ pub async fn discover_and_register(
     let token_url = metadata
         .token_endpoint
         .ok_or("The server's sign-in has no token endpoint")?;
-    for endpoint in [&authorize_url, &token_url] {
-        let ok = reqwest::Url::parse(endpoint).is_ok_and(|u| {
-            u.scheme() == "https" || matches!(u.host_str(), Some("127.0.0.1" | "localhost"))
-        });
-        if !ok {
-            return Err(format!("The sign-in address {endpoint} isn't https"));
-        }
-    }
     let registration_endpoint = metadata.registration_endpoint.ok_or(
         "The server doesn't let apps register themselves (dynamic client registration), so Nandi can't sign in to it yet",
     )?;
+    for endpoint in [&authorize_url, &token_url, &registration_endpoint] {
+        sites
+            .check(endpoint)
+            .await
+            .map_err(|e| format!("The sign-in address {endpoint} can't be used: {e}"))?;
+    }
     let scopes: Vec<String> = match challenge_scope {
         Some(scope) => scope.split_whitespace().map(str::to_string).collect(),
         None => resource.map(|r| r.scopes_supported).unwrap_or_default(),
     };
-    let response = http
+    let response = sites
+        .client(&registration_endpoint)
+        .await?
         .post(&registration_endpoint)
         .json(&serde_json::json!({
             "client_name": "Nandi",
@@ -361,13 +442,20 @@ pub async fn start(
     let port = free_port().await?;
     let redirect = LoopbackRedirect::CALLBACK.on_port(port);
     let registration = discover_and_register(server, &redirect.uri(port)).await?;
+    // The browser's code goes to the token address discovery checked:
+    // pinned to its checked addresses, no redirects
+    let http = SignInSites::new(RemoteGuard::CHECKED, server)
+        .await?
+        .client(&registration.token_url)
+        .await?;
     let json = serde_json::to_string(&registration).map_err(|e| e.to_string())?;
     secrets.set(&client_entry(id), &json)?;
     flows
-        .start(
+        .start_with(
             &oauth_entry(id),
             registration.provider(id, redirect),
             secrets.clone(),
+            http,
         )
         .await
 }
