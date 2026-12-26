@@ -283,8 +283,8 @@ fn cost_window(
     today: chrono::NaiveDate,
 ) -> Result<(chrono::NaiveDate, chrono::NaiveDate), String> {
     let end = date_arg(args, "end")?.unwrap_or(today);
-    let start = date_arg(args, "start")?
-        .unwrap_or_else(|| end - chrono::Duration::days(DEFAULT_COST_DAYS));
+    let start =
+        date_arg(args, "start")?.unwrap_or_else(|| end - chrono::Duration::days(DEFAULT_COST_DAYS));
     if start >= end {
         return Err("'start' must be before 'end'".into());
     }
@@ -1648,7 +1648,10 @@ mod tests {
             json!({"granularity": "HOURLY"}),
         ];
         for args in bad {
-            assert!(aws.call_tool("cost_summary", &args).await.is_err(), "{args}");
+            assert!(
+                aws.call_tool("cost_summary", &args).await.is_err(),
+                "{args}"
+            );
         }
         assert!(fake.calls().is_empty());
         let day = |s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
@@ -1754,7 +1757,10 @@ mod tests {
             let changes = changing.contains(&tool.name.as_str());
             assert_eq!(tool.sensitive, changes, "{}", tool.name);
         }
-        let names: Vec<_> = AwsConnector::tool_defs().into_iter().map(|t| t.name).collect();
+        let names: Vec<_> = AwsConnector::tool_defs()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
         for new in [
             "s3_list",
             "cost_summary",
