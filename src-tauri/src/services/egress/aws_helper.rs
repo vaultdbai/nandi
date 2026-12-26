@@ -1,5 +1,13 @@
-//! What a keys-mode agent's container gets instead of AWS keys: a generated
-//! AWS config and the helper it names as `credential_process`.
+//! What an agent's container gets instead of AWS keys: generated AWS configs
+//! and, for keys mode, the helper the config names as `credential_process`.
+//!
+//! | Mode  | Config ([`CONFIG_FILE`] / [`PROXY_CONFIG_FILE`]) | Keys in the container                       |
+//! | ----- | ------------------------------------------------ | ------------------------------------------- |
+//! | keys  | `credential_process` runs the helper              | none; short-lived ones fetched as needed    |
+//! | proxy | `endpoint_url` is Nandi's AWS endpoint            | placeholders that only name the agent's token |
+//!
+//! Proxy mode's region comes from `AWS_REGION`, so one config serves every
+//! agent.
 //!
 //! The host writes the config and the helper ([`install`]) to one folder,
 //! `~/.nandi/local/aws-helper/`, and binds it read-only at [`MOUNT`]. The
@@ -16,17 +24,22 @@
 
 use std::path::{Path, PathBuf};
 
+use super::aws_sigv4_proxy::ROUTE;
+use super::relay::{RELAY_HOST, RELAY_PORT};
 use crate::services::repos::fs_atomic::write_if_changed;
 use crate::utils::nandi_config;
 
 /// Where the folder appears in the container
 pub const MOUNT: &str = "/agent/aws";
-/// The config file the SDK reads (`AWS_CONFIG_FILE`)
+/// The config file a keys-mode container's SDK reads (`AWS_CONFIG_FILE`)
 pub const CONFIG_FILE: &str = "/agent/aws/config";
+/// The config file a proxy-mode container's SDK reads
+pub const PROXY_CONFIG_FILE: &str = "/agent/aws/proxy-config";
 
 const LAUNCHER_NAME: &str = "nandi-aws-creds";
 const SCRIPT_NAME: &str = "nandi-aws-creds.py";
 const CONFIG_NAME: &str = "config";
+const PROXY_CONFIG_NAME: &str = "proxy-config";
 const LAUNCHER: &str = include_str!("../../../../runtimes/nandi-aws-creds/nandi-aws-creds");
 const SCRIPT: &str = include_str!("../../../../runtimes/nandi-aws-creds/nandi-aws-creds.py");
 
@@ -50,7 +63,37 @@ pub fn container_config_text() -> String {
     )
 }
 
-/// Writes the helper and the config to `dir`, each only when it changed.
+/// Nandi's AWS endpoint as a container reaches it, through the relay:
+/// `http://nandi-egress:11435/aws/sigv4` (`aws_sigv4_proxy`)
+pub fn endpoint_url() -> String {
+    format!("http://{RELAY_HOST}:{RELAY_PORT}{ROUTE}")
+}
+
+/// The AWS config for a proxy-mode container: every call goes to Nandi's
+/// endpoint. S3 addresses buckets in the path (the endpoint has one host),
+/// and sends whole bodies: no checksum trailers or multipart uploads, which
+/// the endpoint doesn't take.
+pub fn proxy_config_text() -> String {
+    let endpoint = endpoint_url();
+    format!(
+        "# Written by Nandi for this agent. Don't edit: it is rewritten at each start.\n\
+         # The AWS keys in this container are placeholders: they only tell Nandi which\n\
+         # agent signed a call. Nandi checks each call against this agent's AWS\n\
+         # settings, asks the person before changes, and signs it again with\n\
+         # short-lived keys. The region is AWS_REGION.\n\
+         [default]\n\
+         endpoint_url = {endpoint}\n\
+         retry_mode = standard\n\
+         max_attempts = 10\n\
+         request_checksum_calculation = when_required\n\
+         response_checksum_validation = when_required\n\
+         s3 =\n  \
+           addressing_style = path\n  \
+           multipart_threshold = 5GB\n"
+    )
+}
+
+/// Writes the helper and the configs to `dir`, each only when it changed.
 /// Line endings are `\n` whatever the source files were checked out with: a
 /// `\r` after the shebang stops `sh` from starting the helper.
 pub fn install(dir: &Path) -> Result<(), String> {
@@ -58,6 +101,7 @@ pub fn install(dir: &Path) -> Result<(), String> {
         (LAUNCHER_NAME, LAUNCHER.replace("\r\n", "\n")),
         (SCRIPT_NAME, SCRIPT.replace("\r\n", "\n")),
         (CONFIG_NAME, container_config_text()),
+        (PROXY_CONFIG_NAME, proxy_config_text()),
     ];
     for (name, text) in files {
         let path = dir.join(name);
@@ -81,7 +125,15 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        assert_eq!(names, ["config", "nandi-aws-creds", "nandi-aws-creds.py"]);
+        assert_eq!(
+            names,
+            [
+                "config",
+                "nandi-aws-creds",
+                "nandi-aws-creds.py",
+                "proxy-config"
+            ]
+        );
         assert_eq!(
             std::fs::read_to_string(dir.join("config")).unwrap(),
             container_config_text()
@@ -135,6 +187,39 @@ mod tests {
         assert!(config.contains("max_attempts = 10"));
         // The one place the helper path is spelled
         assert!(CONFIG_FILE.starts_with(MOUNT));
+    }
+
+    #[test]
+    fn proxy_config_points_at_nandi_with_path_style_s3() {
+        let config = proxy_config_text();
+        assert_eq!(endpoint_url(), "http://nandi-egress:11435/aws/sigv4");
+        assert!(config.contains("[default]\nendpoint_url = http://nandi-egress:11435/aws/sigv4\n"));
+        // S3's settings nest under `s3 =`, each line indented
+        assert!(
+            config.ends_with("s3 =\n  addressing_style = path\n  multipart_threshold = 5GB\n"),
+            "{config}"
+        );
+        for setting in [
+            "retry_mode = standard",
+            "max_attempts = 10",
+            "request_checksum_calculation = when_required",
+        ] {
+            assert!(config.contains(setting), "{setting}: {config}");
+        }
+        // Nothing that holds or fetches a key
+        for key_setting in [
+            "credential_process",
+            "aws_access_key_id",
+            "aws_secret_access_key",
+            "aws_session_token",
+            "sso_",
+            "role_arn",
+        ] {
+            assert!(!config.contains(key_setting), "{key_setting}: {config}");
+        }
+        assert!(
+            PROXY_CONFIG_FILE.ends_with(PROXY_CONFIG_NAME) && PROXY_CONFIG_FILE.starts_with(MOUNT)
+        );
     }
 
     #[test]

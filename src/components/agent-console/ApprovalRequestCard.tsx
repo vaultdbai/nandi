@@ -51,6 +51,8 @@ import {
 import { AccessRequestCard } from '@/components/connectors/AccessRequestCard'
 import { parseKnowMeProposal } from '@/components/knowme/knowme-model'
 import { KnowMeProposalCard } from '@/components/knowme/KnowMeProposalCard'
+import { parseAwsCall } from './aws-call-model'
+import { AwsCallDetails } from './AwsCallDetails'
 import { formatJson } from './format-json'
 import { BudgetWaitCard } from './BudgetWaitCard'
 import { HandOverCard } from './HandOverCard'
@@ -179,6 +181,8 @@ function ToolApprovalCard({
   const plan = approvalPlan(message.tool, message.args)
   // An agent proposing a playbook: the playbook, and what it replaces
   const playbook = parsePlaybookProposal(message.tool, message.args)
+  // A changing AWS call: what, where, on what, with which parameters
+  const awsCall = parseAwsCall(message.tool, message.args)
   // Saving a definition: what it creates and may reach; Create, Edit, No
   const saving = message.tool === SAVE_TOOL
   const savePreview = useSavePreview(message.id, message.args, saving)
@@ -316,6 +320,8 @@ function ToolApprovalCard({
       {saving && (
         <SavePreviewSection approvalId={message.id} args={message.args} />
       )}
+
+      {awsCall && <AwsCallDetails call={awsCall} />}
 
       <Collapsible>
         <CollapsibleTrigger className="text-xs text-muted-foreground underline-offset-2 hover:underline">

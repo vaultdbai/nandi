@@ -13,6 +13,7 @@ import {
   parsePlaybookProposal,
   PROPOSE_PLAYBOOK_TOOL,
 } from '@/components/agent-console/playbook-proposal-model'
+import { AWS_CALL_TOOL } from '@/components/agent-console/aws-call-model'
 
 type Args = unknown
 
@@ -35,6 +36,7 @@ export interface ApprovalSummary {
     | 'postReview'
     | 'batchRestart'
     | 'ecsRedeploy'
+    | 'awsCall'
     | 'connector'
     | 'connectorAccess'
     | 'siteAccess'
@@ -307,6 +309,14 @@ export function approvalSummary(tool: string, args: Args): ApprovalSummary {
       return {
         key: 'handOver',
         values: { site: value('site'), summary: value('summary') },
+      }
+    case AWS_CALL_TOOL:
+      return {
+        key: 'awsCall',
+        values: {
+          action: `${value('service')}:${value('action')}`,
+          region: value('region'),
+        },
       }
   }
   if (tool === REQUEST_PILOT_TOOL) {

@@ -154,6 +154,12 @@ describe('approvalSummary', () => {
       'ecsRedeploy',
       { service: 'api', cluster: 'prod' },
     ],
+    [
+      'aws_call',
+      { service: 'ec2', action: 'TerminateInstances', region: 'us-east-1' },
+      'awsCall',
+      { action: 'ec2:TerminateInstances', region: 'us-east-1' },
+    ],
     ['mystery', {}, 'other', { tool: 'mystery' }],
   ])('%s', (tool, args, key, values) => {
     expect(approvalSummary(tool, args)).toEqual({ key, values })

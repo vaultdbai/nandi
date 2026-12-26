@@ -773,6 +773,18 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Needs relay:** no
 - **Status:** Shipped
 
+### SB-20 — AWS proxy mode: SDKs and the CLI through Nandi's endpoint
+
+- **What:** A `mode: proxy` agent with grants gets `AWS_ENDPOINT_URL=http://nandi-egress:11435/aws/sigv4`, a generated config (`/agent/aws/proxy-config`: path-style S3, standard retries) and placeholder keys (the access key ID names its proxy token, the secret is the token). The endpoint checks each call's signature, service, region, action and resources, asks for changing actions with an `aws_call` card (service, action, region, resources, parameters table, headers, unattended warning), and signs it again with the agent's scoped session.
+- **Where:** `services/egress/aws_sigv4_proxy.rs`, `aws_helper.rs` (`proxy_config_text`), `egress/mod.rs` (`aws_proxy_env`), `AwsCallDetails.tsx`, `aws-call-model.ts`. Developer notes: [egress.md](../developer/egress.md#proxy-mode).
+- **Preconditions:** An AWS sign-in with a role (Settings → Cloud credentials), an agent with `aws: {mode: proxy, role, services: [...]}`, an image with boto3 or the AWS CLI.
+- **Steps:** 1. Ask the agent to list EC2 instances (`aws ec2 describe-instances`). 2. Ask it to read an S3 object outside its `resources`. 3. Ask it to terminate an instance it may terminate. 4. Approve the card. 5. Ask for an action its grants don't name.
+- **Expected:** 1 runs at once. 2 "not granted". 3 a card with the instance ARN and the parameters table; nothing runs before 4. 4 runs once. 5 "not granted", nothing reaches AWS. `printenv` in the container shows no AWS session key.
+- **Edge / negative cases:** started by a schedule: the card warns nobody may be watching; a call with no run: refused; a JSON body with a key twice or an S3 multipart upload: refused; signed out: the agent starts and each call says "log in again".
+- **Automation:** Covered by: `aws_sigv4_proxy.rs` (`s3_get_put_list_route_and_resource_check`, `batch_terminate_resource_glob`, `ec2_instance_resource_check`, the 2.4a/b tests), `aws_helper.rs` (`proxy_config_points_at_nandi_with_path_style_s3`), `egress/mod.rs` (`proxy_agents_get_the_endpoint_and_placeholder_keys`), `aws-call-model.test.ts`, `AwsCallDetails.test.tsx`; `sandbox_suite.rs` (`boto3_in_container_uses_proxy_with_placeholder_keys`, `aws_cli_ungranted_call_denied_by_proxy`, `planted_host_aws_files_absent_in_container`; `pnpm run test:sandbox`) | Layer: api + component + sandbox (fake AWS) + manual (real AWS) | Gap: no real-AWS run in CI.
+- **Needs relay:** no
+- **Status:** Built (corporate release 2.4)
+
 ### SB-08 — AWS access key and region for agents' AWS calls
 
 - **What:** A write-only "Access key ID" + "Secret access key" and "Region", used for agents' AWS calls through Nandi; shown redacted (`AKIA…WXYZ`); removable with confirmation ("Remove the AWS access key?", Remove key).

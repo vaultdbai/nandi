@@ -11,6 +11,13 @@
 //! (`credentials`) and sent to the AWS endpoint from [`SERVICES`], never to
 //! the host the request names.
 //!
+//! Grants with `resources` are checked against the ARNs a call names: S3's
+//! bucket and key from the path-style URL, EC2's `InstanceId.N`, Logs' log
+//! groups, Batch's job queues and jobs from the JSON body. Names become ARNs
+//! in the account of the agent's role. A call that names no resource Nandi
+//! can read, or one it can't put an ARN to, matches only grants without
+//! resources.
+//!
 //! Reading actions run at once. A changing one ([`aws_action_kind`]) waits
 //! for the person ([`ChangeGate`]):
 //!
@@ -63,7 +70,7 @@ use crate::services::lock_box::approvals;
 use crate::services::AppState;
 
 /// Where the endpoint lives on the egress proxy
-const ROUTE: &str = "/aws/sigv4";
+pub(super) const ROUTE: &str = "/aws/sigv4";
 const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 /// Sessions for proxied calls; cached per agent and policy
 const PROXY_SESSION_SECS: u32 = 60 * 60;
@@ -686,6 +693,56 @@ fn mask_json(value: &mut Value) {
     }
 }
 
+/// How many parameter rows a card's table shows, and how much of each value
+const MAX_CARD_ROWS: usize = 50;
+const MAX_CARD_VALUE: usize = 300;
+
+/// A call's parameters as rows of the card's table: the form's pairs, or a
+/// JSON body's top-level fields (nested values as JSON). Secret-looking
+/// values hidden, at most [`MAX_CARD_ROWS`] rows, each value cut. Only for
+/// the card: the egress log never holds them.
+fn card_param_rows(protocol: Protocol, query: Option<&str>, body: &[u8]) -> Vec<Value> {
+    let mut rows: Vec<(String, String)> = form_pairs(query.unwrap_or_default());
+    match protocol {
+        Protocol::Query | Protocol::Ec2 => {
+            rows.extend(form_pairs(&String::from_utf8_lossy(body)));
+        }
+        Protocol::Json | Protocol::RestJson if !body.is_empty() => {
+            match serde_json::from_slice::<Value>(body) {
+                Ok(mut value) => {
+                    mask_json(&mut value);
+                    match value {
+                        Value::Object(fields) => {
+                            rows.extend(fields.into_iter().map(|(name, field)| match field {
+                                Value::String(text) => (name, text),
+                                other => (name, other.to_string()),
+                            }));
+                        }
+                        other => rows.push(("body".to_string(), other.to_string())),
+                    }
+                }
+                Err(_) => rows.push(("body".to_string(), "(not JSON)".to_string())),
+            }
+        }
+        // S3's body is the object itself: never shown
+        _ => {}
+    }
+    rows.into_iter()
+        .filter(|(name, _)| {
+            !name.eq_ignore_ascii_case("Action") && !name.eq_ignore_ascii_case("Version")
+        })
+        .take(MAX_CARD_ROWS)
+        .map(|(name, value)| {
+            let value = if secret_name(&name) {
+                HIDDEN.to_string()
+            } else {
+                log_text(&value, MAX_CARD_VALUE)
+            };
+            json!({ "name": log_text(&name, MAX_LOGGED_RESOURCE), "value": value })
+        })
+        .collect()
+}
+
 /// A call's parameters as its card shows them: the decoded form or JSON,
 /// secret-looking values hidden, at most [`MAX_CARD_PARAMS`] characters.
 /// Only for the card: the egress log never holds them.
@@ -816,6 +873,41 @@ pub(super) fn router(context: ProxyContext, state: &AppState) -> Router {
     let endpoint: EndpointFn = Arc::new(aws_endpoint);
     let log: LogFn =
         Arc::new(|entry: EgressLogEntry| -> BoxFuture<'static, ()> { Box::pin(record(entry)) });
+    router_with(ProxyState {
+        context,
+        session,
+        endpoint,
+        log,
+        client: upstream_client(),
+        find_run,
+        ask,
+        gate: Arc::default(),
+        hold: HOLD,
+    })
+}
+
+/// Tests beyond this module (the sandbox suite): the endpoint with
+/// `egress`'s sessions, every call sent on to `upstream`, nothing logged,
+/// and no run to ask in, so changing calls are refused
+#[cfg(test)]
+pub(super) fn router_to(
+    context: ProxyContext,
+    egress: Arc<EgressState>,
+    upstream: String,
+) -> Router {
+    let session: SessionFn = Arc::new(move |agent, identity, policy| {
+        let egress = egress.clone();
+        Box::pin(async move {
+            egress
+                .credentials()
+                .session(&agent, &identity, &policy, PROXY_SESSION_SECS)
+                .await
+        })
+    });
+    let endpoint: EndpointFn = Arc::new(move |_: &AwsService, _: &str| upstream.clone());
+    let log: LogFn = Arc::new(|_| Box::pin(async {}));
+    let find_run: FindRunFn = Arc::new(|_| Box::pin(async { None }));
+    let ask: AskFn = Arc::new(|_, _| Box::pin(async { Asked::NoRun }));
     router_with(ProxyState {
         context,
         session,
@@ -1117,6 +1209,7 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
             "action": api.action,
             "region": region,
             "params": card_params(service.protocol, query, &body),
+            "paramRows": card_param_rows(service.protocol, query, &body),
             "headers": shown_headers,
             "run": run.id,
             "unattended": run.unattended,
@@ -3047,6 +3140,16 @@ aws:
         assert!(params.contains("InstanceId.1=i-1"), "{params}");
         assert!(params.contains("InstanceId.2=i-2"), "{params}");
         assert!(params.contains("ClientToken=(hidden)"), "{params}");
+        // The same, as the table's rows
+        let rows = person.cards.lock().unwrap()[0]["paramRows"].clone();
+        assert_eq!(
+            rows,
+            json!([
+                { "name": "InstanceId.1", "value": "i-1" },
+                { "name": "InstanceId.2", "value": "i-2" },
+                { "name": "ClientToken", "value": "(hidden)" },
+            ])
+        );
         assert!(!params.contains("tok-secret-1"), "{params}");
         assert!(!params.contains("Version="), "{params}");
         // The egress log keeps none of it
@@ -3065,6 +3168,23 @@ aws:
         for secret in ["k-secret-1", "pw-1", "s-secret-1"] {
             assert!(!params.contains(secret), "{secret} in {params}");
         }
+        // As rows: top-level fields, nested values as masked JSON
+        let rows = card_param_rows(Protocol::Json, None, body);
+        let row = |name: &str| -> String {
+            rows.iter()
+                .find(|row| row["name"] == name)
+                .and_then(|row| row["value"].as_str())
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(rows.len(), 3);
+        assert_eq!(row("TableName"), "orders");
+        assert_eq!(row("SecretAccessKey"), HIDDEN);
+        let extra = row("Extra");
+        assert!(
+            extra.contains(HIDDEN) && !extra.contains("k-secret-1"),
+            "{extra}"
+        );
         // Long parameters are cut
         let long = format!("{{\"TableName\":\"{}\"}}", "t".repeat(4000));
         let cut = card_params(Protocol::Json, None, long.as_bytes());
