@@ -42,6 +42,9 @@ pub(super) const MIN_REMAINING: Duration = Duration::from_secs(20 * 60);
 /// A keys-mode session lasts an hour unless `aws.session_minutes` says
 /// otherwise
 const DEFAULT_SESSION_SECS: u32 = 60 * 60;
+/// What an agent is told when the host couldn't get its keys for any reason
+/// but an expired sign-in or a missing role
+const COULD_NOT_GET_KEYS: &str = "Nandi couldn't get AWS keys for this agent; see the app's log";
 /// What the egress log shows as the target
 const TARGET: &str = "credentials";
 
@@ -103,9 +106,9 @@ async fn handle_credentials(
         )
         .await;
     }
-    let capabilities = match state.context.capabilities(&agent_id) {
+    let capabilities = match (state.context.capabilities)(&agent_id) {
         Ok(capabilities) => capabilities,
-        Err(response) => return response,
+        Err(e) => return refuse(StatusCode::FORBIDDEN, &e).await,
     };
     let Some(aws) = capabilities
         .aws
@@ -155,12 +158,17 @@ async fn handle_credentials(
             ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
         }
         Err(e) => {
-            let status = match e {
-                AwsKeysError::Expired => StatusCode::UNAUTHORIZED,
-                AwsKeysError::NeedsRole => StatusCode::FORBIDDEN,
-                AwsKeysError::Other(_) => StatusCode::BAD_GATEWAY,
+            // Only Nandi's own fixed messages reach the agent and the egress
+            // log. AWS's text (role ARNs, account IDs) stays in the host log.
+            let (status, message) = match &e {
+                AwsKeysError::Expired => (StatusCode::UNAUTHORIZED, e.to_string()),
+                AwsKeysError::NeedsRole => (StatusCode::FORBIDDEN, e.to_string()),
+                AwsKeysError::Other(detail) => {
+                    log::warn!("AWS keys for agent '{agent_id}' failed: {detail}");
+                    (StatusCode::BAD_GATEWAY, COULD_NOT_GET_KEYS.to_string())
+                }
             };
-            refuse(status, &e.to_string()).await
+            refuse(status, &message).await
         }
     }
 }
@@ -367,6 +375,35 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(issued.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn sts_error_text_reaches_neither_the_agent_nor_the_log() {
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue("writer");
+        let secrets = Secrets::in_memory();
+        set_aws_credentials(&secrets, "AKIAEXAMPLE12345", "s3cr3t").unwrap();
+        let egress = EgressState::with_issuer(
+            secrets,
+            Arc::new(|_, _, _, _| {
+                Box::pin(async {
+                    Err("AccessDenied: arn:aws:iam::123456789012:role/nandi-agents".to_string())
+                })
+            }),
+        );
+        let app = router(context(tokens, keys_agent("keys")), Arc::new(egress));
+        let response = app
+            .oneshot(get_credentials("/aws/credentials", Some(&token)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        let body = json_of(response).await.to_string();
+        assert!(body.contains("see the app's log"), "{body}");
+        for leaked in ["AccessDenied", "arn:aws", "123456789012"] {
+            assert!(!body.contains(leaked), "{leaked} in {body}");
+        }
+        // The egress log gets the same fixed message
+        assert!(!COULD_NOT_GET_KEYS.contains("arn:"));
     }
 
     #[tokio::test]
