@@ -296,7 +296,15 @@ enum TokenPoll {
 /// `Err` only when the server couldn't be reached or didn't answer in
 /// JSON; OAuth errors are in the response
 async fn post_token(url: &str, form: &[(&str, &str)]) -> Result<TokenResponse, String> {
-    let response = http_client()
+    post_token_with(http_client(), url, form).await
+}
+
+async fn post_token_with(
+    http: &reqwest::Client,
+    url: &str,
+    form: &[(&str, &str)],
+) -> Result<TokenResponse, String> {
+    let response = http
         .post(url)
         .header(reqwest::header::ACCEPT, "application/json")
         .form(form)
@@ -380,10 +388,22 @@ pub async fn fresh_access_token(
     provider: &OAuthProvider,
     secrets: &Secrets,
 ) -> Result<String, TokenError> {
+    fresh_access_token_with(entry, provider, secrets, http_client()).await
+}
+
+/// [`fresh_access_token`], renewing through `http`: a client the caller
+/// checked and pinned to the token address (an MCP server's sign-in,
+/// `connectors/remote.rs`)
+pub async fn fresh_access_token_with(
+    entry: &str,
+    provider: &OAuthProvider,
+    secrets: &Secrets,
+    http: &reqwest::Client,
+) -> Result<String, TokenError> {
     match load_token(entry, secrets) {
         None => Err(TokenError::NeedsSignIn("Not signed in".into())),
         Some(token) if token.is_fresh(unix_now()) => Ok(token.access_token),
-        Some(_) => refresh(entry, provider, secrets).await,
+        Some(_) => refresh_with(entry, provider, secrets, http).await,
     }
 }
 
@@ -394,6 +414,15 @@ pub async fn refresh(
     entry: &str,
     provider: &OAuthProvider,
     secrets: &Secrets,
+) -> Result<String, TokenError> {
+    refresh_with(entry, provider, secrets, http_client()).await
+}
+
+async fn refresh_with(
+    entry: &str,
+    provider: &OAuthProvider,
+    secrets: &Secrets,
+    http: &reqwest::Client,
 ) -> Result<String, TokenError> {
     let _one_at_a_time = refresh_lock().lock().await;
     let stored = load_token(entry, secrets)
@@ -421,7 +450,7 @@ pub async fn refresh(
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str())),
     );
-    let response = post_token(&provider.token_url, &form)
+    let response = post_token_with(http, &provider.token_url, &form)
         .await
         .map_err(TokenError::Unavailable)?;
     match interpret(response) {

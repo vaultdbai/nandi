@@ -369,36 +369,12 @@ fn no_sites() -> String {
         .to_string()
 }
 
-/// Loopback, private, link-local, and `localhost` addresses: the host's
-/// own services must never be reachable through `read_page`
+/// A local name or an internal IP (`net_guard::is_internal`): the host's
+/// own services and its networks must never be reachable through
+/// `read_page`
 fn is_local(url: &reqwest::Url) -> bool {
-    use std::net::IpAddr;
-    let Some(host) = url.host_str() else {
-        return true;
-    };
-    // IPv6 literals come bracketed
-    let Ok(ip) = host
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .parse::<IpAddr>()
-    else {
-        let name = host.trim_end_matches('.').to_ascii_lowercase();
-        return name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local");
-    };
-    match ip {
-        IpAddr::V4(ip) => {
-            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
-        }
-        IpAddr::V6(ip) => {
-            ip.is_loopback()
-                || ip.is_unspecified()
-                || (ip.segments()[0] & 0xfe00) == 0xfc00
-                || (ip.segments()[0] & 0xffc0) == 0xfe80
-                || ip
-                    .to_ipv4_mapped()
-                    .is_some_and(|v4| v4.is_loopback() || v4.is_private())
-        }
-    }
+    url.host_str()
+        .is_none_or(crate::services::domain::net_guard::names_internal)
 }
 
 fn string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {

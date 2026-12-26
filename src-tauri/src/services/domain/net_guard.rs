@@ -1,70 +1,93 @@
-//! Which addresses are on the internet. Pure: the egress proxy
+//! Which addresses Nandi may reach. Pure: the egress proxy
 //! (`services/egress/address.rs`) and the host's own requests to servers a
-//! person named (`services/connectors/remote.rs`) both ask here, so a name
-//! or URL can't reach this computer, its network or a cloud metadata
-//! endpoint.
+//! person named (`services/connectors/remote.rs`) both ask here.
+//!
+//! Three kinds of internal address:
+//!
+//! | Kind                                                        | Reached by the host's remote requests      |
+//! | ----------------------------------------------------------- | ------------------------------------------ |
+//! | This computer: loopback, unspecified                        | never                                      |
+//! | [`never_reachable`]: link-local (cloud metadata), multicast | never, whoever chose it                    |
+//! | [`is_private`]: RFC 1918, CGNAT, IPv6 unique-local          | only a server the person chose ([`Reach`]) |
+//!
+//! An IPv6 address carrying an IPv4 one (mapped, compatible, NAT64) is
+//! judged by the IPv4 address.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-/// The host itself or a private network: loopback, unspecified, private
-/// (RFC 1918), link-local (with cloud metadata, 169.254.169.254), CGNAT
-/// (100.64.0.0/10), unique-local, multicast, reserved or broadcast. An IPv6
-/// address carrying an IPv4 one (mapped, compatible, NAT64) is judged by it
+/// How far a request may reach on the network
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Public addresses only: anything a server's answer named
+    Internet,
+    /// Public addresses and private networks: a server the person chose,
+    /// such as a company's MCP server on `10.x`
+    PrivateNetwork,
+}
+
+/// Any internal address: this computer, a private network, or one never
+/// reached. The egress proxy refuses these unless a rule names the IP
 pub fn is_internal(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => is_internal_v4(ip),
-        IpAddr::V6(ip) => match embedded_v4(ip) {
-            Some(v4) => is_internal_v4(v4),
-            None => is_internal_v6(ip),
-        },
-    }
+    is_this_computer(ip) || never_reachable(ip) || is_private(ip)
 }
 
 /// Loopback or unspecified: this computer itself
 pub fn is_this_computer(ip: IpAddr) -> bool {
+    match classify(ip) {
+        Ip::V4(ip) => ip.is_loopback() || ip.is_unspecified() || ip.octets()[0] == 0,
+        Ip::V6(ip) => ip.is_loopback() || ip.is_unspecified(),
+    }
+}
+
+/// Never reached, whoever chose it: link-local (with cloud metadata,
+/// 169.254.169.254), unspecified, multicast, broadcast and reserved
+pub fn never_reachable(ip: IpAddr) -> bool {
+    match classify(ip) {
+        Ip::V4(ip) => {
+            ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.octets()[0] == 0
+                || ip.is_multicast()
+                || ip.is_broadcast()
+                // 240.0.0.0/4, reserved
+                || ip.octets()[0] >= 240
+        }
+        Ip::V6(ip) => ip.is_unspecified() || ip.is_unicast_link_local() || ip.is_multicast(),
+    }
+}
+
+/// A private network: RFC 1918, CGNAT (100.64.0.0/10), IPv6 unique-local
+pub fn is_private(ip: IpAddr) -> bool {
+    match classify(ip) {
+        Ip::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_private() || (a == 100 && (b & 0b1100_0000) == 64)
+        }
+        Ip::V6(ip) => ip.is_unique_local(),
+    }
+}
+
+enum Ip {
+    V4(Ipv4Addr),
+    V6(Ipv6Addr),
+}
+
+/// The IPv4 address inside an IPv6 one when there is one: `::ffff:a.b.c.d`,
+/// `::a.b.c.d` (which covers `::1` and `::`) and NAT64's `64:ff9b::a.b.c.d`
+fn classify(ip: IpAddr) -> Ip {
     match ip {
-        IpAddr::V4(ip) => is_this_computer_v4(ip),
-        IpAddr::V6(ip) => match embedded_v4(ip) {
-            Some(v4) => is_this_computer_v4(v4),
-            None => ip.is_loopback() || ip.is_unspecified(),
-        },
+        IpAddr::V4(ip) => Ip::V4(ip),
+        IpAddr::V6(ip) => {
+            if ip.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                let [.., a, b, c, d] = ip.octets();
+                return Ip::V4(Ipv4Addr::new(a, b, c, d));
+            }
+            match ip.to_ipv4() {
+                Some(v4) => Ip::V4(v4),
+                None => Ip::V6(ip),
+            }
+        }
     }
-}
-
-/// The IPv4 address inside an IPv6 one: `::ffff:a.b.c.d`, `::a.b.c.d`
-/// (which covers `::1` and `::`) and NAT64's `64:ff9b::a.b.c.d`
-fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
-    let s = ip.segments();
-    if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        let [.., a, b, c, d] = ip.octets();
-        return Some(Ipv4Addr::new(a, b, c, d));
-    }
-    ip.to_ipv4()
-}
-
-fn is_this_computer_v4(ip: Ipv4Addr) -> bool {
-    ip.is_loopback() || ip.is_unspecified() || ip.octets()[0] == 0
-}
-
-fn is_internal_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
-    let cgnat = a == 100 && (b & 0b1100_0000) == 64;
-    is_this_computer_v4(ip)
-        || ip.is_private()
-        || ip.is_link_local()
-        || ip.is_multicast()
-        || ip.is_broadcast()
-        // 240.0.0.0/4, reserved
-        || a >= 240
-        || cgnat
-}
-
-fn is_internal_v6(ip: Ipv6Addr) -> bool {
-    ip.is_loopback()
-        || ip.is_unspecified()
-        || ip.is_unique_local()
-        || ip.is_unicast_link_local()
-        || ip.is_multicast()
 }
 
 /// The IP a URL's host names, when it's a literal (IPv6 comes in brackets)
@@ -76,7 +99,7 @@ pub fn host_ip(host: &str) -> Option<IpAddr> {
 }
 
 /// A host name only this computer answers: `localhost`, `*.localhost`,
-/// and `*.local` (multicast DNS on this network)
+/// and `*.local` (multicast DNS)
 fn is_local_name(host: &str) -> bool {
     let name = host.trim_end_matches('.').to_ascii_lowercase();
     name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local")
@@ -90,23 +113,50 @@ pub fn names_this_computer(host: &str) -> bool {
     }
 }
 
-/// Why a URL host isn't a server on the internet, judged without DNS: a
-/// local name, or an IP literal in an internal range
-pub fn internal_host(host: &str) -> Option<String> {
+/// A URL host that is internal by its text alone: a local name or an
+/// internal IP literal
+pub fn names_internal(host: &str) -> bool {
     match host_ip(host) {
-        Some(ip) if is_internal(ip) => Some(format!(
-            "{host} is an internal address; Nandi reaches only servers on the internet"
-        )),
-        Some(_) => None,
+        Some(ip) => is_internal(ip),
+        None => is_local_name(host),
+    }
+}
+
+/// Why `what` (a host, or "a name points to an IP, which") at `ip` is
+/// outside `reach`
+fn refusal(what: &str, ip: IpAddr, reach: Reach) -> Option<String> {
+    if is_this_computer(ip) {
+        return Some(format!(
+            "{what} is this computer; Nandi doesn't connect to servers on it"
+        ));
+    }
+    if never_reachable(ip) {
+        return Some(format!(
+            "{what} is a cloud metadata or reserved address; Nandi never connects there"
+        ));
+    }
+    if is_private(ip) && reach == Reach::Internet {
+        return Some(format!(
+            "{what} is a private network address; only the server you added may be on your network"
+        ));
+    }
+    None
+}
+
+/// Why a URL host is outside `reach`, judged without DNS: a local name, or
+/// an IP literal outside `reach`
+pub fn host_refusal(host: &str, reach: Reach) -> Option<String> {
+    match host_ip(host) {
+        Some(ip) => refusal(host, ip, reach),
         None => is_local_name(host).then(|| {
-            format!("{host} is a server on this computer; Nandi reaches only servers on the internet")
+            format!("{host} is a server on this computer; Nandi doesn't connect to servers on it")
         }),
     }
 }
 
-/// An `https://` URL whose host is on the internet as far as its text says.
-/// Resolve the name and check [`internet_addresses`] before connecting
-pub fn remote_url(url: &str) -> Result<reqwest::Url, String> {
+/// An `https://` URL whose host is within `reach` as far as its text says.
+/// Resolve the name and check [`resolved_addresses`] before connecting
+pub fn remote_url(url: &str, reach: Reach) -> Result<reqwest::Url, String> {
     let parsed =
         reqwest::Url::parse(url.trim()).map_err(|_| format!("'{url}' isn't an address"))?;
     if parsed.scheme() != "https" {
@@ -116,29 +166,49 @@ pub fn remote_url(url: &str) -> Result<reqwest::Url, String> {
         Some(host) if !host.is_empty() => host.to_ascii_lowercase(),
         _ => return Err(format!("'{url}' names no server")),
     };
-    match internal_host(&host) {
+    match host_refusal(&host, reach) {
         Some(reason) => Err(reason),
         None => Ok(parsed),
     }
 }
 
-/// `host` resolved to `addrs`: every one must be on the internet, or a
-/// rebound name could reach this computer or its network
-pub fn internet_addresses(host: &str, addrs: &[IpAddr]) -> Result<(), String> {
+/// `host` resolved to `addrs`: every one must be within `reach`, or a
+/// rebound name could reach this computer, its network or cloud metadata
+pub fn resolved_addresses(host: &str, addrs: &[IpAddr], reach: Reach) -> Result<(), String> {
     if addrs.is_empty() {
         return Err(format!("{host} has no address"));
     }
-    match addrs.iter().find(|ip| is_internal(**ip)) {
-        Some(ip) => Err(format!(
-            "{host} points to {ip}, an internal address; Nandi reaches only servers on the internet"
-        )),
+    match addrs
+        .iter()
+        .find_map(|ip| refusal(&format!("{host} points to {ip}, which"), *ip, reach))
+    {
+        Some(reason) => Err(reason),
         None => Ok(()),
+    }
+}
+
+/// How far a URL a server's answer named may reach: a private network only
+/// on the chosen server's own host, the internet anywhere else
+pub fn answer_reach(server: &reqwest::Url, url: &str) -> Reach {
+    let host = |u: &reqwest::Url| u.host_str().map(str::to_ascii_lowercase);
+    let same_host = reqwest::Url::parse(url.trim())
+        .ok()
+        .and_then(|u| host(&u))
+        .is_some_and(|h| Some(h) == host(server));
+    if same_host {
+        Reach::PrivateNetwork
+    } else {
+        Reach::Internet
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ip(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
 
     #[test]
     fn internal_addresses_are_the_host_and_its_networks() {
@@ -174,11 +244,44 @@ mod tests {
             "2606:4700::1111",
             "::ffff:93.184.216.34",
         ];
-        for ip in internal {
-            assert!(is_internal(ip.parse().unwrap()), "{ip}");
+        for text in internal {
+            assert!(is_internal(ip(text)), "{text}");
         }
-        for ip in public {
-            assert!(!is_internal(ip.parse().unwrap()), "{ip}");
+        for text in public {
+            assert!(!is_internal(ip(text)), "{text}");
+        }
+    }
+
+    #[test]
+    fn each_internal_address_has_its_kind() {
+        let never = [
+            "169.254.169.254",
+            "::ffff:169.254.169.254",
+            "64:ff9b::a9fe:a9fe",
+            "fe80::1",
+            "224.0.0.1",
+            "ff02::1",
+            "255.255.255.255",
+            "240.0.0.1",
+        ];
+        let private = [
+            "10.0.0.5",
+            "172.16.0.1",
+            "192.168.1.1",
+            "100.64.0.1",
+            "fd00::1",
+            "::ffff:10.0.0.5",
+        ];
+        for text in never {
+            assert!(never_reachable(ip(text)), "{text}");
+            assert!(!is_private(ip(text)), "{text}");
+        }
+        for text in private {
+            assert!(is_private(ip(text)), "{text}");
+            assert!(!never_reachable(ip(text)) && !is_this_computer(ip(text)), "{text}");
+        }
+        for text in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            assert!(is_this_computer(ip(text)) && !is_private(ip(text)), "{text}");
         }
     }
 
@@ -202,41 +305,72 @@ mod tests {
     }
 
     #[test]
-    fn only_https_urls_on_the_internet_pass() {
-        let refused = [
+    fn a_chosen_server_may_be_on_a_private_network_never_on_metadata() {
+        let never = [
             "http://mcp.example.com/mcp",
+            "http://10.0.0.5/mcp",
             "https://169.254.169.254/latest/meta-data",
-            "https://10.0.0.5/mcp",
-            "https://192.168.1.1/",
-            "https://172.16.0.1/",
-            "https://100.64.0.1/",
-            "https://[::ffff:127.0.0.1]/",
-            "https://[fd00::1]/",
             "https://[fe80::1]/",
+            "https://[::ffff:169.254.169.254]/",
+            "https://[::ffff:127.0.0.1]/",
             "https://localhost/mcp",
             "https://localhost./mcp",
             "https://127.1/",
             "https://2130706433/",
+            "https://224.0.0.1/",
             "file:///etc/passwd",
             "not a url",
         ];
-        for url in refused {
-            assert!(remote_url(url).is_err(), "{url}");
+        for url in never {
+            assert!(remote_url(url, Reach::PrivateNetwork).is_err(), "{url}");
+            assert!(remote_url(url, Reach::Internet).is_err(), "{url}");
         }
-        assert_eq!(
-            remote_url("https://mcp.linear.app/mcp").unwrap().as_str(),
-            "https://mcp.linear.app/mcp"
-        );
-        assert!(remote_url("https://93.184.216.34/").is_ok());
+        let private = [
+            "https://10.0.0.5/mcp",
+            "https://192.168.1.1/",
+            "https://172.16.0.1/",
+            "https://100.64.0.1/",
+            "https://[fd00::1]/",
+        ];
+        for url in private {
+            assert!(remote_url(url, Reach::PrivateNetwork).is_ok(), "{url}");
+            let err = remote_url(url, Reach::Internet).unwrap_err();
+            assert!(err.contains("private network"), "{url}: {err}");
+        }
+        for reach in [Reach::Internet, Reach::PrivateNetwork] {
+            let url = remote_url("https://mcp.linear.app/mcp", reach).unwrap();
+            assert_eq!(url.as_str(), "https://mcp.linear.app/mcp");
+            assert!(remote_url("https://93.184.216.34/", reach).is_ok());
+        }
     }
 
     #[test]
-    fn a_name_is_refused_when_any_address_is_internal() {
-        let public: IpAddr = "93.184.216.34".parse().unwrap();
-        let metadata: IpAddr = "169.254.169.254".parse().unwrap();
-        assert!(internet_addresses("mcp.example.com", &[public]).is_ok());
-        let err = internet_addresses("mcp.example.com", &[public, metadata]).unwrap_err();
+    fn a_name_is_refused_when_any_address_is_outside_its_reach() {
+        let public = ip("93.184.216.34");
+        let private = ip("10.0.0.5");
+        let metadata = ip("169.254.169.254");
+        let chosen = Reach::PrivateNetwork;
+        assert!(resolved_addresses("mcp.corp", &[public], Reach::Internet).is_ok());
+        assert!(resolved_addresses("mcp.corp", &[private], chosen).is_ok());
+        let err = resolved_addresses("mcp.corp", &[private], Reach::Internet).unwrap_err();
+        assert!(err.contains("private network"), "{err}");
+        let err = resolved_addresses("mcp.corp", &[private, metadata], chosen).unwrap_err();
         assert!(err.contains("169.254.169.254"), "{err}");
-        assert!(internet_addresses("mcp.example.com", &[]).is_err());
+        assert!(resolved_addresses("mcp.corp", &[ip("127.0.0.1")], chosen).is_err());
+        assert!(resolved_addresses("mcp.corp", &[], chosen).is_err());
+    }
+
+    #[test]
+    fn an_answer_may_reach_the_private_network_only_on_the_servers_host() {
+        let server = reqwest::Url::parse("https://mcp.corp/mcp").unwrap();
+        assert_eq!(
+            answer_reach(&server, "https://MCP.corp/.well-known/x"),
+            Reach::PrivateNetwork
+        );
+        assert_eq!(
+            answer_reach(&server, "https://auth.corp/token"),
+            Reach::Internet
+        );
+        assert_eq!(answer_reach(&server, "not a url"), Reach::Internet);
     }
 }

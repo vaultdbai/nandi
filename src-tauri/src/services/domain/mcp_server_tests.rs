@@ -122,21 +122,34 @@ fn urls_on_this_computer_need_this_computer() {
 }
 
 #[test]
-fn urls_on_a_private_network_are_refused_when_saved() {
+fn a_company_server_on_a_private_network_may_be_saved() {
     for url in [
-        "https://169.254.169.254/latest/meta-data",
         "https://10.0.0.5/mcp",
         "https://192.168.1.1/mcp",
         "https://172.16.0.1/mcp",
         "https://100.64.0.1/mcp",
         "https://[fd00::1]/mcp",
-        "https://[fe80::1]/mcp",
         "https://[::ffff:10.0.0.5]/mcp",
+        "https://mcp.corp/mcp",
+        "https://93.184.216.34/mcp",
+    ] {
+        assert!(plan_url(url).unwrap().is_none(), "{url}");
+    }
+    assert!(plan_url("http://10.0.0.5/mcp").is_err(), "https only");
+}
+
+#[test]
+fn cloud_metadata_and_reserved_addresses_are_refused_when_saved() {
+    for url in [
+        "https://169.254.169.254/latest/meta-data",
+        "https://[fe80::1]/mcp",
+        "https://[::ffff:169.254.169.254]/mcp",
+        "https://224.0.0.1/mcp",
+        "https://255.255.255.255/mcp",
     ] {
         let err = plan_url(url).unwrap_err();
-        assert!(err.contains("internal address"), "{url}: {err}");
+        assert!(err.contains("cloud metadata or reserved"), "{url}: {err}");
     }
-    assert!(plan_url("https://93.184.216.34/mcp").unwrap().is_none());
 }
 
 #[test]

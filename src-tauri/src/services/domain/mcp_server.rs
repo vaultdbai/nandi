@@ -20,7 +20,7 @@ use serde_json::Value;
 use specta::Type;
 
 use super::connector_package::PackageRunner;
-use super::net_guard;
+use super::net_guard::{self, Reach};
 
 // ---------------------------------------------------------------------------
 // Command lines
@@ -321,10 +321,11 @@ pub fn pinned_image(image: &str) -> Result<(), String> {
     }
 }
 
-/// An HTTP server's address: `https://` on the internet is fine;
-/// `localhost` or a loopback IP is a server on this computer; another
-/// internal IP (the LAN, cloud metadata) is refused. Names are resolved
-/// and checked again at connect time (`connectors/remote.rs`)
+/// An HTTP server's address: `https://` on the internet or the company's
+/// private network is fine; `localhost` or a loopback IP is a server on
+/// this computer; cloud metadata, link-local and reserved IPs are refused.
+/// Names are resolved and checked again at connect time
+/// (`connectors/remote.rs`)
 pub fn plan_url(url: &str) -> Result<Option<String>, String> {
     let parsed =
         reqwest::Url::parse(url.trim()).map_err(|_| format!("'{url}' isn't an address"))?;
@@ -334,7 +335,7 @@ pub fn plan_url(url: &str) -> Result<Option<String>, String> {
             "{host} is a server on this computer; Nandi reaches only servers on the internet"
         )));
     }
-    if let Some(reason) = net_guard::internal_host(&host) {
+    if let Some(reason) = net_guard::host_refusal(&host, Reach::PrivateNetwork) {
         return Err(reason);
     }
     if parsed.scheme() != "https" {
