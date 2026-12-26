@@ -95,7 +95,10 @@ async fn assert_originals_readable(state: &AppState, names: &[&str]) {
     for name in names {
         let entry = keychain_entry(name);
         assert_eq!(state.secrets().get(&entry).unwrap().as_deref(), Some(VALUE));
-        assert_eq!(state.secrets().get(&format!("{entry}:staging")).unwrap(), None);
+        assert_eq!(
+            state.secrets().get(&format!("{entry}:staging")).unwrap(),
+            None
+        );
     }
     assert!(!vault::status(state).await.unwrap().set_up);
 }
@@ -151,7 +154,10 @@ async fn a_failed_header_write_leaves_every_original_readable() {
     for name in ["github", "gitlab"] {
         let entry = keychain_entry(name);
         assert_eq!(state.secrets().get(&entry).unwrap().as_deref(), Some(VALUE));
-        assert_eq!(state.secrets().get(&format!("{entry}:staging")).unwrap(), None);
+        assert_eq!(
+            state.secrets().get(&format!("{entry}:staging")).unwrap(),
+            None
+        );
     }
     state.shutdown();
 }
@@ -162,24 +168,60 @@ async fn leftover_staging_entries_are_finished_or_cleared() {
     key_from_before(&state, "github").await;
     let entry = keychain_entry("github");
     let staging = format!("{entry}:staging");
+    let read = |name: &str| state.secrets().get(name).unwrap();
 
     // A crash before the header: the staged value was never committed
     state.secrets().set(&staging, "v1.never-committed").unwrap();
-    vault::start_setup(&state, BOX_PASSWORD.into()).await.unwrap();
-    assert_eq!(state.secrets().get(&staging).unwrap(), None);
-    assert_eq!(state.secrets().get(&entry).unwrap().as_deref(), Some(VALUE));
+    let phrase = vault::start_setup(&state, BOX_PASSWORD.into())
+        .await
+        .unwrap();
+    assert_eq!(read(&staging), None);
+    assert_eq!(read(&entry).as_deref(), Some(VALUE));
 
-    // A crash after the header: the next unlock finishes the copy
-    set_up(&state).await;
-    state.secrets().set(&staging, "v1.committed").unwrap();
+    // The copy after the header fails: set-up still succeeds, the plain
+    // value stays and the sealed one waits in staging
+    state.secrets().fail_sets_after(Some(1));
+    vault::finish_setup(&state, asked_words(&phrase))
+        .await
+        .unwrap();
+    state.secrets().fail_sets_after(None);
+    assert_eq!(read(&entry).as_deref(), Some(VALUE));
+    let sealed = read(&staging).unwrap();
+
+    // The next unlock finishes the copy
+    let key = vault::open_with_password(&state, BOX_PASSWORD.into())
+        .await
+        .unwrap();
+    assert_eq!(read(&staging), None);
+    assert_eq!(read(&entry).as_deref(), Some(sealed.as_str()));
+    let opened = crypto::open(&key, "github", SealedKind::Key, &sealed).unwrap();
+    assert_eq!(opened.as_str(), VALUE);
+
+    // A staged value left after the entry changed never overwrites it
+    let newer = crypto::seal(
+        &key,
+        "github",
+        SealedKind::Key,
+        "newer",
+        &mut rand_core::OsRng,
+    )
+    .unwrap();
+    state.secrets().set(&entry, &newer).unwrap();
+    state.secrets().set(&staging, &sealed).unwrap();
     vault::open_with_password(&state, BOX_PASSWORD.into())
         .await
         .unwrap();
-    assert_eq!(state.secrets().get(&staging).unwrap(), None);
-    assert_eq!(
-        state.secrets().get(&entry).unwrap().as_deref(),
-        Some("v1.committed")
-    );
+    assert_eq!(read(&staging), None);
+    assert_eq!(read(&entry).as_deref(), Some(newer.as_str()));
+
+    // Nor does one this box's key doesn't open (an older set-up's)
+    state.secrets().set(&entry, VALUE).unwrap();
+    state.secrets().set(&staging, "v1.another-box").unwrap();
+    vault::open_with_password(&state, BOX_PASSWORD.into())
+        .await
+        .unwrap();
+    assert_eq!(read(&staging), None);
+    assert_eq!(read(&entry).as_deref(), Some(VALUE));
     state.shutdown();
 }
 

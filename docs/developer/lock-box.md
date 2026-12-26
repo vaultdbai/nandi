@@ -82,7 +82,7 @@ forgot:    the phrase opens the box key ─▶ a new password wraps it ─▶ un
 lost both: Reset (typed `RESET`) deletes every key, password and the header
 ```
 
-`vault::open_with_password` returns the box key and keeps nothing; `vault::unlock` keeps it only after the second step. A crash between the header and the copy leaves staging entries: the next set-up or unlock finishes the copy (header saved) or deletes them (no header), `vault::settle_staging`.
+`vault::open_with_password` returns the box key and keeps nothing; `vault::unlock` keeps it only after the second step. A crash (or a failed copy) between the header and the copy leaves staging entries: the next unlock copies a staged value only when the box key opens it and the real entry still doesn't open (the plain value), and deletes every other one; the next set-up deletes them all (no header), `vault::settle_staging`. Reset deletes them too.
 
 Setting up and the recovery phrase open the box without a second step: the person just made the box, or holds its 256-bit phrase.
 

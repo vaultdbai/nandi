@@ -93,12 +93,14 @@ fn fits(secret: &str) -> bool {
 }
 
 impl Secrets {
+    #[cfg(not(test))]
     fn new(backend: Backend) -> Self {
-        Self(
-            backend,
-            #[cfg(test)]
-            Arc::default(),
-        )
+        Self(backend)
+    }
+
+    #[cfg(test)]
+    fn new(backend: Backend) -> Self {
+        Self(backend, Arc::default())
     }
 
     pub fn keychain(service: impl Into<String>) -> Self {

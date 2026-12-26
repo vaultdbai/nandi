@@ -136,10 +136,10 @@ fn three_places() -> [usize; WORDS_ASKED] {
 /// memory until the person gives 3 of its words back
 pub async fn start_setup(state: &AppState, password: String) -> Result<SetupPhrase, String> {
     let password = Zeroizing::new(password);
-    settle_staging(state).await;
     if header(state).await?.is_some() {
         return Err("The Lock box is already set up".to_string());
     }
+    settle_staging(state, None).await;
     if let Some(problem) = crypto::password_problem(&password) {
         return Err(problem);
     }
@@ -203,9 +203,9 @@ fn staging_entry(entry: &str) -> String {
 /// is set up.
 async fn seal_keys_and_save(state: &AppState, made: &NewBox) -> Result<(), String> {
     let secrets = state.secrets().clone();
-    let mut staged: Vec<String> = Vec::new();
-    let clear = |staged: &[String]| {
-        for entry in staged {
+    let mut staged: Vec<(String, Zeroizing<String>)> = Vec::new();
+    let clear = |staged: &[(String, Zeroizing<String>)]| {
+        for (entry, _) in staged {
             if let Err(e) = secrets.delete(&staging_entry(entry)) {
                 log::warn!("Lock box: couldn't clear {entry}'s staging entry: {e}");
             }
@@ -228,14 +228,17 @@ async fn seal_keys_and_save(state: &AppState, made: &NewBox) -> Result<(), Strin
             &plain,
             &mut OsRng,
         )
-        .and_then(|value| secrets.set(&staging_entry(&entry), &value));
-        if let Err(e) = done {
-            // This one may be half written
-            staged.push(entry);
-            clear(&staged);
-            return Err(e);
+        .map(Zeroizing::new)
+        .and_then(|value| secrets.set(&staging_entry(&entry), &value).map(|()| value));
+        match done {
+            Ok(value) => staged.push((entry, value)),
+            Err(e) => {
+                // This one may be half written
+                staged.push((entry, Zeroizing::new(String::new())));
+                clear(&staged);
+                return Err(e);
+            }
         }
-        staged.push(entry);
     }
     let (header, now) = (made.header.clone(), db::now_ms());
     let saved = state
@@ -253,44 +256,68 @@ async fn seal_keys_and_save(state: &AppState, made: &NewBox) -> Result<(), Strin
             return Err(e);
         }
     }
-    for entry in &staged {
-        promote(&secrets, entry);
+    // From memory, not read back: a staging entry gone missing can't leave
+    // a plain value behind
+    for (entry, value) in &staged {
+        promote(&secrets, entry, value);
     }
     Ok(())
 }
 
-/// Copies a staged value over its real entry, then deletes the staging
-/// entry. Repeating it is harmless; a failure leaves the staging entry for
-/// [`settle_staging`].
-fn promote(secrets: &crate::services::secrets::Secrets, entry: &str) {
-    let staging = staging_entry(entry);
-    let done = match secrets.read(&staging) {
-        Ok(Some(value)) => {
-            let value = Zeroizing::new(value);
-            secrets.set(entry, &value).and_then(|()| secrets.delete(&staging))
-        }
-        Ok(None) => Ok(()),
-        Err(e) => Err(e),
-    };
+/// Copies a sealed value over its real entry, then deletes the staging
+/// entry. A failure leaves the staging entry for [`settle_staging`].
+fn promote(secrets: &crate::services::secrets::Secrets, entry: &str, value: &str) {
+    let done = secrets
+        .set(entry, value)
+        .and_then(|()| secrets.delete(&staging_entry(entry)));
     if let Err(e) = done {
         log::warn!("Lock box: couldn't finish sealing {entry}, will retry: {e}");
     }
 }
 
-/// Cleans up after a set-up that stopped halfway, at the next set-up and
-/// the next unlock. With a header saved, staged values are finished (the
-/// commit happened); without one they were never committed, so they go.
-async fn settle_staging(state: &AppState) {
-    let (has_header, rows) = match (header(state).await, super::rows(state).await) {
-        (Ok(header), Ok(rows)) => (header.is_some(), rows),
-        _ => return,
+/// Cleans up after a set-up that stopped halfway. Before the box is set up
+/// (`key` is `None`) staged values were never committed, so they go. Once
+/// it is, the next unlock finishes them, but only a staged value this
+/// box's key opens, over a real entry it doesn't open (still the plain
+/// value): a staging entry from an older set-up, or one left after the real
+/// entry was sealed or changed since, is deleted, never copied.
+async fn settle_staging(state: &AppState, key: Option<&BoxKey>) {
+    let Ok(rows) = super::rows(state).await else {
+        return;
     };
     let secrets = state.secrets();
+    let mut left: Vec<String> = Vec::new();
     for row in rows {
         let entry = keychain_entry(&row.keychain_id);
-        if has_header {
-            promote(secrets, &entry);
-        } else if let Err(e) = secrets.delete(&staging_entry(&entry)) {
+        let staging = staging_entry(&entry);
+        let Some(key) = key else {
+            if let Err(e) = secrets.delete(&staging) {
+                log::warn!("Lock box: couldn't clear {entry}'s staging entry: {e}");
+            }
+            continue;
+        };
+        let Ok(Some(staged)) = secrets.read(&staging) else {
+            continue;
+        };
+        let staged = Zeroizing::new(staged);
+        let opens = |value: &str| crypto::open(key, &row.keychain_id, row.sealed_as, value).is_ok();
+        if !opens(&staged) {
+            // Maybe sealed for another row on the same slot
+            left.push(entry);
+            continue;
+        }
+        match secrets.read(&entry) {
+            Ok(Some(real)) if opens(&real) => {}
+            Ok(_) => {
+                promote(secrets, &entry, &staged);
+                continue;
+            }
+            Err(_) => continue,
+        }
+        left.push(entry);
+    }
+    for entry in left {
+        if let Err(e) = secrets.delete(&staging_entry(&entry)) {
             log::warn!("Lock box: couldn't clear {entry}'s staging entry: {e}");
         }
     }
@@ -317,9 +344,10 @@ async fn keep_open(state: &AppState, key: BoxKey) -> Result<f64, String> {
 /// asks the second step before [`keep_open`].
 pub async fn open_with_password(state: &AppState, password: String) -> Result<BoxKey, String> {
     let password = Zeroizing::new(password);
-    settle_staging(state).await;
     let (header, _) = header(state).await?.ok_or_else(|| NOT_SET_UP.to_string())?;
-    blocking(move || header.open_with_password(&password)).await
+    let key = blocking(move || header.open_with_password(&password)).await?;
+    settle_staging(state, Some(&key)).await;
+    Ok(key)
 }
 
 /// Unlocks the box with its password, then the second step
@@ -380,6 +408,7 @@ pub async fn recover(state: &AppState, phrase: String, password: String) -> Resu
         .db()
         .call(move |conn| store::set_password(conn, &changed.password, now))
         .await?;
+    settle_staging(state, Some(&key)).await;
     let until = keep_open(state, key).await?;
     audit::record(
         state,
@@ -403,7 +432,9 @@ pub async fn reset(state: &AppState, confirm: String) -> Result<(), String> {
     lock_box.set_pending(None);
     let secrets = state.secrets().clone();
     for row in state.db().call(|conn| store::all(conn)).await? {
-        secrets.delete(&keychain_entry(&row.keychain_id))?;
+        let entry = keychain_entry(&row.keychain_id);
+        secrets.delete(&staging_entry(&entry))?;
+        secrets.delete(&entry)?;
         if let Some(name) = &row.name {
             lock_box.lock(name);
         }
