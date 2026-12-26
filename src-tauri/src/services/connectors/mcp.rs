@@ -252,7 +252,7 @@ impl McpConnector {
         env: Vec<(String, String)>,
         safe: HashSet<String>,
     ) -> Result<Self, String> {
-        let mut cmd = host_command(command, args);
+        let mut cmd = host_command(command, args)?;
         cmd.envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -481,32 +481,31 @@ async fn pull_image(image: &str) -> Result<(), String> {
     }
 }
 
-/// On Windows, `npx`/`uvx` are `.cmd` shims that only `cmd` can run, and a
-/// console window must not flash up.
-pub(crate) fn host_command(command: &str, args: &[String]) -> tokio::process::Command {
+/// `command args` on the host, never through a shell. On Windows `npx` and
+/// other Node tools are `.cmd` shims: they start as `node <script>` instead
+/// of through `cmd /C`, which would act on `&`, `|`, `%VAR%` in a
+/// connector's arguments (see `host_launch`). `Err` when only a
+/// shell could start it and an argument isn't safe for one. No console
+/// window flashes up.
+pub(crate) fn host_command(
+    command: &str,
+    args: &[String],
+) -> Result<tokio::process::Command, String> {
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let is_exe = std::path::Path::new(command)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
-        let mut cmd = if is_exe {
-            let mut cmd = tokio::process::Command::new(command);
-            cmd.args(args);
-            cmd
-        } else {
-            let mut cmd = tokio::process::Command::new("cmd");
-            cmd.arg("/C").arg(command).args(args);
-            cmd
-        };
+        let path = std::env::var_os("PATH");
+        let launch = super::host_launch::plan(command, args, path.as_deref())?;
+        let mut cmd = tokio::process::Command::new(&launch.program);
+        cmd.args(&launch.args);
         cmd.creation_flags(CREATE_NO_WINDOW);
-        cmd
+        Ok(cmd)
     }
     #[cfg(not(windows))]
     {
         let mut cmd = tokio::process::Command::new(command);
         cmd.args(args);
-        cmd
+        Ok(cmd)
     }
 }
 

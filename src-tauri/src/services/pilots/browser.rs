@@ -921,7 +921,7 @@ async fn start(
                 "--config".to_string(),
                 config_path.display().to_string(),
             ];
-            let mut cmd = crate::services::connectors::host_command("npx", &args);
+            let mut cmd = crate::services::connectors::host_command("npx", &args)?;
             cmd.current_dir(workdir);
             cmd
         }
@@ -989,7 +989,10 @@ fn container_args(
         .remove_on_exit()
         .name(name)
         .label("nandi.pilot", pilot)
-        .label(crate::services::agents::INSTANCE_LABEL, crate::utils::nandi_config::instance_tag())
+        .label(
+            crate::services::agents::INSTANCE_LABEL,
+            crate::utils::nandi_config::instance_tag(),
+        )
         .label("nandi.agent", agent)
         // Microsoft's image runs as its own user and writes outside its
         // mounts (Chrome's caches)

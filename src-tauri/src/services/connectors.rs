@@ -33,6 +33,8 @@ mod catalog;
 mod filesystem;
 pub mod folders;
 mod github;
+#[cfg(any(windows, test))]
+mod host_launch;
 mod mcp;
 pub mod mcp_oauth;
 mod s3_backup;
