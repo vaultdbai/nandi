@@ -1416,6 +1416,61 @@ async fn a_chat_from_another_parent_is_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn naming_a_chat_that_is_not_yours_never_picks_its_agent() {
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({ "lead": quiet_lead() })).await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    // An agent that takes no delegation: naming it would be refused by name
+    save_agent(&state, "private", "middlewares: []
+");
+    let parent = lead_parent(&state).await;
+
+    // One of the person's own chats, and a child chat of another parent
+    let own = db::agent_conversation_id("private");
+    let elsewhere = {
+        let chat = db::child_conversation_id("other-call");
+        let made = chat.clone();
+        state
+            .db()
+            .call(move |conn| {
+                db::ensure_child_conversation(conn, &made, "private", "chat:somebody-else", "x")
+            })
+            .await
+            .unwrap();
+        chat
+    };
+    for chat in [own, elsewhere] {
+        let refused = start(&state, &parent, "c1", None, ChatChoice::Chat(chat)).await;
+        // Not the agent's own refusal: the chat is not this chat's child
+        assert_eq!(refusal(&refused), children::CHAT_NOT_YOURS);
+    }
+    assert!(history::list(state.db(), 10).await.unwrap().is_empty());
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repeated_call_id_never_reaches_another_parents_chat() {
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({ "lead": quiet_lead() })).await;
+    save_agent(&state, "lead", LEAD);
+    save_agent(&state, "papers", &provider("summarize"));
+    let parent = lead_parent(&state).await;
+    let one = start(&state, &parent, "same-id", None, ChatChoice::New).await;
+    until_task_ends(&state, &one).await;
+
+    // Another chat's call with the same ID opens no chat and joins none
+    let elsewhere = children::ParentCall {
+        conversation_id: "chat:somebody-else".into(),
+        ..parent.clone()
+    };
+    let again = start(&state, &elsewhere, "same-id", None, ChatChoice::New).await;
+    assert_eq!(refusal(&again), children::CHAT_ID_TAKEN);
+    assert_eq!(tasks_of(&state, &started_chat(&one)).await.len(), 1);
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_working_chat_named_explicitly_is_refused() {
     let state = AppState::for_tests(vec![]);
     scripts(

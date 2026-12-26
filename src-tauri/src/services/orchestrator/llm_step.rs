@@ -560,8 +560,6 @@ pub(super) fn with_system_extras(mut system: String, extras: &[String]) -> Strin
     system
 }
 
-/// The runtime tools the skill allows, or why the container couldn't
-/// start. Then the step runs text-only and the UI gets `agent://warning`.
 /// The child chats a delegating run's chat started, so its model can
 /// continue one by ID (`a2a::children::prompt_section`)
 async fn child_chats_section(deps: &RunDeps, conversation_id: &str) -> String {
@@ -573,6 +571,8 @@ async fn child_chats_section(deps: &RunDeps, conversation_id: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The runtime tools the skill allows, or why the container couldn't
+/// start. Then the step runs text-only and the UI gets `agent://warning`.
 async fn agent_tools(deps: &RunDeps, skill: &SkillConfig) -> Result<Vec<ToolSpec>, String> {
     match deps.runtimes.get_or_start(skill).await {
         Ok(runtime) => Ok(runtime

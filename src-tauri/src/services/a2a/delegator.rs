@@ -623,10 +623,10 @@ impl Delegator {
         let me = self.deps.instance_id.clone();
         let named_agent = match &chat {
             children::ChatChoice::Chat(id) => {
-                let id = id.clone();
+                let (id, parent_chat) = (id.clone(), parent.conversation_id.clone());
                 self.deps
                     .db
-                    .call(move |conn| db::conversation_agent(conn, &id))
+                    .call(move |conn| children::child_chat_agent(conn, &parent_chat, &id))
                     .await?
             }
             _ => None,

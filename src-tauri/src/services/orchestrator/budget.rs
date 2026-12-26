@@ -128,13 +128,14 @@ pub fn tree_root(conn: &Connection, run_id: &str) -> rusqlite::Result<String> {
             )
             .optional()?;
         // A reused chat has a row per task: the run belongs to the newest
-        // task that started no later than it
+        // task that started no later than it and had not ended. A run the
+        // person started between two tasks belongs to none of them.
         let parent: Option<String> = match started {
             Some((chat, started_at)) if db::is_child_chat(&chat) => conn
                 .query_row(
                     "SELECT parent_run_id FROM delegations
                       WHERE child_conversation_id = ?1 AND parent_run_id IS NOT NULL
-                        AND started_at <= ?2
+                        AND started_at <= ?2 AND (ended_at IS NULL OR ended_at >= ?2)
                       ORDER BY started_at DESC, rowid DESC LIMIT 1",
                     params![chat, started_at],
                     |row| row.get(0),
@@ -162,6 +163,7 @@ pub fn tree_runs(conn: &Connection, root: &str) -> rusqlite::Result<Vec<String>>
         "SELECT r.id FROM runs r
            JOIN delegations d ON r.conversation_id = d.child_conversation_id
           WHERE d.parent_run_id = ?1 AND r.started_at >= d.started_at
+            AND (d.ended_at IS NULL OR r.started_at <= d.ended_at)
             AND r.started_at < COALESCE(
                   (SELECT MIN(n.started_at) FROM delegations n
                     WHERE n.child_conversation_id = d.child_conversation_id
@@ -557,6 +559,43 @@ mod tests {
         assert_eq!(usage(&conn, "c1").unwrap().tree_used, 110);
         assert_eq!(usage(&conn, "p2").unwrap().tree_used, 1020);
         assert_eq!(usage(&conn, "c2").unwrap().tree_used, 1020);
+    }
+
+    #[test]
+    fn a_persons_run_in_a_reused_chat_between_tasks_is_billed_to_no_task() {
+        let conn = Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        db::insert_run(&conn, &run_in("p1", "agent:lead", 100.0, 10)).unwrap();
+        db::insert_run(&conn, &run_in("p2", "agent:lead", 700.0, 20)).unwrap();
+        db::insert_run(&conn, &run_in("c1", "child:call-t1", 200.0, 100)).unwrap();
+        // The person posted in the chat after the first task ended
+        db::insert_run(&conn, &run_in("mine", "child:call-t1", 400.0, 5000)).unwrap();
+        db::insert_run(&conn, &run_in("c2", "child:call-t1", 800.0, 1000)).unwrap();
+        for (id, tokens) in [
+            ("p1", 10),
+            ("p2", 20),
+            ("c1", 100),
+            ("mine", 5000),
+            ("c2", 1000),
+        ] {
+            conn.execute(
+                "UPDATE runs SET input_tokens = ?2 WHERE id = ?1",
+                params![id, tokens],
+            )
+            .unwrap();
+        }
+        task_row(&conn, "t1", "child:call-t1", "p1", 150);
+        task_row(&conn, "t2", "child:call-t1", "p2", 750);
+        conn.execute("UPDATE delegations SET ended_at = 300 WHERE id = 't1'", [])
+            .unwrap();
+
+        assert_eq!(tree_runs(&conn, "p1").unwrap(), ["p1", "c1"]);
+        assert_eq!(tree_runs(&conn, "p2").unwrap(), ["p2", "c2"]);
+        assert_eq!(usage(&conn, "p1").unwrap().tree_used, 110);
+        assert_eq!(usage(&conn, "p2").unwrap().tree_used, 1020);
+        // The person's own run is its own tree, not the older task's
+        assert_eq!(tree_root(&conn, "mine").unwrap(), "mine");
+        assert_eq!(usage(&conn, "mine").unwrap().tree_used, 5000);
     }
 
     #[test]
