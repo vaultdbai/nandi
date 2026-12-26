@@ -43,6 +43,12 @@ pub(super) async fn handle_connect(context: ProxyContext, mut request: Request<B
             .unwrap_or_default();
     };
 
+    // A build or install token reaches the registries' plain-HTTP virtual
+    // hosts only, never a tunnel
+    if super::build_registries::is_build_identity(&agent_id) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+
     let target = format!("{host}:{port}");
     let entry = |allowed: bool, status: StatusCode, error: Option<String>| EgressLogEntry {
         ts: audit::now_ms() as f64,

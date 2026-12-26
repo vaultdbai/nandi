@@ -197,8 +197,10 @@ fn docker_test_problem(registry: &str, detail: &str) -> RegistryTest {
 /// as a container's pip or npm would, with a temporary token
 async fn test_through_proxy(label: &str, host: &str, path: &str) -> RegistryTest {
     let port = super::proxy_port();
-    let Some(session) = super::build_registries::start("test").filter(|_| port != 0) else {
-        return RegistryTest::failed(PROXY_NOT_RUNNING);
+    let session = match super::build_registries::start("test") {
+        Ok(Some(session)) if port != 0 => session,
+        Ok(_) => return RegistryTest::failed(PROXY_NOT_RUNNING),
+        Err(message) => return RegistryTest::failed(message),
     };
     let client = reqwest::Proxy::http(session.proxy_address(port)).and_then(|proxy| {
         reqwest::Client::builder()

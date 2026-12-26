@@ -613,7 +613,7 @@ pub(crate) async fn registry_session(
     image: SandboxImage,
 ) -> Result<Option<crate::services::egress::build_registries::BuildRegistries>, String> {
     use crate::services::egress::relay::{self, RelayImage};
-    let Some(session) = crate::services::egress::build_registries::start(purpose) else {
+    let Some(session) = crate::services::egress::build_registries::start(purpose)? else {
         return Ok(None);
     };
     ensure(image).await?;

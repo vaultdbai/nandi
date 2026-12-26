@@ -35,10 +35,18 @@ use crate::services::domain::settings::PackageRegistries;
 /// no `:`, so no agent can take one.
 const IDENTITY_PREFIX: &str = "build:";
 
+/// Why every route but the registries refuses a build identity
+pub(super) const REFUSED: &str = "a build's proxy token reaches the package registries only";
+
+/// Whether a proxy identity is a build or install ([`start`])
+pub(super) fn is_build_identity(identity: &str) -> bool {
+    identity.starts_with(IDENTITY_PREFIX)
+}
+
 /// What a build or install proxy identity may reach: the registries'
 /// virtual hosts, and nothing else
 pub(super) fn capabilities(identity: &str) -> Option<Capabilities> {
-    identity.starts_with(IDENTITY_PREFIX).then(|| Capabilities {
+    is_build_identity(identity).then(|| Capabilities {
         aws: None,
         network: NetworkCapabilities {
             allow: [PIP_HOST, NPM_HOST]
@@ -59,22 +67,47 @@ pub struct BuildRegistries {
     registries: PackageRegistries,
 }
 
-/// A session for `purpose` (`layer`, `tools`), when a pip or npm registry
-/// is set and this process's proxy runs; `None` means build as before
-pub fn start(purpose: &str) -> Option<BuildRegistries> {
-    let server = super::SERVER.get()?;
-    let registries = (server.context.registries)();
+/// What to say when a registry is set but the proxy that serves it is not
+/// running: a build then would reach the public registries instead
+const PROXY_DOWN: &str =
+    "Nandi's proxy isn't running, and a pip or npm registry is set in Settings. Restart Nandi (the proxy starts with it) before building, so nothing is fetched from the public registries.";
+
+/// Whether a build uses the registries: `Ok(false)` when none is set,
+/// `Err` (fail closed) when one is set and the proxy isn't running
+fn plan(registries: &PackageRegistries, proxy_running: bool) -> Result<bool, String> {
     if registries.pip.is_none() && registries.npm.is_none() {
-        return None;
+        return Ok(false);
     }
+    if proxy_running {
+        Ok(true)
+    } else {
+        Err(PROXY_DOWN.to_string())
+    }
+}
+
+/// A session for `purpose` (`layer`, `tools`): `Ok(None)` when no pip or
+/// npm registry is set (build as before), an error when one is set and the
+/// proxy isn't running
+pub fn start(purpose: &str) -> Result<Option<BuildRegistries>, String> {
+    let Some(read) = super::REGISTRIES.get() else {
+        return Ok(None);
+    };
+    let registries = read();
+    let server = super::SERVER.get();
+    if !plan(&registries, server.is_some())? {
+        return Ok(None);
+    }
+    let Some(server) = server else {
+        return Err(PROXY_DOWN.to_string());
+    };
     let identity = format!(
         "{IDENTITY_PREFIX}{purpose}:{}",
         uuid::Uuid::new_v4().simple()
     );
-    Some(BuildRegistries {
+    Ok(Some(BuildRegistries {
         token: server.context.tokens.issue_temporary(&identity),
         registries,
-    })
+    }))
 }
 
 impl BuildRegistries {
@@ -82,6 +115,12 @@ impl BuildRegistries {
     /// way out is the proxy
     pub fn network(&self) -> String {
         relay::agent_network()
+    }
+
+    /// `text` with this session's temporary token hidden: for build and
+    /// install output, which is shown and kept
+    pub fn mask(&self, text: &str) -> String {
+        mask_token(text, self.token.token())
     }
 
     /// The registries that are set, for messages
@@ -126,6 +165,14 @@ impl BuildRegistries {
         );
         env
     }
+}
+
+/// `text` with `token` replaced
+pub(crate) fn mask_token(text: &str, token: &str) -> String {
+    if token.is_empty() {
+        return text.to_string();
+    }
+    text.replace(token, "[redacted]")
 }
 
 fn no_proxy() -> String {
@@ -223,6 +270,54 @@ mod tests {
         assert_eq!(args["PIP_TRUSTED_HOST"], PIP_HOST);
         assert!(!args["NO_PROXY"].contains("nandi.internal"));
         assert!(!args.contains_key("HTTPS_PROXY"));
+    }
+
+    #[test]
+    fn a_registry_that_is_set_needs_the_proxy() {
+        let err = plan(&registries(), false).unwrap_err();
+        assert!(err.contains("proxy isn't running"), "{err}");
+        assert_eq!(plan(&registries(), true), Ok(true));
+        assert_eq!(plan(&PackageRegistries::default(), false), Ok(false));
+    }
+
+    #[test]
+    fn output_hides_the_temporary_token() {
+        let token = "tok-0123456789abcdef";
+        let line = format!("Fetching http://nandi:{token}@nandi-egress:11435 and {token}");
+        let masked = mask_token(&line, token);
+        assert!(!masked.contains(token), "{masked}");
+        assert_eq!(mask_token("nothing here", token), "nothing here");
+        assert_eq!(mask_token("x", ""), "x");
+    }
+
+    #[test]
+    fn a_build_identity_is_refused_on_every_route_but_the_registries() {
+        use super::super::tests::{allow_hosts, context};
+        use axum::http::{header, HeaderMap, HeaderValue};
+
+        let tokens = ProxyTokens::default();
+        let guard = tokens.issue_temporary("build:layer:x");
+        let ctx = context(tokens.clone(), allow_hosts(&[PIP_HOST, NPM_HOST]));
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {}", guard.token())).unwrap(),
+        );
+        // /llm, /aws/*, /fetch and the credentials route all authenticate
+        // through this
+        let refused = ctx.authenticate(&headers, None).unwrap_err();
+        assert_eq!(refused.status(), axum::http::StatusCode::FORBIDDEN);
+
+        // An agent's own token still works
+        let agent = tokens.issue("agent-1");
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {agent}")).unwrap(),
+        );
+        assert_eq!(ctx.authenticate(&headers, None).unwrap(), "agent-1");
+
+        // The registries' virtual hosts are still its own
+        assert!(capabilities("build:layer:x").is_some());
     }
 
     #[test]

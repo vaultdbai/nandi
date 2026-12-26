@@ -848,6 +848,15 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
             )
             .await;
     };
+    if super::build_registries::is_build_identity(&agent) {
+        return call
+            .refuse(
+                StatusCode::FORBIDDEN,
+                "AccessDenied",
+                super::build_registries::REFUSED,
+            )
+            .await;
+    }
     call.agent = agent;
     if let Err(why) = check_headers(&parts.headers, &auth.signed_headers) {
         return call

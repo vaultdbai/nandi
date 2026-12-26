@@ -451,12 +451,18 @@ async fn install(bundle: ToolBundle, output: &impl Fn(&str)) -> Result<(), Strin
         .map_err(|e| fail(&format!("docker: {e}")))?;
     let last = std::sync::Arc::new(Mutex::new(String::new()));
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let mask = |line: &str| match &session {
+        Some(session) => session.mask(line),
+        None => line.to_string(),
+    };
     let read = |stream: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>>| {
         let last = last.clone();
+        let mask = &mask;
         async move {
             let Some(stream) = stream else { return };
             let mut lines = BufReader::new(stream).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                let line = mask(&line);
                 output(&line);
                 if !line.trim().is_empty() {
                     *last.lock().unwrap_or_else(|e| e.into_inner()) = line;

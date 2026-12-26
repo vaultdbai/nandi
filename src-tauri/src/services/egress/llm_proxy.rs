@@ -69,6 +69,9 @@ async fn handle_llm(
     let Some(agent_id) = bearer_token(&headers).and_then(|t| state.tokens.agent_for(t)) else {
         return error(StatusCode::UNAUTHORIZED, "missing or invalid proxy token");
     };
+    if super::build_registries::is_build_identity(&agent_id) {
+        return error(StatusCode::FORBIDDEN, super::build_registries::REFUSED);
+    }
     let Json(request) = match body {
         Ok(body) => body,
         Err(rejection) => return error(StatusCode::BAD_REQUEST, &rejection.body_text()),

@@ -626,12 +626,18 @@ impl ImageService for DockerImages {
                 .build_image(options, None, Some(bollard::body_full(context.into())));
         let mut last = String::new();
         while let Some(item) = stream.next().await {
-            let info = item.map_err(|e| format!("{last} {e}").trim().to_string())?;
+            let mask = |text: &str| match &registries {
+                Some(session) => session.mask(text),
+                None => text.to_string(),
+            };
+            let info = item.map_err(|e| mask(&format!("{last} {e}").trim().to_string()))?;
             if let Some(detail) = info.error_detail {
                 let message = detail.message.unwrap_or_default();
-                return Err(format!("{last} {message}").trim().to_string());
+                return Err(mask(&format!("{last} {message}").trim().to_string()));
             }
             if let Some(text) = info.stream.as_deref().or(info.status.as_deref()) {
+                let text = mask(text);
+                let text = text.as_str();
                 self.line(text);
                 if let Some(line) = text.lines().rev().find(|l| !l.trim().is_empty()) {
                     last = line.trim().to_string();
