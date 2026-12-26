@@ -1,23 +1,39 @@
 /**
  * Settings › Lock box: the pure rules the view follows. The core checks
- * every rule again when a key is saved and each time one is released
+ * every rule again when an entry is saved and each time a key is released
  * (`services::lock_box`); this only shapes the form and says early what
  * it will refuse.
  */
 import type {
+  EntryChange,
   EntryKind,
+  EntryView,
   KeyHeader,
   KeyRules,
-  KeyView,
   LockLevel,
+  NewEntry,
   SecondStep,
   SkipReason,
 } from '@/lib/bindings'
 
-export const KEY_KINDS: EntryKind[] = ['apiKey', 'token']
+export const ENTRY_KINDS: EntryKind[] = [
+  'login',
+  'apiKey',
+  'token',
+  'sshKey',
+  'note',
+]
+/** The list's filter: every entry, or one kind */
+export type KindFilter = 'all' | EntryKind
+export const KIND_FILTERS: KindFilter[] = ['all', ...ENTRY_KINDS]
 export const LOCK_LEVELS: LockLevel[] = ['open', 'ask', 'locked']
 export const UNLOCK_MINUTES = [5, 15, 60, 240] as const
 export const DEFAULT_UNLOCK_MINUTES = 15
+
+/** An API key or a token: the kinds an agent can use at its sites */
+export function isKeyKind(kind: EntryKind): boolean {
+  return kind === 'apiKey' || kind === 'token'
+}
 
 /** How the proxy puts the key in a request */
 export type HeaderPreset = 'bearer' | 'apiKey' | 'custom' | 'none'
@@ -29,10 +45,85 @@ export const HEADER_PRESETS: HeaderPreset[] = [
   'none',
 ]
 
+// --- What each kind asks for -------------------------------------------------
+
+/** A field the form can show */
+export type FieldId =
+  | 'title'
+  | 'name'
+  | 'username'
+  | 'value'
+  | 'url'
+  | 'notes'
+  | 'sites'
+  | 'agents'
+  | 'lock'
+  | 'header'
+
+/** The fields of each kind, in the order the form shows them (KeePass-like) */
+const FIELDS: Record<EntryKind, FieldId[]> = {
+  login: ['title', 'username', 'value', 'url', 'notes'],
+  apiKey: ['name', 'value', 'sites', 'agents', 'lock', 'header'],
+  token: ['name', 'value', 'sites', 'agents', 'lock', 'header'],
+  sshKey: ['name', 'value', 'notes'],
+  note: ['title', 'value'],
+}
+
+export function fieldsOf(kind: EntryKind): FieldId[] {
+  return FIELDS[kind]
+}
+
+export function shows(kind: EntryKind, field: FieldId): boolean {
+  return FIELDS[kind].includes(field)
+}
+
+/** A private key and a note are many lines; a password, key and token one */
+export function isMultiline(kind: EntryKind): boolean {
+  return kind === 'sshKey' || kind === 'note'
+}
+
+/** The i18n key of a field's label, which depends on the kind for the value */
+export function fieldLabelKey(field: FieldId, kind: EntryKind): string {
+  switch (field) {
+    case 'value':
+      if (kind === 'login') return 'lockBox.field.password'
+      if (kind === 'sshKey') return 'lockBox.field.privateKey'
+      if (kind === 'note') return 'lockBox.field.notes'
+      return 'lockBox.value'
+    case 'title':
+      return 'lockBox.field.title'
+    case 'name':
+      return 'lockBox.name'
+    case 'username':
+      return 'lockBox.field.username'
+    case 'url':
+      return 'lockBox.field.url'
+    case 'notes':
+      return 'lockBox.field.notes'
+    case 'sites':
+      return 'lockBox.sites'
+    case 'agents':
+      return 'lockBox.agents'
+    case 'lock':
+      return 'lockBox.lockLabel'
+    case 'header':
+      return 'lockBox.headerLabel'
+  }
+}
+
+// --- The form ----------------------------------------------------------------
+
 /** What the form edits */
-export interface KeyForm {
-  name: string
+export interface EntryDraft {
   kind: EntryKind
+  /** A key's handle, an SSH key's name */
+  name: string
+  title: string
+  username: string
+  /** The secret, typed once; blank when editing means "keep it" */
+  value: string
+  url: string
+  notes: string
   /** One site per line or comma */
   hosts: string
   agents: string[]
@@ -43,10 +134,15 @@ export interface KeyForm {
   customPrefix: string
 }
 
-export function emptyForm(): KeyForm {
+export function emptyDraft(kind: EntryKind = 'login'): EntryDraft {
   return {
+    kind,
     name: '',
-    kind: 'apiKey',
+    title: '',
+    username: '',
+    value: '',
+    url: '',
+    notes: '',
     hosts: '',
     agents: [],
     lock: 'ask',
@@ -72,16 +168,19 @@ export function headerPreset(header: KeyHeader | null | undefined): {
   return { preset: 'custom', name: header.name, prefix }
 }
 
-/** The form for a saved key */
-export function formOf(key: KeyView): KeyForm {
-  const header = headerPreset(key.rules.header)
+/** The form for a saved entry: its secrets stay out of it */
+export function draftOf(entry: EntryView): EntryDraft {
+  const header = headerPreset(entry.rules.header)
   return {
-    name: key.name,
-    kind: key.rules.kind,
-    hosts: key.rules.hosts.join('\n'),
-    agents: [...key.rules.agents],
-    lock: key.rules.lock ?? 'ask',
-    unlockMinutes: key.rules.unlockMinutes ?? DEFAULT_UNLOCK_MINUTES,
+    ...emptyDraft(entry.kind),
+    name: entry.name ?? '',
+    title: entry.title ?? '',
+    username: entry.username ?? '',
+    url: entry.url ?? '',
+    hosts: entry.rules.hosts.join('\n'),
+    agents: [...entry.rules.agents],
+    lock: entry.rules.lock ?? 'ask',
+    unlockMinutes: entry.rules.unlockMinutes ?? DEFAULT_UNLOCK_MINUTES,
     header: header.preset,
     customHeader: header.name,
     customPrefix: header.prefix,
@@ -100,32 +199,82 @@ export function parseHosts(text: string): string[] {
   ]
 }
 
-function headerOf(form: KeyForm): KeyHeader | null {
-  switch (form.header) {
+function headerOf(draft: EntryDraft): KeyHeader | null {
+  switch (draft.header) {
     case 'bearer':
       return { name: 'authorization', prefix: 'Bearer ' }
     case 'apiKey':
       return { name: 'x-api-key', prefix: '' }
     case 'custom':
       return {
-        name: form.customHeader.trim().toLowerCase(),
-        prefix: form.customPrefix,
+        name: draft.customHeader.trim().toLowerCase(),
+        prefix: draft.customPrefix,
       }
     case 'none':
       return null
   }
 }
 
-/** The rules the core gets */
-export function rulesOf(form: KeyForm): KeyRules {
+/** The rules the core gets: only an API key or a token has any to set */
+export function rulesOf(draft: EntryDraft): KeyRules {
+  if (!isKeyKind(draft.kind)) {
+    return {
+      kind: draft.kind,
+      hosts: [],
+      agents: [],
+      lock: 'ask',
+      unlockMinutes: DEFAULT_UNLOCK_MINUTES,
+      header: null,
+      auth: 'header',
+    }
+  }
   return {
-    kind: form.kind,
-    hosts: parseHosts(form.hosts),
-    agents: form.agents,
-    lock: form.lock,
-    unlockMinutes: form.unlockMinutes,
-    header: headerOf(form),
+    kind: draft.kind,
+    hosts: parseHosts(draft.hosts),
+    agents: draft.agents,
+    lock: draft.lock,
+    unlockMinutes: draft.unlockMinutes,
+    header: headerOf(draft),
     auth: 'header',
+  }
+}
+
+/** The text trimmed, or `null` when it is blank */
+function blank(text: string): string | null {
+  const trimmed = text.trim()
+  return trimmed === '' ? null : trimmed
+}
+
+/** What the core gets to add an entry: only the fields its kind shows */
+export function newEntryOf(draft: EntryDraft): NewEntry {
+  const { kind } = draft
+  return {
+    kind,
+    name: shows(kind, 'name') ? draft.name.trim() : null,
+    title: shows(kind, 'title') ? blank(draft.title) : null,
+    username: shows(kind, 'username') ? blank(draft.username) : null,
+    value: draft.value,
+    url: shows(kind, 'url') ? blank(draft.url) : null,
+    notes: shows(kind, 'notes') ? blank(draft.notes) : null,
+    rules: rulesOf(draft),
+  }
+}
+
+/**
+ * What the core gets to change an entry. A secret left blank is sent as
+ * `null`: the core keeps what it has.
+ */
+export function changeOf(id: string, draft: EntryDraft): EntryChange {
+  const added = newEntryOf(draft)
+  return {
+    id,
+    name: added.name,
+    title: added.title,
+    username: added.username,
+    value: draft.value.trim() === '' ? null : draft.value,
+    url: added.url,
+    notes: added.notes,
+    rules: added.rules,
   }
 }
 
@@ -138,20 +287,42 @@ export function isBoundHost(host: string): boolean {
   return HOST.test(host)
 }
 
+/** A login's address: `github.com`, or an https address; never another scheme */
+export function isLoginAddress(address: string): boolean {
+  const text = address.trim()
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^https:\/\//i.test(text))
+    return false
+  const host = text.replace(/^https:\/\//i, '').split(/[/?#]/)[0] ?? ''
+  return !host.includes('*') && HOST.test(host)
+}
+
 /**
- * The i18n key of why the form can't be saved, or `null`. `value` is the
- * key's value, typed once (only when adding)
+ * The i18n key of why the form can't be saved, or `null`. `adding`: the
+ * secrets are typed for the first time, so they can't be blank.
  */
-export function formProblem(
-  form: KeyForm,
-  value: string | null
+export function draftProblem(
+  draft: EntryDraft,
+  adding: boolean
 ): string | null {
-  if (!NAME.test(form.name.trim().toLowerCase())) return 'lockBox.problem.name'
-  if (value !== null && !value.trim()) return 'lockBox.problem.value'
-  if (value !== null && /[\r\n]/.test(value.trim()))
+  const { kind } = draft
+  if (shows(kind, 'name') && !NAME.test(draft.name.trim().toLowerCase()))
+    return 'lockBox.problem.name'
+  if (kind === 'note' && !draft.title.trim()) return 'lockBox.problem.title'
+  if (adding && shows(kind, 'username') && !draft.username.trim())
+    return 'lockBox.problem.username'
+  if (adding && !draft.value.trim())
+    return isKeyKind(kind) ? 'lockBox.problem.value' : 'lockBox.problem.secret'
+  if (!isMultiline(kind) && /[\r\n]/.test(draft.value.trim()))
     return 'lockBox.problem.valueLines'
-  if (!parseHosts(form.hosts).every(isBoundHost)) return 'lockBox.problem.host'
-  if (form.header === 'custom' && !/^[a-z0-9_-]+$/i.test(form.customHeader))
+  if (shows(kind, 'url') && draft.url.trim() && !isLoginAddress(draft.url))
+    return 'lockBox.problem.url'
+  if (shows(kind, 'sites') && !parseHosts(draft.hosts).every(isBoundHost))
+    return 'lockBox.problem.host'
+  if (
+    shows(kind, 'header') &&
+    draft.header === 'custom' &&
+    !/^[a-z0-9_-]+$/i.test(draft.customHeader)
+  )
     return 'lockBox.problem.header'
   return null
 }
@@ -161,12 +332,44 @@ export function lockKey(lock: LockLevel | undefined): string {
   return `lockBox.lock.${lock ?? 'ask'}`
 }
 
-/** Whether a key can't be released at all, and why (an i18n key) */
-export function keyWarning(key: KeyView): string | null {
-  if (!key.stored) return 'lockBox.warning.missing'
-  if (key.rules.hosts.length === 0) return 'lockBox.warning.noSites'
-  if (key.rules.agents.length === 0) return 'lockBox.warning.noAgents'
-  if (!key.rules.header) return 'lockBox.warning.noHeader'
+// --- The list ----------------------------------------------------------------
+
+/** What the list calls an entry: its name, else its title, else its site */
+export function entryLabel(entry: EntryView): string {
+  return entry.name ?? entry.title ?? entry.rules.hosts[0] ?? entry.id
+}
+
+/** The entries of one kind, or all of them, by what the person calls them */
+export function filterEntries(
+  entries: EntryView[],
+  filter: KindFilter
+): EntryView[] {
+  return entries
+    .filter(entry => filter === 'all' || entry.kind === filter)
+    .sort((a, b) => entryLabel(a).localeCompare(entryLabel(b)))
+}
+
+/** A login's username and site, or a key's sites: the list's second line */
+export function entrySummary(entry: EntryView): string[] {
+  const parts: string[] = []
+  if (entry.kind === 'login') {
+    if (entry.username) parts.push(entry.username)
+    if (entry.rules.hosts[0]) parts.push(entry.rules.hosts[0])
+  } else if (isKeyKind(entry.kind)) {
+    parts.push(...entry.rules.hosts)
+  }
+  return parts
+}
+
+/** Whether an entry can't be used at all, and why (an i18n key) */
+export function entryWarning(entry: EntryView): string | null {
+  if (!entry.stored) return 'lockBox.warning.missing'
+  if (entry.kind === 'login')
+    return entry.rules.hosts.length === 0 ? 'lockBox.warning.loginNoSite' : null
+  if (!isKeyKind(entry.kind)) return null
+  if (entry.rules.hosts.length === 0) return 'lockBox.warning.noSites'
+  if (entry.rules.agents.length === 0) return 'lockBox.warning.noAgents'
+  if (!entry.rules.header) return 'lockBox.warning.noHeader'
   return null
 }
 

@@ -186,22 +186,34 @@ pub fn insert(conn: &Connection, row: &EntryRow) -> rusqlite::Result<bool> {
     Ok(added == 1)
 }
 
-/// New rules for the key named `name`; `false` when there is no such key
-pub fn update_rules(
-    conn: &Connection,
-    name: &str,
-    rules: &KeyRules,
-    now: i64,
-) -> rusqlite::Result<bool> {
+/// The entry with `id`
+pub fn get(conn: &Connection, id: &str) -> rusqlite::Result<Option<EntryRow>> {
+    conn.query_row(
+        &format!("SELECT {COLUMNS} FROM lock_box_entries WHERE id = ?1"),
+        [id],
+        read,
+    )
+    .optional()
+}
+
+/// An entry's fields and rules as `row` has them (its id, keychain entry,
+/// kind and use record stay); `false` when there is no such entry
+pub fn update(conn: &Connection, row: &EntryRow) -> rusqlite::Result<bool> {
+    let rules = &row.rules;
     let header = rules.header.as_ref();
     let changed = conn.execute(
         "UPDATE lock_box_entries
-            SET kind = ?2, hosts = ?3, agents = ?4, lock = ?5, unlock_minutes = ?6,
-                header_name = ?7, header_prefix = ?8, auth = ?9, updated_at = ?10
-          WHERE name = ?1",
+            SET name = ?2, title = ?3, username = ?4, url = ?5, notes = ?6, hosts = ?7,
+                agents = ?8, lock = ?9, unlock_minutes = ?10, header_name = ?11,
+                header_prefix = ?12, auth = ?13, updated_at = ?14
+          WHERE id = ?1",
         params![
-            name,
-            rules.kind.as_str(),
+            row.id,
+            row.name,
+            row.title,
+            row.username,
+            row.url,
+            row.notes,
             json(&rules.hosts),
             json(&rules.agents),
             rules.lock.as_str(),
@@ -209,7 +221,7 @@ pub fn update_rules(
             header.map(|h| h.name.as_str()),
             header.map(|h| h.prefix.as_str()).unwrap_or_default(),
             rules.auth.as_str(),
-            now,
+            row.updated_at,
         ],
     )?;
     Ok(changed == 1)

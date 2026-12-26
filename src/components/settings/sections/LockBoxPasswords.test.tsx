@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { open } from '@tauri-apps/plugin-dialog'
 import { render, screen, waitFor } from '@/test/test-utils'
 import { commands } from '@/lib/tauri-bindings'
-import type { ImportPreview, PasswordView } from '@/lib/bindings'
+import type { ImportPreview } from '@/lib/bindings'
 import { LockBoxPasswords } from './LockBoxPasswords'
 
 vi.mock('sonner', () => ({
@@ -18,20 +18,10 @@ const names = [
   'previewPasswordImport',
   'importPasswords',
   'deleteImportedPasswordFile',
-  'deleteLockBoxPassword',
   'removeLockBoxSignIn',
 ]
 
 const FILE = 'C:/Users/ada/Downloads/Chrome Passwords.csv'
-
-const saved = (patch: Partial<PasswordView> = {}): PasswordView => ({
-  id: 'login.1',
-  site: 'github.com',
-  title: 'GitHub',
-  username: 'ada',
-  updatedAt: 1,
-  ...patch,
-})
 
 const preview: ImportPreview = {
   rows: [
@@ -64,7 +54,6 @@ describe('Settings › Lock box › passwords', () => {
       ok({ added: 1, updated: 1, kept: 0, skipped: 1 })
     )
     mocked.deleteImportedPasswordFile = vi.fn(async () => ok(null))
-    mocked.deleteLockBoxPassword = vi.fn(async () => ok(null))
     mocked.removeLockBoxSignIn = vi.fn(async () => ok(null))
   })
 
@@ -72,27 +61,14 @@ describe('Settings › Lock box › passwords', () => {
     Object.assign(mocked, original)
   })
 
-  it('lists each password by site and username, hiding usernames while locked', () => {
-    const { rerender } = render(
-      <LockBoxPasswords passwords={[saved()]} signIns={[]} unlocked />
-    )
-    expect(screen.getByText('github.com')).toBeInTheDocument()
-    expect(screen.getByText(/ada/)).toBeInTheDocument()
-    rerender(
-      <LockBoxPasswords
-        passwords={[saved({ username: null })]}
-        signIns={[]}
-        unlocked={false}
-      />
-    )
-    expect(screen.getByText(/Unlock to see the username/)).toBeInTheDocument()
+  it('imports only while the box is unlocked', () => {
+    render(<LockBoxPasswords signIns={[]} unlocked={false} />)
     expect(screen.getByRole('button', { name: 'Import a CSV' })).toBeDisabled()
   })
 
   it('previews a CSV, imports it after a yes for saved ones, then offers to delete the file', async () => {
     const user = userEvent.setup()
-    render(<LockBoxPasswords passwords={[]} signIns={[]} unlocked />)
-    expect(screen.getByText('No passwords yet.')).toBeInTheDocument()
+    render(<LockBoxPasswords signIns={[]} unlocked />)
     await user.click(screen.getByRole('button', { name: 'Import a CSV' }))
     await waitFor(() =>
       expect(mocked.previewPasswordImport).toHaveBeenCalledWith(FILE)
@@ -120,23 +96,10 @@ describe('Settings › Lock box › passwords', () => {
     )
   })
 
-  it('deletes a password after a confirm', async () => {
-    const user = userEvent.setup()
-    render(<LockBoxPasswords passwords={[saved()]} signIns={[]} unlocked />)
-    await user.click(
-      screen.getByRole('button', { name: 'Delete the password for github.com' })
-    )
-    await user.click(screen.getByRole('button', { name: 'Delete' }))
-    await waitFor(() =>
-      expect(mocked.deleteLockBoxPassword).toHaveBeenCalledWith('login.1')
-    )
-  })
-
   it('lists the sign-ins always allowed, each removable', async () => {
     const user = userEvent.setup()
     render(
       <LockBoxPasswords
-        passwords={[saved()]}
         signIns={[{ agentId: 'writer', site: 'github.com', grantedAt: 1 }]}
         unlocked
       />

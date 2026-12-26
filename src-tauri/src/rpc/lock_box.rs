@@ -1,24 +1,29 @@
-//! Lock box commands (`services::lock_box`): Settings › Lock box. A key's
-//! value comes in once, with `add_lock_box_key`, and never goes back out;
-//! a password comes in from a CSV and never goes back out either.
+//! Lock box commands (`services::lock_box`): Settings › Lock box. An
+//! entry's value comes in once, with `add_lock_box_entry` (or from a CSV of
+//! passwords), and never goes back out except `reveal_lock_box_entry`, which
+//! is the person's, with the box unlocked.
 
-use crate::services::domain::lock_box::KeyRules;
-use crate::services::lock_box::passwords::{self, ImportDone, ImportPreview};
+use crate::services::lock_box::entries::{
+    self, EntryChange, ImportDone, ImportPreview, NewEntry, RevealedEntry,
+};
 use crate::services::lock_box::vault::{self, SetupPhrase, VaultStatus};
-use crate::services::lock_box::{self, LockBoxOverview, NewKey};
+use crate::services::lock_box::{self, LockBoxOverview};
 
 super::commands! {
-    /// Every key by name and rules, and the OS unlock this computer has. Never a value.
+    /// Every entry and the OS unlock this computer has. Never a value.
     fn get_lock_box(state) -> LockBoxOverview => lock_box::overview(&state).await;
 
-    /// Adds a key: its value straight into the OS keychain
-    fn add_lock_box_key(state, key: NewKey) -> () => lock_box::add(&state, key).await;
+    /// Adds an entry (a login, API key, token, SSH key or note): its value straight into the OS keychain; returns its ID
+    fn add_lock_box_entry(state, entry: NewEntry) -> String => entries::add_entry(&state, entry).await;
 
-    /// New rules for a key; its value stays as it is
-    fn update_lock_box_key(state, name: String, rules: KeyRules) -> () => lock_box::update(&state, name, rules).await;
+    /// Changes an entry's fields and rules; a secret left out stays as it is
+    fn update_lock_box_entry(state, change: EntryChange) -> () => entries::update_entry(&state, change).await;
 
-    /// Removes a key and its keychain entry
-    fn delete_lock_box_key(state, name: String) -> () => lock_box::delete(&state, name).await;
+    /// Shows an entry's value and notes to the person, with the box unlocked; on the record
+    fn reveal_lock_box_entry(state, id: String) -> RevealedEntry => entries::reveal_entry(&state, id, None).await;
+
+    /// Removes an entry and its keychain entry
+    fn delete_lock_box_entry(state, id: String) -> () => entries::delete_entry(&state, id).await;
 
     /// Unlocks a Locked key through the OS prompt; returns when it locks again (epoch ms)
     fn unlock_lock_box_key(state, name: String) -> f64 => lock_box::unlock_now(&state, name).await;
@@ -41,23 +46,20 @@ super::commands! {
     /// A forgotten password: the recovery phrase sets a new one and unlocks the box
     fn recover_lock_box(state, phrase: String, password: String) -> f64 => vault::recover(&state, phrase, password).await;
 
-    /// Deletes every key and password in the box, and its password; `confirm` is `RESET`
+    /// Deletes every entry in the box, and its password; `confirm` is `RESET`
     fn reset_lock_box(state, confirm: String) -> () => vault::reset(&state, confirm).await;
 
     /// How long an unlock lasts (1 to 240 minutes)
     fn set_lock_box_unlock_minutes(state, minutes: u32) -> () => vault::set_unlock_minutes(&state, minutes).await;
 
     /// What importing the passwords CSV at `path` would do: sites and usernames, never a password
-    fn preview_password_import(state, path: String) -> ImportPreview => passwords::preview_import(&state, path).await;
+    fn preview_password_import(state, path: String) -> ImportPreview => entries::preview_import(&state, path).await;
 
     /// Imports the passwords CSV at `path`; saved ones get the file's password only with `update_saved`
-    fn import_passwords(state, path: String, update_saved: bool) -> ImportDone => passwords::import(&state, path, update_saved).await;
+    fn import_passwords(state, path: String, update_saved: bool) -> ImportDone => entries::import(&state, path, update_saved).await;
 
     /// Deletes the CSV imported last (it holds every password in plain text)
-    fn delete_imported_password_file(state) -> () => passwords::delete_imported_file(&state).await;
-
-    /// Removes a password and its keychain entry
-    fn delete_lock_box_password(state, id: String) -> () => passwords::delete(&state, id).await;
+    fn delete_imported_password_file(state) -> () => entries::delete_imported_file(&state).await;
 
     /// "Always allow <agent> to sign in to <site>": its fills no longer ask (the sign-in card's second button)
     fn allow_lock_box_sign_in(state, agent_id: String, site: String) -> () => lock_box::sign_in::allow(&state, agent_id, site).await;

@@ -28,7 +28,7 @@ async fn with_a_saved_password() -> AppState {
         format!("url,username,password\nhttps://github.com/login,{USERNAME},{PASSWORD}\n"),
     )
     .unwrap();
-    passwords::import(&state, csv.display().to_string(), false)
+    entries::import(&state, csv.display().to_string(), false)
         .await
         .unwrap();
     state

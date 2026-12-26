@@ -4,33 +4,33 @@ Keys and passwords agents can use but never see. **An agent can use a key, but n
 
 ## Where things live
 
-| What                                                                           | Where                                                                                                   |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| A key's value, a password                                                      | The OS keychain only, entry `nandi.lockbox.<name>`, sealed with the box key (`services/secrets`)        |
-| Kind, sites, agents, lock level, unlock time, header, last use                 | `state.db` table `lock_box_keys` (migration 012)                                                        |
-| The box's header: Argon2id cost, the box key wrapped twice, the unlock time    | `state.db` table `lock_box_vault`, one row once set up (migration 016)                                  |
-| A password's site and title, its username sealed                               | `state.db` table `lock_box_passwords` (migration 016)                                                   |
-| "Always allow <agent> to sign in to <site>"                                    | `state.db` table `lock_box_sign_ins` (migration 016)                                                    |
-| The box key while unlocked, open unlocks of Locked keys                        | Memory only (`LockBoxState`): a restart locks the box and every key                                     |
-| Every add, change, delete, unlock, release and refusal (key name, never value) | The decision record, kind `keyRelease` (`inbox::audit`); the box's own events under the item `lock box` |
+| What                                                                           | Where                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A key's value, a password                                                      | The OS keychain only, entry `nandi.lockbox.<keychain id>` (a new entry's ID is `<kind>.<uuid>`; the name is only the handle `key:"<name>"`), sealed with the box key (`services/secrets`) |
+| Kind, sites, agents, lock level, unlock time, header, last use                 | `state.db` table `lock_box_keys` (migration 012)                                                                                                                                          |
+| The box's header: Argon2id cost, the box key wrapped twice, the unlock time    | `state.db` table `lock_box_vault`, one row once set up (migration 016)                                                                                                                    |
+| A password's site and title, its username sealed                               | `state.db` table `lock_box_passwords` (migration 016)                                                                                                                                     |
+| "Always allow <agent> to sign in to <site>"                                    | `state.db` table `lock_box_sign_ins` (migration 016)                                                                                                                                      |
+| The box key while unlocked, open unlocks of Locked keys                        | Memory only (`LockBoxState`): a restart locks the box and every key                                                                                                                       |
+| Every add, change, delete, unlock, release and refusal (key name, never value) | The decision record, kind `keyRelease` (`inbox::audit`); the box's own events under the item `lock box`                                                                                   |
 
 The rules stay on this computer with the value, so they are not in the gold copy. A key's name is checked (`[a-z0-9][a-z0-9._-]{0,63}`) before it names a keychain entry.
 
 ## Code map
 
-| Module                              | What it does                                                                                     |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `services/domain/lock_box.rs`       | Pure: `KeyRules`, `LockLevel`, `KeyHeader`, bound host normalizing and matching                  |
-| `services/domain/lock_box_vault.rs` | Pure: the box key, Argon2id, wrapping, `seal` and `open`, the recovery phrase, the password rule |
-| `services/domain/password_csv.rs`   | Pure: a CSV export read into sites, usernames and passwords, and the rows skipped                |
-| `services/lock_box/mod.rs`          | The service (add, update, delete, unlock), `release`, the record, the agent's prompt lines       |
-| `services/lock_box/vault.rs`        | The box's own lock: set up, unlock for a time, lock, recover with the phrase, reset              |
-| `services/lock_box/passwords.rs`    | Passwords: the list, the CSV preview and import, delete                                          |
-| `services/lock_box/approvals.rs`    | Ask each time: the approval card and the waiting request                                         |
-| `services/lock_box/unlock.rs`       | `SystemUnlock`: Windows Hello (`UserConsentVerifier`); none on macOS and Linux yet               |
-| `services/lock_box/store.rs`        | The `lock_box_keys`, `lock_box_vault` and `lock_box_passwords` rows                              |
-| `services/egress/http_proxy.rs`     | `POST /fetch` with `"key"`: the release, the header, the reply scrub                             |
-| `rpc/lock_box.rs`                   | The Settings commands                                                                            |
+| Module                              | What it does                                                                                          |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `services/domain/lock_box.rs`       | Pure: `KeyRules`, `LockLevel`, `KeyHeader`, bound host normalizing and matching                       |
+| `services/domain/lock_box_vault.rs` | Pure: the box key, Argon2id, wrapping, `seal` and `open`, the recovery phrase, the password rule      |
+| `services/domain/password_csv.rs`   | Pure: a CSV export read into sites, usernames and passwords, and the rows skipped                     |
+| `services/lock_box/mod.rs`          | The overview, unlock, `release` (API keys and tokens only), the record, the agent's prompt lines      |
+| `services/lock_box/vault.rs`        | The box's own lock: set up, unlock for a time, lock, recover with the phrase, reset                   |
+| `services/lock_box/entries.rs`      | Entries (login, API key, token, SSH key, note): add, update, reveal (person only), delete, CSV import |
+| `services/lock_box/approvals.rs`    | Ask each time: the approval card and the waiting request                                              |
+| `services/lock_box/unlock.rs`       | `SystemUnlock`: Windows Hello (`UserConsentVerifier`); none on macOS and Linux yet                    |
+| `services/lock_box/store.rs`        | The `lock_box_entries`, `lock_box_vault` and `lock_box_sign_ins` rows                                 |
+| `services/egress/http_proxy.rs`     | `POST /fetch` with `"key"`: the release, the header, the reply scrub                                  |
+| `rpc/lock_box.rs`                   | The Settings commands                                                                                 |
 
 ## A release
 

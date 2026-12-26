@@ -9,7 +9,7 @@
 //! | An agent's sign-in       | `lock_box_sign_ins` (state.db)             | `remove_lock_box_sign_in`     |
 //! | Auto-approve rules       | the `intake.autoApprove` setting           | `set_auto_approve_rules`      |
 //! | Connector access         | `settings.yaml`, `settings.local.yaml`     | `revoke_connector_access`     |
-//! | Lock box keys' rules     | `lock_box_keys` (state.db)                 | Settings › Lock box           |
+//! | Lock box keys' rules     | `lock_box_entries` (state.db)              | Settings › Lock box           |
 //! | Trackers always allowed  | `browser_tracker_grants` (state.db)        | `remove_tracker_grant`        |
 //! | Pilot capabilities       | `consent.*` (state.db `local_settings`)    | `revoke_pilot_capability`     |
 //! | My Nandi browser's profile | `consent.<agent>.browser.profile`        | `set_agent_browser_profile` none |
@@ -18,7 +18,7 @@
 use serde::Serialize;
 use specta::Type;
 
-use crate::services::domain::lock_box::LockLevel;
+use crate::services::domain::lock_box::{EntryKind, LockLevel};
 use crate::services::grants::GrantInfo;
 use crate::services::intake::rules::AutoApproveRule;
 use crate::services::lock_box::sign_in::SignInView;
@@ -137,15 +137,17 @@ pub async fn overview(state: &AppState) -> Result<TrustOverview, String> {
                 .collect::<rusqlite::Result<Vec<_>>>()
         })
         .await?;
-    let keys = crate::services::lock_box::overview(state)
+    let keys = crate::services::lock_box::entries::list(state)
         .await?
-        .keys
         .into_iter()
-        .map(|key| KeyTrust {
-            name: key.name,
-            hosts: key.rules.hosts,
-            agents: key.rules.agents,
-            lock: key.rules.lock,
+        .filter(|entry| matches!(entry.kind, EntryKind::ApiKey | EntryKind::Token))
+        .filter_map(|key| {
+            Some(KeyTrust {
+                name: key.name?,
+                hosts: key.rules.hosts,
+                agents: key.rules.agents,
+                lock: key.rules.lock,
+            })
         })
         .collect();
     Ok(TrustOverview {

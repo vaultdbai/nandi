@@ -1,6 +1,18 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { KeyRound, Lock, LockOpen, Pencil, Plus, Trash2 } from 'lucide-react'
+import {
+  Eye,
+  KeyRound,
+  Lock,
+  LockOpen,
+  Pencil,
+  Plus,
+  StickyNote,
+  TerminalSquare,
+  Ticket,
+  Trash2,
+  UserRound,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -15,7 +27,6 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -24,38 +35,40 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { Textarea } from '@/components/ui/textarea'
 import { useAgents } from '@/hooks/useAgents'
 import {
-  useAddKey,
-  useDeleteKey,
+  useAddEntry,
+  useDeleteEntry,
   useLockBox,
   useLockKey,
+  useRevealEntry,
   useUnlockKey,
-  useUpdateKey,
+  useUpdateEntry,
 } from '@/hooks/useLockBox'
-import type { EntryKind, KeyView, LockLevel } from '@/lib/bindings'
+import type { EntryKind, EntryView, RevealedEntry } from '@/lib/bindings'
 import { SettingsSectionFrame } from '../SettingsFrame'
+import { EntryForm } from './EntryForm'
 import { LockBoxPasswords } from './LockBoxPasswords'
 import { LockBoxVault } from './LockBoxVault'
 import {
-  emptyForm,
-  formOf,
-  formProblem,
-  HEADER_PRESETS,
-  KEY_KINDS,
-  keyWarning,
-  LOCK_LEVELS,
+  changeOf,
+  draftOf,
+  draftProblem,
+  emptyDraft,
+  entryLabel,
+  entrySummary,
+  entryWarning,
+  filterEntries,
+  isKeyKind,
+  KIND_FILTERS,
   lockKey,
-  rulesOf,
-  UNLOCK_MINUTES,
-  type HeaderPreset,
-  type KeyForm,
+  newEntryOf,
+  type EntryDraft,
+  type KindFilter,
 } from './lock-box-model'
 
 /** Commands reject with the core's error string, not an `Error` */
@@ -63,18 +76,30 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+const KIND_ICONS: Record<EntryKind, typeof KeyRound> = {
+  login: UserRound,
+  apiKey: KeyRound,
+  token: Ticket,
+  sshKey: TerminalSquare,
+  note: StickyNote,
+}
+
 /**
- * Settings › Lock box: keys and passwords agents can use but never see.
- * The box has its own password: until it is set up and unlocked, nothing
- * is added or released. Each key is listed by name, kind, sites, agents,
- * lock level and last use; never its value, which is sealed into the
- * system keychain when it is added.
+ * Settings › Lock box: logins, API keys, tokens, SSH keys and notes in one
+ * list, with a filter by kind. The box has its own password: until it is set
+ * up and unlocked, nothing is added or released. Each entry is listed by
+ * what it is called, its kind and where it is used; never its value, which
+ * is sealed into the system keychain when it is added. Only the person can
+ * show a value again, with the box unlocked.
  */
 export function LockBoxSection() {
   const { t } = useTranslation()
   const lockBox = useLockBox()
-  const [editing, setEditing] = useState<KeyView | 'new' | null>(null)
+  const [editing, setEditing] = useState<EntryView | 'new' | null>(null)
+  const [filter, setFilter] = useState<KindFilter>('all')
   const unlocked = lockBox.data?.vault.unlockedUntil != null
+  const entries = lockBox.data?.entries ?? []
+  const shown = filterEntries(entries, filter)
   return (
     <SettingsSectionFrame
       title={t('settings.section.lockBox')}
@@ -105,26 +130,44 @@ export function LockBoxSection() {
           <AlertDescription>{t('lockBox.noSystemUnlock')}</AlertDescription>
         </Alert>
       )}
-      {lockBox.isSuccess && lockBox.data.keys.length === 0 && (
+      {lockBox.isSuccess && entries.length === 0 && (
         <p className="text-sm text-muted-foreground">{t('lockBox.none')}</p>
       )}
-      {lockBox.data?.keys.map(key => (
-        <KeyCard
-          key={key.name}
-          entry={key}
-          systemUnlock={lockBox.data.systemUnlock}
-          onEdit={() => setEditing(key)}
+      {entries.length > 0 && (
+        <div className="flex items-center gap-2">
+          <Label htmlFor="lock-box-filter">{t('lockBox.filter.label')}</Label>
+          <NativeSelect
+            id="lock-box-filter"
+            value={filter}
+            onChange={event => setFilter(event.target.value as KindFilter)}
+          >
+            {KIND_FILTERS.map(option => (
+              <NativeSelectOption key={option} value={option}>
+                {option === 'all'
+                  ? t('lockBox.filter.all')
+                  : t(`lockBox.kind.${option}`)}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+      )}
+      {entries.length > 0 && shown.length === 0 && (
+        <p className="text-sm text-muted-foreground">{t('lockBox.noMatch')}</p>
+      )}
+      {shown.map(entry => (
+        <EntryCard
+          key={entry.id}
+          entry={entry}
+          unlocked={unlocked}
+          systemUnlock={lockBox.data?.systemUnlock ?? null}
+          onEdit={() => setEditing(entry)}
         />
       ))}
       {lockBox.isSuccess && (
-        <LockBoxPasswords
-          passwords={lockBox.data.passwords}
-          signIns={lockBox.data.signIns}
-          unlocked={unlocked}
-        />
+        <LockBoxPasswords signIns={lockBox.data.signIns} unlocked={unlocked} />
       )}
       {editing !== null && (
-        <KeyDialog
+        <EntryDialog
           entry={editing === 'new' ? null : editing}
           onClose={() => setEditing(null)}
         />
@@ -133,12 +176,14 @@ export function LockBoxSection() {
   )
 }
 
-function KeyCard({
+function EntryCard({
   entry,
+  unlocked,
   systemUnlock,
   onEdit,
 }: {
-  entry: KeyView
+  entry: EntryView
+  unlocked: boolean
   systemUnlock: string | null
   onEdit: () => void
 }) {
@@ -146,25 +191,43 @@ function KeyCard({
   const { data: agents = [] } = useAgents()
   const unlock = useUnlockKey()
   const lock = useLockKey()
+  const reveal = useRevealEntry()
+  const [revealed, setRevealed] = useState<RevealedEntry | null>(null)
   const nameOf = (id: string) => agents.find(a => a.id === id)?.name ?? id
-  const warning = keyWarning(entry)
+  const label = entryLabel(entry)
+  const warning = entryWarning(entry)
   const rules = entry.rules
-  const locked = rules.lock === 'locked'
+  const keyKind = isKeyKind(entry.kind)
+  const locked = keyKind && rules.lock === 'locked' && entry.name !== null
+  const Icon = KIND_ICONS[entry.kind]
+  const summary = entrySummary(entry)
   return (
     <section
       className="flex flex-col gap-2 rounded-lg border p-4"
-      aria-label={entry.name}
+      aria-label={label}
     >
       <div className="flex flex-wrap items-start gap-3">
-        <KeyRound className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+        <Icon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
-          <h3 className="font-mono text-sm font-semibold">{entry.name}</h3>
+          <h3 className="text-sm font-semibold break-all">{label}</h3>
           <div className="mt-1 flex flex-wrap gap-1.5">
-            <Badge variant="secondary">{t(`lockBox.kind.${rules.kind}`)}</Badge>
-            <Badge variant="outline">{t(lockKey(rules.lock))}</Badge>
+            <Badge variant="secondary">{t(`lockBox.kind.${entry.kind}`)}</Badge>
+            {keyKind && (
+              <Badge variant="outline">{t(lockKey(rules.lock))}</Badge>
+            )}
+            {entry.hasNotes && (
+              <Badge variant="outline">{t('lockBox.hasNotes')}</Badge>
+            )}
           </div>
+          {entry.kind === 'login' && (
+            <p className="mt-1 text-sm text-muted-foreground">
+              {entry.username ?? t('lockBox.passwords.usernameHidden')}
+              {entry.rules.hosts[0] && ` · ${entry.rules.hosts[0]}`}
+            </p>
+          )}
         </div>
         {locked &&
+          entry.name !== null &&
           systemUnlock !== null &&
           (entry.unlockedUntil === null ? (
             <Button
@@ -172,7 +235,7 @@ function KeyCard({
               variant="outline"
               disabled={unlock.isPending}
               onClick={() =>
-                unlock.mutate(entry.name, {
+                unlock.mutate(entry.name ?? '', {
                   onError: error =>
                     toast.error(t('lockBox.unlockFailed'), {
                       description: errorText(error),
@@ -188,7 +251,7 @@ function KeyCard({
               size="sm"
               variant="outline"
               disabled={lock.isPending}
-              onClick={() => lock.mutate(entry.name)}
+              onClick={() => lock.mutate(entry.name ?? '')}
             >
               <Lock />
               {t('lockBox.lockNow')}
@@ -197,62 +260,133 @@ function KeyCard({
         <Button
           size="sm"
           variant="outline"
-          aria-label={t('lockBox.edit', { name: entry.name })}
+          aria-label={t('lockBox.reveal', { name: label })}
+          disabled={!unlocked || reveal.isPending}
+          onClick={() =>
+            reveal.mutate(entry.id, {
+              onSuccess: setRevealed,
+              onError: error =>
+                toast.error(t('lockBox.revealFailed'), {
+                  description: errorText(error),
+                }),
+            })
+          }
+        >
+          {reveal.isPending ? <Spinner /> : <Eye />}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label={t('lockBox.edit', { name: label })}
           onClick={onEdit}
         >
           <Pencil />
         </Button>
-        <DeleteButton name={entry.name} />
+        <DeleteButton entry={entry} label={label} />
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">{t('lockBox.sites')}</dt>
-        <dd className="font-mono text-xs break-all">
-          {rules.hosts.length > 0
-            ? rules.hosts.join(', ')
-            : t('lockBox.noneSet')}
-        </dd>
-        <dt className="text-muted-foreground">{t('lockBox.agents')}</dt>
-        <dd>
-          {rules.agents.length > 0
-            ? rules.agents.map(nameOf).join(', ')
-            : t('lockBox.noneSet')}
-        </dd>
-        <dt className="text-muted-foreground">{t('lockBox.lastUse')}</dt>
-        <dd>
-          {entry.lastUsedAt === null
-            ? t('lockBox.neverUsed')
-            : t('lockBox.lastUseBy', {
-                when: new Date(entry.lastUsedAt).toLocaleString(),
-                agent: nameOf(entry.lastUsedBy ?? ''),
-                host: entry.lastUsedHost ?? '',
-              })}
-        </dd>
-        {entry.unlockedUntil !== null && (
-          <>
-            <dt className="text-muted-foreground">{t('lockBox.unlocked')}</dt>
-            <dd>
-              {t('lockBox.unlockedUntil', {
-                when: new Date(entry.unlockedUntil).toLocaleTimeString(),
-              })}
-            </dd>
-          </>
-        )}
-      </dl>
+      {keyKind && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">{t('lockBox.sites')}</dt>
+          <dd className="font-mono text-xs break-all">
+            {summary.length > 0 ? summary.join(', ') : t('lockBox.noneSet')}
+          </dd>
+          <dt className="text-muted-foreground">{t('lockBox.agents')}</dt>
+          <dd>
+            {rules.agents.length > 0
+              ? rules.agents.map(nameOf).join(', ')
+              : t('lockBox.noneSet')}
+          </dd>
+          <dt className="text-muted-foreground">{t('lockBox.lastUse')}</dt>
+          <dd>
+            {entry.lastUsedAt === null
+              ? t('lockBox.neverUsed')
+              : t('lockBox.lastUseBy', {
+                  when: new Date(entry.lastUsedAt).toLocaleString(),
+                  agent: nameOf(entry.lastUsedBy ?? ''),
+                  host: entry.lastUsedHost ?? '',
+                })}
+          </dd>
+          {entry.unlockedUntil !== null && (
+            <>
+              <dt className="text-muted-foreground">{t('lockBox.unlocked')}</dt>
+              <dd>
+                {t('lockBox.unlockedUntil', {
+                  when: new Date(entry.unlockedUntil).toLocaleTimeString(),
+                })}
+              </dd>
+            </>
+          )}
+        </dl>
+      )}
       {warning && <p className="text-xs text-warning">{t(warning)}</p>}
+      {revealed && (
+        <RevealDialog
+          label={label}
+          revealed={revealed}
+          onClose={() => setRevealed(null)}
+        />
+      )}
     </section>
   )
 }
 
-function DeleteButton({ name }: { name: string }) {
+/** A value shown to the person; gone when the window closes */
+function RevealDialog({
+  label,
+  revealed,
+  onClose,
+}: {
+  label: string
+  revealed: RevealedEntry
+  onClose: () => void
+}) {
   const { t } = useTranslation()
-  const remove = useDeleteKey()
+  return (
+    <Dialog open onOpenChange={open => !open && onClose()}>
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[90vh] overflow-y-auto"
+      >
+        <DialogHeader>
+          <DialogTitle>{t('lockBox.revealTitle', { name: label })}</DialogTitle>
+          <DialogDescription>
+            {t('lockBox.revealDescription')}
+          </DialogDescription>
+        </DialogHeader>
+        <pre
+          aria-label={t('lockBox.revealTitle', { name: label })}
+          className="rounded-md bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap"
+        >
+          {revealed.value}
+        </pre>
+        {revealed.notes && (
+          <div className="flex flex-col gap-1">
+            <p className="text-sm font-medium">{t('lockBox.field.notes')}</p>
+            <pre className="rounded-md bg-muted p-3 font-mono text-xs break-all whitespace-pre-wrap">
+              {revealed.notes}
+            </pre>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {t('lockBox.close')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function DeleteButton({ entry, label }: { entry: EntryView; label: string }) {
+  const { t } = useTranslation()
+  const remove = useDeleteEntry()
   const [confirming, setConfirming] = useState(false)
   return (
     <>
       <Button
         size="sm"
         variant="outline"
-        aria-label={t('lockBox.delete', { name })}
+        aria-label={t('lockBox.delete', { name: label })}
         disabled={remove.isPending}
         onClick={() => setConfirming(true)}
       >
@@ -262,7 +396,7 @@ function DeleteButton({ name }: { name: string }) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {t('lockBox.deleteTitle', { name })}
+              {t('lockBox.deleteTitle', { name: label })}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t('lockBox.deleteDescription')}
@@ -272,9 +406,9 @@ function DeleteButton({ name }: { name: string }) {
             <AlertDialogCancel>{t('lockBox.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() =>
-                remove.mutate(name, {
+                remove.mutate(entry.id, {
                   onSuccess: () =>
-                    toast.success(t('lockBox.deleted', { name })),
+                    toast.success(t('lockBox.deleted', { name: label })),
                   onError: error =>
                     toast.error(t('lockBox.deleteFailed'), {
                       description: errorText(error),
@@ -291,41 +425,41 @@ function DeleteButton({ name }: { name: string }) {
   )
 }
 
-/** Add a key (its value typed once), or change a saved key's rules */
-function KeyDialog({
+/** Add an entry (its secrets typed once), or change a saved one */
+function EntryDialog({
   entry,
   onClose,
 }: {
-  entry: KeyView | null
+  entry: EntryView | null
   onClose: () => void
 }) {
   const { t } = useTranslation()
   const { data: agents = [] } = useAgents()
-  const add = useAddKey()
-  const update = useUpdateKey()
-  const [form, setForm] = useState<KeyForm>(() =>
-    entry ? formOf(entry) : emptyForm()
+  const add = useAddEntry()
+  const update = useUpdateEntry()
+  const [draft, setDraft] = useState<EntryDraft>(() =>
+    entry ? draftOf(entry) : emptyDraft()
   )
-  const [value, setValue] = useState('')
   const adding = entry === null
-  const problem = formProblem(form, adding ? value : null)
+  const problem = draftProblem(draft, adding)
   const pending = add.isPending || update.isPending
-  const set = (patch: Partial<KeyForm>) => setForm({ ...form, ...patch })
+  const label = entry ? entryLabel(entry) : ''
 
   const save = () => {
-    const rules = rulesOf(form)
     const done = {
       onSuccess: () => {
-        toast.success(t('lockBox.saved', { name: form.name.trim() }))
+        toast.success(
+          t('lockBox.saved', { name: label || draft.name || draft.title })
+        )
         onClose()
       },
       onError: (error: unknown) =>
         toast.error(t('lockBox.saveFailed'), { description: errorText(error) }),
     }
-    if (adding) {
-      add.mutate({ name: form.name.trim(), value, rules }, done)
+    if (entry === null) {
+      add.mutate(newEntryOf(draft), done)
     } else {
-      update.mutate({ name: entry.name, rules }, done)
+      update.mutate(changeOf(entry.id, draft), done)
     }
   }
 
@@ -336,164 +470,19 @@ function KeyDialog({
           <DialogTitle>
             {adding
               ? t('lockBox.addTitle')
-              : t('lockBox.editTitle', { name: entry.name })}
+              : t('lockBox.editTitle', { name: label })}
           </DialogTitle>
           <DialogDescription>{t('lockBox.formDescription')}</DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="lock-box-name">{t('lockBox.name')}</Label>
-            <Input
-              id="lock-box-name"
-              value={form.name}
-              disabled={!adding}
-              placeholder="github"
-              autoComplete="off"
-              onChange={event => set({ name: event.target.value })}
-            />
-          </div>
-          {adding && (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="lock-box-value">{t('lockBox.value')}</Label>
-              <Input
-                id="lock-box-value"
-                type="password"
-                value={value}
-                autoComplete="new-password"
-                spellCheck={false}
-                onChange={event => setValue(event.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">
-                {t('lockBox.valueHint')}
-              </p>
-            </div>
-          )}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="lock-box-kind">{t('lockBox.kindLabel')}</Label>
-            <NativeSelect
-              id="lock-box-kind"
-              value={form.kind}
-              onChange={event => set({ kind: event.target.value as EntryKind })}
-            >
-              {KEY_KINDS.map(kind => (
-                <NativeSelectOption key={kind} value={kind}>
-                  {t(`lockBox.kind.${kind}`)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="lock-box-sites">{t('lockBox.sites')}</Label>
-            <Textarea
-              id="lock-box-sites"
-              value={form.hosts}
-              rows={2}
-              placeholder="api.github.com"
-              spellCheck={false}
-              onChange={event => set({ hosts: event.target.value })}
-            />
-            <p className="text-xs text-muted-foreground">
-              {t('lockBox.sitesHint')}
-            </p>
-          </div>
-          <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-sm font-medium">
-              {t('lockBox.agents')}
-            </legend>
-            {agents.map(agent => {
-              const checked = form.agents.includes(agent.id)
-              return (
-                <label
-                  key={agent.id}
-                  className="flex items-center gap-2 text-sm"
-                >
-                  <Checkbox
-                    checked={checked}
-                    onCheckedChange={next =>
-                      set({
-                        agents:
-                          next === true
-                            ? [...form.agents, agent.id]
-                            : form.agents.filter(id => id !== agent.id),
-                      })
-                    }
-                  />
-                  {agent.name}
-                </label>
-              )
-            })}
-          </fieldset>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="lock-box-lock">{t('lockBox.lockLabel')}</Label>
-            <NativeSelect
-              id="lock-box-lock"
-              value={form.lock}
-              onChange={event => set({ lock: event.target.value as LockLevel })}
-            >
-              {LOCK_LEVELS.map(level => (
-                <NativeSelectOption key={level} value={level}>
-                  {t(lockKey(level))}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <p className="text-xs text-muted-foreground">
-              {t(`lockBox.lockHint.${form.lock}`)}
-            </p>
-          </div>
-          {form.lock === 'locked' && (
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="lock-box-minutes">{t('lockBox.unlockFor')}</Label>
-              <NativeSelect
-                id="lock-box-minutes"
-                value={String(form.unlockMinutes)}
-                onChange={event =>
-                  set({ unlockMinutes: Number(event.target.value) })
-                }
-              >
-                {UNLOCK_MINUTES.map(minutes => (
-                  <NativeSelectOption key={minutes} value={String(minutes)}>
-                    {t('lockBox.minutes', { count: minutes })}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </div>
-          )}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="lock-box-header">{t('lockBox.headerLabel')}</Label>
-            <NativeSelect
-              id="lock-box-header"
-              value={form.header}
-              onChange={event =>
-                set({ header: event.target.value as HeaderPreset })
-              }
-            >
-              {HEADER_PRESETS.map(preset => (
-                <NativeSelectOption key={preset} value={preset}>
-                  {t(`lockBox.header.${preset}`)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            {form.header === 'custom' && (
-              <div className="flex gap-2">
-                <Input
-                  aria-label={t('lockBox.headerName')}
-                  placeholder={t('lockBox.headerName')}
-                  value={form.customHeader}
-                  onChange={event => set({ customHeader: event.target.value })}
-                />
-                <Input
-                  aria-label={t('lockBox.headerPrefix')}
-                  placeholder={t('lockBox.headerPrefix')}
-                  value={form.customPrefix}
-                  onChange={event => set({ customPrefix: event.target.value })}
-                />
-              </div>
-            )}
-          </div>
-          {problem && form.name.trim() !== '' && (
-            <p className="text-xs text-destructive">{t(problem)}</p>
-          )}
-        </div>
+        <EntryForm
+          draft={draft}
+          adding={adding}
+          agents={agents}
+          onChange={patch => setDraft(current => ({ ...current, ...patch }))}
+        />
+        {problem && hasTyped(draft) && (
+          <p className="text-xs text-destructive">{t(problem)}</p>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             {t('lockBox.cancel')}
@@ -505,5 +494,12 @@ function KeyDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** Whether the person typed anything yet: no complaint about a fresh form */
+function hasTyped(draft: EntryDraft): boolean {
+  return [draft.name, draft.title, draft.username, draft.value, draft.url].some(
+    text => text.trim() !== ''
   )
 }

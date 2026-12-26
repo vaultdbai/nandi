@@ -1,11 +1,11 @@
 /**
- * Settings › Lock box: the box's own lock, the keys by name and rules, the
- * passwords by site, and the calls that change them. A key's value goes in
- * once, with `useAddKey`, a password with a CSV import, and neither comes
- * back.
+ * Settings › Lock box: the box's own lock, the entries (logins, keys,
+ * tokens, SSH keys, notes) and the calls that change them. A secret goes in
+ * once, with `useAddEntry` or a CSV import, and comes back only through
+ * `useRevealEntry`, for the person with the box unlocked.
  */
 import { client } from '@/lib/client'
-import type { KeyRules, NewKey } from '@/lib/bindings'
+import type { EntryChange, NewEntry } from '@/lib/bindings'
 import { useClientMutation, useClientQuery } from '@/hooks/useClientQuery'
 
 export const lockBoxQueryKeys = {
@@ -19,24 +19,28 @@ export function useLockBox() {
   })
 }
 
-export function useAddKey() {
-  return useClientMutation((key: NewKey) => client.addLockBoxKey(key), {
+export function useAddEntry() {
+  return useClientMutation((entry: NewEntry) => client.addLockBoxEntry(entry), {
     invalidates: lockBoxQueryKeys.all,
   })
 }
 
-export function useUpdateKey() {
+export function useUpdateEntry() {
   return useClientMutation(
-    (input: { name: string; rules: KeyRules }) =>
-      client.updateLockBoxKey(input.name, input.rules),
+    (change: EntryChange) => client.updateLockBoxEntry(change),
     { invalidates: lockBoxQueryKeys.all }
   )
 }
 
-export function useDeleteKey() {
-  return useClientMutation((name: string) => client.deleteLockBoxKey(name), {
+export function useDeleteEntry() {
+  return useClientMutation((id: string) => client.deleteLockBoxEntry(id), {
     invalidates: lockBoxQueryKeys.all,
   })
+}
+
+/** Shows an entry's value and notes to the person; on the record */
+export function useRevealEntry() {
+  return useClientMutation((id: string) => client.revealLockBoxEntry(id))
 }
 
 export function useUnlockKey() {
@@ -90,7 +94,7 @@ export function useRecoverBox() {
   )
 }
 
-/** Deletes every key and password, and the box's password */
+/** Deletes every entry, and the box's password */
 export function useResetBox() {
   return useClientMutation((confirm: string) => client.resetLockBox(confirm), {
     invalidates: lockBoxQueryKeys.all,
@@ -104,7 +108,7 @@ export function useSetUnlockMinutes() {
   )
 }
 
-// --- Passwords ---------------------------------------------------------------
+// --- Passwords from a CSV and sign-ins ---------------------------------------
 
 /** What a CSV holds: sites and usernames, never a password */
 export function usePreviewImport() {
@@ -140,10 +144,4 @@ export function useRemoveSignIn() {
       client.removeLockBoxSignIn(input.agentId, input.site),
     { invalidates: lockBoxQueryKeys.all }
   )
-}
-
-export function useDeletePassword() {
-  return useClientMutation((id: string) => client.deleteLockBoxPassword(id), {
-    invalidates: lockBoxQueryKeys.all,
-  })
 }

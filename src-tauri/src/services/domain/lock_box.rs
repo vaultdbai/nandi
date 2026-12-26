@@ -220,6 +220,20 @@ fn default_unlock_minutes() -> u32 {
 }
 
 impl KeyRules {
+    /// The rules of an entry no agent uses (a login, an SSH key, a note):
+    /// no sites, agents or header, and an approval for any use
+    pub fn plain(kind: EntryKind) -> Self {
+        Self {
+            kind,
+            hosts: Vec::new(),
+            agents: Vec::new(),
+            lock: LockLevel::Ask,
+            unlock_minutes: DEFAULT_UNLOCK_MINUTES,
+            header: None,
+            auth: KeyAuth::Header,
+        }
+    }
+
     /// The rules as kept: hosts normalized and deduplicated, agents
     /// trimmed, the unlock time in range, the header checked
     pub fn validated(self) -> Result<Self, String> {
@@ -273,9 +287,10 @@ impl KeyRules {
     }
 }
 
-/// A key's name: lowercase letters, digits, `.`, `_` and `-`, starting
-/// with a letter or digit. It names the keychain entry, so it is checked
-/// before anything is stored.
+/// An entry's name: lowercase letters, digits, `.`, `_` and `-`, starting
+/// with a letter or digit. It is the handle an agent passes as
+/// `key:"<name>"`. It never names a keychain entry (an entry's ID does), so
+/// no name can clash with another entry's value.
 pub fn validate_name(name: &str) -> Result<String, String> {
     let name = name.trim().to_ascii_lowercase();
     let mut chars = name.chars();
@@ -290,18 +305,7 @@ pub fn validate_name(name: &str) -> Result<String, String> {
             "A key's name is 1 to {MAX_NAME_CHARS} lowercase letters, digits, dots, dashes or underscores"
         ));
     }
-    if is_login_id(&name) {
-        return Err("That name is for a saved password: pick another name for the key".to_string());
-    }
     Ok(name)
-}
-
-/// Whether `id` looks like a saved password's ID: `login.` and 32 hex
-/// digits. A key of that name would share a keychain entry with it.
-fn is_login_id(id: &str) -> bool {
-    id.strip_prefix("login.").is_some_and(|hex| {
-        hex.len() == 32 && hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
-    })
 }
 
 /// One DNS label: letters, digits and inner dashes, up to 63 characters
@@ -512,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn names_are_checked_before_they_name_a_keychain_entry() {
+    fn names_are_checked_before_an_agent_can_use_them() {
         assert_eq!(validate_name(" GitHub-Token ").unwrap(), "github-token");
         for bad in ["", "-x", "a b", "a/b", "ä", &"a".repeat(65), "nandi:x"] {
             assert!(validate_name(bad).is_err(), "{bad}");
