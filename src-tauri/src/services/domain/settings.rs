@@ -564,14 +564,6 @@ impl RegistryUpstream {
             entry,
         }))
     }
-
-    /// The host the entry goes to
-    pub fn host(&self) -> Option<String> {
-        reqwest::Url::parse(&self.url)
-            .ok()?
-            .domain()
-            .map(str::to_string)
-    }
 }
 
 /// A Docker registry as `docker login` names it: `host[:port][/path]`

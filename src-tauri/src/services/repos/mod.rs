@@ -143,7 +143,10 @@ impl From<DomainError> for RepoError {
 
 impl From<formats::FormatError> for RepoError {
     fn from(error: formats::FormatError) -> Self {
-        Self::Domain(DomainError::Rule(error.to_string()))
+        Self::Domain(match error {
+            formats::FormatError::Invalid(reason) => DomainError::parse("file", reason),
+            newer => DomainError::Rule(newer.to_string()),
+        })
     }
 }
 

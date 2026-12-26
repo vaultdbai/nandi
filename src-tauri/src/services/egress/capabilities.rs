@@ -921,8 +921,8 @@ aws:
       actions: ["List*"]
 "#,
         );
-        let statements = statements(wild.container_session_policy());
-        let global = statements
+        let wild_statements = self::statements(wild.container_session_policy());
+        let global = wild_statements
             .iter()
             .find(|s| s["Action"] == json!(["s3:ListAllMyBuckets"]))
             .unwrap();

@@ -54,6 +54,9 @@ describe('checkEnvRows', () => {
 
 describe('envToRows', () => {
   it('sorts by name', () => {
-    expect(envToRows({ B: '2', A: '1' })).toEqual([row('A', '1'), row('B', '2')])
+    expect(envToRows({ B: '2', A: '1' })).toEqual([
+      row('A', '1'),
+      row('B', '2'),
+    ])
   })
 })

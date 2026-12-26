@@ -1497,14 +1497,14 @@ async fn basic_auth_goes_only_to_the_bound_host() {
     assert_eq!(released.header, "authorization");
     assert_eq!(released.header_value, format!("Basic {}", basic_base64()));
     // The password, its base64 and `user:pass`: each one is hidden in a reply
-    assert_eq!(
-        released.secrets,
-        [
-            BASIC_PASSWORD.to_string(),
-            basic_base64(),
-            format!("{BASIC_USER}:{BASIC_PASSWORD}")
-        ]
-    );
+    // (and the encodings a site may echo them in, so they come with variants)
+    for secret in [
+        BASIC_PASSWORD.to_string(),
+        basic_base64(),
+        format!("{BASIC_USER}:{BASIC_PASSWORD}"),
+    ] {
+        assert!(released.secrets.contains(&secret), "{secret} not hidden");
+    }
     // The entry shows its name and site, never its password
     let shown = overview(&state).await.unwrap().entries.remove(0);
     assert_eq!(shown.name.as_deref(), Some("internal"));

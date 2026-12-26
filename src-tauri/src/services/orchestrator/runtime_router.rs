@@ -1789,6 +1789,11 @@ cpu: 2.5
             runtime: Some("claude-code".into()),
             runtime_model: Some("sonnet".into()),
             aws_profile: None,
+            aws_mode: None,
+            aws_role: None,
+            aws_session_minutes: None,
+            aws_regions: Vec::new(),
+            aws_allow_changes: false,
         };
         let id = AgentId::parse("writer").unwrap();
         let agent = definition_agent(&id, Some(existing), &input).unwrap();

@@ -181,7 +181,7 @@ describe('Settings › Lock box', () => {
     await user.type(screen.getByLabelText('Name'), 'github')
     await user.type(screen.getByLabelText('Value'), VALUE)
     await user.type(screen.getByLabelText('Sites'), 'api.github.com')
-    await user.click(await screen.findByRole('checkbox'))
+    await user.click(await screen.findByRole('checkbox', { name: 'Writer' }))
     await user.click(screen.getByRole('button', { name: 'Add' }))
     await waitFor(() => expect(mocked.addLockBoxEntry).toHaveBeenCalled())
     expect(mocked.addLockBoxEntry).toHaveBeenCalledWith({

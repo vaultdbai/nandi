@@ -112,10 +112,7 @@ export function AwsSettingsFields({
           </p>
         )}
         {needsRole && (
-          <p
-            role="status"
-            className="text-xs text-amber-600 dark:text-amber-400"
-          >
+          <p role="status" className="text-xs text-warning">
             {t('agentPage.settings.awsNeedsRole')}
           </p>
         )}
@@ -179,9 +176,7 @@ export function AwsSettingsFields({
             <Switch
               id="agent-aws-allow-changes"
               checked={value.awsAllowChanges}
-              onCheckedChange={awsAllowChanges =>
-                onChange({ awsAllowChanges })
-              }
+              onCheckedChange={awsAllowChanges => onChange({ awsAllowChanges })}
             />
           </div>
           <p className="text-xs text-muted-foreground">

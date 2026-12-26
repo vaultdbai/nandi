@@ -1121,8 +1121,8 @@ mod tests {
     fn child_chat_shows_its_parent_and_task_chat_its_task() {
         let mut child = ctx();
         child.conversation_id = "child:abc".into();
-        let text = block(&skill(), &child, SourceType::Agent, Some("agent:nandi"));
-        assert!(text.contains("Chat `child:abc` (child chat of `agent:nandi`)"));
+        let text = block(&skill(), &child, SourceType::Agent, Some("agent:helper"));
+        assert!(text.contains("Chat `child:abc` (child chat of `agent:helper`)"));
         let plain = block(&skill(), &ctx(), SourceType::User, None);
         assert!(!plain.contains("child chat"));
         let mut task = ctx();
