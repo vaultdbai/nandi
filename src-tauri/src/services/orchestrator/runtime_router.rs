@@ -1733,6 +1733,7 @@ cpu: 2.5
             image: None,
             base_image: None,
             ports: Vec::new(),
+            env: Default::default(),
             memory_mb: None,
             cpu: None,
             capabilities: Default::default(),

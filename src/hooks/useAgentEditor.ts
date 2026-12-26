@@ -19,6 +19,11 @@ import type {
   JsonValue,
   PilotDefinition,
 } from '@/lib/tauri-bindings'
+import {
+  checkEnvRows,
+  envToRows,
+  type EnvRow,
+} from '@/components/agents/agent-env-model'
 import { formatPorts, parsePorts } from '@/components/agents/agent-ports-model'
 
 const editorQueryKeys = {
@@ -49,6 +54,8 @@ export interface EditorDraft {
   baseImage: string
   /** `ports:` as typed, "3000, 8080"; validated and converted on save */
   ports: string
+  /** `env:` as name/value rows, in the order shown; blank rows are dropped */
+  env: EnvRow[]
   /** Kept as typed; validated and converted on save */
   memoryMb: string
   cpu: string
@@ -97,6 +104,16 @@ const str = (value: JsonValue | undefined): string =>
 const num = (value: JsonValue | undefined): string =>
   typeof value === 'number' ? String(value) : ''
 
+/** A JSON object of strings, as `env` comes back */
+const stringMap = (value: JsonValue | undefined): Record<string, string> =>
+  isObject(value)
+    ? Object.fromEntries(
+        Object.entries(value).filter(
+          (entry): entry is [string, string] => typeof entry[1] === 'string'
+        )
+      )
+    : {}
+
 const strings = (value: JsonValue | undefined): string[] =>
   Array.isArray(value)
     ? value.filter((v): v is string => typeof v === 'string')
@@ -122,6 +139,7 @@ export function parseAgentDefinition(value: JsonValue): AgentDefinition {
           ? value.ports.filter((p): p is number => typeof p === 'number')
           : []
       ),
+      env: envToRows(stringMap(value.env)),
       memoryMb: num(value.memoryMb),
       cpu: num(value.cpu),
       tools: strings(capabilities.tools),
@@ -166,6 +184,7 @@ export function toDefinitionInput(draft: EditorDraft): AgentDefinitionInput {
     image: optional(draft.image),
     baseImage: optional(draft.baseImage),
     ports: parsePorts(draft.ports).ports,
+    env: checkEnvRows(draft.env).env,
     memoryMb: draft.memoryMb.trim() ? Number(draft.memoryMb) : null,
     cpu: draft.cpu.trim() ? Number(draft.cpu) : null,
     capabilities: {
@@ -211,6 +230,7 @@ type DraftField =
   | 'model'
   | 'image'
   | 'ports'
+  | 'env'
   | 'memoryMb'
   | 'cpu'
   | 'network'
@@ -261,6 +281,9 @@ export function validateDraft(draft: EditorDraft): DraftErrors {
   if (/\s/.test(draft.image.trim())) errors.image = 'editor.errors.noSpaces'
   const ports = parsePorts(draft.ports).error
   if (ports) errors.ports = ports
+  const env = checkEnvRows(draft.env)
+  const envError = env.error ?? env.rowErrors.find(Boolean)
+  if (envError) errors.env = envError
 
   const memory = draft.memoryMb.trim()
   if (memory) {

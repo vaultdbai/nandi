@@ -378,8 +378,14 @@ fn container_config(
         .tmpfs(Tmpfs::home(HOME, 64))
         .memory_mb(skill.memory_mb.unwrap_or(DEFAULT_MEMORY_MB))
         .cpus(skill.cpu.unwrap_or(DEFAULT_CPU))
+        // The agent's own variables first: Docker keeps the last value of a
+        // name, so Nandi's win (validation already refuses a collision)
         .env(
-            std::iter::once(format!("NANDI_AGENT_ID={}", skill.id))
+            skill
+                .env
+                .iter()
+                .map(|(name, value)| format!("{name}={value}"))
+                .chain(std::iter::once(format!("NANDI_AGENT_ID={}", skill.id)))
                 .chain(AgentUser::env(HOME, "agent"))
                 .chain(
                     skill
@@ -566,6 +572,7 @@ mod tests {
             image: None,
             base_image: None,
             ports: Vec::new(),
+            env: Default::default(),
             memory_mb: None,
             cpu: None,
             shell_timeout_s: None,
@@ -903,5 +910,85 @@ mod tests {
                 ("repo", &FolderSkip::NandiOwn),
             ]
         );
+    }
+
+    /// The container's env for an agent.md, through the real parse and
+    /// `SkillConfig::from_agent`
+    fn container_env_of(agent_md: &str, egress: Vec<String>) -> Vec<String> {
+        use crate::services::domain::{agent::ModelRef, Agent, AgentId};
+        let agent = Agent::from_agent_md(AgentId::parse("env-agent").unwrap(), agent_md).unwrap();
+        let model = ModelRef::parse("claude:claude-sonnet-5").unwrap();
+        let skill = SkillConfig::from_agent(&agent, std::path::PathBuf::from("/s"), &model);
+        container_config(&skill, DEFAULT_RUNTIME_IMAGE, "/w", egress)
+            .env
+            .unwrap()
+    }
+
+    #[test]
+    fn agent_env_reaches_the_container_beside_nandis_own() {
+        let egress = crate::services::egress::proxy_env("proxy-t");
+        let env = container_env_of(
+            "---
+env:
+  DEVELOPMENT: true
+  LOG_LEVEL: debug
+---
+",
+            egress.clone(),
+        );
+        assert!(env.contains(&"DEVELOPMENT=true".to_string()), "{env:?}");
+        assert!(env.contains(&"LOG_LEVEL=debug".to_string()));
+        // Nandi's own are all still there, unchanged, and come last
+        let plain = container_env_of(
+            "---
+name: A
+---
+",
+            egress.clone(),
+        );
+        for var in plain.iter().chain(egress.iter()) {
+            assert!(env.contains(var), "{var} missing from {env:?}");
+        }
+        assert!(env.contains(&"NANDI_AGENT_ID=env-agent".to_string()));
+        assert!(env.contains(&"HOME=/home/agent".to_string()));
+        assert!(env.contains(&"NANDI_LLM_PROXY_TOKEN=proxy-t".to_string()));
+        assert_eq!(env.len(), plain.len() + 2);
+    }
+
+    #[test]
+    fn no_agent_env_adds_nothing_to_the_container() {
+        let egress = crate::services::egress::proxy_env("proxy-t");
+        let env = container_env_of(
+            "---
+name: A
+---
+",
+            egress.clone(),
+        );
+        // Nandi's agent id, HOME and USER, plus the egress set
+        assert_eq!(env.len(), 3 + egress.len(), "{env:?}");
+    }
+
+    #[test]
+    fn a_secret_or_nandi_variable_never_reaches_the_container_spec() {
+        use crate::services::domain::{Agent, AgentId};
+        for name in [
+            "GITHUB_TOKEN",
+            "AWS_REGION",
+            "HTTPS_PROXY",
+            "NANDI_AGENT_ID",
+        ] {
+            let md = format!(
+                "---
+env:
+  {name}: x
+---
+"
+            );
+            let err = Agent::from_agent_md(AgentId::parse("a").unwrap(), &md)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("Lock box"), "{name}: {err}");
+        }
     }
 }

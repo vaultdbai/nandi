@@ -42,6 +42,20 @@ Immutable and validated at construction: holding one means it's valid.
 | `CronSpec`                                                     | 5 fields, or 6 with seconds first                                                        |
 | `SecretRef`                                                    | `nandi.` + lowercase letters, digits, `.` `_` `-`: a keyring entry name, never a secret  |
 
+### `env:` in agent.md
+
+Plain variables for the agent's container: `env: {DEVELOPMENT: "true"}`. `container_env` (`services/domain/agent.rs`) checks them, so a bad file never loads.
+
+| Rule        | Detail                                                                                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Names       | `[A-Z_][A-Z0-9_]*`, at most 128 characters, at most 32 variables                                                                                                  |
+| Values      | One line, at most 1024 characters. YAML `true` and numbers are read as their text                                                                                 |
+| Secrets     | Refused by name (`KEY` at the end, `TOKEN` or `SECRET` anywhere, or a whole part such as `PASS`, `PAT`, `AUTH`, `DSN`, `COOKIE`, `SESSION`, `CREDENTIALS`) or by value (`sk-`, `ghp_`, `github_pat_`, `AKIA...`, `xox`, a private key, a URL with a password). `AUTHOR` and `PATH` pass. The message points to the Lock box |
+| Nandi's own | Refused: `NANDI_*`, `AWS_*`, `AZURE_*`, provider prefixes (`ANTHROPIC_`, `OPENAI_`, `GEMINI_`, `GOOGLE_API`, ...), `HOME`, `USER`, `HTTP(S)_PROXY`, `NO_PROXY`, any case |
+| TLS         | Refused: `SSL_CERT_FILE`, `SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`, `NODE_TLS_REJECT_UNAUTHORIZED`: they break the egress proxy's HTTPS |
+
+`runtime.rs` `container_config` puts the agent's variables first and Nandi's after, so Nandi's value would win a collision, which validation already refuses. Values show in `docker inspect`, so only plain settings belong here. Only the native container gets them: harness sessions do not yet ([task](../tasks-todo/task-x-harness-agent-env.md)). The editor checks only the shape of a name; the refusal lists live in `container_env` alone, and its message shows when saving. The editor is Agent › Settings › Image › Environment variables (`AgentEnvField.tsx`, `agent-env-model.ts`).
+
 IDs become folder and file names, so validation is also path-traversal protection. Deserializing goes through the same rule (`#[serde(try_from = "String")]`).
 
 ## Entities

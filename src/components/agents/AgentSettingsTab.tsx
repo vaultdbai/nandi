@@ -11,6 +11,7 @@ import { AgentPolicies } from './AgentPolicies'
 import { AgentImageCheck } from './AgentImageCheck'
 import { AgentImageChooser } from './AgentImageChooser'
 import { AgentPagesLink } from './AgentPagesLink'
+import { AgentEnvField } from './AgentEnvField'
 import { AgentPortsField } from './AgentPortsField'
 import { AwsProfileField } from './AwsProfileField'
 import { AgentDelegationTab } from '@/components/agents/AgentDelegationTab'
@@ -357,6 +358,12 @@ function SettingsForm({
             disabled={readOnly}
             value={draft.ports}
             onChange={ports => update({ ports })}
+          />
+          <AgentEnvField
+            idPrefix="agent"
+            disabled={readOnly}
+            rows={draft.env}
+            onChange={env => update({ env })}
           />
           <AgentPagesLink agentId={agent.id} />
         </Section>

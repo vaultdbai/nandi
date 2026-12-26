@@ -13,6 +13,7 @@
 //! cpu: 1.5
 //! shell_timeout_s: 300           # omitted: 30
 //! ports: [3000]                  # container ports shown on 127.0.0.1
+//! env: {DEVELOPMENT: "true"}     # plain values; secrets go in the Lock box
 //! allowed-tools: [shell, read_file]
 //! requires_approval: [shell]
 //! serves: [{name: find-papers, description: Finds papers on a topic}]
@@ -204,6 +205,176 @@ pub struct ContainerSpec {
     /// `ports:`, container ports Nandi publishes on the host's 127.0.0.1
     /// (a dev server on 3000). Each gets a free host port
     ports: Vec<u16>,
+    /// `env:`, plain (non-secret) variables for the container, checked by
+    /// [`container_env`]
+    env: BTreeMap<String, String>,
+}
+
+/// How many environment variables one agent may set
+pub const MAX_ENV_VARS: usize = 32;
+/// The longest environment variable value, in characters
+pub const MAX_ENV_VALUE_CHARS: usize = 1_024;
+/// The longest environment variable name, in characters
+pub const MAX_ENV_NAME_CHARS: usize = 128;
+
+/// Variables Nandi sets in the container itself (`runtime.rs`,
+/// `egress::proxy_env`), matched without regard to case. `NANDI_*` and
+/// `AWS_*` are refused by prefix.
+const NANDI_OWNED_ENV: &[&str] = &[
+    "HOME",
+    "USER",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+];
+
+/// Variables that point a client at its own certificate authorities or turn
+/// certificate checks off. The egress proxy's tunnel and the sandbox image
+/// rely on the system's, so setting these breaks every HTTPS call.
+const TLS_ENV: &[&str] = &[
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+];
+
+/// Prefixes of cloud and model-provider variables: credentials, or routing
+/// that would bypass Nandi's egress proxy
+const REFUSED_ENV_PREFIXES: &[&str] = &[
+    "NANDI_",
+    "AWS_",
+    "AZURE_",
+    "ANTHROPIC_",
+    "OPENAI_",
+    "GEMINI_",
+    "GOOGLE_API",
+    "DEEPSEEK_",
+    "MISTRAL_",
+    "COHERE_",
+    "GROQ_",
+    "LITELLM_",
+];
+
+/// Whole `_`-separated name parts that mark a secret: `DB_PASSWORD`,
+/// `GITHUB_PAT`, `SENTRY_DSN`. Whole parts, so `AUTHOR` and `PATH` pass.
+const SECRET_ENV_PARTS: &[&str] = &[
+    "KEYS",
+    "SECRETS",
+    "PASSWORD",
+    "PASSWD",
+    "PASS",
+    "PAT",
+    "AUTH",
+    "DSN",
+    "BEARER",
+    "COOKIE",
+    "COOKIES",
+    "SESSION",
+    "CREDENTIAL",
+    "CREDENTIALS",
+    "APIKEY",
+];
+
+/// Whether a name looks like it holds a secret: a secret part, `KEY` at the
+/// end, or `TOKEN` or `SECRET` anywhere (`GITHUBTOKEN`). Words that only
+/// contain them, like `TOKENIZERS_PARALLELISM`, are not secrets.
+fn secret_like_name(upper: &str) -> bool {
+    let name = upper.replace("TOKENIZ", "");
+    name.split('_').any(|part| SECRET_ENV_PARTS.contains(&part))
+        || name.ends_with("KEY")
+        || name.contains("TOKEN")
+        || name.contains("SECRET")
+}
+
+/// Whether a value looks like a secret whatever its name: a well-known key
+/// prefix, a private key, or a URL with a password (`://user:pass@host`)
+fn secret_like_value(value: &str) -> bool {
+    let value = value.trim();
+    let aws_id = (value.starts_with("AKIA") || value.starts_with("ASIA"))
+        && value.len() == 20
+        && value
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    let slack = value.starts_with("xox")
+        && value.chars().nth(3).is_some_and(|c| "bparso".contains(c))
+        && value.contains('-');
+    let url_password = value.split_once("://").is_some_and(|(_, rest)| {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        authority
+            .rsplit_once('@')
+            .is_some_and(|(userinfo, _)| userinfo.contains(':'))
+    });
+    aws_id
+        || slack
+        || url_password
+        || ["sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+            .iter()
+            .any(|prefix| value.starts_with(prefix))
+        || value.contains("-----BEGIN")
+}
+
+/// `env:` checked: names `[A-Z_][A-Z0-9_]*`, at most [`MAX_ENV_VARS`],
+/// values single-line text of at most [`MAX_ENV_VALUE_CHARS`]. Refuses what
+/// looks like a secret, by name or by value (those belong in the Lock box,
+/// which adds a key to one request and never puts it in a container; env
+/// values are plain text in agent.md, which may be committed and pushed),
+/// what Nandi sets itself, and TLS settings that break the egress proxy.
+pub fn container_env(env: BTreeMap<String, String>) -> DomainResult<BTreeMap<String, String>> {
+    let invalid = |reason: String| Err(DomainError::invalid("container", "env", reason));
+    if env.len() > MAX_ENV_VARS {
+        return invalid(format!("may set at most {MAX_ENV_VARS} variables"));
+    }
+    for (name, value) in &env {
+        let upper = name.to_ascii_uppercase();
+        if NANDI_OWNED_ENV.contains(&upper.as_str())
+            || REFUSED_ENV_PREFIXES.iter().any(|p| upper.starts_with(p))
+        {
+            return invalid(format!(
+                "{name} is set by Nandi or reaches a cloud or model provider, so an agent can't override it. \
+                 Keys and tokens belong in the Lock box"
+            ));
+        }
+        if TLS_ENV.contains(&upper.as_str()) {
+            return invalid(format!(
+                "{name} changes which certificates the container trusts, which would break its HTTPS calls through Nandi's egress proxy, so it can't be set"
+            ));
+        }
+        if secret_like_name(&upper) {
+            return invalid(format!(
+                "{name} looks like a secret, and env values are plain text in agent.md. \
+                 Put it in the Lock box instead"
+            ));
+        }
+        let mut chars = name.chars();
+        let valid_name = name.len() <= MAX_ENV_NAME_CHARS
+            && chars
+                .next()
+                .is_some_and(|c| c.is_ascii_uppercase() || c == '_')
+            && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        if !valid_name {
+            return invalid(format!(
+                "'{name}' is not a variable name: use capitals, digits and _, not starting with a digit"
+            ));
+        }
+        if value.chars().count() > MAX_ENV_VALUE_CHARS {
+            return invalid(format!(
+                "{name} is longer than {MAX_ENV_VALUE_CHARS} characters"
+            ));
+        }
+        if value.contains(['\n', '\r', '\0']) {
+            return invalid(format!("{name} must be a single line of text"));
+        }
+        if secret_like_value(value) {
+            return invalid(format!(
+                "the value of {name} looks like a key, token or password, and env values are plain text in agent.md. \
+                 Put it in the Lock box instead"
+            ));
+        }
+    }
+    Ok(env)
 }
 
 /// The longest `shell_timeout_s` agent.md may ask for
@@ -292,8 +463,10 @@ impl ContainerSpec {
         cpu: Option<f32>,
         shell_timeout_s: Option<u32>,
         ports: Vec<u32>,
+        env: BTreeMap<String, String>,
     ) -> DomainResult<Self> {
         let ports = container_ports(ports)?;
+        let env = container_env(env)?;
         let image = image_ref("image", image)?;
         let base_image = image_ref("base_image", base_image)?;
         if image.is_some() && base_image.is_some() {
@@ -331,11 +504,17 @@ impl ContainerSpec {
             cpu,
             shell_timeout_s,
             ports,
+            env,
         })
     }
 
     pub fn ports(&self) -> &[u16] {
         &self.ports
+    }
+
+    /// The agent's own plain variables, NAME to value
+    pub fn env(&self) -> &BTreeMap<String, String> {
+        &self.env
     }
 
     pub fn image(&self) -> Option<&str> {
@@ -690,6 +869,7 @@ impl Agent {
                 fm.cpu,
                 fm.shell_timeout_s,
                 fm.ports,
+                env_strings(fm.env)?,
             )?,
             capabilities,
             runtime: fm
@@ -776,6 +956,7 @@ impl Agent {
             cpu: self.container.cpu(),
             shell_timeout_s: self.container.shell_timeout_s(),
             ports: self.container.ports(),
+            env: self.container.env(),
             allowed_tools: tools.allowed(),
             requires_approval: tools.declared_approvals(),
             pilots,
@@ -1066,6 +1247,7 @@ struct Frontmatter {
     cpu: Option<f32>,
     shell_timeout_s: Option<u32>,
     ports: Vec<u32>,
+    env: BTreeMap<String, serde_yaml::Value>,
     #[serde(rename = "allowed-tools", alias = "allowed_tools")]
     allowed_tools: Option<Vec<String>>,
     #[serde(alias = "requires-approval")]
@@ -1114,6 +1296,10 @@ pub const AGENT_FRONTMATTER_KEYS: &[(&str, &str)] = &[
     (
         "ports",
         "container ports to open on this computer's 127.0.0.1 only, e.g. `[3000]` for a dev server (at most 5)",
+    ),
+    (
+        "env",
+        "plain environment variables for the container, e.g. `{DEVELOPMENT: \"true\"}` (at most 32; no keys, tokens or passwords: those go in the Lock box)",
     ),
     (
         "allowed-tools",
@@ -1184,6 +1370,8 @@ struct FrontmatterOut<'a> {
     shell_timeout_s: Option<u32>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     ports: &'a [u16],
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    env: &'a BTreeMap<String, String>,
     #[serde(rename = "allowed-tools", skip_serializing_if = "Option::is_none")]
     allowed_tools: Option<&'a [String]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1208,6 +1396,30 @@ struct FrontmatterOut<'a> {
     runtime_config: Option<&'a RuntimeConfig>,
     #[serde(flatten)]
     extra: &'a BTreeMap<String, serde_yaml::Value>,
+}
+
+/// `env:` values as text: YAML writes `DEVELOPMENT: true` and `PORT: 8080`
+/// without quotes, so booleans and numbers are read as their text. Lists,
+/// maps and nulls are refused.
+fn env_strings(env: BTreeMap<String, serde_yaml::Value>) -> DomainResult<BTreeMap<String, String>> {
+    use serde_yaml::Value;
+    env.into_iter()
+        .map(|(name, value)| {
+            let text = match value {
+                Value::String(s) => s,
+                Value::Bool(b) => b.to_string(),
+                Value::Number(n) => n.to_string(),
+                _ => {
+                    return Err(DomainError::invalid(
+                        "container",
+                        "env",
+                        format!("{name} must be plain text, a number or true/false"),
+                    ))
+                }
+            };
+            Ok((name, text))
+        })
+        .collect()
 }
 
 /// Splits `---` delimited YAML frontmatter from the body. No opening
@@ -1631,6 +1843,209 @@ Body";
             let err = container_ports(ports.clone()).unwrap_err().to_string();
             assert!(err.contains(why), "{ports:?}: {err}");
         }
+    }
+
+    fn env_of(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn env_round_trips_through_agent_md() {
+        // YAML's bare `true` and numbers are read as their text
+        let yaml = "---\nenv:\n  DEVELOPMENT: true\n  PORT: 8080\n  LOG_LEVEL: debug\n---\n";
+        let agent = Agent::from_agent_md(id("a"), yaml).unwrap();
+        let want = env_of(&[
+            ("DEVELOPMENT", "true"),
+            ("LOG_LEVEL", "debug"),
+            ("PORT", "8080"),
+        ]);
+        assert_eq!(agent.container().env(), &want);
+        let md = agent.to_agent_md();
+        let again = Agent::from_agent_md(id("a"), &md).unwrap();
+        assert_eq!(again.container().env(), &want);
+        // Not left in `extra`, and nothing written when there is none
+        assert!(!agent.extra().contains_key("env"));
+        let plain = Agent::from_agent_md(id("a"), "---\nname: A\n---\n").unwrap();
+        assert!(plain.container().env().is_empty());
+        assert!(!plain.to_agent_md().contains("env"));
+    }
+
+    #[test]
+    fn env_refuses_secrets_and_what_nandi_sets() {
+        assert!(container_env(env_of(&[("DEVELOPMENT", "true"), ("_X1", "")])).is_ok());
+        let secret_like = [
+            "API_KEY",
+            "GITHUB_TOKEN",
+            "DB_SECRET",
+            "MYSQL_PASSWORD",
+            "GCP_CREDENTIALS",
+            "TOKEN",
+            "APIKEY",
+        ];
+        for name in secret_like {
+            let err = container_env(env_of(&[(name, "x")]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("Lock box"), "{name}: {err}");
+        }
+        let owned = [
+            "AWS_REGION",
+            "AWS_PROFILE",
+            "ANTHROPIC_BASE_URL",
+            "OPENAI_BASE_URL",
+            "GEMINI_MODEL",
+            "GOOGLE_API_ENDPOINT",
+            "NANDI_AGENT_ID",
+            "NANDI_LLM_PROXY",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "NO_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+            "HOME",
+            "USER",
+        ];
+        for name in owned {
+            let err = container_env(env_of(&[(name, "x")]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("Lock box"), "{name}: {err}");
+        }
+        // Lower case is refused at load time too, not just upper case
+        for name in ["https_proxy", "http_proxy", "no_proxy"] {
+            let md = format!("---\nenv:\n  {name}: http://proxy\n---\n");
+            let err = Agent::from_agent_md(id("a"), &md).unwrap_err().to_string();
+            assert!(err.contains("Lock box"), "{name}: {err}");
+        }
+        // Refused when read from agent.md too
+        let err = Agent::from_agent_md(id("a"), "---\nenv:\n  API_KEY: abc\n---\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Lock box"), "{err}");
+    }
+
+    #[test]
+    fn env_catches_secrets_by_name_and_by_value() {
+        for name in [
+            "DB_PASS",
+            "GITHUB_PAT",
+            "BASIC_AUTH",
+            "SENTRY_DSN",
+            "BEARER",
+            "SESSION_COOKIE",
+            "GITHUBTOKEN",
+            "MYAPIKEY",
+            "STRIPE_SECRETKEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "AZURE_CLIENT_SECRET",
+            "AZURE_TENANT_ID",
+        ] {
+            let err = container_env(env_of(&[(name, "x")]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("Lock box"), "{name}: {err}");
+        }
+        // Names that only resemble a secret stay allowed
+        let fine = env_of(&[
+            ("DEVELOPMENT", "true"),
+            ("LOG_LEVEL", "debug"),
+            ("AUTHOR", "Ada"),
+            ("PATH_PREFIX", "/app"),
+            ("PATHS", "a"),
+            ("PASSIVE_MODE", "1"),
+            ("KEYBOARD_LAYOUT", "us"),
+            ("TOKENIZERS_PARALLELISM", "false"),
+        ]);
+        assert!(container_env(fine).is_ok());
+
+        for value in [
+            "sk-ant-api03-abcdef",
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "github_pat_11ABCDEFG0abcdef",
+            "AKIAIOSFODNN7EXAMPLE",
+            "xoxb-123-456-abc",
+            "https://user:hunter2@example.com/repo.git",
+            "postgres://app:s3cret@db:5432/app",
+            "-----BEGIN PRIVATE KEY-----",
+        ] {
+            let err = container_env(env_of(&[("TARGET", value)]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("Lock box"), "{value}: {err}");
+        }
+        // Plain values and URLs without a password pass
+        for value in [
+            "true",
+            "https://example.com/path?a=b",
+            "https://user@example.com/repo.git",
+            "postgres://db:5432/app",
+            "task-1",
+            "AKIA",
+        ] {
+            assert!(
+                container_env(env_of(&[("TARGET", value)])).is_ok(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn env_refuses_tls_settings_with_the_reason() {
+        for name in [
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+            "NODE_EXTRA_CA_CERTS",
+            "NODE_TLS_REJECT_UNAUTHORIZED",
+            "ssl_cert_file",
+        ] {
+            let err = container_env(env_of(&[(name, "x")]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("egress proxy"), "{name}: {err}");
+        }
+    }
+
+    #[test]
+    fn env_checks_names_values_and_count() {
+        for (name, why) in [
+            ("lower", "not a variable name"),
+            ("1ABC", "not a variable name"),
+            ("A-B", "not a variable name"),
+            ("A B", "not a variable name"),
+            ("", "not a variable name"),
+        ] {
+            let err = container_env(env_of(&[(name, "x")]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(why), "{name}: {err}");
+        }
+        let long = "x".repeat(MAX_ENV_VALUE_CHARS + 1);
+        let err = container_env(env_of(&[("LONG", long.as_str())]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("longer than"), "{err}");
+        let ok = "x".repeat(MAX_ENV_VALUE_CHARS);
+        assert!(container_env(env_of(&[("LONG", ok.as_str())])).is_ok());
+        let err = container_env(env_of(&[("A", "1\n2")]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("single line"), "{err}");
+        let many: BTreeMap<String, String> = (0..=MAX_ENV_VARS)
+            .map(|i| (format!("VAR_{i}"), String::new()))
+            .collect();
+        let err = container_env(many).unwrap_err().to_string();
+        assert!(err.contains("at most"), "{err}");
+        // Lists and maps aren't values
+        let err = Agent::from_agent_md(id("a"), "---\nenv:\n  A: [1, 2]\n---\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("plain text"), "{err}");
     }
 
     #[test]
