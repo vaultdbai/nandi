@@ -369,12 +369,19 @@ fn no_sites() -> String {
         .to_string()
 }
 
-/// A local name or an internal IP (`net_guard::is_internal`): the host's
-/// own services and its networks must never be reachable through
-/// `read_page`
+/// A local name, a `.local` name or an internal IP
+/// (`net_guard::is_internal`): the host's own services and its networks must
+/// never be reachable through `read_page`. It fetches from the host and
+/// checks the URL text only, so a `.local` name (an MCP server may use one,
+/// checked after it resolves) stays refused here
 fn is_local(url: &reqwest::Url) -> bool {
-    url.host_str()
-        .is_none_or(crate::services::domain::net_guard::names_internal)
+    url.host_str().is_none_or(|host| {
+        crate::services::domain::net_guard::names_internal(host)
+            || host
+                .trim_end_matches('.')
+                .to_ascii_lowercase()
+                .ends_with(".local")
+    })
 }
 
 fn string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -636,6 +643,9 @@ mod tests {
             "http://localhost/",
             "http://192.168.1.10/",
             "http://[::1]/",
+            "http://printer.local/",
+            "https://mcp.corp.local/",
+            "https://MCP.Corp.LOCAL./",
         ] {
             let error = read(local, &["*"]).await.unwrap_err();
             assert!(error.contains("on this computer"), "{local}: {error}");
