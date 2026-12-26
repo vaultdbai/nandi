@@ -216,7 +216,7 @@ const DOCKERFILE: &str = r#"# Nandi's layer on top of your image. Written by Nan
 ARG BASE
 FROM ${BASE}
 USER root
-# Set only when the company's pip registry is (no credentials: the virtual host)
+# Set only when the company's pip registry is (no login: the virtual host)
 ARG PIP_INDEX_URL
 ARG PIP_TRUSTED_HOST
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -630,10 +630,10 @@ impl ImageService for DockerImages {
                 Some(session) => session.mask(text),
                 None => text.to_string(),
             };
-            let info = item.map_err(|e| mask(&format!("{last} {e}").trim().to_string()))?;
+            let info = item.map_err(|e| mask(format!("{last} {e}").trim()))?;
             if let Some(detail) = info.error_detail {
                 let message = detail.message.unwrap_or_default();
-                return Err(mask(&format!("{last} {message}").trim().to_string()));
+                return Err(mask(format!("{last} {message}").trim()));
             }
             if let Some(text) = info.stream.as_deref().or(info.status.as_deref()) {
                 let text = mask(text);
