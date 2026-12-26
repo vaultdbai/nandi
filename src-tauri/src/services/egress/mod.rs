@@ -899,14 +899,20 @@ pub(crate) mod tests {
     /// `capabilities`, registered as this process's proxy the way
     /// `start_server` does (so it listens on the bridge gateway when the
     /// relay needs it), and containers' relay pointed at it (the sandbox
-    /// suite)
+    /// suite). `keys` and `registries` are what the proxy's Lock box and
+    /// Settings say (the suite's registry tests change `registries` per test).
     pub async fn serve_on_with_aws(
         listener: tokio::net::TcpListener,
         tokens: ProxyTokens,
         capabilities: Capabilities,
         egress: Arc<EgressState>,
+        keys: Arc<dyn KeyRelease>,
+        registries: RegistriesFn,
     ) -> std::io::Result<()> {
-        let context = context(tokens, capabilities);
+        let context = ProxyContext {
+            registries,
+            ..context_with_keys(tokens, capabilities, keys)
+        };
         let router = http_proxy::router(context.clone())
             .merge(aws_credentials::router(context.clone(), egress));
         serve_router(listener, context, router).await

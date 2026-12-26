@@ -19,8 +19,9 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::io::{Cursor, Write};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
@@ -29,11 +30,13 @@ use crate::runtime::{self, ProxyTokens};
 use crate::services::agents::SkillConfig;
 use crate::services::config::repo_config::HarnessDefaults;
 use crate::services::connectors::folders::{Access, SharedFolder};
+use crate::services::domain::settings::{PackageRegistries, RegistryUpstream};
 use crate::services::domain::{Agent, AgentId};
 use crate::services::egress::capabilities::{
     AwsCapabilities, AwsMode, AwsServiceGrant, Capabilities,
 };
 use crate::services::egress::credentials::StsCredentials;
+use crate::services::egress::registry_proxy::{NPM_HOST, PIP_HOST};
 use crate::services::egress::relay::{self, RelayImage, RELAY_HOST};
 use crate::services::egress::tests::{allow_hosts, serve_on_with_aws, set_proxy_port};
 use crate::services::egress::EgressState;
@@ -107,7 +110,8 @@ fn proxy_capabilities(allowed: &str) -> Capabilities {
             }],
             ..AwsCapabilities::default()
         }),
-        ..allow_hosts(&[allowed])
+        // The registries' virtual hosts: the agent opted in to both
+        ..allow_hosts(&[allowed, PIP_HOST, NPM_HOST])
     }
 }
 
@@ -148,6 +152,8 @@ fn proxy() -> &'static Proxy {
                     served,
                     proxy_capabilities(&allowed),
                     aws_egress().clone(),
+                    Arc::new(MarkKeys),
+                    Arc::new(|| REGISTRIES.lock().unwrap().clone()),
                 )
                 .await
                 .unwrap();
@@ -1106,6 +1112,643 @@ async fn the_native_tool_server_is_confined() {
         assert!(!env.content.contains("API_KEY"), "no keys: {env:?}");
         assert!(env.content.contains("nandi-egress:11435"), "{env:?}");
         mcp.close().await;
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------
+// Package registries (Settings › Package registries, `registry_proxy`)
+//
+// The company's registry is a small HTTP server in the test, on the host's
+// loopback. The proxy's forwarder reaches its upstream by whatever scheme
+// Settings names (the https-on-443 rule is Settings' validation, not the
+// forwarder's, and `registry_proxy`'s own tests use http the same way), so no
+// TLS fixture or test-only allowance is needed. What the tests prove is on
+// the container side: the token never gets there.
+// ---------------------------------------------------------------------------
+
+/// What the package registries' Lock box entry holds. Contains `MARK`, so
+/// every scan for planted credentials finds it too
+const REGISTRY_SECRET: &str = "LEAKMARK-registry";
+const FIXTURE_VALUE: &str = "from-the-registry";
+
+/// The registries the suite's proxy reads from "Settings", per test
+static REGISTRIES: Mutex<PackageRegistries> = Mutex::new(PackageRegistries {
+    docker: None,
+    pip: None,
+    npm: None,
+});
+
+/// Releases `REGISTRY_SECRET` as a bearer token for any entry
+struct MarkKeys;
+
+#[async_trait::async_trait]
+impl crate::services::egress::KeyRelease for MarkKeys {
+    async fn release(
+        &self,
+        _agent: &str,
+        _key: &str,
+        _url: &reqwest::Url,
+    ) -> Result<crate::services::lock_box::ReleasedKey, String> {
+        Ok(crate::services::lock_box::ReleasedKey {
+            header: "authorization".into(),
+            header_value: format!("Bearer {REGISTRY_SECRET}"),
+            secrets: vec![REGISTRY_SECRET.into()],
+        })
+    }
+}
+
+/// Settings name the fake registry for pip and npm while this lives
+struct RegistriesSet;
+
+impl RegistriesSet {
+    fn new(port: u16) -> Self {
+        let upstream = |path: &str| RegistryUpstream {
+            url: format!("http://127.0.0.1:{port}{path}"),
+            entry: "registry".into(),
+        };
+        *REGISTRIES.lock().unwrap() = PackageRegistries {
+            docker: None,
+            pip: Some(upstream("/pip/simple")),
+            npm: Some(upstream("/npm/")),
+        };
+        Self
+    }
+}
+
+impl Drop for RegistriesSet {
+    fn drop(&mut self) {
+        *REGISTRIES.lock().unwrap() = PackageRegistries::default();
+    }
+}
+
+/// Removes an image when a test ends, however it ends
+struct RemoveImage(String);
+
+impl Drop for RemoveImage {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("docker")
+            .args(["rmi", "-f", &self.0])
+            .output();
+    }
+}
+
+fn tar_of(files: &[(&str, &str)]) -> Vec<u8> {
+    let mut archive = tar::Builder::new(Vec::new());
+    for (path, body) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        header.set_mtime(0);
+        header.set_cksum();
+        archive
+            .append_data(&mut header, path, body.as_bytes())
+            .unwrap();
+    }
+    archive.into_inner().unwrap()
+}
+
+/// A wheel of `nandifixture`: one module with one value
+fn fixture_wheel() -> Vec<u8> {
+    let dist = "nandifixture-1.0.dist-info";
+    let module = format!("VALUE = \"{FIXTURE_VALUE}\"\n");
+    let metadata = "Metadata-Version: 2.1\nName: nandifixture\nVersion: 1.0\n";
+    let wheel =
+        "Wheel-Version: 1.0\nGenerator: nandi-suite\nRoot-Is-Purelib: true\nTag: py3-none-any\n";
+    let record =
+        format!("nandifixture/__init__.py,,\n{dist}/METADATA,,\n{dist}/WHEEL,,\n{dist}/RECORD,,\n");
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for (name, body) in [
+        ("nandifixture/__init__.py".to_string(), module),
+        (format!("{dist}/METADATA"), metadata.to_string()),
+        (format!("{dist}/WHEEL"), wheel.to_string()),
+        (format!("{dist}/RECORD"), record),
+    ] {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// A tarball of the npm package `nandifixture`. Plain tar under a `.tgz`
+/// name: npm unpacks either, and the suite has no gzip writer of its own.
+fn fixture_tarball() -> Vec<u8> {
+    tar_of(&[
+        (
+            "package/package.json",
+            r#"{"name":"nandifixture","version":"1.0.0","main":"index.js"}"#,
+        ),
+        (
+            "package/index.js",
+            &format!("module.exports = \"{FIXTURE_VALUE}\";\n"),
+        ),
+    ])
+}
+
+/// The company's pip index and npm registry as a test fixture: every
+/// request needs `Bearer REGISTRY_SECRET`, and each is kept as
+/// (path, had the token)
+struct FakeRegistry {
+    port: u16,
+    seen: Arc<Mutex<Vec<(String, bool)>>>,
+}
+
+impl FakeRegistry {
+    async fn start() -> Self {
+        use axum::http::{header, HeaderMap, StatusCode, Uri};
+        use axum::response::IntoResponse;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
+        let kept = seen.clone();
+        let me = format!("http://127.0.0.1:{port}");
+        let wheel = fixture_wheel();
+        let tarball = fixture_tarball();
+        let app = axum::Router::new().fallback(axum::routing::any(
+            move |uri: Uri, headers: HeaderMap| {
+                let (kept, me, wheel, tarball) =
+                    (kept.clone(), me.clone(), wheel.clone(), tarball.clone());
+                async move {
+                    let path = uri.path().to_string();
+                    let authed = headers
+                        .get(header::AUTHORIZATION)
+                        .is_some_and(|v| v == format!("Bearer {REGISTRY_SECRET}").as_str());
+                    kept.lock().unwrap().push((path.clone(), authed));
+                    if !authed {
+                        return (StatusCode::UNAUTHORIZED, "no token").into_response();
+                    }
+                    let json = [(header::CONTENT_TYPE, "application/json")];
+                    let html = [(header::CONTENT_TYPE, "text/html")];
+                    let bytes = [(header::CONTENT_TYPE, "application/octet-stream")];
+                    match path.as_str() {
+                        "/pip/simple/nandifixture/" => (
+                            html,
+                            format!(
+                                "<a href=\"{me}/pip/packages/nandifixture-1.0-py3-none-any.whl\">nandifixture-1.0-py3-none-any.whl</a>"
+                            ),
+                        )
+                            .into_response(),
+                        "/pip/packages/nandifixture-1.0-py3-none-any.whl" => {
+                            (bytes, wheel).into_response()
+                        }
+                        "/npm/nandifixture" => (
+                            json,
+                            serde_json::json!({
+                                "name": "nandifixture",
+                                "dist-tags": { "latest": "1.0.0" },
+                                "versions": { "1.0.0": {
+                                    "name": "nandifixture",
+                                    "version": "1.0.0",
+                                    "dist": { "tarball": format!("{me}/npm/nandifixture/-/nandifixture-1.0.0.tgz") }
+                                } },
+                            })
+                            .to_string(),
+                        )
+                            .into_response(),
+                        "/npm/nandifixture/-/nandifixture-1.0.0.tgz" => {
+                            (bytes, tarball).into_response()
+                        }
+                        _ => StatusCode::NOT_FOUND.into_response(),
+                    }
+                }
+            },
+        ));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        Self { port, seen }
+    }
+
+    fn requests(&self) -> usize {
+        self.seen.lock().unwrap().len()
+    }
+
+    /// Every request that reached the registry carried the token (the proxy
+    /// adds it; nothing else could)
+    fn assert_all_authed(&self) {
+        let seen = self.seen.lock().unwrap();
+        assert!(
+            seen.iter().all(|(_, authed)| *authed),
+            "a request without the token reached the registry: {seen:?}"
+        );
+    }
+}
+
+/// An agent container started as a run starts it, in the registries' reach
+async fn start_registry_agent(proxy: &Proxy, id: &str, home: &Path) -> (String, Remove) {
+    plant_credentials(home);
+    let agent_dir = home.join(format!(".nandi/agents/{id}"));
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::write(agent_dir.join("agent.md"), "# sandbox e2e").unwrap();
+    let skill = skill(id, &agent_dir, vec![]);
+    workdir_of(&skill.id);
+    // The relay this container gets is the Python one
+    docker(&["rm", "-f", &relay::relay_container()]).await;
+    let token = proxy.tokens.issue(&skill.id);
+    let egress = EgressState::new(Secrets::in_memory());
+    let container = runtime::start_container(&skill, &token, &egress)
+        .await
+        .unwrap();
+    let remove = Remove(vec![container.container_id.clone()]);
+    (container.container_id, remove)
+}
+
+/// How many lines of `/proc/*/environ` and `/proc/*/cmdline` (the container's
+/// own processes: all it can read) hold a planted value
+async fn proc_lines_with_the_mark(container: &str) -> String {
+    let search = format!(
+        "cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n' | grep -c '{MARK_PATTERN}'; true"
+    );
+    exec(container, &["sh", "-c", &search]).await.1
+}
+
+/// The container holds no trace of the registry token: not in its
+/// configuration, its files or its processes' environments
+async fn assert_no_registry_token_inside(container: &str, when: &str) {
+    let info = inspect(container).await.unwrap();
+    assert!(
+        !info.to_string().contains(MARK),
+        "the token is in docker inspect {when}: {info}"
+    );
+    let found = files_with_the_mark(container).await;
+    assert!(
+        found.trim().is_empty(),
+        "the token is in files {when}: {found}"
+    );
+    let procs = proc_lines_with_the_mark(container).await;
+    assert_eq!(
+        procs.trim(),
+        "0",
+        "the token is in a process's environ or cmdline {when}"
+    );
+}
+
+/// 2.7 F: with the registries set, the container gets the virtual hosts and
+/// a proxy token, never the registry's token. A real fetch through the
+/// forwarder shows the token was added somewhere (the fixture demands it),
+/// and still the container has none of it.
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
+async fn the_registry_token_is_never_in_a_container() {
+    with_relay(|proxy| async move {
+        let fake = FakeRegistry::start().await;
+        let _registries = RegistriesSet::new(fake.port);
+        let home = tempfile::tempdir().unwrap();
+        let (id, _remove) = start_registry_agent(proxy, "sandbox-e2e-registry", home.path()).await;
+
+        let info = inspect(&id).await.unwrap();
+        let env = strings(&info["Config"]["Env"]);
+        assert!(
+            env.contains(&format!("PIP_INDEX_URL=http://{PIP_HOST}/simple/")),
+            "registries configured: {env:?}"
+        );
+        assert!(
+            env.contains(&format!("NPM_CONFIG_REGISTRY=http://{NPM_HOST}/")),
+            "{env:?}"
+        );
+        assert!(
+            !env.iter()
+                .any(|v| v.contains(&format!("127.0.0.1:{}", fake.port))),
+            "the real registry is named in the env: {env:?}"
+        );
+        assert_no_registry_token_inside(&id, "before the fetch").await;
+
+        // A fetch through the forwarder, as pip makes it (urllib reads the
+        // container's HTTP_PROXY, token and all)
+        let fetch = format!(
+            "import urllib.request; r = urllib.request.urlopen('http://{PIP_HOST}/simple/nandifixture/'); print(r.status); print(r.read().decode())"
+        );
+        let (code, stdout, stderr) = exec(&id, &["python3", "-c", &fetch]).await;
+        assert_eq!(code, 0, "{stdout} {stderr}");
+        assert!(stdout.starts_with("200"), "{stdout}");
+        assert!(
+            stdout.contains(&format!("http://{PIP_HOST}/")),
+            "links point back at the proxy: {stdout}"
+        );
+        assert!(
+            !stdout.contains(MARK),
+            "the reply carries the token: {stdout}"
+        );
+        assert!(fake.requests() > 0, "the fetch never reached the registry");
+        fake.assert_all_authed();
+        assert_no_registry_token_inside(&id, "after the fetch").await;
+    })
+    .await;
+}
+
+/// Every file in a tar (and in the tars inside it: `docker save` nests one
+/// per layer) whose bytes hold one of `needles`
+fn tar_entries_with(bytes: &[u8], needles: &[&str], within: &str, found: &mut Vec<String>) {
+    use std::io::Read;
+    let mut archive = tar::Archive::new(bytes);
+    let Ok(entries) = archive.entries() else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = format!(
+            "{within}/{}",
+            entry
+                .path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        );
+        let mut body = Vec::new();
+        if entry
+            .take(512 * 1024 * 1024)
+            .read_to_end(&mut body)
+            .is_err()
+        {
+            continue;
+        }
+        for needle in needles {
+            if body.windows(needle.len()).any(|w| w == needle.as_bytes()) {
+                found.push(format!("{name} holds {needle}"));
+            }
+        }
+        // A tar inside a tar: the `ustar` magic at byte 257
+        if body.len() > 512 && body[257..262] == *b"ustar" {
+            tar_entries_with(&body, needles, &name, found);
+        }
+    }
+}
+
+/// 2.7 F: a layered build with the registries set (on the agents' network,
+/// through the proxy, with a temporary proxy token in `HTTP_PROXY` and no
+/// registry token anywhere) leaves neither token in the image: not in
+/// `docker history --no-trunc`, the image's config, or any layer.
+///
+/// The Dockerfile is the layer's shape (`images::layer`: `ARG PIP_INDEX_URL`,
+/// `ARG PIP_TRUSTED_HOST`, a `pip install` run), installing the fixture
+/// package instead of `mcp`, which the fixture registry doesn't carry. It
+/// builds with the classic builder (`DOCKER_BUILDKIT=0`), as the app's API
+/// build does, which is what takes `--network` onto the agents' network.
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
+async fn the_registry_token_is_never_in_an_image() {
+    with_relay(|_proxy| async move {
+        let fake = FakeRegistry::start().await;
+        let _registries = RegistriesSet::new(fake.port);
+        crate::services::images::ensure(crate::services::images::SandboxImage::Runtime)
+            .await
+            .unwrap();
+        docker(&["rm", "-f", &relay::relay_container()]).await;
+        relay::ensure_ready(RelayImage::Runtime).await.unwrap();
+
+        let session = crate::services::egress::build_registries::start("layer")
+            .expect("the proxy runs and registries are set");
+        let args = session.build_args();
+        let proxy_url = args["HTTP_PROXY"].clone();
+        let proxy_token = proxy_url
+            .split("nandi:")
+            .nth(1)
+            .and_then(|rest| rest.split('@').next())
+            .unwrap()
+            .to_string();
+        assert!(!proxy_token.is_empty(), "{proxy_url}");
+
+        let context = tempfile::tempdir().unwrap();
+        std::fs::write(
+            context.path().join("Dockerfile"),
+            format!(
+                "FROM {}\nUSER root\nARG PIP_INDEX_URL\nARG PIP_TRUSTED_HOST\n\
+                 RUN pip install --no-cache-dir --target /opt/fixture nandifixture\n",
+                runtime::DEFAULT_RUNTIME_IMAGE
+            ),
+        )
+        .unwrap();
+        let tag = format!("nandi-suite-registry:{}", uuid::Uuid::new_v4().simple());
+        let _remove = RemoveImage(tag.clone());
+        // Arguments by name, values from the environment: the token is on no
+        // command line
+        let mut build = tokio::process::Command::new("docker");
+        build
+            .env("DOCKER_BUILDKIT", "0")
+            .envs(&args)
+            .args(["build", "--network", &session.network(), "-t", &tag]);
+        for name in args.keys() {
+            build.args(["--build-arg", name]);
+        }
+        let output = build.arg(context.path()).output().await.unwrap();
+        assert!(
+            output.status.success(),
+            "the layered build failed: {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(fake.requests() > 0, "the build never reached the registry");
+        fake.assert_all_authed();
+        drop(session);
+
+        let needles = [MARK, REGISTRY_SECRET, proxy_token.as_str()];
+        let history = docker(&[
+            "history",
+            "--no-trunc",
+            "--format",
+            "{{.CreatedBy}}",
+            &tag,
+        ])
+        .await;
+        let history = String::from_utf8_lossy(&history.stdout).into_owned();
+        assert!(history.contains("pip install"), "{history}");
+        let config = inspect(&tag).await.unwrap().to_string();
+        for needle in needles {
+            assert!(
+                !history.contains(needle),
+                "{needle} in the history: {history}"
+            );
+            assert!(
+                !config.contains(needle),
+                "{needle} in the image config: {config}"
+            );
+        }
+
+        let saved = context.path().join("image.tar");
+        let output = docker(&["save", "-o", &saved.display().to_string(), &tag]).await;
+        assert!(output.status.success(), "{output:?}");
+        let bytes = std::fs::read(&saved).unwrap();
+        let mut found = Vec::new();
+        tar_entries_with(&bytes, &needles, "image", &mut found);
+        assert!(found.is_empty(), "a token is in the image: {found:?}");
+
+        // The build did install the package, so the scan had something to scan
+        let output = docker(&[
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--entrypoint",
+            "python3",
+            &tag,
+            "-c",
+            "import sys; sys.path.insert(0, '/opt/fixture'); import nandifixture; print(nandifixture.VALUE)",
+        ])
+        .await;
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            FIXTURE_VALUE,
+            "{output:?}"
+        );
+    })
+    .await;
+}
+
+/// A connectors container (Node and npm) on the agents' network with the
+/// registries' environment, the way the proxy env reaches any container
+async fn start_npm_container(token: &str) -> (String, Remove) {
+    let name = format!("nandi-suite-npm-{}", uuid::Uuid::new_v4().simple());
+    let registries = REGISTRIES.lock().unwrap().clone();
+    let mut args: Vec<String> = [
+        "run",
+        "-d",
+        "--rm",
+        "--name",
+        &name,
+        "--network",
+        &relay::agent_network(),
+        "--read-only",
+        "--tmpfs",
+        "/tmp",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "-e",
+        "HOME=/tmp",
+        "-e",
+        "npm_config_cache=/tmp/npm-cache",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    for var in crate::services::egress::proxy_env_with(token, &registries) {
+        args.extend(["-e".to_string(), var]);
+    }
+    args.extend(
+        [
+            "--entrypoint",
+            "sleep",
+            crate::runtime::CONNECTORS_IMAGE,
+            "600",
+        ]
+        .map(String::from),
+    );
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = docker(&args).await;
+    assert!(output.status.success(), "{output:?}");
+    (name.clone(), Remove(vec![name]))
+}
+
+/// 2.7 F: pip and npm install a package through `pip.nandi.internal` and
+/// `npm.nandi.internal` from a registry that demands a token the container
+/// doesn't have, and the same installs without the forwarder (no proxy
+/// settings, so the virtual hosts don't resolve) fail without reaching the
+/// registry. The AWS credential-process path is already covered by
+/// `boto3_in_container_gets_keys_via_credential_process` (slice 2.4d).
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
+async fn pip_and_npm_install_through_the_proxy() {
+    with_relay(|proxy| async move {
+        use crate::services::images::{ensure, SandboxImage};
+        let fake = FakeRegistry::start().await;
+        let _registries = RegistriesSet::new(fake.port);
+        ensure(SandboxImage::Runtime).await.unwrap();
+        ensure(SandboxImage::Connectors).await.unwrap();
+        let no_proxy = "env -u http_proxy -u HTTP_PROXY -u https_proxy -u HTTPS_PROXY";
+
+        // pip, in an agent container
+        let home = tempfile::tempdir().unwrap();
+        let (id, _remove) = start_registry_agent(proxy, "sandbox-e2e-pip", home.path()).await;
+        let install = "PIP_DISABLE_PIP_VERSION_CHECK=1 python3 -m pip install --no-cache-dir --retries 0 --timeout 5";
+        let (code, stdout, stderr) = exec(
+            &id,
+            &[
+                "sh",
+                "-c",
+                &format!("{install} --target /tmp/site nandifixture 2>&1"),
+            ],
+        )
+        .await;
+        assert_eq!(
+            code, 0,
+            "pip install through the proxy failed: {stdout} {stderr}"
+        );
+        let (_, value, _) = exec(
+            &id,
+            &[
+                "sh",
+                "-c",
+                "PYTHONPATH=/tmp/site python3 -c 'import nandifixture; print(nandifixture.VALUE)'",
+            ],
+        )
+        .await;
+        assert_eq!(value.trim(), FIXTURE_VALUE);
+        let after_pip = fake.requests();
+        assert!(after_pip > 0);
+        let (code, stdout, _) = exec(
+            &id,
+            &[
+                "sh",
+                "-c",
+                &format!("{no_proxy} {install} --target /tmp/site2 nandifixture 2>&1"),
+            ],
+        )
+        .await;
+        assert_ne!(code, 0, "pip installed without the forwarder: {stdout}");
+        assert_eq!(
+            fake.requests(),
+            after_pip,
+            "the registry was reached without the forwarder"
+        );
+        assert_no_registry_token_inside(&id, "after pip").await;
+
+        // npm, in the connectors image (the runtime image has no Node)
+        let token = proxy.tokens.issue("sandbox-e2e-npm");
+        let (npm, _remove_npm) = start_npm_container(&token).await;
+        let install =
+            "cd /tmp && npm install --no-audit --no-fund --fetch-retries=0 --fetch-timeout=5000";
+        let (code, stdout, stderr) = exec(
+            &npm,
+            &[
+                "sh",
+                "-c",
+                &format!("{install} --prefix /tmp/app nandifixture 2>&1"),
+            ],
+        )
+        .await;
+        assert_eq!(
+            code, 0,
+            "npm install through the proxy failed: {stdout} {stderr}"
+        );
+        let (_, value, _) = exec(
+            &npm,
+            &[
+                "node",
+                "-e",
+                "console.log(require('/tmp/app/node_modules/nandifixture'))",
+            ],
+        )
+        .await;
+        assert_eq!(value.trim(), FIXTURE_VALUE);
+        let after_npm = fake.requests();
+        assert!(after_npm > after_pip, "npm never reached the registry");
+        let (code, stdout, _) = exec(
+            &npm,
+            &[
+                "sh",
+                "-c",
+                &format!("{no_proxy} {install} --prefix /tmp/app2 nandifixture 2>&1"),
+            ],
+        )
+        .await;
+        assert_ne!(code, 0, "npm installed without the forwarder: {stdout}");
+        assert_eq!(
+            fake.requests(),
+            after_npm,
+            "the registry was reached without the forwarder"
+        );
+        fake.assert_all_authed();
+        assert_no_registry_token_inside(&npm, "after npm").await;
     })
     .await;
 }
