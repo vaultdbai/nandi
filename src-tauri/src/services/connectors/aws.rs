@@ -1699,9 +1699,7 @@ mod tests {
     async fn daily_cost_is_capped_at_three_months_and_monthly_at_twelve() {
         let fake = Fake::with(&[("ce get-cost-and-usage", json!({"ResultsByTime": []}))]);
         let aws = AwsConnector::new(fake.clone());
-        let range = |granularity: &str, end: &str| {
-            json!({"start": "2026-01-01", "end": end, "granularity": granularity})
-        };
+        let range = |granularity: &str, end: &str| json!({"start": "2026-01-01", "end": end, "granularity": granularity});
         // Exactly 3 months of DAILY is fine, a day more is refused
         assert!(aws
             .call_tool("cost_summary", &range("DAILY", "2026-04-01"))
@@ -1753,12 +1751,26 @@ mod tests {
     fn the_region_flag_is_found_by_position_not_by_text() {
         let args = |list: &[&str]| owned(list);
         assert!(has_flag(
-            &args(&["ce", "get-cost-and-usage", "--granularity", "DAILY", "--region", "us-east-1"]),
+            &args(&[
+                "ce",
+                "get-cost-and-usage",
+                "--granularity",
+                "DAILY",
+                "--region",
+                "us-east-1"
+            ]),
             "--region"
         ));
         // A value that spells the flag is not the flag
         assert!(!has_flag(
-            &args(&["batch", "terminate-job", "--job-id", "x", "--reason", "--region"]),
+            &args(&[
+                "batch",
+                "terminate-job",
+                "--job-id",
+                "x",
+                "--reason",
+                "--region"
+            ]),
             "--region"
         ));
         assert!(!has_flag(&args(&["s3api", "list-buckets"]), "--region"));
