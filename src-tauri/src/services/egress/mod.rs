@@ -12,6 +12,8 @@
 //! - `/bedrock/model/{model}/{action}` — the same for Bedrock, signed with
 //!   the host's AWS identity ([`sigv4`])
 //! - `POST /aws/{service}/{action}` — AWS calls as the agent's AWS identity
+//! - `GET /aws/credentials` — a keys-mode agent's short-lived keys, in the
+//!   `credential_process` shape ([`aws_credentials`])
 //! - `POST /fetch` — HTTP requests to hosts in the agent's `network.allow`
 //! - `CONNECT host:443` — HTTPS tunnels for `HTTPS_PROXY`, same allowlist
 //!
@@ -23,6 +25,7 @@
 //! and tunnel requests are audited to `~/.nandi/local/logs/egress.log`.
 
 mod address;
+mod aws_credentials;
 mod aws_proxy;
 pub mod capabilities;
 pub mod credentials;
@@ -163,7 +166,7 @@ impl EgressState {
         let Some(aws) = &skill.capabilities.aws else {
             return Ok(env);
         };
-        if aws.mode != AwsMode::Sts {
+        if aws.mode != AwsMode::Keys {
             return Ok(env);
         }
         let policy = skill.capabilities.container_session_policy().ok_or_else(|| {
@@ -345,6 +348,7 @@ fn routes() -> Vec<EgressRoute> {
         (EgressKind::Llm, "POST", "/anthropic/v1/messages"),
         (EgressKind::Llm, "POST", "/bedrock/model/{model}/{action}"),
         (EgressKind::Aws, "POST", "/aws/{service}/{action}"),
+        (EgressKind::Aws, "GET", "/aws/credentials"),
         (EgressKind::Fetch, "POST", "/fetch"),
         (EgressKind::Tunnel, "CONNECT", "host:443"),
     ]
@@ -635,6 +639,10 @@ pub fn start_server(state: &AppState) {
             model_proxy::ModelSessions::global().clone(),
         )))
         .merge(aws_proxy::router(context.clone(), state.egress().clone()))
+        .merge(aws_credentials::router(
+            context.clone(),
+            state.egress().clone(),
+        ))
         .merge(http_proxy::router(context.clone()));
 
     let listener = match bind_proxy_listener().and_then(|listener| {
@@ -986,7 +994,7 @@ pub(crate) mod tests {
         };
 
         let sts: Capabilities = serde_yaml::from_str(
-            "aws:\n  mode: sts\n  services:\n    - service: s3\n      actions: [GetObject]\n",
+            "aws:\n  mode: keys\n  services:\n    - service: s3\n      actions: [GetObject]\n",
         )
         .unwrap();
         let env = state.container_env(&skill(sts), "tok").await.unwrap();
@@ -1011,7 +1019,7 @@ pub(crate) mod tests {
     async fn sts_agents_fail_to_start_without_credentials() {
         let state = EgressState::new(Secrets::in_memory());
         let sts: Capabilities = serde_yaml::from_str(
-            "aws:\n  mode: sts\n  services:\n    - service: s3\n      actions: [GetObject]\n",
+            "aws:\n  mode: keys\n  services:\n    - service: s3\n      actions: [GetObject]\n",
         )
         .unwrap();
         let err = state.container_env(&skill(sts), "tok").await.unwrap_err();

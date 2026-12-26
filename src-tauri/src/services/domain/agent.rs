@@ -41,6 +41,9 @@ use super::{
     CONFLICT_MARKERS,
 };
 
+/// The frontmatter key that holds the file's format version. The repos
+/// layer reads and writes it; the agent never keeps it.
+pub const FORMAT_VERSION_KEY: &str = "format_version";
 pub const MAX_NAME_CHARS: usize = 200;
 pub const MAX_DESCRIPTION_CHARS: usize = 2_000;
 pub const MAX_INSTRUCTIONS_CHARS: usize = 200_000;
@@ -880,7 +883,11 @@ impl Agent {
                 .unwrap_or_default(),
             runtime_config: fm.runtime_config.map(Box::new),
             workflows: Vec::new(),
-            extra: fm.extra,
+            extra: {
+                let mut extra = fm.extra;
+                extra.remove(FORMAT_VERSION_KEY);
+                extra
+            },
             created_at: UNIX_EPOCH,
             updated_at: UNIX_EPOCH,
             id,
@@ -1473,7 +1480,7 @@ network:
     - host: API.example.com
       methods: [get]
 aws:
-  mode: sts
+  mode: keys
   services:
     - service: s3
       actions: [GetObject]

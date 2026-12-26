@@ -1,4 +1,5 @@
 ---
+format_version: 2
 name: Nandi
 description: Your representative on your team. Finds who is responsible for what, asks people and assigns them work with your approval, tracks it, and answers questions about your work for others.
 allowed-tools:

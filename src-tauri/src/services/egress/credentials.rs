@@ -75,9 +75,10 @@ impl fmt::Debug for StsCredentials {
 }
 
 impl StsCredentials {
-    fn is_fresh(&self, now: SystemTime) -> bool {
+    /// Whether more than `min_remaining` is left at `now`
+    fn is_fresh(&self, now: SystemTime, min_remaining: Duration) -> bool {
         self.expires_at
-            .checked_sub(REFRESH_MARGIN)
+            .checked_sub(min_remaining)
             .is_some_and(|refresh_at| now < refresh_at)
     }
 }
@@ -114,6 +115,8 @@ pub enum AwsKeysError {
     /// The sign-in needs a new login. Shown as [`EXPIRED_MESSAGE`], never
     /// as AWS's own text.
     Expired,
+    /// Temporary keys and no role to assume ([`NEEDS_ROLE_MESSAGE`])
+    NeedsRole,
     Other(String),
 }
 
@@ -128,6 +131,7 @@ impl fmt::Display for AwsKeysError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Expired => f.write_str(EXPIRED_MESSAGE),
+            Self::NeedsRole => f.write_str(NEEDS_ROLE_MESSAGE),
             Self::Other(message) => f.write_str(message),
         }
     }
@@ -370,6 +374,29 @@ impl CredentialsManager {
         session_policy: &str,
         duration_secs: u32,
     ) -> Result<AgentSession, String> {
+        self.session_for(
+            agent_id,
+            identity,
+            session_policy,
+            duration_secs,
+            REFRESH_MARGIN,
+        )
+        .await
+        .map_err(|e| e.to_string())
+    }
+
+    /// [`session`](Self::session) with a cached session reused only while
+    /// more than `min_remaining` is left on it, and the reason a session
+    /// can't be had as a type: a caller that fetches keys for a container
+    /// answers an expired sign-in differently from a missing role.
+    pub async fn session_for(
+        &self,
+        agent_id: &str,
+        identity: &AwsIdentity,
+        session_policy: &str,
+        duration_secs: u32,
+        min_remaining: Duration,
+    ) -> Result<AgentSession, AwsKeysError> {
         let key = (
             agent_id.to_string(),
             policy_hash(session_policy),
@@ -378,19 +405,16 @@ impl CredentialsManager {
         if let Some(cached) = self
             .lock()
             .get(&key)
-            .filter(|s| s.credentials.is_fresh(SystemTime::now()))
+            .filter(|s| s.credentials.is_fresh(SystemTime::now(), min_remaining))
         {
             return Ok(cached.clone());
         }
 
-        let source = self
-            .source_keys(identity.profile.as_deref())
-            .await
-            .map_err(|e| e.to_string())?;
+        let source = self.source_keys(identity.profile.as_deref()).await?;
         let how = match (&identity.role, &source.session_token) {
             (Some(role), _) => Issue::AssumeRole { role: role.clone() },
             (None, None) => Issue::Federate,
-            (None, Some(_)) => return Err(NEEDS_ROLE_MESSAGE.to_string()),
+            (None, Some(_)) => return Err(AwsKeysError::NeedsRole),
         };
         let session = self
             .issue(agent_id, source, &how, session_policy, duration_secs)
@@ -452,7 +476,7 @@ impl CredentialsManager {
         how: &Issue,
         session_policy: &str,
         duration_secs: u32,
-    ) -> Result<AgentSession, String> {
+    ) -> Result<AgentSession, AwsKeysError> {
         let region = source.region.clone();
         let issued = match how {
             Issue::Federate => {
@@ -495,13 +519,13 @@ impl CredentialsManager {
     }
 
     /// AWS's own words for an expired sign-in never reach the person.
-    fn explain_issue_error(&self, error: String) -> String {
+    fn explain_issue_error(&self, error: String) -> AwsKeysError {
         if error.contains("ExpiredToken") {
             // The cached source is what expired: resolve it again
             self.lock_sources().clear();
-            return EXPIRED_MESSAGE.to_string();
+            return AwsKeysError::Expired;
         }
-        error
+        AwsKeysError::Other(error)
     }
 
     async fn sign_in(&self, profile: Option<&str>) -> Result<SignInKeys, AwsKeysError> {
@@ -525,7 +549,7 @@ impl CredentialsManager {
         let now = SystemTime::now();
         self.lock()
             .values()
-            .filter(|s| s.credentials.is_fresh(now))
+            .filter(|s| s.credentials.is_fresh(now, REFRESH_MARGIN))
             .count()
     }
 

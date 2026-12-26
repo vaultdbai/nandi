@@ -870,7 +870,7 @@ mod tests {
     fn parses_capabilities() {
         let content = r#"---
 aws:
-  mode: sts
+  mode: keys
   services:
     - service: s3
       actions: [GetObject]
@@ -886,7 +886,7 @@ Body"#;
 
         assert_eq!(
             caps.aws.as_ref().unwrap().mode,
-            crate::services::egress::capabilities::AwsMode::Sts
+            crate::services::egress::capabilities::AwsMode::Keys
         );
         assert!(caps.allows_aws("s3", "GetObject", "arn:aws:s3:::b/x"));
         assert!(caps.allows_request("api.example.com", None, "GET"));
