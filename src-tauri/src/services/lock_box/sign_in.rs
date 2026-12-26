@@ -318,7 +318,16 @@ async fn ask(
         "site": site,
         "host": host,
     });
-    match approvals::ask(state, run, CARD_TOOL, card, ASK_WAIT).await {
+    match approvals::ask(
+        state,
+        run,
+        approvals::CALL_PREFIX,
+        CARD_TOOL,
+        card,
+        ASK_WAIT,
+    )
+    .await
+    {
         approvals::Answer::Approved(by) => Ok(by),
         approvals::Answer::Declined(by) => {
             let by = by.unwrap_or_else(|| "nobody: the card expired".to_string());

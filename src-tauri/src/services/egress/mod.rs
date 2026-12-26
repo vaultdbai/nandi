@@ -679,10 +679,7 @@ pub fn start_server(state: &AppState) {
             context.clone(),
             state.egress().clone(),
         ))
-        .merge(aws_sigv4_proxy::router(
-            context.clone(),
-            state.egress().clone(),
-        ))
+        .merge(aws_sigv4_proxy::router(context.clone(), state))
         .merge(http_proxy::router(context.clone()));
 
     let listener = match bind_proxy_listener().and_then(|listener| {

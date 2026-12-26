@@ -11,11 +11,30 @@
 //! (`credentials`) and sent to the AWS endpoint from [`SERVICES`], never to
 //! the host the request names.
 //!
-//! Changing actions are refused for now: they will wait for the person's
-//! approval. Every call is logged (`EgressKind::Aws`): service, action,
-//! region, allowed or not. Never query strings, bodies or keys.
+//! Reading actions run at once. A changing one ([`aws_action_kind`]) waits
+//! for the person ([`ChangeGate`]):
+//!
+//! ```text
+//! change ─▶ an approval card in the agent's current run (tool `aws_call`):
+//!   the action, its parameters (secret-looking values hidden) and the
+//!   signed x-amz-* headers
+//!   ─▶ held up to HOLD ─▶ no answer yet: retryable 503 SlowDown; the SDK's
+//!      retry (same fingerprint, same run) joins the same card
+//!   ─▶ approved: runs once, within APPROVAL_TTL, in that run only
+//!   ─▶ declined: never sent; the same kind of call in the run is refused
+//! no current run ─▶ refused ("needs a run to ask")
+//! ```
+//!
+//! A proxy token names the agent, not the run: with several runs going the
+//! card goes to the latest, marked unattended, and names the others.
+//!
+//! A changing request that ran is remembered by its signature for the
+//! clock-skew window, so an exact replay is refused. Every call is logged
+//! (`EgressKind::Aws`): service, action, region, allowed or not. Never
+//! query strings, bodies or keys.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use aws_sigv4::http_request::{
@@ -28,8 +47,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::Router;
 use futures_util::future::BoxFuture;
-use serde_json::json;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
 
 use super::capabilities::{aws_action_kind, AwsActionKind};
 use super::credentials::{
@@ -37,7 +57,10 @@ use super::credentials::{
 };
 use super::sigv4::{sign_with, signature_with};
 use super::{record, EgressKind, EgressLogEntry, EgressState, ProxyContext};
+use crate::model::ApprovalStatus;
 use crate::services::domain::capability::is_region;
+use crate::services::lock_box::approvals;
+use crate::services::AppState;
 
 /// Where the endpoint lives on the egress proxy
 const ROUTE: &str = "/aws/sigv4";
@@ -47,14 +70,30 @@ const PROXY_SESSION_SECS: u32 = 60 * 60;
 /// How far a request's `X-Amz-Date` may be from now (AWS allows the same)
 const MAX_CLOCK_SKEW: Duration = Duration::from_secs(15 * 60);
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-/// Why a changing action is refused (until approvals land)
 /// What the agent hears when no session could be made (details: host log)
 const SESSION_FAILED: &str =
     "Nandi couldn't get AWS keys for this agent. The details are in Nandi's log on the computer.";
 /// How much of an S3 resource the log keeps
 const MAX_LOGGED_RESOURCE: usize = 256;
-const CHANGE_REFUSED: &str =
-    "Changing AWS actions need approval; coming in the next update. Only reading actions run for now.";
+/// How long a changing call is held for the person's answer before a
+/// retryable 503 (under boto3's 60-second read timeout)
+const HOLD: Duration = Duration::from_secs(45);
+/// How long a card stays open for the SDK's retries to join
+const CARD_WAIT: Duration = Duration::from_secs(10 * 60);
+/// How long an approval waits for the call's retry to take it, once: about
+/// the SDK's retry window, so a call that gave up doesn't run later
+const APPROVAL_TTL: Duration = Duration::from_secs(3 * 60);
+/// How long a decline refuses the call's retries, and the same kind of
+/// call in the same run
+const DECISION_TTL: Duration = Duration::from_secs(10 * 60);
+/// How long a changing request that ran is remembered by its signature.
+/// Its `X-Amz-Date` may be up to [`MAX_CLOCK_SKEW`] either side of now.
+const REPLAY_WINDOW: Duration = Duration::from_secs(2 * MAX_CLOCK_SKEW.as_secs());
+/// The approval card's tool
+const AWS_CALL_TOOL: &str = "aws_call";
+const NEEDS_A_RUN: &str = "Changing AWS actions need the person's approval, and this call needs a run to ask in. Ask for it from a chat or a task.";
+const REPLAYED: &str =
+    "This signed request already ran once. A replay is refused: sign the call again.";
 
 /// How a service's API reads requests and writes errors
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,6 +280,25 @@ type SessionFn = Arc<
 type EndpointFn = Arc<dyn Fn(&AwsService, &str) -> String + Send + Sync>;
 /// Where each call's log entry goes (the egress log)
 type LogFn = Arc<dyn Fn(EgressLogEntry) -> BoxFuture<'static, ()> + Send + Sync>;
+/// The run an agent's changing call asks in (production: [`current_run`]);
+/// `None` when it has none
+type FindRunFn = Arc<dyn Fn(String) -> BoxFuture<'static, Option<AskRun>> + Send + Sync>;
+/// Asks the person in a run with a card (production: [`ask_in_run`]), and
+/// waits for the answer
+type AskFn = Arc<dyn Fn(AskRun, Value) -> BoxFuture<'static, Asked> + Send + Sync>;
+
+/// The run a changing call asks in. A proxy token names the agent, not the
+/// run, so with several runs going the call can't say which is its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AskRun {
+    /// The agent's latest current run: the card goes there
+    id: String,
+    /// Nobody may be watching: the run tree's root started on its own (a
+    /// trigger, a schedule, a check), or the agent has other runs going
+    unattended: bool,
+    /// The agent's other current runs, shown on the card
+    others: Vec<String>,
+}
 
 #[derive(Clone)]
 struct ProxyState {
@@ -249,9 +307,425 @@ struct ProxyState {
     endpoint: EndpointFn,
     log: LogFn,
     client: reqwest::Client,
+    find_run: FindRunFn,
+    ask: AskFn,
+    gate: Arc<ChangeGate>,
+    /// How long a changing call waits for an answer ([`HOLD`])
+    hold: Duration,
 }
 
-pub(super) fn router(context: ProxyContext, egress: Arc<EgressState>) -> Router {
+/// The person's answer to one changing call's card
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// The agent has no current run to show the card in
+    NoRun,
+    Approved,
+    Declined,
+    /// Nobody answered, or the run ended first
+    Expired,
+}
+
+/// What happens to one changing request now
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Approved, and this request takes the approval: it runs
+    Run,
+    /// Still waiting: a retryable 503, the card stays open
+    Hold,
+    NoRun,
+    Declined,
+    Expired,
+}
+
+/// One changing call's card, by fingerprint
+#[derive(Debug)]
+enum Slot {
+    /// The card is open; the answer arrives here
+    Asking(watch::Receiver<Option<Asked>>),
+    /// Approved at; not yet used
+    Approved(Instant),
+    /// Declined at; its retries are refused
+    Declined(Instant),
+}
+
+impl Slot {
+    fn live(&self) -> bool {
+        match self {
+            Self::Asking(_) => true,
+            Self::Approved(at) => at.elapsed() < APPROVAL_TTL,
+            Self::Declined(at) => at.elapsed() < DECISION_TTL,
+        }
+    }
+}
+
+/// One changing call as the gate knows it
+struct Change<'a> {
+    /// The exact call in its run ([`fingerprint`])
+    fingerprint: &'a str,
+    /// Its kind in its run (`run`, agent, `service:action`): a decline
+    /// refuses near-duplicates too
+    topic: &'a str,
+}
+
+/// Changing calls waiting for the person, the answers they got, and the
+/// signatures of the ones that ran. Shared by every request; no lock is held
+/// across an await.
+#[derive(Debug, Default)]
+struct ChangeGate {
+    slots: Mutex<HashMap<String, Slot>>,
+    /// Topic → when the person declined it
+    declined: Mutex<HashMap<String, Instant>>,
+    /// `(access key ID, signature)` → when it ran
+    ran: Mutex<HashMap<(String, String), Instant>>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl ChangeGate {
+    fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Slot>> {
+        locked(&self.slots)
+    }
+
+    fn ran(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), Instant>> {
+        locked(&self.ran)
+    }
+
+    /// Whether the person declined this kind of call in its run lately
+    fn declined_lately(&self, topic: &str) -> bool {
+        let mut declined = locked(&self.declined);
+        declined.retain(|_, at| at.elapsed() < DECISION_TTL);
+        declined.contains_key(topic)
+    }
+
+    /// The verdict on `change`: an answer it already has, else the open
+    /// card's (joined, or opened with `ask`), waiting up to `hold` for it
+    async fn decide(
+        self: &Arc<Self>,
+        change: Change<'_>,
+        ask: impl FnOnce() -> BoxFuture<'static, Asked>,
+        hold: Duration,
+    ) -> Verdict {
+        let fingerprint = change.fingerprint;
+        let mut answer = {
+            let mut slots = self.slots();
+            slots.retain(|_, slot| slot.live());
+            match slots.get(fingerprint) {
+                Some(Slot::Approved(_)) => {
+                    slots.remove(fingerprint);
+                    return Verdict::Run;
+                }
+                Some(Slot::Declined(_)) => return Verdict::Declined,
+                Some(Slot::Asking(answer)) => answer.clone(),
+                None => {
+                    // A looping agent can't wear the person down with cards
+                    if self.declined_lately(change.topic) {
+                        return Verdict::Declined;
+                    }
+                    let (sender, answer) = watch::channel(None);
+                    slots.insert(fingerprint.to_string(), Slot::Asking(answer.clone()));
+                    let (gate, key, topic, asking) = (
+                        self.clone(),
+                        fingerprint.to_string(),
+                        change.topic.to_string(),
+                        ask(),
+                    );
+                    tokio::spawn(async move {
+                        let asked = asking.await;
+                        gate.answered(&key, &topic, asked);
+                        let _ = sender.send(Some(asked));
+                    });
+                    answer
+                }
+            }
+        };
+        let asked = match tokio::time::timeout(hold, answer.wait_for(Option::is_some)).await {
+            Err(_) => return Verdict::Hold,
+            Ok(Err(_)) => None,
+            Ok(Ok(asked)) => *asked,
+        };
+        match asked {
+            Some(Asked::Approved) => {
+                if self.take_approval(fingerprint) {
+                    Verdict::Run
+                } else {
+                    // An identical request took it first: this one asks again
+                    Verdict::Hold
+                }
+            }
+            Some(Asked::Declined) => Verdict::Declined,
+            Some(Asked::NoRun) => Verdict::NoRun,
+            Some(Asked::Expired) | None => Verdict::Expired,
+        }
+    }
+
+    /// Keeps the card's answer for the call's retries: an approval for
+    /// [`APPROVAL_TTL`] (the SDK's retries), a decline for [`DECISION_TTL`]
+    fn answered(&self, fingerprint: &str, topic: &str, asked: Asked) {
+        let mut slots = self.slots();
+        match asked {
+            Asked::Approved => {
+                slots.insert(fingerprint.to_string(), Slot::Approved(Instant::now()));
+            }
+            Asked::Declined => {
+                slots.insert(fingerprint.to_string(), Slot::Declined(Instant::now()));
+                locked(&self.declined).insert(topic.to_string(), Instant::now());
+            }
+            Asked::NoRun | Asked::Expired => {
+                slots.remove(fingerprint);
+            }
+        }
+    }
+
+    /// Uses the approval for `fingerprint`, once
+    fn take_approval(&self, fingerprint: &str) -> bool {
+        let mut slots = self.slots();
+        if matches!(slots.get(fingerprint), Some(Slot::Approved(at)) if at.elapsed() < APPROVAL_TTL)
+        {
+            slots.remove(fingerprint);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Whether this exact signed request already ran
+    fn replayed(&self, key_id: &str, signature: &str) -> bool {
+        let mut ran = self.ran();
+        ran.retain(|_, at| at.elapsed() < REPLAY_WINDOW);
+        ran.contains_key(&(key_id.to_string(), signature.to_string()))
+    }
+
+    /// Remembers a signed request that runs
+    fn ran_now(&self, key_id: &str, signature: &str) {
+        self.ran()
+            .insert((key_id.to_string(), signature.to_string()), Instant::now());
+    }
+}
+
+/// What a changing call is and who sends it, for [`fingerprint`]
+struct CallParts<'a> {
+    service: &'a str,
+    region: &'a str,
+    action: &'a str,
+    agent: &'a str,
+    run: &'a str,
+    /// The signed `x-amz-*` headers ([`amz_headers`]): an ACL, a grant or
+    /// a lock bypass changes what the call does
+    amz: &'a [(String, String)],
+}
+
+/// One changing call in one run, as its retries repeat it: sha256 of the
+/// method, the path and query, the body, the service, the region, the
+/// action, the agent, the run and the signed `x-amz-*` headers, each
+/// length-prefixed
+fn fingerprint(method: &Method, uri: &Uri, body: &[u8], call: &CallParts<'_>) -> String {
+    let path = uri.path_and_query().map_or("/", |p| p.as_str());
+    let body_hash = Sha256::digest(body);
+    let headers: Vec<String> = call
+        .amz
+        .iter()
+        .map(|(name, value)| format!("{name}:{value}"))
+        .collect();
+    let mut hasher = Sha256::new();
+    for part in [
+        method.as_str().as_bytes(),
+        path.as_bytes(),
+        body_hash.as_slice(),
+        call.service.as_bytes(),
+        call.region.as_bytes(),
+        call.action.as_bytes(),
+        call.agent.as_bytes(),
+        call.run.as_bytes(),
+    ]
+    .into_iter()
+    .chain(headers.iter().map(|h| h.as_bytes()))
+    {
+        hasher.update(part.len().to_be_bytes());
+        hasher.update(part);
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// `x-amz-*` headers that are the signature's own, not the call's
+const SIGNATURE_AMZ_HEADERS: [&str; 3] =
+    ["x-amz-date", "x-amz-content-sha256", "x-amz-security-token"];
+
+/// The call's signed `x-amz-*` headers, by name, as sent
+fn amz_headers(signed: &[String], headers: &HeaderMap) -> Vec<(String, String)> {
+    signed
+        .iter()
+        .filter(|name| {
+            name.starts_with("x-amz-") && !SIGNATURE_AMZ_HEADERS.contains(&name.as_str())
+        })
+        .flat_map(|name| {
+            headers
+                .get_all(name.as_str())
+                .iter()
+                .map(|value| {
+                    (
+                        name.clone(),
+                        String::from_utf8_lossy(value.as_bytes()).into_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// How much of a call's parameters a card shows
+const MAX_CARD_PARAMS: usize = 1500;
+/// What a card shows instead of a secret-looking value
+const HIDDEN: &str = "(hidden)";
+
+/// Whether a parameter's name says its value may be secret
+fn secret_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["password", "secret", "token", "key"]
+        .iter()
+        .any(|word| name.contains(word))
+}
+
+/// A JSON body with secret-looking values hidden, at any depth
+fn mask_json(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            for (name, field) in fields.iter_mut() {
+                if secret_name(name) {
+                    *field = json!(HIDDEN);
+                } else {
+                    mask_json(field);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(mask_json),
+        _ => {}
+    }
+}
+
+/// A call's parameters as its card shows them: the decoded form or JSON,
+/// secret-looking values hidden, at most [`MAX_CARD_PARAMS`] characters.
+/// Only for the card: the egress log never holds them.
+fn card_params(protocol: Protocol, query: Option<&str>, body: &[u8]) -> String {
+    let mut pairs: Vec<(String, String)> = form_pairs(query.unwrap_or_default());
+    let mut json_body = None;
+    match protocol {
+        Protocol::Query | Protocol::Ec2 => {
+            pairs.extend(form_pairs(&String::from_utf8_lossy(body)));
+        }
+        Protocol::Json | Protocol::RestJson if !body.is_empty() => {
+            json_body = Some(match serde_json::from_slice::<Value>(body) {
+                Ok(mut value) => {
+                    mask_json(&mut value);
+                    value.to_string()
+                }
+                Err(_) => "(a body that isn't JSON)".to_string(),
+            });
+        }
+        // S3's body is the object itself: never shown
+        _ => {}
+    }
+    let mut shown: Vec<String> = pairs
+        .into_iter()
+        .filter(|(name, _)| {
+            !name.eq_ignore_ascii_case("Action") && !name.eq_ignore_ascii_case("Version")
+        })
+        .map(|(name, value)| {
+            let value = if secret_name(&name) {
+                HIDDEN.to_string()
+            } else {
+                value
+            };
+            format!("{name}={value}")
+        })
+        .collect();
+    shown.extend(json_body);
+    let text = log_text(&shown.join(", "), MAX_CARD_PARAMS + 1);
+    if text.chars().count() > MAX_CARD_PARAMS {
+        format!(
+            "{}…",
+            text.chars().take(MAX_CARD_PARAMS).collect::<String>()
+        )
+    } else {
+        text
+    }
+}
+
+/// The agent's latest current run, and whether nobody may be watching it
+async fn current_run(state: AppState, agent: String) -> Option<AskRun> {
+    let id = agent.clone();
+    let found = state
+        .db()
+        .call(move |conn| {
+            let Some(run) = crate::db::active_agent_run(conn, &id)? else {
+                return Ok(None);
+            };
+            let others: Vec<String> = crate::db::active_runs(conn)?
+                .into_iter()
+                .filter(|other| other.agent_id == id && other.id != run.id)
+                .map(|other| other.id)
+                .collect();
+            let root = crate::services::orchestrator::budget::tree_root(conn, &run.id)?;
+            let root_source = crate::db::get_run(conn, &root)?.map(|root| root.source_type);
+            Ok(Some(AskRun {
+                unattended: crate::services::requests::tool::unattended(root_source)
+                    || !others.is_empty(),
+                id: run.id,
+                others,
+            }))
+        })
+        .await;
+    found.unwrap_or_else(|e| {
+        log::warn!("No run to ask in for an AWS call of agent '{agent}': {e}");
+        None
+    })
+}
+
+/// Asks in `run` with an `aws_call` card. An unattended run gets the same
+/// card: nothing approves itself, and when nobody is watching it waits,
+/// then expires like any card.
+async fn ask_in_run(state: AppState, run: AskRun, card: Value) -> Asked {
+    let id = run.id.clone();
+    let summary = state
+        .db()
+        .call(move |conn| crate::db::get_run(conn, &id))
+        .await;
+    let Ok(Some(summary)) = summary else {
+        return Asked::NoRun;
+    };
+    let (status, by) = approvals::ask_status(
+        &state,
+        &summary,
+        approvals::AWS_CALL_PREFIX,
+        AWS_CALL_TOOL,
+        card,
+        CARD_WAIT,
+    )
+    .await;
+    match status {
+        ApprovalStatus::Approved => {
+            log::info!(
+                "AWS call in run {} approved by {}",
+                run.id,
+                by.unwrap_or_default()
+            );
+            Asked::Approved
+        }
+        ApprovalStatus::Rejected => Asked::Declined,
+        _ => Asked::Expired,
+    }
+}
+
+pub(super) fn router(context: ProxyContext, state: &AppState) -> Router {
+    let egress: Arc<EgressState> = state.egress().clone();
+    let (finder, asker) = (state.clone(), state.clone());
+    let find_run: FindRunFn = Arc::new(move |agent| Box::pin(current_run(finder.clone(), agent)));
+    let ask: AskFn = Arc::new(move |run, card| Box::pin(ask_in_run(asker.clone(), run, card)));
     let session: SessionFn = Arc::new(move |agent, identity, policy| {
         let egress = egress.clone();
         Box::pin(async move {
@@ -270,6 +744,10 @@ pub(super) fn router(context: ProxyContext, egress: Arc<EgressState>) -> Router 
         endpoint,
         log,
         client: upstream_client(),
+        find_run,
+        ask,
+        gate: Arc::default(),
+        hold: HOLD,
     })
 }
 
@@ -385,8 +863,7 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
             )
             .await;
     };
-    // TODO(2.4b): before changing actions can run, keep a short-lived cache
-    // of seen signatures and refuse a replayed one.
+    // A changing request that ran is refused if replayed (`ChangeGate`)
     if let Err(why) = verify_signature(
         &parts.method,
         &parts.uri,
@@ -496,11 +973,6 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
             .refuse(StatusCode::FORBIDDEN, "AccessDenied", &message)
             .await;
     }
-    if aws_action_kind(service.iam_name, &api.action) == AwsActionKind::Change {
-        return call
-            .refuse(StatusCode::FORBIDDEN, "AccessDenied", CHANGE_REFUSED)
-            .await;
-    }
     let Some(policy) = capabilities.session_policy() else {
         return call
             .refuse(
@@ -510,6 +982,114 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
             )
             .await;
     };
+
+    // A changing action: once, with the person's approval
+    if aws_action_kind(service.iam_name, &api.action) == AwsActionKind::Change {
+        if state.gate.replayed(&auth.key_id, &auth.signature) {
+            return call
+                .refuse(StatusCode::FORBIDDEN, "AccessDenied", REPLAYED)
+                .await;
+        }
+        let Some(run) = (state.find_run)(call.agent.clone()).await else {
+            return call
+                .refuse(StatusCode::FORBIDDEN, "AccessDenied", NEEDS_A_RUN)
+                .await;
+        };
+        let named = format!("{}:{}", service.iam_name, api.action);
+        let amz = amz_headers(&auth.signed_headers, &parts.headers);
+        let fingerprint = fingerprint(
+            &parts.method,
+            &parts.uri,
+            &body,
+            &CallParts {
+                service: service.iam_name,
+                region,
+                action: &api.action,
+                agent: &call.agent,
+                run: &run.id,
+                amz: &amz,
+            },
+        );
+        let topic = format!("{}\n{}\n{named}", run.id, call.agent);
+        // What will change, for the person only: the egress log keeps none
+        // of it
+        let shown_headers: serde_json::Map<String, Value> = amz
+            .iter()
+            .map(|(name, value)| {
+                let value = if secret_name(name) {
+                    HIDDEN.to_string()
+                } else {
+                    log_text(value, MAX_LOGGED_RESOURCE)
+                };
+                (name.clone(), json!(value))
+            })
+            .collect();
+        let mut card = json!({
+            "title": format!("Run AWS {named} in {region}"),
+            "agent": call.agent,
+            "service": service.iam_name,
+            "action": api.action,
+            "region": region,
+            "params": card_params(service.protocol, query, &body),
+            "headers": shown_headers,
+            "run": run.id,
+            "unattended": run.unattended,
+        });
+        if api.resource != "*" {
+            card["resource"] = json!(log_text(&api.resource, MAX_LOGGED_RESOURCE));
+        }
+        if !run.others.is_empty() {
+            card["otherRuns"] = json!(run.others);
+        }
+        let ask = state.ask.clone();
+        let change = Change {
+            fingerprint: &fingerprint,
+            topic: &topic,
+        };
+        let verdict = state
+            .gate
+            .decide(change, move || ask(run, card), state.hold)
+            .await;
+        match verdict {
+            Verdict::Run => state.gate.ran_now(&auth.key_id, &auth.signature),
+            Verdict::Hold => {
+                let message = format!(
+                    "Waiting for the person to approve {named} in Nandi. Retry the same call."
+                );
+                call.record(
+                    false,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Some("waiting for approval".to_string()),
+                )
+                .await;
+                return aws_error(
+                    call.protocol,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "SlowDown",
+                    &message,
+                );
+            }
+            Verdict::NoRun => {
+                return call
+                    .refuse(StatusCode::FORBIDDEN, "AccessDenied", NEEDS_A_RUN)
+                    .await
+            }
+            Verdict::Declined => {
+                let message =
+                    format!("The person didn't approve {named}. Don't try it again in this task.");
+                return call
+                    .refuse(StatusCode::FORBIDDEN, "AccessDenied", &message)
+                    .await;
+            }
+            Verdict::Expired => {
+                let message =
+                    format!("Nobody answered the approval card for {named}, so it didn't run.");
+                return call
+                    .refuse(StatusCode::FORBIDDEN, "AccessDenied", &message)
+                    .await;
+            }
+        }
+    }
 
     // As whom: the agent's scoped session
     let identity = AwsIdentity {
@@ -1279,7 +1859,120 @@ aws:
     /// The endpoint with every agent holding [`capabilities`], its session
     /// fixed, its AWS at `upstream`, its log kept in `entries`
     fn proxy(tokens: ProxyTokens, upstream: u16, entries: Entries) -> Router {
-        let session: SessionFn = Arc::new(|_, _, _| {
+        proxy_with(tokens, upstream, entries, fixed_session())
+    }
+
+    /// Nobody to ask about changes: the agent has no current run
+    fn no_run() -> (FindRunFn, AskFn) {
+        let find_run: FindRunFn = Arc::new(|_| Box::pin(async { None }));
+        let ask: AskFn = Arc::new(|_, _| Box::pin(async { Asked::NoRun }));
+        (find_run, ask)
+    }
+
+    /// The agent's current run is whatever `current` names
+    fn runs(current: Arc<Mutex<String>>) -> FindRunFn {
+        Arc::new(move |_| {
+            let id = current.lock().unwrap().clone();
+            Box::pin(async move {
+                Some(AskRun {
+                    id,
+                    unattended: false,
+                    others: Vec::new(),
+                })
+            })
+        })
+    }
+
+    /// [`proxy`] with its own session
+    fn proxy_with(
+        tokens: ProxyTokens,
+        upstream: u16,
+        entries: Entries,
+        session: SessionFn,
+    ) -> Router {
+        let (find_run, ask) = no_run();
+        build(
+            tokens,
+            upstream,
+            entries,
+            session,
+            (capabilities(), ask, Duration::from_secs(5)),
+            find_run,
+        )
+    }
+
+    fn build(
+        tokens: ProxyTokens,
+        upstream: u16,
+        entries: Entries,
+        session: SessionFn,
+        (capabilities, ask, hold): (Capabilities, AskFn, Duration),
+        find_run: FindRunFn,
+    ) -> Router {
+        let endpoint: EndpointFn =
+            Arc::new(move |_: &AwsService, _: &str| format!("http://127.0.0.1:{upstream}"));
+        let log: LogFn = Arc::new(move |entry: EgressLogEntry| -> BoxFuture<'static, ()> {
+            entries.lock().unwrap().push(entry);
+            Box::pin(async {})
+        });
+        router_with(ProxyState {
+            context: context(tokens, capabilities),
+            session,
+            endpoint,
+            log,
+            client: upstream_client(),
+            find_run,
+            ask,
+            gate: Arc::default(),
+            hold,
+        })
+    }
+
+    /// The person: each card is kept, and answered with the next answer
+    /// sent (or waits for one)
+    struct Person {
+        cards: Arc<Mutex<Vec<Value>>>,
+        answer: tokio::sync::mpsc::UnboundedSender<Asked>,
+    }
+
+    fn person() -> (AskFn, Person) {
+        let (answer, answers) = tokio::sync::mpsc::unbounded_channel();
+        let answers = Arc::new(tokio::sync::Mutex::new(answers));
+        let cards: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let kept = cards.clone();
+        let ask: AskFn = Arc::new(move |_run, card| {
+            kept.lock().unwrap().push(card);
+            let answers = answers.clone();
+            Box::pin(async move { answers.lock().await.recv().await.unwrap_or(Asked::Expired) })
+        });
+        (ask, Person { cards, answer })
+    }
+
+    /// The endpoint with the default session, `capabilities`, `ask` and
+    /// `hold`, its agent in run `r1`
+    fn gated(
+        tokens: ProxyTokens,
+        upstream: u16,
+        entries: Entries,
+        gate: (Capabilities, AskFn, Duration),
+    ) -> Router {
+        let current = Arc::new(Mutex::new("r1".to_string()));
+        gated_in(tokens, upstream, entries, gate, runs(current))
+    }
+
+    /// [`gated`], its agent's run from `find_run`
+    fn gated_in(
+        tokens: ProxyTokens,
+        upstream: u16,
+        entries: Entries,
+        gate: (Capabilities, AskFn, Duration),
+        find_run: FindRunFn,
+    ) -> Router {
+        build(tokens, upstream, entries, fixed_session(), gate, find_run)
+    }
+
+    fn fixed_session() -> SessionFn {
+        Arc::new(|_, _, _| {
             Box::pin(async {
                 Ok(AgentSession {
                     credentials: StsCredentials {
@@ -1291,29 +1984,6 @@ aws:
                     region: "us-east-1".into(),
                 })
             })
-        });
-        proxy_with(tokens, upstream, entries, session)
-    }
-
-    /// [`proxy`] with its own session
-    fn proxy_with(
-        tokens: ProxyTokens,
-        upstream: u16,
-        entries: Entries,
-        session: SessionFn,
-    ) -> Router {
-        let endpoint: EndpointFn =
-            Arc::new(move |_: &AwsService, _: &str| format!("http://127.0.0.1:{upstream}"));
-        let log: LogFn = Arc::new(move |entry: EgressLogEntry| -> BoxFuture<'static, ()> {
-            entries.lock().unwrap().push(entry);
-            Box::pin(async {})
-        });
-        router_with(ProxyState {
-            context: context(tokens, capabilities()),
-            session,
-            endpoint,
-            log,
-            client: upstream_client(),
         })
     }
 
@@ -1611,27 +2281,525 @@ aws:
         }
     }
 
+    const TERMINATE: &str = "Action=TerminateInstances&Version=2016-11-15&InstanceId.1=i-1";
+
+    /// An EC2 call as the SDK sends it again: a new signature, the same call
+    fn ec2_attempt(token: &str, form: &str, attempt: u32) -> axum::http::Request<Body> {
+        let attempt = format!("attempt={attempt}; max=10");
+        signed_as(
+            &placeholder_access_key_id(token),
+            token,
+            "POST",
+            "/aws/sigv4/",
+            &[
+                ("content-type", FORM),
+                ("amz-sdk-request", attempt.as_str()),
+            ],
+            form.as_bytes(),
+            ("ec2", "us-east-1"),
+            HOST,
+        )
+    }
+
+    /// The request in the background, while the test plays the person
+    fn in_background(
+        app: &Router,
+        request: axum::http::Request<Body>,
+    ) -> tokio::task::JoinHandle<(StatusCode, String)> {
+        let app = app.clone();
+        tokio::spawn(async move { send(&app, request).await })
+    }
+
     #[tokio::test]
-    async fn change_action_is_refused_in_2_4a() {
+    async fn wildcard_action_grant_allows_describe_denies_terminate() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let describing = serde_yaml::from_str::<Capabilities>(
+            r#"
+aws:
+  regions: [us-east-1]
+  services:
+    - service: ec2
+      actions: ["Describe*"]
+"#,
+        )
+        .unwrap()
+        .validate()
+        .unwrap();
+        let (ask, person) = person();
+        // Were it asked, the person would approve
+        person.answer.send(Asked::Approved).unwrap();
+        let app = gated(
+            tokens,
+            port,
+            entries.clone(),
+            (describing, ask, Duration::from_secs(5)),
+        );
+        for action in ["DescribeInstances", "DescribeVolumes"] {
+            let form = format!("Action={action}&Version=2016-11-15");
+            assert_eq!(send(&app, ec2(&token, &form)).await.0, StatusCode::OK);
+        }
+        let (status, body) = send(&app, ec2_attempt(&token, TERMINATE, 1)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("not granted"), "{body}");
+
+        assert!(person.cards.lock().unwrap().is_empty(), "never asked");
+        assert_eq!(seen.lock().unwrap().len(), 2, "only the reads ran");
+        let entries = entries.lock().unwrap();
+        assert!(entries[0].allowed && entries[1].allowed && !entries[2].allowed);
+    }
+
+    #[tokio::test]
+    async fn ungranted_action_403_and_logged() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        person.answer.send(Asked::Approved).unwrap();
+        let app = gated(
+            tokens,
+            port,
+            entries.clone(),
+            (capabilities(), ask, Duration::from_secs(5)),
+        );
+        let (status, body) =
+            send(&app, ec2(&token, "Action=RunInstances&Version=2016-11-15")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("<Code>AccessDenied</Code>"), "{body}");
+        assert!(person.cards.lock().unwrap().is_empty(), "never asked");
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+        let entries = entries.lock().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].target, "ec2:RunInstances us-east-1");
+        assert_eq!(entries[0].status, Some(403));
+        assert!(!entries[0].allowed);
+    }
+
+    #[tokio::test]
+    async fn change_waits_for_approval_and_decline_makes_no_upstream_call() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        let app = gated(
+            tokens,
+            port,
+            entries.clone(),
+            (capabilities(), ask, Duration::from_secs(10)),
+        );
+        let pending = in_background(&app, ec2_attempt(&token, TERMINATE, 1));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!pending.is_finished(), "held for the person");
+        {
+            let cards = person.cards.lock().unwrap();
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0]["service"], "ec2");
+            assert_eq!(cards[0]["action"], "TerminateInstances");
+            assert_eq!(cards[0]["region"], "us-east-1");
+            assert_eq!(cards[0]["agent"], "writer");
+        }
+        assert!(seen.lock().unwrap().is_empty(), "not sent while it waits");
+
+        person.answer.send(Asked::Declined).unwrap();
+        let (status, body) = pending.await.unwrap();
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("didn't approve"), "{body}");
+        // Its retry is refused at once, with no new card; so is the same
+        // kind of call in this run
+        let (status, _) = send(&app, ec2_attempt(&token, TERMINATE, 2)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let near = TERMINATE.replace("i-1", "i-2");
+        let (status, body) = send(&app, ec2_attempt(&token, &near, 1)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("didn't approve"), "{body}");
+        assert_eq!(person.cards.lock().unwrap().len(), 1);
+
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+        assert!(entries.lock().unwrap().iter().all(|e| !e.allowed));
+    }
+
+    #[tokio::test]
+    async fn approve_then_exactly_one_upstream_call() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        let app = gated(
+            tokens,
+            port,
+            entries.clone(),
+            (capabilities(), ask, Duration::from_secs(10)),
+        );
+        let pending = in_background(&app, ec2_attempt(&token, TERMINATE, 1));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!pending.is_finished(), "held for the person");
+        assert!(seen.lock().unwrap().is_empty());
+
+        person.answer.send(Asked::Approved).unwrap();
+        let (status, body) = pending.await.unwrap();
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, OK_BODY);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "exactly one call");
+        assert!(seen[0].verified, "signed with the session's keys");
+        let entries = entries.lock().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].allowed);
+        assert_eq!(entries[0].target, "ec2:TerminateInstances us-east-1");
+    }
+
+    #[tokio::test]
+    async fn retry_joins_pending_card() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        let app = gated(
+            tokens,
+            port,
+            entries,
+            (capabilities(), ask, Duration::from_millis(300)),
+        );
+        for attempt in 1..=2 {
+            let (status, body) = send(&app, ec2_attempt(&token, TERMINATE, attempt)).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "attempt {attempt}");
+            assert!(body.contains("<Code>SlowDown</Code>"), "{body}");
+        }
+        assert_eq!(person.cards.lock().unwrap().len(), 1, "one card");
+        assert!(seen.lock().unwrap().is_empty());
+
+        // Answered between retries: the next one runs
+        person.answer.send(Asked::Approved).unwrap();
+        let (status, _) = send(&app, ec2_attempt(&token, TERMINATE, 3)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(person.cards.lock().unwrap().len(), 1, "still one card");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        // Another instance is another call, with its own card
+        let other = TERMINATE.replace("i-1", "i-2");
+        let (status, _) = send(&app, ec2_attempt(&token, &other, 1)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(person.cards.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn approval_is_single_use() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        person.answer.send(Asked::Approved).unwrap();
+        let app = gated(
+            tokens,
+            port,
+            entries,
+            (capabilities(), ask, Duration::from_millis(300)),
+        );
+        let (status, _) = send(&app, ec2_attempt(&token, TERMINATE, 1)).await;
+        assert_eq!(status, StatusCode::OK);
+        // The same call again needs a new approval
+        let (status, _) = send(&app, ec2_attempt(&token, TERMINATE, 2)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(person.cards.lock().unwrap().len(), 2, "asked again");
+        assert_eq!(seen.lock().unwrap().len(), 1, "ran once");
+    }
+
+    #[tokio::test]
+    async fn change_without_a_run_is_refused() {
         let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
         let (tokens, token, entries) = setup();
         let app = proxy(tokens, port, entries.clone());
-        // Granted, but it changes things
-        let (status, body) = send(
-            &app,
-            ec2(
-                &token,
-                "Action=TerminateInstances&Version=2016-11-15&InstanceId.1=i-1",
-            ),
-        )
-        .await;
+        let (status, body) = send(&app, ec2_attempt(&token, TERMINATE, 1)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(body.contains("<Response><Errors>"), "EC2-shaped: {body}");
-        assert!(body.contains("need approval"), "{body}");
+        assert!(body.contains("needs a run to ask"), "{body}");
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+        assert!(!entries.lock().unwrap()[0].allowed);
+
+        // Reading needs no run
+        let (status, _) = send(
+            &app,
+            ec2(&token, "Action=DescribeInstances&Version=2016-11-15"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn replayed_change_signature_is_refused() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        // Were they asked, the person would approve both
+        person.answer.send(Asked::Approved).unwrap();
+        person.answer.send(Asked::Approved).unwrap();
+        let app = gated(
+            tokens,
+            port,
+            entries.clone(),
+            (capabilities(), ask, Duration::from_secs(5)),
+        );
+        let (parts, _) = ec2_attempt(&token, TERMINATE, 1).into_parts();
+        let copy = || {
+            let mut request = axum::http::Request::builder()
+                .method(parts.method.clone())
+                .uri(parts.uri.clone());
+            for (name, value) in &parts.headers {
+                request = request.header(name, value);
+            }
+            request.body(Body::from(TERMINATE)).unwrap()
+        };
+        assert_eq!(send(&app, copy()).await.0, StatusCode::OK);
+
+        let (status, body) = send(&app, copy()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("already ran once"), "{body}");
+        assert_eq!(person.cards.lock().unwrap().len(), 1, "not asked again");
+        assert_eq!(seen.lock().unwrap().len(), 1, "ran once");
+        assert!(!entries.lock().unwrap()[1].allowed);
+    }
+
+    #[tokio::test]
+    async fn hold_times_out_with_retryable_503() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        let app = gated(
+            tokens,
+            port,
+            entries.clone(),
+            (capabilities(), ask, Duration::from_millis(100)),
+        );
+        let started = Instant::now();
+        let (status, body) = send(&app, ec2_attempt(&token, TERMINATE, 1)).await;
+        assert!(started.elapsed() >= Duration::from_millis(100), "held");
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("<Code>SlowDown</Code>"), "{body}");
+        assert!(body.contains("Retry the same call"), "{body}");
+        assert_eq!(person.cards.lock().unwrap().len(), 1, "the card stays open");
         assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
         let entries = entries.lock().unwrap();
-        assert_eq!(entries[0].target, "ec2:TerminateInstances us-east-1");
+        assert_eq!(entries[0].status, Some(503));
         assert!(!entries[0].allowed);
+    }
+
+    #[tokio::test]
+    async fn late_approval_doesnt_run_the_same_call_in_another_run() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        let current = Arc::new(Mutex::new("r1".to_string()));
+        let app = gated_in(
+            tokens,
+            port,
+            entries,
+            (capabilities(), ask, Duration::from_millis(100)),
+            runs(current.clone()),
+        );
+        // The SDK gave up; the person approves afterwards
+        let (status, _) = send(&app, ec2_attempt(&token, TERMINATE, 1)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        person.answer.send(Asked::Approved).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // The identical call from another run asks again
+        *current.lock().unwrap() = "r2".to_string();
+        let (status, _) = send(&app, ec2_attempt(&token, TERMINATE, 1)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        {
+            let cards = person.cards.lock().unwrap();
+            assert_eq!(cards.len(), 2, "asked again");
+            assert_eq!(cards[0]["run"], "r1");
+            assert_eq!(cards[1]["run"], "r2");
+        }
+        assert!(seen.lock().unwrap().is_empty(), "nothing ran");
+
+        // The approval was for the call in r1
+        *current.lock().unwrap() = "r1".to_string();
+        let (status, _) = send(&app, ec2_attempt(&token, TERMINATE, 2)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn two_joined_requests_make_exactly_one_upstream_call() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        let app = gated(
+            tokens,
+            port,
+            entries,
+            (capabilities(), ask, Duration::from_secs(10)),
+        );
+        let first = in_background(&app, ec2_attempt(&token, TERMINATE, 1));
+        let second = in_background(&app, ec2_attempt(&token, TERMINATE, 2));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(person.cards.lock().unwrap().len(), 1, "joined");
+
+        person.answer.send(Asked::Approved).unwrap();
+        let mut statuses = [first.await.unwrap().0, second.await.unwrap().0];
+        statuses.sort();
+        assert_eq!(
+            statuses,
+            [StatusCode::OK, StatusCode::SERVICE_UNAVAILABLE],
+            "one ran, the other asks again"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1, "exactly one call");
+    }
+
+    #[tokio::test]
+    async fn card_shows_ec2_parameters_with_secrets_hidden() {
+        let (port, _seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        let app = gated(
+            tokens,
+            port,
+            entries.clone(),
+            (capabilities(), ask, Duration::from_millis(100)),
+        );
+        let form = "Action=TerminateInstances&Version=2016-11-15&InstanceId.1=i-1&InstanceId.2=i-2&ClientToken=tok-secret-1";
+        let (status, _) = send(&app, ec2_attempt(&token, form, 1)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let params = person.cards.lock().unwrap()[0]["params"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(params.contains("InstanceId.1=i-1"), "{params}");
+        assert!(params.contains("InstanceId.2=i-2"), "{params}");
+        assert!(params.contains("ClientToken=(hidden)"), "{params}");
+        assert!(!params.contains("tok-secret-1"), "{params}");
+        assert!(!params.contains("Version="), "{params}");
+        // The egress log keeps none of it
+        let logged = serde_json::to_string(&*entries.lock().unwrap()).unwrap();
+        for text in ["i-2", "tok-secret-1", "ClientToken"] {
+            assert!(!logged.contains(text), "{text} in {logged}");
+        }
+    }
+
+    #[test]
+    fn card_shows_dynamodb_delete_table_parameters_with_secrets_hidden() {
+        let body = br#"{"TableName":"orders","Extra":{"ApiKey":"k-secret-1","Password":"pw-1"},"SecretAccessKey":"s-secret-1"}"#;
+        let params = card_params(Protocol::Json, None, body);
+        assert!(params.contains("\"TableName\":\"orders\""), "{params}");
+        assert!(params.contains(HIDDEN), "{params}");
+        for secret in ["k-secret-1", "pw-1", "s-secret-1"] {
+            assert!(!params.contains(secret), "{secret} in {params}");
+        }
+        // Long parameters are cut
+        let long = format!("{{\"TableName\":\"{}\"}}", "t".repeat(4000));
+        let cut = card_params(Protocol::Json, None, long.as_bytes());
+        assert_eq!(cut.chars().count(), MAX_CARD_PARAMS + 1);
+        assert!(cut.ends_with('…'));
+    }
+
+    #[tokio::test]
+    async fn s3_acl_header_is_on_the_card_and_in_the_fingerprint() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let writing = serde_yaml::from_str::<Capabilities>(
+            r#"
+aws:
+  regions: [us-east-1]
+  services:
+    - service: s3
+      actions: [PutObject]
+      resources: ["arn:aws:s3:::reports/*"]
+"#,
+        )
+        .unwrap()
+        .validate()
+        .unwrap();
+        let (ask, person) = person();
+        let app = gated(
+            tokens,
+            port,
+            entries,
+            (writing, ask, Duration::from_millis(100)),
+        );
+        let put = |acl: &str| {
+            signed_as(
+                &placeholder_access_key_id(&token),
+                &token,
+                "PUT",
+                "/aws/sigv4/reports/q1.csv",
+                &[("x-amz-acl", acl)],
+                b"a,b\n1,2\n",
+                ("s3", "us-east-1"),
+                HOST,
+            )
+        };
+        let (status, _) = send(&app, put("private")).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        // Another ACL is another call: its own card
+        let (status, _) = send(&app, put("public-read")).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        let cards = person.cards.lock().unwrap();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0]["action"], "PutObject");
+        assert_eq!(cards[0]["resource"], "arn:aws:s3:::reports/q1.csv");
+        assert_eq!(cards[0]["headers"]["x-amz-acl"], "private");
+        assert_eq!(cards[1]["headers"]["x-amz-acl"], "public-read");
+        assert!(cards[1]["headers"].get("x-amz-content-sha256").is_none());
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn expired_card_then_retry_opens_a_new_card() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        let app = gated(
+            tokens,
+            port,
+            entries,
+            (capabilities(), ask, Duration::from_secs(5)),
+        );
+        person.answer.send(Asked::Expired).unwrap();
+        let (status, body) = send(&app, ec2_attempt(&token, TERMINATE, 1)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("Nobody answered"), "{body}");
+
+        person.answer.send(Asked::Expired).unwrap();
+        let (status, _) = send(&app, ec2_attempt(&token, TERMINATE, 2)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(person.cards.lock().unwrap().len(), 2, "asked again");
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn replay_while_the_original_is_held_joins_and_runs_once() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let (ask, person) = person();
+        let app = gated(
+            tokens,
+            port,
+            entries,
+            (capabilities(), ask, Duration::from_secs(10)),
+        );
+        let (parts, _) = ec2_attempt(&token, TERMINATE, 1).into_parts();
+        let copy = || {
+            let mut request = axum::http::Request::builder()
+                .method(parts.method.clone())
+                .uri(parts.uri.clone());
+            for (name, value) in &parts.headers {
+                request = request.header(name, value);
+            }
+            request.body(Body::from(TERMINATE)).unwrap()
+        };
+        let original = in_background(&app, copy());
+        let replay = in_background(&app, copy());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(person.cards.lock().unwrap().len(), 1, "joined");
+
+        person.answer.send(Asked::Approved).unwrap();
+        let mut statuses = [original.await.unwrap().0, replay.await.unwrap().0];
+        statuses.sort();
+        assert_eq!(statuses, [StatusCode::OK, StatusCode::SERVICE_UNAVAILABLE]);
+        assert_eq!(seen.lock().unwrap().len(), 1, "ran once");
+
+        // Once it ran, the copy is a replay
+        let (status, body) = send(&app, copy()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("already ran once"), "{body}");
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
