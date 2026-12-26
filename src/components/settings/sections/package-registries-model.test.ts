@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EntryView } from '@/lib/bindings'
 import {
+  canTest,
   changed,
   draftFrom,
   entryChoices,
@@ -92,5 +93,33 @@ describe('package registries form', () => {
       { name: 'zeta', forRegistries: true },
       { name: 'alpha', forRegistries: false },
     ])
+  })
+})
+
+describe('the Test button', () => {
+  const saved = {
+    docker: 'registry.example.com',
+    pip: { url: 'https://art.example.com/simple', entry: 'art' },
+  }
+
+  it('is on for a saved registry, off for one that is not set', () => {
+    const draft = draftFrom(saved)
+    expect(canTest('docker', draft, saved)).toBe(true)
+    expect(canTest('pip', draft, saved)).toBe(true)
+    expect(canTest('npm', draft, saved)).toBe(false)
+  })
+
+  it('is off while that registry is edited, since the test reads what is saved', () => {
+    const draft = { ...draftFrom(saved), pipUrl: 'https://other.example.com/s' }
+    expect(canTest('pip', draft, saved)).toBe(false)
+    expect(canTest('docker', draft, saved)).toBe(true)
+    expect(
+      canTest('pip', { ...draftFrom(saved), pipEntry: 'another' }, saved)
+    ).toBe(false)
+  })
+
+  it('is off for a registry only typed into the form', () => {
+    const draft = { ...draftFrom({}), npmUrl: 'https://art.example.com/npm/' }
+    expect(canTest('npm', draft, {})).toBe(false)
   })
 })

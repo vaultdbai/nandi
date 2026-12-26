@@ -29,6 +29,7 @@ mod aws_credentials;
 pub mod aws_helper;
 mod aws_proxy;
 mod aws_sigv4_proxy;
+pub mod build_registries;
 pub mod capabilities;
 pub mod credentials;
 pub mod door;
@@ -680,6 +681,10 @@ fn capabilities_of(
     store: &crate::services::repo_store::RepoStore,
     identity: &str,
 ) -> Result<Capabilities, String> {
+    // An image build or tool install on the registries (`build_registries`)
+    if let Some(capabilities) = build_registries::capabilities(identity) {
+        return Ok(capabilities);
+    }
     // A stdio connector's container (`connectors::mcp`)
     if let Some(id) = crate::services::connectors::connector_of_identity(identity) {
         return connector_capabilities(store, id);

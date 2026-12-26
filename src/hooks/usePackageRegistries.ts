@@ -4,7 +4,7 @@
  * Lock box entry, never a secret.
  */
 import { client } from '@/lib/client'
-import type { PackageRegistries } from '@/lib/bindings'
+import type { PackageRegistries, RegistryKind } from '@/lib/bindings'
 import { useClientMutation, useClientQuery } from '@/hooks/useClientQuery'
 
 export const packageRegistriesQueryKeys = {
@@ -22,4 +22,9 @@ export function useSavePackageRegistries() {
     (registries: PackageRegistries) => client.setPackageRegistries(registries),
     { invalidates: packageRegistriesQueryKeys.all }
   )
+}
+
+/** The Test button: one registry, as an install would use it */
+export function useTestRegistry() {
+  return useClientMutation((kind: RegistryKind) => client.testRegistry(kind))
 }

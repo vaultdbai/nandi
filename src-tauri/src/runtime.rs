@@ -130,6 +130,16 @@ impl ProxyTokens {
         token
     }
 
+    /// A token for `identity` that lives only as long as the guard: for a
+    /// build or an install, which are not agents. Dropping the guard revokes
+    /// this token (and no other).
+    pub fn issue_temporary(&self, identity: &str) -> TemporaryToken {
+        TemporaryToken {
+            token: self.issue(identity),
+            tokens: self.clone(),
+        }
+    }
+
     pub fn revoke(&self, agent_id: &str) {
         let mut tokens = self.0.write().unwrap_or_else(|e| e.into_inner());
         tokens.retain(|_, agent| agent != agent_id);
@@ -149,6 +159,29 @@ impl ProxyTokens {
             .iter()
             .find(|(token, _)| matches(token))
             .map(|(token, agent)| (token.clone(), agent.clone()))
+    }
+}
+
+/// A proxy token revoked when dropped ([`ProxyTokens::issue_temporary`]).
+/// No `Debug`: the token never goes in a log.
+pub struct TemporaryToken {
+    token: String,
+    tokens: ProxyTokens,
+}
+
+impl TemporaryToken {
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+}
+
+impl Drop for TemporaryToken {
+    fn drop(&mut self) {
+        self.tokens
+            .0
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.token);
     }
 }
 
