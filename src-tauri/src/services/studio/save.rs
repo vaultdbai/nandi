@@ -147,15 +147,18 @@ pub async fn preview(state: &AppState, args: &Value) -> Result<SavePreview, Stri
                 preview
                     .tools
                     .extend(capabilities.pilots().iter().map(|p| p.as_str().to_string()));
-                let saved = state
-                    .store()
-                    .agent(&preview.id)
-                    .ok()
-                    .map(|saved| crate::services::a2a::settings::allowed_targets(&saved));
-                preview.hands_work_to = crate::services::a2a::grants::new_grants(
-                    saved.as_deref(),
-                    &crate::services::a2a::settings::allowed_targets(&agent),
-                );
+                // Only a list that is in force counts: one under an agent
+                // that may not delegate does nothing until outbound turns on
+                let in_force = |agent: &crate::services::domain::Agent| {
+                    if crate::services::a2a::settings::outbound_allowed(agent) {
+                        crate::services::a2a::settings::allowed_targets(agent)
+                    } else {
+                        Vec::new()
+                    }
+                };
+                let saved = state.store().agent(&preview.id).ok().map(|a| in_force(&a));
+                preview.hands_work_to =
+                    crate::services::a2a::grants::new_grants(saved.as_deref(), &in_force(&agent));
             }
             Err(e) => preview.problems.push(e.to_string()),
         },
@@ -543,6 +546,41 @@ Write.
         assert!(same.replaces && same.hands_work_to.is_empty());
         let more = preview(&state, &save("[papers, linguist]")).await.unwrap();
         assert_eq!(more.hands_work_to, ["linguist"]);
+
+        // A list under an agent that may not delegate does nothing yet; the
+        // save that turns outbound on shows every listed agent
+        {
+            use crate::services::domain::{Agent, AgentId, EntityKind};
+            use crate::services::repos::Repository;
+            let dormant = Agent::from_agent_md(
+                AgentId::parse("writer").unwrap(),
+                "---
+name: Writer
+delegation_allowed_targets: [papers]
+---
+
+Write.
+",
+            )
+            .unwrap();
+            state.store().repos().agents.save(&dormant).unwrap();
+            state.store().commit(EntityKind::Agent, "writer").unwrap();
+        }
+        let dormant = json!({ "kind": "agent", "id": "writer", "content":
+            "---
+name: Writer
+delegation_allowed_targets: [papers]
+---
+
+Write.
+" });
+        assert!(preview(&state, &dormant)
+            .await
+            .unwrap()
+            .hands_work_to
+            .is_empty());
+        let turned_on = preview(&state, &save("[papers]")).await.unwrap();
+        assert_eq!(turned_on.hands_work_to, ["papers"]);
         state.shutdown();
     }
 }

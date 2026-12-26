@@ -697,7 +697,7 @@ Notes that apply to the whole section:
 
 ### RL-13 — `delegate_to_agent` tool, with approval
 
-- **What:** An agent with outbound delegation can call `delegate_to_agent(capability, input, target?)`. Each call goes through the normal approval path (an approval row and `agent://approval_request`), and the provider is picked only after you approve. Declaring `requires_approval` without the tool skips approval. So does "Always allow handing work to <agent>" on the card, for that local agent only and never in a run started by a trigger or a check (CH-48).
+- **What:** An agent with outbound delegation can call `delegate_to_agent(capability, input, target?)`. Each call goes through the normal approval path (an approval row and `agent://approval_request`), and the provider is picked only after you approve. Declaring `requires_approval` without the tool skips approval. So does "Always allow handing work to <agent>" on the card, for that local agent only and never in a tree a trigger, a check or another Nandi started (CH-48).
 - **Where:** `services/a2a/tool.rs`, the orchestrator approval path; Approve/Deny in the chat or Inbox.
 - **Preconditions:** An agent with "Can call other agents" on, another agent that serves the capability, and a model key.
 - **Steps:** 1. Ask the agent to have someone summarize a text. 2. Approve the tool call.
