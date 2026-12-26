@@ -123,10 +123,13 @@ async fn discovery_finds_the_server_and_registers_nandi() {
     let router = auth_server(base.clone(), seen.clone(), true);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
-    let registration =
-        discover_and_register(&format!("{base}/mcp"), "http://127.0.0.1:5555/callback")
-            .await
-            .unwrap();
+    let registration = discover_and_register_with(
+        &RemoteGuard::TEST_LOOPBACK,
+        &format!("{base}/mcp"),
+        "http://127.0.0.1:5555/callback",
+    )
+    .await
+    .unwrap();
     assert_eq!(registration.client_id, "nandi-client-1");
     assert_eq!(registration.token_url, format!("{base}/token"));
     assert_eq!(registration.scopes, ["tickets:read", "offline"]);
@@ -144,11 +147,153 @@ async fn a_server_without_registration_says_so() {
     let (listener, base) = listen().await;
     let router = auth_server(base.clone(), Arc::default(), false);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let err = discover_and_register(&format!("{base}/mcp"), "http://127.0.0.1:1/callback")
+    let err = discover_and_register_with(
+        &RemoteGuard::TEST_LOOPBACK,
+        &format!("{base}/mcp"),
+        "http://127.0.0.1:1/callback",
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(err.contains("register"), "{err}");
+}
+
+async fn serve(router: Router) -> String {
+    let (listener, base) = listen().await;
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    base
+}
+
+async fn discover(guard: &RemoteGuard, server: &str) -> String {
+    discover_and_register_with(guard, server, "http://127.0.0.1:1/callback")
         .await
         .err()
-        .unwrap();
-    assert!(err.contains("register"), "{err}");
+        .unwrap()
+}
+
+#[tokio::test]
+async fn discovery_reaches_only_https_servers_on_the_internet() {
+    // Refused before anything is sent: no server listens at these
+    for server in [
+        "http://mcp.example.com/mcp",
+        "https://169.254.169.254/mcp",
+        "https://10.0.0.5/mcp",
+        "https://[fd00::1]/mcp",
+        "https://[::ffff:127.0.0.1]/mcp",
+        "https://localhost/mcp",
+    ] {
+        let err = discover(&RemoteGuard::INTERNET, server).await;
+        assert!(
+            err.contains("https://") || err.contains("internal") || err.contains("this computer"),
+            "{server}: {err}"
+        );
+    }
+    // A test server on loopback http passes only the test guard
+    let base = serve(auth_server(String::new(), Arc::default(), true)).await;
+    let err = discover(&RemoteGuard::INTERNET, &format!("{base}/mcp")).await;
+    assert!(err.contains("https://"), "{err}");
+}
+
+/// An MCP server whose 401 names `prm` (if any) and whose authorization
+/// server metadata is `doc`
+fn pointing_server(prm: Option<&str>, doc: Value) -> Router {
+    let challenge = match prm {
+        Some(prm) => format!(r#"Bearer resource_metadata="{prm}""#),
+        None => "Bearer".to_string(),
+    };
+    Router::new()
+        .route(
+            "/mcp",
+            post(move || {
+                let challenge = challenge.clone();
+                async move {
+                    let mut headers = HeaderMap::new();
+                    headers.insert("www-authenticate", challenge.parse().unwrap());
+                    (StatusCode::UNAUTHORIZED, headers).into_response()
+                }
+            }),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(move || {
+                let doc = doc.clone();
+                async move { Json(doc) }
+            }),
+        )
+}
+
+#[tokio::test]
+async fn a_401_pointing_inside_the_network_is_refused() {
+    let base = serve(pointing_server(
+        Some("http://169.254.169.254/latest/meta-data/iam"),
+        json!({}),
+    ))
+    .await;
+    let err = discover(&RemoteGuard::TEST_LOOPBACK, &format!("{base}/mcp")).await;
+    assert!(err.contains("point to"), "{err}");
+    assert!(err.contains("169.254.169.254"), "{err}");
+}
+
+#[tokio::test]
+async fn sign_in_endpoints_inside_the_network_are_refused() {
+    let endpoints = [
+        ("authorization_endpoint", "https://10.0.0.5/authorize"),
+        ("token_endpoint", "http://localhost:8080/token"),
+        ("registration_endpoint", "https://[fe80::1]/register"),
+        ("token_endpoint", "http://auth.example.com/token"),
+    ];
+    for (field, bad) in endpoints {
+        let mut doc = json!({
+            "authorization_endpoint": "https://93.184.216.34/authorize",
+            "token_endpoint": "https://93.184.216.34/token",
+            "registration_endpoint": "https://93.184.216.34/register",
+            "code_challenge_methods_supported": ["S256"],
+        });
+        doc[field] = json!(bad);
+        // No resource metadata: the server's own origin is the issuer
+        let base = serve(pointing_server(None, doc)).await;
+        let err = discover(&RemoteGuard::TEST_LOOPBACK, &format!("{base}/mcp")).await;
+        assert!(err.contains("can't be used"), "{field} {bad}: {err}");
+        assert!(err.contains(bad), "{field} {bad}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn discovery_follows_no_redirect() {
+    let hits = Arc::new(Mutex::new(0));
+    let counted = hits.clone();
+    let trap = serve(Router::new().route(
+        "/prm",
+        get(move || {
+            *counted.lock().unwrap() += 1;
+            async { Json(json!({"authorization_servers": []})) }
+        }),
+    ))
+    .await;
+    // Its resource metadata redirects elsewhere, as an https server
+    // redirecting to http or to an internal address would
+    let base = serve(
+        Router::new()
+            .route(
+                "/mcp",
+                post(|| async {
+                    let mut headers = HeaderMap::new();
+                    headers.insert("www-authenticate", "Bearer".parse().unwrap());
+                    (StatusCode::UNAUTHORIZED, headers).into_response()
+                }),
+            )
+            .route(
+                "/.well-known/oauth-protected-resource/mcp",
+                get(move || {
+                    let to = format!("{trap}/prm");
+                    async move { axum::response::Redirect::temporary(&to) }
+                }),
+            ),
+    )
+    .await;
+    let err = discover(&RemoteGuard::TEST_LOOPBACK, &format!("{base}/mcp")).await;
+    assert!(err.contains("publishes no sign-in details"), "{err}");
+    assert_eq!(*hits.lock().unwrap(), 0, "the redirect was followed");
 }
 
 #[tokio::test]

@@ -30,6 +30,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::process::Child;
 
 use super::catalog::{config_list, config_str, ConnectorDefinition};
+use super::remote::RemoteGuard;
 use super::{Connector, ConnectorDecl, ToolDef};
 use crate::sandbox::{SandboxSpec, Tmpfs};
 use crate::services::domain::connector_package::OAUTH_REF;
@@ -234,10 +235,20 @@ impl McpConnector {
                 ),
                 None => token,
             };
+            // Checked and pinned to its addresses before any token is sent
+            let client = RemoteGuard::INTERNET
+                .builder(&url)
+                .await
+                .and_then(|b| {
+                    b.pool_max_idle_per_host(0)
+                        .build()
+                        .map_err(|e| e.to_string())
+                })
+                .map_err(|e| format!("Connector '{}' can't reach its server: {e}", decl.id))?;
             let mut config = StreamableHttpClientTransportConfig::with_uri(url);
             config.auth_header = token;
             config.custom_headers = headers(decl, secrets)?;
-            let transport = StreamableHttpClientTransport::from_config(config);
+            let transport = StreamableHttpClientTransport::with_client(client, config);
             return Self::serve(transport, None, safe).await;
         }
         Err(format!(

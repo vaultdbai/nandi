@@ -449,8 +449,8 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 - **Preconditions:** Docker running for stdio servers.
 - **Steps:** 1. Add `npx -y @modelcontextprotocol/server-everything` with no version. 2. Check. 3. Untick one hinted tool; Add. 4. Ask an agent to use it.
 - **Expected:** Step 2 shows "Pinned to an exact version" and the tools. Step 4 asks through the access card; unticked tools ask on every call. No value appears in `~/.nandi/repo`.
-- **Edge / negative cases:** `node /path/server.js`, a host path argument, `docker run -v …`, `--network host` and `http://localhost` show **Needs this computer** and Add stays off. `docker run … :latest` is refused. A local package can't be published.
-- **Automation:** Covered by: `connectors/any_mcp_tests.rs`, `domain/mcp_server_tests.rs`, `connector_package.rs` (local rules), `mcp.rs` (image entrypoint, headers, host refused), `add-server-model.test.ts` | Layer: api, unit | Gap: live run against a real server.
+- **Edge / negative cases:** `node /path/server.js`, a host path argument, `docker run -v …`, `--network host` and `http://localhost` show **Needs this computer** and Add stays off. An address on a private network (`10.x`, `192.168.x`, `172.16-31.x`, `100.64.x`, `169.254.169.254`, `fd00::`, `fe80::`, `::ffff:…`) is refused: "… is an internal address; Nandi reaches only servers on the internet". A name that resolves to one is refused when Nandi connects or signs in, and so is any sign-in address (resource metadata, authorization server, authorize, token, registration) that isn't `https://` on the internet. Redirects are never followed. `docker run … :latest` is refused. A local package can't be published.
+- **Automation:** Covered by: `connectors/any_mcp_tests.rs`, `domain/mcp_server_tests.rs`, `domain/net_guard.rs`, `connectors/remote.rs`, `connectors/mcp_oauth_tests.rs` (sign-in addresses, no redirects), `connector_package.rs` (local rules), `mcp.rs` (image entrypoint, headers, host refused), `add-server-model.test.ts` | Layer: api, unit | Gap: live run against a real server.
 - **Needs relay:** no
 - **Status:** Shipped (live test pending)
 
