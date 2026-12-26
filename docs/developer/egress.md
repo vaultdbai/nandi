@@ -19,15 +19,16 @@ agent ──nandi-agents──▶ nandi-egress:11435 ──bridge──▶ host 
 - Settings' "Test harness" session runs on `nandi-agents` like a run (`runtime_router::plan_test_session`). Its proxy identity is `harness-test:<harness id>` (`harness::test_identity`): it has no `network.allow`, so it reaches only its model route while the session is open, and its token is revoked when the test ends.
 - Coding agents' own model calls go to the proxy's model routes, never through the tunnel (see "Model passthrough"). Only Claude Code on Vertex from its own settings still needs a model host (`runtime_router::model_hosts`, allowed while the run lasts by `egress::allow_session_hosts`).
 
-| Route                          | Module           | What it does                                             |
-| ------------------------------ | ---------------- | -------------------------------------------------------- |
-| `POST /llm`                    | `llm_proxy.rs`   | LLM completions with host-held provider keys             |
-| `/anthropic/v1/messages`, …    | `model_proxy.rs` | A harness CLI's model calls; the host adds the key       |
-| `/bedrock/model/{id}/{action}` | `model_proxy.rs` | Bedrock calls the host signs with SigV4 (`sigv4.rs`)     |
-| `/openai/v1/responses`, …      | `model_proxy.rs` | Codex's model calls; the host adds the OpenAI key        |
-| `POST /aws/{service}/{action}` | `aws_proxy.rs`   | AWS calls as the agent's identity (MVP: S3 Get/Put/List) |
-| `POST /fetch`                  | `http_proxy.rs`  | HTTP requests to hosts in `network.allow`; Lock box keys |
-| `CONNECT host:443`             | `tunnel.rs`      | HTTPS tunnels for tools that honor `HTTPS_PROXY`         |
+| Route                          | Module               | What it does                                              |
+| ------------------------------ | -------------------- | --------------------------------------------------------- |
+| `POST /llm`                    | `llm_proxy.rs`       | LLM completions with host-held provider keys              |
+| `/anthropic/v1/messages`, …    | `model_proxy.rs`     | A harness CLI's model calls; the host adds the key        |
+| `/bedrock/model/{id}/{action}` | `model_proxy.rs`     | Bedrock calls the host signs with SigV4 (`sigv4.rs`)      |
+| `/openai/v1/responses`, …      | `model_proxy.rs`     | Codex's model calls; the host adds the OpenAI key         |
+| `POST /aws/{service}/{action}` | `aws_proxy.rs`       | AWS calls as the agent's identity (MVP: S3 Get/Put/List)  |
+| `ANY /aws/sigv4/{*rest}`       | `aws_sigv4_proxy.rs` | The AWS endpoint of proxy-mode SDKs and CLIs (Proxy mode) |
+| `POST /fetch`                  | `http_proxy.rs`      | HTTP requests to hosts in `network.allow`; Lock box keys  |
+| `CONNECT host:443`             | `tunnel.rs`          | HTTPS tunnels for tools that honor `HTTPS_PROXY`          |
 
 ## Model passthrough
 
@@ -80,7 +81,7 @@ network:
 - Users set the hosts on the agent page (Settings › Internet access: none, a list, or any site; `NetworkAccess.tsx`) or with **Allow** on a blocked request in Settings › Internet access (`useAllowSite`). Both save through `repo_save_agent`, which edits hosts only: each kept host keeps its `methods`.
 - Omitting `methods` allows any method; omitting `resources` allows any resource of the listed actions.
 - `ListObjects` is authorized by IAM's `s3:ListBucket` on the **bucket** ARN, so list both `arn:aws:s3:::bucket` and `arn:aws:s3:::bucket/*`.
-- **Tunnels can't see methods** inside TLS, so `CONNECT` is allowed only for hosts whose rule has no `methods` limit. Method-limited hosts must use `/fetch`. Tunnels go to port 443 unless the rule names a port. `keys` agents can also tunnel to `*.amazonaws.com`.
+- **Tunnels can't see methods** inside TLS, so `CONNECT` is allowed only for hosts whose rule has no `methods` limit. Method-limited hosts must use `/fetch`. Tunnels go to port 443 unless the rule names a port. `keys` agents can also tunnel to AWS endpoints (`*.amazonaws.com`, `*.amazonaws.com.cn`, `*.api.aws`); proxy-mode agents never can (see Proxy mode).
 - Parsed capabilities are stored in `agent_state.capabilities` (on start and snapshot) and returned as `AgentSnapshot.capabilities` for the Permissions panel.
 
 ## AWS sessions
@@ -114,6 +115,46 @@ A `mode: keys` container holds no AWS key (`services/egress/aws_helper.rs`, `aws
 | `EgressState::container_env`        | Still issues a session at start (a missing sign-in fails the start with the reason, and the first fetch finds it cached), but returns only the config pointers and `AWS_REGION`, `AWS_DEFAULT_REGION`                                                |
 
 Every call to the route is written to `egress.log` as target `credentials`, with no key material.
+
+## Proxy mode
+
+A `mode: proxy` agent with grants gets Nandi's AWS endpoint instead of keys (`aws_sigv4_proxy.rs`, `aws_helper::proxy_config_text`). Its SDKs and CLIs call the endpoint; the host checks each call and signs it again.
+
+|                       | Proxy mode (default)                                                                | Keys mode                                                     |
+| --------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Keys in the container | Placeholders: they only name the agent's proxy token                                | None stored; short-lived scoped keys fetched as the SDK needs |
+| Checked per call      | Service, region, action, resources (by the proxy), then the session policy (by AWS) | The session policy only (by AWS)                              |
+| Changing actions      | A card per call, run once on approval                                               | Left out of the session policy unless `allow_changes`         |
+| Fits                  | SDK scripts, the CLI, a few calls                                                   | Terraform and other tools that make many calls (no cards)     |
+
+| Piece                                     | What it is                                                                                                                                                                                                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AWS_CONFIG_FILE=/agent/aws/proxy-config` | `[default]`: `endpoint_url = http://nandi-egress:11435/aws/sigv4`, `retry_mode = standard`, `max_attempts = 10`, checksums `when_required`, and `s3 =` with `addressing_style = path` and `multipart_threshold = 32MB`. In the same read-only folder as keys mode's |
+| `AWS_ENDPOINT_URL`                        | The same endpoint (boto3 1.28+, CLI v2.13+, Go SDK v2, Terraform AWS 5.x)                                                                                                                                                                                           |
+| `AWS_ACCESS_KEY_ID`                       | `nandi-<sha256(token)[..16]>` (`placeholder_access_key_id`)                                                                                                                                                                                                         |
+| `AWS_SECRET_ACCESS_KEY`                   | The agent's proxy token, already in `NANDI_LLM_PROXY_TOKEN`: no new secret                                                                                                                                                                                          |
+| `AWS_REGION`, `AWS_DEFAULT_REGION`        | The agent's first `aws.regions` entry, else the key's region in Settings. The config holds none, so one file serves every agent                                                                                                                                     |
+| Also                                      | `AWS_SHARED_CREDENTIALS_FILE=/dev/null`, `AWS_EC2_METADATA_DISABLED=true`, `AWS_SDK_LOAD_CONFIG=1`                                                                                                                                                                  |
+
+- **No AWS call at start.** A proxy-mode agent starts signed out (its model tools may not need AWS). Each call through the endpoint says what's missing: "log in again", "pick a role".
+- **Each call:** the SigV4 signature is checked with the token (who, and nothing changed), the scope's service must be in the service table (`sts`, `iam`, `kms` never), the region in `aws.regions`, the action granted. The upstream host comes from the table, never from the request.
+- **Resources.** Grants with `resources` are checked against every ARN the call names (`aws_sigv4_proxy::JSON_RESOURCE_KEYS`, `EC2_RESOURCE_PARAMS`):
+
+  | Service | Checked                                                                                                                                                                                                                                        |
+  | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | S3      | Bucket and key from the path: `arn:aws:s3:::bucket/key`. A `*` in a key is that character, never a pattern                                                                                                                                     |
+  | EC2     | `InstanceId(.N)`, `VolumeId(.N)`, `AllocationId(.N)`, from the query and the body                                                                                                                                                              |
+  | Logs    | `logGroupName(s)`, `logGroupIdentifier(s)` (`:*` dropped), `destinationArn`                                                                                                                                                                    |
+  | Batch   | `jobQueue(s)`, `jobId`, `jobs`, `arrayJobId`, `multiNodeJobId`, `jobDefinition(s)` (`name:revision`), `computeEnvironment(s)`, each `computeEnvironmentOrder[].computeEnvironment`, `schedulingPolicyArn`, `arns`, the ARN in `/v1/tags/{arn}` |
+
+  Names become ARNs in the account and partition of `aws.role`: queues, jobs, compute environments and EC2 IDs are letters, digits, `-` and `_` only; log groups add `.`, `/` and `#`. **Fails closed:** any other parameter that names a resource (`…Id`, `…Arn`, `…Identifier`, at any depth, or any ARN value), a value that is a number, null or an empty list, a body read as CBOR or with a key twice, or a name without a role makes the call's resource unknown: it matches only grants without resources.
+
+- **Route tables.** S3: `ListBuckets`, `ListObjects(V2)`, `GetBucketLocation`, `HeadBucket`, `GetObject`, `HeadObject`, `PutObject`, `DeleteObject` (no ACLs, policies, copies, batch deletes or multipart uploads). Batch: its describe, list, submit, terminate, cancel, job definition, job queue, compute environment and scheduling policy paths, and tags. Grants may name the API action or the IAM action that authorizes it: `ListBuckets` or `ListAllMyBuckets`, `ListObjectsV2` or `ListBucket`, `HeadBucket` or `ListBucket`, `HeadObject` or `GetObject`. The session policy holds only IAM names (`s3:GetObject`, never `s3:HeadObject`).
+- **Changing actions** (`aws_action_kind`) hold the call for a card in the agent's current run (tool `aws_call`): service, action, region, resources, the parameters as a table (secret-looking values hidden), the signed `x-amz-*` headers, and a warning when the run is unattended or the agent has other runs. The SDK's retry joins the same card; an approval runs that call once. No current run: refused.
+- **Nothing on the card is cut silently.** The table shows 50 parameters of 300 characters each; a cut value says how many characters it lost, and the table how many rows. **Show full request** has the whole request (method, path, every parameter or the pretty JSON body, secret-looking values still hidden by name, control characters spelled out) up to 64 KB, with the same count past that. An S3 object's bytes are never shown.
+- **Size.** One request carries at most 32 MiB (`MAX_REQUEST_BYTES`), and multipart uploads are refused. The generated config sets the CLI's `multipart_threshold = 32MB`; boto3's `upload_file` switches to multipart above 8 MB, so an agent sets `TransferConfig(multipart_threshold=32 * 1024 * 1024)` or uses `put_object`.
+- **Path style.** botocore and the CLI read `addressing_style = path` from the config. Other SDKs need it in code: `forcePathStyle: true` (JavaScript v3), `o.UsePathStyle = true` (Go v2), `.forcePathStyle(true)` (Java v2).
+- **No way around it.** A proxy-mode agent's `CONNECT` to `*.amazonaws.com`, `*.amazonaws.com.cn` or `*.api.aws` is refused whatever `network.allow` says (`Capabilities::allows_tunnel`), so an SDK that ignores `AWS_ENDPOINT_URL` fails instead of reaching AWS directly.
 
 ## Container environment
 

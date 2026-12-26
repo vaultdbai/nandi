@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
@@ -60,6 +60,46 @@ struct Proxy {
     /// entry in every agent's `network.allow`
     allowed: String,
     tokens: ProxyTokens,
+    /// Every call the fake AWS behind `/aws/sigv4` got: `METHOD path`,
+    /// `Authorization` and body, one line each
+    aws_seen: Arc<Mutex<Vec<String>>>,
+}
+
+/// What the fake AWS answers every call with: an EC2 instance listing
+const AWS_ANSWER: &str = r#"<DescribeInstancesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>nandi-test</requestId><reservationSet/></DescribeInstancesResponse>"#;
+
+/// A fake AWS on the host's loopback: every call is kept in `seen`
+async fn fake_aws(seen: Arc<Mutex<Vec<String>>>) -> String {
+    let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+        let seen = seen.clone();
+        async move {
+            let (parts, body) = request.into_parts();
+            let body = axum::body::to_bytes(body, usize::MAX)
+                .await
+                .unwrap_or_default();
+            let authorization = parts
+                .headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string();
+            seen.lock().unwrap().push(format!(
+                "{} {}\n{authorization}\n{}",
+                parts.method,
+                parts.uri,
+                String::from_utf8_lossy(&body)
+            ));
+            ([("content-type", "text/xml")], AWS_ANSWER)
+        }
+    });
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let address = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    address
 }
 
 /// What the test proxy's `GET /aws/credentials` hands out
@@ -94,17 +134,43 @@ fn aws_egress() -> &'static Arc<EgressState> {
     })
 }
 
-/// Every agent the proxy serves is in keys mode with one grant, for the
-/// `/aws/credentials` route; the other tests never look at it
+/// Every agent the proxy serves is in keys mode, for the `/aws/credentials`
+/// route, with S3 reads and EC2's instance listing granted (what the
+/// `/aws/sigv4` endpoint checks calls against); the other tests never look
+/// at it
 fn proxy_capabilities(allowed: &str) -> Capabilities {
     Capabilities {
         aws: Some(AwsCapabilities {
             mode: AwsMode::Keys,
-            services: vec![AwsServiceGrant {
-                service: "s3".into(),
-                actions: vec!["GetObject".into()],
-                resources: vec![],
-            }],
+            services: aws_grants(),
+            ..AwsCapabilities::default()
+        }),
+        ..allow_hosts(&[allowed])
+    }
+}
+
+fn aws_grants() -> Vec<AwsServiceGrant> {
+    vec![
+        AwsServiceGrant {
+            service: "s3".into(),
+            actions: vec!["GetObject".into()],
+            resources: vec![],
+        },
+        AwsServiceGrant {
+            service: "ec2".into(),
+            actions: vec!["DescribeInstances".into()],
+            resources: vec![],
+        },
+    ]
+}
+
+/// A proxy-mode agent: its AWS calls go through Nandi's endpoint
+fn proxy_mode_capabilities(allowed: &str) -> Capabilities {
+    Capabilities {
+        aws: Some(AwsCapabilities {
+            mode: AwsMode::Proxy,
+            regions: vec!["us-east-1".into()],
+            services: aws_grants(),
             ..AwsCapabilities::default()
         }),
         ..allow_hosts(&[allowed])
@@ -119,6 +185,8 @@ fn proxy() -> &'static Proxy {
         let tokens = ProxyTokens::default();
         let (ready, started) = std::sync::mpsc::channel();
         let served = tokens.clone();
+        let aws_seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let kept = aws_seen.clone();
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
@@ -140,6 +208,7 @@ fn proxy() -> &'static Proxy {
                 let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
                     .await
                     .unwrap();
+                let aws = fake_aws(kept).await;
                 ready
                     .send((listener.local_addr().unwrap().port(), allowed.clone()))
                     .unwrap();
@@ -148,6 +217,7 @@ fn proxy() -> &'static Proxy {
                     served,
                     proxy_capabilities(&allowed),
                     aws_egress().clone(),
+                    aws,
                 )
                 .await
                 .unwrap();
@@ -158,6 +228,7 @@ fn proxy() -> &'static Proxy {
             port,
             allowed,
             tokens,
+            aws_seen,
         }
     })
 }
@@ -637,6 +708,194 @@ async fn boto3_in_container_gets_keys_via_credential_process() {
         if code == 0 {
             assert_eq!(stdout.trim(), HOST_SESSION_KEY);
         }
+    })
+    .await;
+}
+
+/// A proxy-mode AWS agent's container, started the way a run starts it:
+/// (container id, the agent's proxy token, its removal)
+async fn start_proxy_mode(
+    proxy: &'static Proxy,
+    home: &Path,
+    id: &str,
+) -> (String, String, Remove) {
+    let agent_dir = home.join(format!(".nandi/agents/{id}"));
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    std::fs::write(agent_dir.join("agent.md"), "# sandbox e2e").unwrap();
+    let mut skill = skill(id, &agent_dir, vec![]);
+    skill.capabilities = proxy_mode_capabilities(&proxy.allowed);
+    workdir_of(&skill.id);
+    // The relay this container gets is the Python one
+    docker(&["rm", "-f", &relay::relay_container()]).await;
+    let token = proxy.tokens.issue(&skill.id);
+    let container = runtime::start_container(&skill, &token, aws_egress())
+        .await
+        .unwrap();
+    let id = container.container_id.clone();
+    (id.clone(), token, Remove(vec![id]))
+}
+
+/// Runs a Python snippet in the container; `None` when the image has no
+/// boto3 (the SDK half of a test is then skipped, and says so)
+async fn boto3(container: &str, script: &str) -> Option<(i32, String)> {
+    let (code, stdout, stderr) = exec(container, &["python3", "-c", script]).await;
+    if stderr.contains("No module named 'boto3'") {
+        eprintln!("boto3 isn't in this image: skipped the SDK call");
+        return None;
+    }
+    Some((code, format!("{stdout}{stderr}")))
+}
+
+/// AWS proxy mode: the container holds placeholder keys (the access key ID
+/// names its proxy token, the secret is the token it already has) and
+/// Nandi's endpoint. boto3 signs with them through the relay; the endpoint
+/// checks the signature and the grant, and signs again with the host's
+/// session before AWS sees the call.
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
+async fn boto3_in_container_uses_proxy_with_placeholder_keys() {
+    with_relay(|proxy| async move {
+        let home = tempfile::tempdir().unwrap();
+        let (id, token, _remove) =
+            start_proxy_mode(proxy, home.path(), "sandbox-e2e-aws-proxy").await;
+
+        let info = inspect(&id).await.unwrap();
+        let env = strings(&info["Config"]["Env"]);
+        let endpoint = format!("http://{RELAY_HOST}:{}/aws/sigv4", relay::RELAY_PORT);
+        for expected in [
+            "AWS_CONFIG_FILE=/agent/aws/proxy-config".to_string(),
+            format!("AWS_ENDPOINT_URL={endpoint}"),
+            format!("AWS_SECRET_ACCESS_KEY={token}"),
+            "AWS_REGION=us-east-1".to_string(),
+            "AWS_EC2_METADATA_DISABLED=true".to_string(),
+        ] {
+            assert!(env.contains(&expected), "{expected}: {env:?}");
+        }
+        let key_id = env
+            .iter()
+            .find_map(|v| v.strip_prefix("AWS_ACCESS_KEY_ID="))
+            .unwrap()
+            .to_string();
+        assert!(
+            key_id.starts_with("nandi-") && !key_id.contains(&token),
+            "{key_id}"
+        );
+        for var in &env {
+            assert!(!var.starts_with("AWS_SESSION_TOKEN="), "{var}");
+            assert!(
+                !var.contains(HOST_SESSION_KEY) && !var.contains(MARK),
+                "{var}"
+            );
+        }
+        let (code, config, stderr) = exec(&id, &["cat", "/agent/aws/proxy-config"]).await;
+        assert_eq!(code, 0, "{stderr}");
+        assert!(
+            config.contains(&format!("endpoint_url = {endpoint}")),
+            "{config}"
+        );
+        assert!(config.contains("  addressing_style = path"), "{config}");
+
+        let script =
+            "import boto3; print(len(boto3.client('ec2').describe_instances()['Reservations']))";
+        let Some((code, output)) = boto3(&id, script).await else {
+            return;
+        };
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(output.trim(), "0");
+        let seen = proxy.aws_seen.lock().unwrap();
+        let call = seen
+            .iter()
+            .rev()
+            .find(|c| c.contains("Action=DescribeInstances"))
+            .expect("the call reached AWS");
+        assert!(
+            call.contains(&format!("Credential={HOST_SESSION_KEY}/")),
+            "signed with the host's session: {call}"
+        );
+        assert!(!call.contains(&key_id) && !call.contains(&token), "{call}");
+    })
+    .await;
+}
+
+/// AWS proxy mode: a call the agent's grants don't name is refused by the
+/// endpoint, with the reason, and never reaches AWS
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
+async fn aws_cli_ungranted_call_denied_by_proxy() {
+    with_relay(|proxy| async move {
+        let home = tempfile::tempdir().unwrap();
+        let (id, _token, _remove) =
+            start_proxy_mode(proxy, home.path(), "sandbox-e2e-aws-denied").await;
+        let instance = "i-0123456789abcdef0";
+        let (code, stdout, stderr) = exec(
+            &id,
+            &["aws", "ec2", "terminate-instances", "--instance-ids", instance],
+        )
+        .await;
+        let no_cli = code == 126 || code == 127 || stderr.contains("not found");
+        let (code, output) = if no_cli {
+            // No AWS CLI in this image: boto3 makes the same call
+            let script = format!(
+                "import boto3\ntry:\n    boto3.client('ec2').terminate_instances(InstanceIds=['{instance}'])\nexcept Exception as e:\n    print(e)\n    raise SystemExit(3)\n"
+            );
+            let Some(result) = boto3(&id, &script).await else {
+                return;
+            };
+            result
+        } else {
+            (code, format!("{stdout}{stderr}"))
+        };
+        assert_ne!(code, 0, "{output}");
+        assert!(output.contains("not granted"), "{output}");
+        assert!(
+            proxy
+                .aws_seen
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|c| !c.contains("TerminateInstances")),
+            "the refused call reached AWS"
+        );
+    })
+    .await;
+}
+
+/// SB-01 for AWS proxy mode: with the host's AWS keys, SSO cache and other
+/// sign-ins planted, none of them is inside; the generated folder is the
+/// only addition, read-only, and holds no key
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
+async fn planted_host_aws_files_absent_in_container() {
+    with_relay(|proxy| async move {
+        let home = tempfile::tempdir().unwrap();
+        plant_credentials(home.path());
+        let (id, token, _remove) =
+            start_proxy_mode(proxy, home.path(), "sandbox-e2e-aws-planted").await;
+
+        let info = inspect(&id).await.unwrap();
+        assert_eq!(
+            mounts(&info),
+            HashMap::from([
+                ("/agent/skill".to_string(), false),
+                ("/agent/workdir".to_string(), true),
+                ("/agent/aws".to_string(), false),
+            ])
+        );
+        let found = files_with_the_mark(&id).await;
+        assert!(found.trim().is_empty(), "host credentials inside: {found}");
+        let (code, _, _) = exec(&id, &["sh", "-c", "test -e \"$HOME/.aws\""]).await;
+        assert_ne!(code, 0, "a ~/.aws inside");
+        let (code, listing, stderr) = exec(&id, &["ls", "/agent/aws"]).await;
+        assert_eq!(code, 0, "{stderr}");
+        assert!(!listing.contains("credentials"), "{listing}");
+        // The one secret in its AWS settings is its own proxy token
+        let (_, config, _) = exec(&id, &["cat", "/agent/aws/proxy-config"]).await;
+        assert!(
+            !config.contains(&token) && !config.contains(MARK),
+            "{config}"
+        );
+        let env = strings(&info["Config"]["Env"]);
+        assert!(env.iter().all(|v| !v.contains(MARK)), "{env:?}");
     })
     .await;
 }

@@ -269,9 +269,10 @@ async fn create_container(
     // Where its pages go (`agent_pages`); `show_page` serves them
     let _ = tokio::fs::create_dir_all(workdir.join(crate::services::agent_pages::FOLDER)).await;
 
-    // Before creating anything: a keys-mode agent without AWS access fails here
+    // Before creating anything: an AWS agent without AWS access fails here
     let egress_env = egress.container_env(skill, proxy_token).await?;
-    // A keys-mode agent's AWS config and helper (no keys), bound read-only
+    // An AWS agent's generated configs and keys-mode helper (no keys),
+    // bound read-only
     let aws_dir =
         crate::services::egress::aws_helper_dir(skill)?.map(|dir| dir.display().to_string());
     // Its network and the relay out of it, or it doesn't start at all. A
@@ -384,8 +385,8 @@ fn container_config(
     container_config_with(skill, image, workdir, egress_env, None)
 }
 
-/// The container for `skill`. `aws_dir`: the host folder with a keys-mode
-/// agent's AWS config and helper, bound read-only at `/agent/aws`
+/// The container for `skill`. `aws_dir`: the host folder with an AWS
+/// agent's generated configs and helper, bound read-only at `/agent/aws`
 /// (`egress::aws_helper`); the config is generated, so a host `~/.aws`
 /// never reaches the container.
 fn container_config_with(

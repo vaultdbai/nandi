@@ -181,7 +181,20 @@ impl EgressState {
         let Some(aws) = &skill.capabilities.aws else {
             return Ok(env);
         };
-        if aws.mode != AwsMode::Keys {
+        if aws.mode == AwsMode::Proxy {
+            // No grants: nothing to call, no config
+            if skill.capabilities.session_policy().is_none() {
+                return Ok(env);
+            }
+            // No AWS call at start: the agent starts signed out too (its
+            // model tools may not need AWS), and each call through the
+            // endpoint says what's missing
+            let region = match aws.regions.first() {
+                Some(region) => region.clone(),
+                None => credentials::get_aws_region(self.credentials.secrets())
+                    .unwrap_or_else(|_| credentials::DEFAULT_REGION.to_string()),
+            };
+            env.extend(aws_proxy_env(&region, proxy_token));
             return Ok(env);
         }
         let policy = skill.capabilities.container_session_policy().ok_or_else(|| {
@@ -222,16 +235,42 @@ pub fn aws_keys_env(region: &str) -> Vec<String> {
     ]
 }
 
+/// What a proxy-mode container's environment says about AWS: its config,
+/// Nandi's endpoint, and placeholder keys. The secret is the agent's proxy
+/// token, already in the environment ([`PROXY_TOKEN_ENV`]); the access key
+/// ID only names it ([`aws_sigv4_proxy::placeholder_access_key_id`]). The
+/// SDK signs with them and Nandi checks the signature.
+pub fn aws_proxy_env(region: &str, proxy_token: &str) -> Vec<String> {
+    vec![
+        format!("AWS_CONFIG_FILE={}", aws_helper::PROXY_CONFIG_FILE),
+        "AWS_SHARED_CREDENTIALS_FILE=/dev/null".to_string(),
+        "AWS_SDK_LOAD_CONFIG=1".to_string(),
+        "AWS_EC2_METADATA_DISABLED=true".to_string(),
+        format!("AWS_ENDPOINT_URL={}", aws_helper::endpoint_url()),
+        format!(
+            "AWS_ACCESS_KEY_ID={}",
+            aws_sigv4_proxy::placeholder_access_key_id(proxy_token)
+        ),
+        format!("AWS_SECRET_ACCESS_KEY={proxy_token}"),
+        format!("AWS_REGION={region}"),
+        format!("AWS_DEFAULT_REGION={region}"),
+    ]
+}
+
 /// The host folder to bind read-only at [`aws_helper::MOUNT`] in `skill`'s
-/// container, with the helper and the generated config in it. `None` unless
-/// the agent is in keys mode.
+/// container, with the helper and the generated configs in it. `None`
+/// unless the agent is in keys mode, or in proxy mode with grants (the
+/// agents [`EgressState::container_env`] points at a config).
 pub fn aws_helper_dir(skill: &SkillConfig) -> Result<Option<std::path::PathBuf>, String> {
-    let keys = skill
+    let configured = skill
         .capabilities
         .aws
         .as_ref()
-        .is_some_and(|aws| aws.mode == AwsMode::Keys);
-    if !keys {
+        .is_some_and(|aws| match aws.mode {
+            AwsMode::Keys => true,
+            AwsMode::Proxy => skill.capabilities.session_policy().is_some(),
+        });
+    if !configured {
         return Ok(None);
     }
     let dir = aws_helper::host_dir()?;
@@ -889,8 +928,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// The real proxy (its routes and CONNECT tunnels, and `GET
-    /// /aws/credentials` from `egress`) on `listener`, every agent with
+    /// The real proxy (its routes and CONNECT tunnels, `GET
+    /// /aws/credentials` and the `/aws/sigv4` endpoint from `egress`, AWS
+    /// itself at `aws_upstream`) on `listener`, every agent with
     /// `capabilities`, registered as this process's proxy the way
     /// `start_server` does (so it listens on the bridge gateway when the
     /// relay needs it), and containers' relay pointed at it (the sandbox
@@ -900,10 +940,16 @@ pub(crate) mod tests {
         tokens: ProxyTokens,
         capabilities: Capabilities,
         egress: Arc<EgressState>,
+        aws_upstream: String,
     ) -> std::io::Result<()> {
         let context = context(tokens, capabilities);
         let router = http_proxy::router(context.clone())
-            .merge(aws_credentials::router(context.clone(), egress));
+            .merge(aws_credentials::router(context.clone(), egress.clone()))
+            .merge(aws_sigv4_proxy::router_to(
+                context.clone(),
+                egress,
+                aws_upstream,
+            ));
         serve_router(listener, context, router).await
     }
 
@@ -1152,8 +1198,73 @@ pub(crate) mod tests {
         assert!(err.contains("needs AWS credentials"), "{err}");
     }
 
+    #[tokio::test]
+    async fn proxy_agents_get_the_endpoint_and_placeholder_keys() {
+        let secrets = Secrets::in_memory();
+        credentials::set_aws_credentials(&secrets, "AKIAEXAMPLE12345", "s3cr3t").unwrap();
+        let policies = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = policies.clone();
+        let state = EgressState::with_issuer(
+            secrets,
+            Arc::new(move |_creds, _name, policy, _duration| {
+                seen.lock().unwrap().push(policy);
+                Box::pin(async {
+                    Ok(credentials::StsCredentials {
+                        access_key: "ASIATEMP".into(),
+                        secret_key: "temp-secret".into(),
+                        session_token: "temp-token".into(),
+                        expires_at: std::time::SystemTime::now()
+                            + std::time::Duration::from_secs(3600),
+                    })
+                })
+            }),
+        );
+        let proxy: Capabilities = serde_yaml::from_str(
+            "aws:\n  mode: proxy\n  regions: [eu-west-1]\n  services:\n    - service: ec2\n      actions: [DescribeInstances]\n",
+        )
+        .unwrap();
+        let env = state.container_env(&skill(proxy), "tok").await.unwrap();
+        let placeholder = aws_sigv4_proxy::placeholder_access_key_id("tok");
+        for expected in [
+            "AWS_CONFIG_FILE=/agent/aws/proxy-config".to_string(),
+            "AWS_SHARED_CREDENTIALS_FILE=/dev/null".to_string(),
+            "AWS_EC2_METADATA_DISABLED=true".to_string(),
+            "AWS_ENDPOINT_URL=http://nandi-egress:11435/aws/sigv4".to_string(),
+            format!("AWS_ACCESS_KEY_ID={placeholder}"),
+            "AWS_SECRET_ACCESS_KEY=tok".to_string(),
+            // The agent's region, not the host's
+            "AWS_REGION=eu-west-1".to_string(),
+            "AWS_DEFAULT_REGION=eu-west-1".to_string(),
+            // The secret was already there
+            "NANDI_LLM_PROXY_TOKEN=tok".to_string(),
+        ] {
+            assert!(env.contains(&expected), "{expected}: {env:?}");
+        }
+        assert!(placeholder.starts_with("nandi-") && !placeholder.contains("tok"));
+        assert!(env.iter().all(|v| !v.starts_with("AWS_SESSION_TOKEN=")));
+        for secret in ["s3cr3t", "temp-secret", "temp-token", "ASIATEMP", "AKIA"] {
+            assert!(
+                env.iter().all(|v| !v.contains(secret)),
+                "{secret} entered the container env"
+            );
+        }
+        // No AWS call at start
+        assert!(policies.lock().unwrap().is_empty());
+
+        // Signed out, the agent still starts; without regions its calls go
+        // to the host's region
+        let offline = EgressState::new(Secrets::in_memory());
+        let proxy: Capabilities = serde_yaml::from_str(
+            "aws:\n  mode: proxy\n  services:\n    - service: ec2\n      actions: [DescribeInstances]\n",
+        )
+        .unwrap();
+        let env = offline.container_env(&skill(proxy), "tok").await.unwrap();
+        assert!(env.contains(&"AWS_REGION=us-east-1".to_string()), "{env:?}");
+        assert!(env.contains(&"AWS_SECRET_ACCESS_KEY=tok".to_string()));
+    }
+
     #[test]
-    fn only_keys_mode_agents_get_the_helper_folder() {
+    fn agents_without_an_aws_config_get_no_helper_folder() {
         let proxy: Capabilities = serde_yaml::from_str("aws:\n  mode: proxy\n").unwrap();
         for caps in [proxy, allow_hosts(&["example.com"])] {
             assert_eq!(aws_helper_dir(&skill(caps)).unwrap(), None);
