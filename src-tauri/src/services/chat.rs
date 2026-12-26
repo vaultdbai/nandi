@@ -380,13 +380,14 @@ async fn resolve(
     if approval.tool == a2a::escalation::ESCALATION_TOOL {
         return a2a::escalation::resolve_approval(state, &approval_id, decision).await;
     }
-    // A Lock box key waits in the egress proxy, not in the orchestrator
-    if crate::services::lock_box::approvals::is_lock_box_approval(approval) {
+    // A Lock box key and a changing AWS call wait in the egress proxy, not
+    // in the orchestrator
+    if crate::services::lock_box::approvals::waits_in_proxy(approval) {
         if crate::services::lock_box::approvals::decide(&approval_id, decision) {
             return Ok(());
         }
         crate::services::lock_box::approvals::close_stale(state, approval).await?;
-        return Err("This key request stopped waiting, so nothing was released".to_string());
+        return Err("This request stopped waiting, so nothing was released or run".to_string());
     }
     // A harness run waits on the call itself; the orchestrator would
     // restart the run natively
@@ -545,9 +546,9 @@ pub async fn expire_overdue_approvals(state: &AppState) -> Result<usize, String>
         if approval.tool == a2a::escalation::ESCALATION_TOOL {
             continue;
         }
-        // A waiting key request expires itself; one nobody waits for
-        // closes, releasing nothing
-        if crate::services::lock_box::approvals::is_lock_box_approval(&approval) {
+        // A waiting key request or AWS call expires itself; one nobody
+        // waits for closes, releasing or running nothing
+        if crate::services::lock_box::approvals::waits_in_proxy(&approval) {
             if !crate::services::lock_box::approvals::is_waiting(&approval.id) {
                 match crate::services::lock_box::approvals::close_stale(state, &approval).await {
                     Ok(()) => expired += 1,

@@ -554,6 +554,7 @@ async fn a_card_nobody_answers_releases_nothing() {
     let answer = approvals::ask(
         &state,
         &summary,
+        approvals::CALL_PREFIX,
         KEY_TOOL,
         serde_json::json!({ "key": "github" }),
         Duration::from_millis(50),

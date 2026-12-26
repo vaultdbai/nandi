@@ -1,6 +1,8 @@
 //! Ask each time: one approval card per release, while the request waits
 //! in the egress proxy; and the same for a browser sign-in with a saved
-//! password (`sign_in`), while the browser's call waits.
+//! password (`sign_in`), while the browser's call waits, and for a changing
+//! AWS call held in the SigV4 endpoint (`egress::aws_sigv4_proxy`, prefix
+//! [`AWS_CALL_PREFIX`]).
 //!
 //! ```text
 //! proxy request with a key ─▶ approval row + card (tool `lock_box_key`,
@@ -29,6 +31,8 @@ use crate::services::AppState;
 
 /// `approvals.tool_call_id` prefix of a key release's approval
 pub const CALL_PREFIX: &str = "lockbox:";
+/// `approvals.tool_call_id` prefix of a changing AWS call's approval
+pub const AWS_CALL_PREFIX: &str = "aws:";
 /// How often a waiting request checks its approval is still open
 const CHECK_EVERY: Duration = Duration::from_secs(2);
 
@@ -43,6 +47,12 @@ fn waiting() -> std::sync::MutexGuard<'static, HashMap<String, oneshot::Sender<A
 /// Whether `approval` is the Lock box's: a key's release or a sign-in
 pub fn is_lock_box_approval(approval: &ApprovalRow) -> bool {
     approval.tool_call_id.starts_with(CALL_PREFIX)
+}
+
+/// Whether a request in the egress proxy waits on `approval` ([`ask`]): a
+/// Lock box card or a changing AWS call's. Its decision goes to [`decide`].
+pub fn waits_in_proxy(approval: &ApprovalRow) -> bool {
+    is_lock_box_approval(approval) || approval.tool_call_id.starts_with(AWS_CALL_PREFIX)
 }
 
 /// Hands `decision` to the request waiting on `approval_id`. `false` when
@@ -84,7 +94,7 @@ pub async fn close_stale(state: &AppState, approval: &ApprovalRow) -> Result<(),
         .db()
         .call(move |conn| db::get_run(conn, &id))
         .await?
-        .ok_or("This key request's run is gone")?;
+        .ok_or("This request's run is gone")?;
     let ctx = context(state, &run).await;
     state
         .bus()
@@ -101,18 +111,20 @@ pub enum Answer {
     Declined(Option<String>),
 }
 
-/// Asks in `run` with a card for `tool` (a key's release, a sign-in) with
-/// `args`, and waits up to `wait` for the person
+/// Asks in `run` with a card for `tool` (a key's release, a sign-in, an AWS
+/// call) with `args`, and waits up to `wait` for the person. `prefix`
+/// ([`CALL_PREFIX`], [`AWS_CALL_PREFIX`]) marks whose card it is.
 pub async fn ask(
     state: &AppState,
     run: &RunSummary,
+    prefix: &str,
     tool: &str,
     args: Value,
     wait: Duration,
 ) -> Answer {
     let ctx = context(state, run).await;
     let planned = PlannedCall {
-        id: format!("{CALL_PREFIX}{}", uuid::Uuid::new_v4().simple()),
+        id: format!("{prefix}{}", uuid::Uuid::new_v4().simple()),
         tool: tool.to_string(),
         args,
         requires_approval: true,
@@ -121,7 +133,7 @@ pub async fn ask(
     let approval_id = match state.bus().approval_request(&ctx, &planned).await {
         Ok(id) => id,
         Err(e) => {
-            log::warn!("Couldn't ask with a Lock box card: {e}");
+            log::warn!("Couldn't ask with a {tool} card: {e}");
             return Answer::Declined(None);
         }
     };

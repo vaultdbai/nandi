@@ -791,6 +791,7 @@ async fn ask_card(
     match approvals::ask(
         state,
         run,
+        approvals::CALL_PREFIX,
         KEY_TOOL,
         card(release, locked_fallback),
         ASK_WAIT,
