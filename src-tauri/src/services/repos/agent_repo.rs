@@ -754,6 +754,28 @@ mod tests {
     }
 
     #[test]
+    fn misplaced_pilot_options_are_a_load_problem_not_a_missing_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repos = repos(tmp.path());
+        let dir = repos.layout().agents_dir.join("shopper");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("agent.md"),
+            "---\npilots: [browser]\nallow: [interact]\n---\nHi",
+        )
+        .unwrap();
+
+        let loaded = repos.agents.load_all();
+        assert!(loaded.entities.is_empty());
+        assert_eq!(loaded.problems.len(), 1);
+        assert_eq!(loaded.problems[0].id.as_deref(), Some("shopper"));
+        assert!(loaded.problems[0]
+            .error
+            .to_string()
+            .contains("`allow` belongs under a pilot entry"));
+    }
+
+    #[test]
     fn a_broken_playbook_is_a_problem_not_a_failure() {
         let tmp = tempfile::tempdir().unwrap();
         let repos = repos(tmp.path());
