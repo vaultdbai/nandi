@@ -10,11 +10,20 @@ use crate::services::domain::lock_box::{EntryKind, KeyAuth, KeyHeader, KeyRules,
 use crate::services::domain::lock_box_vault::{KdfParams, SealedKind, VaultHeader, WrappedKey};
 
 /// One entry's row: a key (it has a `name`) or a login. Never its value,
-/// which is in the keychain under `nandi.lockbox.<id>`.
+/// which is in the keychain under `nandi.lockbox.<keychain_id>`.
+///
+/// A login carries the default rules (`ask`, no agents, no header) only to
+/// fill the row: nothing applies key rules (lock level, agents, header) to a
+/// login. A key is found by `name`, which a login has none of, and a login
+/// is filled by `sign_in` under its own approval and always-allowed list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryRow {
-    /// The keychain entry and the seal's associated data. Never changes.
+    /// The row's identity
     pub id: String,
+    /// The keychain entry (`nandi.lockbox.<keychain_id>`) and the seal's
+    /// associated data. Never changes. The same as `id`, but for a key
+    /// migrated from a name that a password's id shared (migration 020).
+    pub keychain_id: String,
     /// The handle an agent passes as `key:"<name>"`; none for a login
     pub name: Option<String>,
     /// How the value in the keychain is sealed
@@ -46,7 +55,8 @@ impl EntryRow {
     }
 }
 
-const COLUMNS: &str = "id, name, kind, sealed_as, title, username, url, notes, hosts, agents, \
+const COLUMNS: &str =
+    "id, keychain_id, name, kind, sealed_as, title, username, url, notes, hosts, agents, \
      lock, unlock_minutes, header_name, header_prefix, auth, created_at, updated_at, \
      last_used_at, last_used_by, last_used_host";
 
@@ -70,6 +80,7 @@ fn read(row: &Row) -> rusqlite::Result<EntryRow> {
     let header_prefix: String = row.get("header_prefix")?;
     Ok(EntryRow {
         id: row.get("id")?,
+        keychain_id: row.get("keychain_id")?,
         name: row.get("name")?,
         sealed_as: SealedKind::parse_stored(&sealed_as)
             .ok_or_else(|| bad("sealed_as", format!("unknown seal {sealed_as}")))?,
@@ -148,11 +159,12 @@ pub fn insert(conn: &Connection, row: &EntryRow) -> rusqlite::Result<bool> {
     let header = rules.header.as_ref();
     let added = conn.execute(
         "INSERT OR IGNORE INTO lock_box_entries
-             (id, name, kind, sealed_as, title, username, url, notes, hosts, agents, lock,
-              unlock_minutes, header_name, header_prefix, auth, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+             (id, keychain_id, name, kind, sealed_as, title, username, url, notes, hosts, agents,
+              lock, unlock_minutes, header_name, header_prefix, auth, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             row.id,
+            row.keychain_id,
             row.name,
             rules.kind.as_str(),
             row.sealed_as.as_str(),

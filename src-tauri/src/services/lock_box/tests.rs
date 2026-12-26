@@ -801,6 +801,7 @@ fn migrated_row(
 ) -> store::EntryRow {
     store::EntryRow {
         id: id.into(),
+        keychain_id: id.into(),
         name: name.map(str::to_string),
         sealed_as,
         title: None,
@@ -872,7 +873,21 @@ async fn a_migrated_key_and_password_still_open_with_the_box_key() {
     let released = release(&state, AGENT, "github", &url("https://api.github.com/"))
         .await
         .unwrap();
+    assert_eq!(released.header, "authorization");
+    assert_eq!(released.header_value, format!("Bearer {VALUE}"));
     assert_eq!(released.secret, VALUE);
+    // The password fills a login on its own site, as before
+    sign_in::allow(&state, AGENT.into(), "github.com".into())
+        .await
+        .unwrap();
+    let page = url("https://github.com/login");
+    let login = sign_in::login(&state, AGENT, "github.com", &page)
+        .await
+        .unwrap();
+    assert_eq!(
+        sign_in::plain(&login),
+        ("ada".to_string(), "pw-migrated".to_string())
+    );
     let shown = passwords::list(&state).await.unwrap();
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].site, "github.com");

@@ -20,6 +20,7 @@ async fn key_from_before(state: &AppState, name: &str) {
     let now = db::now_ms();
     let row = store::EntryRow {
         id: name.to_string(),
+        keychain_id: name.to_string(),
         name: Some(name.to_string()),
         sealed_as: SealedKind::Key,
         title: None,

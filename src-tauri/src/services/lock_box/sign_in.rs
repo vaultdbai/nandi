@@ -228,12 +228,16 @@ pub async fn login(
         )
     };
     let sealed_username = row.username.as_deref().ok_or_else(unreadable)?;
-    let username = crypto::open(&key, &row.id, SealedKind::Username, sealed_username)
-        .map_err(|_| unreadable())?;
-    let password = match state.secrets().read(&keychain_entry(&row.id)) {
-        Ok(Some(sealed)) => {
-            crypto::open(&key, &row.id, SealedKind::Password, &sealed).map_err(|_| unreadable())?
-        }
+    let username = crypto::open(
+        &key,
+        &row.keychain_id,
+        SealedKind::Username,
+        sealed_username,
+    )
+    .map_err(|_| unreadable())?;
+    let password = match state.secrets().read(&keychain_entry(&row.keychain_id)) {
+        Ok(Some(sealed)) => crypto::open(&key, &row.keychain_id, SealedKind::Password, &sealed)
+            .map_err(|_| unreadable())?,
         _ => {
             return Err(refused(
                 &site,

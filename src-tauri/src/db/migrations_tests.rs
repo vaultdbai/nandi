@@ -71,7 +71,7 @@ const SHIPPED: &[(&str, &str)] = &[
     ),
     (
         "020_lock_box_entries.sql",
-        "130865b758f020eb11e6e6aa4a42df3fb007f3b2adfe7a134091998ed645db78",
+        "e1167c8469950c20a3ce64a605b92b6cea617a992c2ccc780974254233ac1ce8",
     ),
 ];
 
@@ -152,13 +152,13 @@ const AGENT_ID_COLUMNS: &[(&str, &str)] = &[
 
 /// Test-only steps after the shipped chain, the way a real one would look
 const ADD_A_COLUMN: Migration = Migration {
-    version: 20,
-    file: "020_runs_label.sql",
+    version: 21,
+    file: "021_runs_label.sql",
     sql: "ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT '';",
 };
 const REBUILD_CONVERSATIONS: Migration = Migration {
-    version: 21,
-    file: "021_rebuild_conversations.sql",
+    version: 22,
+    file: "022_rebuild_conversations.sql",
     sql: "CREATE TABLE conversations_new (
               id         TEXT PRIMARY KEY,
               agent_id   TEXT NOT NULL,
@@ -532,18 +532,18 @@ fn a_new_database_gets_the_whole_schema_and_no_copy() {
 #[test]
 fn a_failed_migration_rolls_every_step_back() {
     let broken_sql = Migration {
-        version: 21,
-        file: "021_broken.sql",
+        version: 22,
+        file: "022_broken.sql",
         sql: "ALTER TABLE no_such_table ADD COLUMN x TEXT;",
     };
     // Deletes a conversation its messages and runs still point to
     let breaks_a_key = Migration {
-        version: 21,
-        file: "021_breaks_a_key.sql",
+        version: 22,
+        file: "022_breaks_a_key.sql",
         sql: "DELETE FROM conversations WHERE id = 'conv-cos';",
     };
     let cases = [
-        (broken_sql, "migration 021_broken.sql failed"),
+        (broken_sql, "migration 022_broken.sql failed"),
         (breaks_a_key, "lost the row they refer to"),
     ];
     for (failing, reason) in cases {
@@ -553,7 +553,7 @@ fn a_failed_migration_rolls_every_step_back() {
         let schema_before = schema(&conn);
 
         let error = upgrade(&conn, &chain(&[ADD_A_COLUMN, failing]), Some(&path)).unwrap_err();
-        assert!(error.contains("from version 2 to 21"), "{error}");
+        assert!(error.contains("from version 2 to 22"), "{error}");
         assert!(error.contains(reason), "{error}");
         assert!(error.contains("Nothing was changed"), "{error}");
         assert!(error.contains("state.db.bak-v2"), "{error}");
@@ -1346,39 +1346,45 @@ fn a_0_3_4_lock_box_upgrades_keys_and_passwords_into_entries() {
         entry(&conn, "login.fedcba9876543210fedcba9876543210").0 .5,
         Some("v1.n2.c2".into())
     );
-    // The trigger that guards the upgrade is gone
-    let triggers: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'lock_box%'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(triggers, 0);
+    // Each keychain entry and seal is the old one: nothing is renamed
+    let slots: Vec<(String, String)> = conn
+        .prepare("SELECT id, keychain_id FROM lock_box_entries ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(slots.len(), 4);
+    assert!(slots.iter().all(|(id, slot)| id == slot), "{slots:?}");
 }
 
 #[test]
-fn a_key_named_like_a_password_makes_the_lock_box_upgrade_refuse_and_change_nothing() {
+fn a_key_named_like_a_password_still_upgrades_and_both_keep_their_keychain_entry() {
     let dir = tempfile::tempdir().unwrap();
     let clash = "login.0123456789abcdef0123456789abcdef";
     let (conn, path) = v19_lock_box(dir.path(), Some(clash));
-    let before = rows(&conn);
 
-    let error = upgrade(&conn, MIGRATIONS, Some(&path)).unwrap_err();
-    assert!(
-        error.contains("named like a saved password") && error.contains("rename that key"),
-        "{error}"
-    );
-    assert!(error.contains("Nothing was changed"), "{error}");
-    assert_eq!(user_version(&conn), 19);
-    assert_eq!(rows(&conn), before, "every row as it was");
-    let entries: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'lock_box_entries'",
-            [],
-            |row| row.get(0),
+    upgrade(&conn, MIGRATIONS, Some(&path)).unwrap();
+    assert_eq!(user_version(&conn), SCHEMA_VERSION);
+    let slot = |id: &str| -> (Option<String>, String) {
+        conn.query_row(
+            "SELECT name, keychain_id FROM lock_box_entries WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
+        .unwrap()
+    };
+    // The key's row has its own id, and still points at the name's slot
+    assert_eq!(
+        slot(&format!("key.{clash}")),
+        (Some(clash.into()), clash.into())
+    );
+    // The password keeps its id and its slot
+    assert_eq!(slot(clash), (None, clash.into()));
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM lock_box_entries", [], |row| {
+            row.get(0)
+        })
         .unwrap();
-    assert_eq!(entries, 0, "no half-made table");
-    assert!(dir.path().join("state.db.bak-v19").exists());
+    assert_eq!(count, 5);
 }

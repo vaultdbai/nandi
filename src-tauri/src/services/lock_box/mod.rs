@@ -412,7 +412,7 @@ pub async fn overview(state: &AppState) -> Result<LockBoxOverview, String> {
         .into_iter()
         .map(|row| KeyView {
             stored: secrets
-                .get(&keychain_entry(&row.id))
+                .get(&keychain_entry(&row.keychain_id))
                 .is_ok_and(|v| v.is_some()),
             unlocked_until: lock_box.unlocked(row.key_name()).map(|u| u.until),
             name: row.key_name().to_string(),
@@ -467,6 +467,7 @@ pub async fn add(state: &AppState, key: NewKey) -> Result<(), String> {
     let entry = store::EntryRow {
         // A key's name is its keychain entry until entries get their own IDs
         id: name.clone(),
+        keychain_id: name.clone(),
         name: Some(name.clone()),
         sealed_as: SealedKind::Key,
         title: None,
@@ -548,7 +549,7 @@ pub async fn delete(state: &AppState, name: String) -> Result<(), String> {
     let Some(gone) = row(state, &name).await? else {
         return Err(format!("There is no key named '{name}'"));
     };
-    state.secrets().delete(&keychain_entry(&gone.id))?;
+    state.secrets().delete(&keychain_entry(&gone.keychain_id))?;
     let id = gone.id;
     state
         .db()
@@ -858,16 +859,18 @@ pub async fn release(
     let Some(box_key) = state.lock_box().box_key() else {
         return Err(refused(&name, BOX_LOCKED));
     };
-    let value = match state.secrets().read(&keychain_entry(&row.id)) {
-        Ok(Some(sealed)) => match crypto::open(&box_key, &row.id, row.sealed_as, &sealed) {
-            Ok(value) => value,
-            Err(_) => {
-                return Err(refused(
-                    &name,
-                    "its value doesn't open with this Lock box: add it again",
-                ))
+    let value = match state.secrets().read(&keychain_entry(&row.keychain_id)) {
+        Ok(Some(sealed)) => {
+            match crypto::open(&box_key, &row.keychain_id, row.sealed_as, &sealed) {
+                Ok(value) => value,
+                Err(_) => {
+                    return Err(refused(
+                        &name,
+                        "its value doesn't open with this Lock box: add it again",
+                    ))
+                }
             }
-        },
+        }
         Ok(None) => return Err(refused(&name, "its value isn't in the keychain any more")),
         Err(_) => {
             return Err(refused(

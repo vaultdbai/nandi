@@ -95,7 +95,7 @@ async fn saved(state: &AppState, key: Option<&BoxKey>) -> Result<Vec<Saved>, Str
         .map(|row| Saved {
             username: key.and_then(|key| {
                 let sealed = row.username.as_deref()?;
-                crypto::open(key, &row.id, SealedKind::Username, sealed).ok()
+                crypto::open(key, &row.keychain_id, SealedKind::Username, sealed).ok()
             }),
             row,
         })
@@ -195,8 +195,9 @@ pub async fn import(
         match saved_for(&saved, login) {
             Some(existing) if update_saved => {
                 let id = existing.row.id.clone();
-                let sealed = vault::seal(&key, &id, SealedKind::Password, &login.password)?;
-                state.secrets().set(&keychain_entry(&id), &sealed)?;
+                let slot = &existing.row.keychain_id;
+                let sealed = vault::seal(&key, slot, SealedKind::Password, &login.password)?;
+                state.secrets().set(&keychain_entry(slot), &sealed)?;
                 let now = db::now_ms();
                 state
                     .db()
@@ -238,6 +239,7 @@ async fn add(state: &AppState, key: &BoxKey, login: &CsvLogin) -> Result<(), Str
     state.secrets().set(&entry, &password)?;
     let now = db::now_ms();
     let row = EntryRow {
+        keychain_id: id.clone(),
         id,
         name: None,
         sealed_as: SealedKind::Password,
@@ -280,7 +282,7 @@ pub async fn delete(state: &AppState, id: String) -> Result<(), String> {
     else {
         return Err("There is no such password in the Lock box".to_string());
     };
-    state.secrets().delete(&keychain_entry(&id))?;
+    state.secrets().delete(&keychain_entry(&row.keychain_id))?;
     let gone = id.clone();
     state
         .db()
