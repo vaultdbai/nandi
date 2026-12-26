@@ -34,7 +34,7 @@ use crate::utils::nandi_config;
 pub const NOTES_FOLDER_ID: &str = "my-notes";
 
 /// The managed folder, under the Nandi home
-const MANAGED_DIR: &str = "notes";
+pub const MANAGED_DIR: &str = "notes";
 
 /// Longest note name, folders included
 const MAX_NAME_CHARS: usize = 120;

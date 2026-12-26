@@ -49,6 +49,14 @@ fn open(folder: &SharedFolder) -> Result<Root, String> {
             folder.path
         ));
     }
+    if super::folders::writes_into_nandi(&path, folder.access, super::folders::own_dir().as_deref())
+    {
+        return Err(format!(
+            "The shared folder '{}' can't be writable: {}",
+            folder.path,
+            super::folders::NANDI_OWN_WHY
+        ));
+    }
     Ok(Root {
         id: folder.id.clone(),
         path,
