@@ -3709,7 +3709,8 @@ async updateLockBoxEntry(change: EntryChange) : Promise<Result<null, string>> {
 }
 },
 /**
- * Shows an entry's value and notes to the person, with the box unlocked; on the record
+ * Shows an entry's value and notes to the person at this computer, with
+ * the box unlocked; on the record
  */
 async revealLockBoxEntry(id: string) : Promise<Result<RevealedEntry, string>> {
     try {
@@ -3808,7 +3809,7 @@ async recoverLockBox(phrase: string, password: string) : Promise<Result<number, 
 }
 },
 /**
- * Deletes every key and password in the box, and its password; `confirm` is `RESET`
+ * Deletes every entry in the box, and its password; `confirm` is `RESET`
  */
 async resetLockBox(confirm: string) : Promise<Result<null, string>> {
     try {
@@ -5247,7 +5248,12 @@ baseImage?: string | null;
 /**
  * Container ports opened on 127.0.0.1 (`ports:`)
  */
-ports?: number[]; memoryMb?: number | null; cpu?: number | null; capabilities?: AgentDefinitionCapabilities; 
+ports?: number[]; 
+/**
+ * Plain environment variables for the container (`env:`); checked on
+ * save, secrets are refused
+ */
+env?: Partial<{ [key in string]: string }>; memoryMb?: number | null; cpu?: number | null; capabilities?: AgentDefinitionCapabilities; 
 /**
  * `native` (or `None`), `claude-code`, `codex`, `gemini-cli`,
  * `custom:<id>`
@@ -7146,6 +7152,44 @@ mailboxes: MailboxStatus[]; intervalMinutes: number; watch: string[]; nextCheckA
  */
 backfillRange: BackfillRange }
 /**
+ * What a person changed on an entry. A secret left out stays as it is:
+ * `value` and `username` blank or missing; `notes` missing (a blank
+ * `notes` removes them).
+ */
+export type EntryChange = { id: string; name: string | null; title: string | null; username: string | null; value: string | null; url: string | null; notes: string | null; rules: KeyRules }
+/**
+ * What an entry is, for the person reading the list
+ */
+export type EntryKind = "login" | "apiKey" | "token" | "sshKey" | "note"
+/**
+ * One entry as the Lock box page shows it. Never its value or its notes.
+ */
+export type EntryView = { id: string; kind: EntryKind; 
+/**
+ * The handle an agent passes as `key:"<name>"`
+ */
+name: string | null; title: string | null; 
+/**
+ * A login's username; `None` while the box is locked
+ */
+username: string | null; url: string | null; 
+/**
+ * Whether it has notes (to read them: reveal)
+ */
+hasNotes: boolean; rules: KeyRules; 
+/**
+ * Whether its value is in the keychain
+ */
+stored: boolean; createdAt: number; updatedAt: number; lastUsedAt: number | null; 
+/**
+ * The agent that used it last
+ */
+lastUsedBy: string | null; lastUsedHost: string | null; 
+/**
+ * A Locked key's open unlock ends then (epoch ms)
+ */
+unlockedUntil: number | null }
+/**
  * From the last 100 completions of a capability on a provider agent
  */
 export type EtaEstimate = { medianSeconds: number; p95Seconds: number; 
@@ -8092,44 +8136,6 @@ name: string;
  * Text before the key, e.g. `Bearer ` (may be empty)
  */
 prefix?: string }
-/**
- * What a person changed on an entry. A secret left out stays as it is:
- * `value` and `username` blank or missing; `notes` missing (a blank
- * `notes` removes them).
- */
-export type EntryChange = { id: string; name: string | null; title: string | null; username: string | null; value: string | null; url: string | null; notes: string | null; rules: KeyRules }
-/**
- * What an entry is, for the person reading the list
- */
-export type EntryKind = "login" | "apiKey" | "token" | "sshKey" | "note"
-/**
- * One entry as the Lock box page shows it. Never its value or its notes.
- */
-export type EntryView = { id: string; kind: EntryKind; 
-/**
- * The handle an agent passes as `key:"<name>"`
- */
-name: string | null; title: string | null; 
-/**
- * A login's username; `None` while the box is locked
- */
-username: string | null; url: string | null; 
-/**
- * Whether it has notes (to read them: reveal)
- */
-hasNotes: boolean; rules: KeyRules; 
-/**
- * Whether its value is in the keychain
- */
-stored: boolean; createdAt: number; updatedAt: number; lastUsedAt: number | null; 
-/**
- * The agent that used it last
- */
-lastUsedBy: string | null; lastUsedHost: string | null; 
-/**
- * A Locked key's open unlock ends then (epoch ms)
- */
-unlockedUntil: number | null }
 /**
  * A new access-key profile, or new keys for an existing one. No `Debug`:
  * it holds the secret.

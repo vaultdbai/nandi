@@ -1835,6 +1835,7 @@ aws:
         assert!(rpc_action(Protocol::Ec2, "/", None, &headers, body).is_err());
         assert!(rpc_action(Protocol::Ec2, "/", None, &HeaderMap::new(), b"").is_err());
         assert!(rpc_action(
+            Protocol::Ec2,
             "/other",
             Some("Action=DescribeInstances"),
             &HeaderMap::new(),
