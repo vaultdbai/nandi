@@ -18,13 +18,14 @@ use crate::services::agents::INSTANCE_LABEL;
 use crate::services::AppState;
 
 /// A label on every container Nandi creates (agent, egress relay,
-/// harness and gateway, connector, port relay). Each also carries
+/// harness and gateway, connector, browser pilot, port relay). Each also carries
 /// [`INSTANCE_LABEL`], so homes sharing one Docker never reset each other.
-const CONTAINER_LABELS: [&str; 5] = [
+const CONTAINER_LABELS: [&str; 6] = [
     crate::services::agents::AGENT_ID_LABEL,
     "nandi.egress",
     "nandi.harness",
     "nandi.connector",
+    "nandi.pilot",
     "org.nandi.port-for",
 ];
 
@@ -125,6 +126,10 @@ pub async fn reset_sandbox(state: &AppState) -> Result<SandboxReset, String> {
     if let Some(reason) = refusal(active, sessions) {
         return Err(reason);
     }
+    // Their containers go below: forget the cached runtimes and the gateway
+    // record, or the next run would reuse a container that is gone
+    state.runtimes().stop_all().await;
+    state.litellm_gateway().forget();
     let docker = Docker::connect_with_local_defaults()
         .map_err(|e| format!("Docker is not available: {e}"))?;
     let mut report = SandboxReset::default();

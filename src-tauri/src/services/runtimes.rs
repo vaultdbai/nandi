@@ -194,6 +194,21 @@ impl AgentRuntimes {
         Ok(runtime)
     }
 
+    /// Stops every agent's container and forgets its session (a sandbox
+    /// reset removes the containers under them)
+    pub async fn stop_all(&self) {
+        let ids: Vec<String> = self
+            .slots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .cloned()
+            .collect();
+        for id in ids {
+            self.stop(&id).await;
+        }
+    }
+
     /// Stops the agent's container and forgets its session.
     pub async fn stop(&self, agent_id: &str) {
         let slot = self.slot(agent_id);
@@ -382,5 +397,17 @@ mod tests {
         runtimes.reconcile("idle").await;
         assert_eq!(runtimes.state("idle"), ContainerState::IDLE);
         runtimes.set_state("a", ContainerStatus::Idle, None);
+    }
+
+    #[tokio::test]
+    async fn stopping_all_forgets_every_agent_s_container() {
+        let runtimes = AgentRuntimes::failing("no docker");
+        for id in ["a", "b"] {
+            runtimes.slot(id);
+            runtimes.set_state(id, ContainerStatus::Running, None);
+        }
+        runtimes.stop_all().await;
+        assert_eq!(runtimes.state("a"), ContainerState::IDLE);
+        assert_eq!(runtimes.state("b"), ContainerState::IDLE);
     }
 }
