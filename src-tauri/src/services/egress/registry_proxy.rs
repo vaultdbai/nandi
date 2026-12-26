@@ -951,7 +951,7 @@ mod tests {
             let mut proxy =
                 reqwest::Proxy::http(format!("http://127.0.0.1:{}", self.port)).unwrap();
             if let Some(token) = token {
-                proxy = proxy.basic_auth("nandi", token);
+                proxy = proxy.basic_auth("container", token);
             }
             reqwest::Client::builder()
                 .proxy(proxy)

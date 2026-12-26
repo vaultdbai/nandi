@@ -940,7 +940,7 @@ mod tests {
             any(move || async move {
                 let json = serde_json::to_string(password).unwrap();
                 format!(
-                    "{{\"v\":{json},\"slash\":\"p\\\"w\\/ord\",\"url\":\"https://x.example/?p=p%22w%2Ford%3A9%26x%20y&q=ada%3Ap%22w%2Ford%3A9%26x%20y&r=p%22w%2ford%3a9%26x+y\"}}"
+                    "{{\"v\":{json},\"slash\":\"p\\\"w\\/ord:9&x y\",\"url\":\"https://x.example/?p=p%22w%2Ford%3A9%26x%20y&q=ada%3Ap%22w%2Ford%3A9%26x%20y&r=p%22w%2ford%3a9%26x+y\"}}"
                 )
             }),
         );
