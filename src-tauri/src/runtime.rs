@@ -243,6 +243,8 @@ async fn create_container(
     proxy_token: &str,
     egress: &EgressState,
 ) -> Result<AgentContainer, String> {
+    // A sandbox reset in progress finishes first
+    let _start = crate::services::egress::reset::starting().await;
     let docker = connect_docker()?;
     let image = agent_image(skill).await?;
     let image = image.as_str();
@@ -259,23 +261,24 @@ async fn create_container(
 
     // Before creating anything: an sts-mode agent without AWS access fails here
     let egress_env = egress.container_env(skill, proxy_token).await?;
-    // Its network and the relay out of it, or it doesn't start at all
-    relay::ensure_ready(RelayImage::Runtime).await?;
-    let config = container_config(skill, image, &workdir.display().to_string(), egress_env);
-    let options = CreateContainerOptions {
-        name: Some(name.clone()),
-        ..Default::default()
+    // Its network and the relay out of it, or it doesn't start at all. A
+    // network pruned under it fails the first try: Nandi's container is
+    // removed, the network made again and the container created afresh.
+    let workdir = workdir.display().to_string();
+    let mut retried = false;
+    let created = loop {
+        relay::ensure_ready(RelayImage::Runtime).await?;
+        let config = container_config(skill, image, &workdir, egress_env.clone());
+        match create_and_start(&docker, &name, config).await {
+            Ok(created) => break created,
+            Err(e) if relay::should_recreate(&e, retried) => {
+                log::warn!("The agent network was gone ({e}); making it again");
+                remove(&docker, &name).await;
+                retried = true;
+            }
+            Err(e) => return Err(e),
+        }
     };
-    let created = docker
-        .create_container(Some(options), config)
-        .await
-        .map_err(|e| format!("Failed to create the agent container: {e}"))?;
-
-    if let Err(e) = docker.start_container(&created.id, None).await {
-        // Don't leak a half-started container
-        remove(&docker, &created.id).await;
-        return Err(format!("Failed to start the agent container: {e}"));
-    }
     log::info!("Started runtime container {name} for agent '{}'", skill.id);
     if !skill.ports.is_empty() {
         // On 127.0.0.1 only; a port that can't open never stops the run
@@ -292,6 +295,27 @@ async fn create_container(
     Ok(AgentContainer {
         container_id: created.id,
     })
+}
+
+async fn create_and_start(
+    docker: &Docker,
+    name: &str,
+    config: ContainerCreateBody,
+) -> Result<bollard::models::ContainerCreateResponse, String> {
+    let options = CreateContainerOptions {
+        name: Some(name.to_string()),
+        ..Default::default()
+    };
+    let created = docker
+        .create_container(Some(options), config)
+        .await
+        .map_err(|e| format!("Failed to create the agent container: {e}"))?;
+    if let Err(e) = docker.start_container(&created.id, None).await {
+        // Don't leak a half-started container
+        remove(docker, &created.id).await;
+        return Err(format!("Failed to start the agent container: {e}"));
+    }
+    Ok(created)
 }
 
 /// Stops and removes the container. Errors are logged; the container may

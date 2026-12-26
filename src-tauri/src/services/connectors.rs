@@ -484,6 +484,8 @@ impl ConnectorRegistry {
         secrets: &Secrets,
         on_host: &[String],
     ) -> Result<String, String> {
+        // A sandbox reset in progress finishes first
+        let _start = crate::services::egress::reset::starting().await;
         let id = decl.id.as_str();
         let (key, on_this_host) = Self::instance(id, on_host);
         if self.is_running(&key) {

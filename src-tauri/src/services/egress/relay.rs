@@ -201,10 +201,15 @@ async fn ensure_relay(docker: &Docker, image: RelayImage) -> Result<(), String> 
             .and_then(|c| c.labels)
             .and_then(|labels| labels.get(TARGET_LABEL).cloned())
             == Some(target.to_string());
+        let network_id = docker
+            .inspect_network(&network, None)
+            .await
+            .ok()
+            .and_then(|n| n.id);
         let on_network = info
             .network_settings
             .and_then(|s| s.networks)
-            .is_some_and(|networks| networks.contains_key(&network));
+            .is_some_and(|networks| attached_to(&networks, &network, network_id.as_deref()));
         if running && same_target && on_network {
             return Ok(());
         }
@@ -239,6 +244,33 @@ async fn ensure_relay(docker: &Docker, image: RelayImage) -> Result<(), String> 
     Ok(())
 }
 
+/// Whether a container's endpoints include `name` on the network that has
+/// `network_id` now. After `docker network prune` and a re-create, the name
+/// is the same but the ID differs, and the container is on a dead network.
+fn attached_to(
+    networks: &HashMap<String, EndpointSettings>,
+    name: &str,
+    network_id: Option<&str>,
+) -> bool {
+    networks.get(name).is_some_and(|endpoint| {
+        network_id.is_none_or(|id| endpoint.network_id.as_deref() == Some(id))
+    })
+}
+
+/// Whether Docker's error says a network is gone (pruned or removed under a
+/// container that still names it)
+pub(crate) fn network_is_gone(error: &str) -> bool {
+    let error = error.to_lowercase();
+    error.contains("network") && (error.contains("not found") || error.contains("no such network"))
+}
+
+/// Whether a failed container start is worth one more try: the network is
+/// gone and this was the first try. Then Nandi removes its container, makes
+/// the network again (`ensure_ready`) and creates the container afresh.
+pub(crate) fn should_recreate(error: &str, already_retried: bool) -> bool {
+    !already_retried && network_is_gone(error)
+}
+
 /// The relay joins its home's agent network under [`RELAY_HOST`]
 fn relay_endpoint(container: String) -> NetworkConnectRequest {
     NetworkConnectRequest {
@@ -256,6 +288,10 @@ fn relay_config(image: RelayImage, target_port: u16) -> ContainerCreateBody {
         .entrypoint("")
         .command(image.command(target_port))
         .label("nandi.egress", "1")
+        .label(
+            crate::services::agents::INSTANCE_LABEL,
+            crate::utils::nandi_config::instance_tag(),
+        )
         .label(TARGET_LABEL, &target_port.to_string())
         // The default bridge: its way to the host
         .network(BRIDGE_NETWORK)
@@ -303,6 +339,30 @@ mod tests {
 
         let python = relay_config(RelayImage::Runtime, PROXY);
         assert_eq!(python.cmd.unwrap()[..2], ["python", "/opt/nandi/relay.py"]);
+    }
+
+    #[test]
+    fn a_container_on_a_re_created_network_is_not_attached() {
+        let endpoint = |id: &str| EndpointSettings {
+            network_id: Some(id.to_string()),
+            ..Default::default()
+        };
+        let networks = HashMap::from([("nandi-agents".to_string(), endpoint("old"))]);
+        assert!(attached_to(&networks, "nandi-agents", Some("old")));
+        assert!(!attached_to(&networks, "nandi-agents", Some("new")));
+        assert!(!attached_to(&networks, "other", Some("old")));
+        assert!(attached_to(&networks, "nandi-agents", None));
+    }
+
+    #[test]
+    fn a_missing_network_is_recreated_once() {
+        let gone = "Failed to start: network nandi-agents not found";
+        assert!(network_is_gone(gone));
+        assert!(network_is_gone("Error: No such network: abc"));
+        assert!(!network_is_gone("port is already allocated"));
+        assert!(should_recreate(gone, false));
+        assert!(!should_recreate(gone, true));
+        assert!(!should_recreate("image not found", false));
     }
 
     #[test]

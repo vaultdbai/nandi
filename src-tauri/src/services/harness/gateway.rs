@@ -235,6 +235,10 @@ fn container_spec(
         .image_user()
         .writable_root()
         .label("nandi.harness", "1")
+        .label(
+            crate::services::agents::INSTANCE_LABEL,
+            crate::utils::nandi_config::instance_tag(),
+        )
         .label("nandi.gateway.model", model)
         .network(network)
         .loopback_port(port)
@@ -341,6 +345,8 @@ impl GatewayService {
             .await
             .map_err(|e| format!("Could not write the gateway config: {e}"))?;
 
+        // A sandbox reset in progress finishes first
+        let _start = crate::services::egress::reset::starting().await;
         let docker = docker()?;
         if docker.inspect_image(LITELLM_IMAGE).await.is_err() {
             return Err(format!(
@@ -392,10 +398,16 @@ impl GatewayService {
         Ok(status)
     }
 
-    pub async fn stop(&self) -> Result<LitellmGatewayStatus, String> {
+    /// Forgets the running record (its container was removed under it), so
+    /// the next harness run starts the gateway again
+    pub fn forget(&self) {
         if let Ok(mut running) = self.running.lock() {
             *running = None;
         }
+    }
+
+    pub async fn stop(&self) -> Result<LitellmGatewayStatus, String> {
+        self.forget();
         remove(&docker()?, self.container_name()).await;
         let status = self.status().await;
         events::emit(&self.bus, &status);
@@ -601,6 +613,23 @@ mod tests {
                 UpstreamAuth::Bearer(Secret::new("sk-nandi-master")),
             ))
         );
+    }
+
+    #[test]
+    fn a_forgotten_gateway_is_started_again() {
+        let (bus, _) = crate::services::events::tests::bus();
+        let service = GatewayService::new(bus, std::env::temp_dir());
+        *service.running.lock().unwrap() = Some(Running {
+            model: "meta.llama".into(),
+            port: PORT,
+            master_key: "k".into(),
+            container_id: "c".into(),
+            started_at: ts(now_ms()),
+        });
+        assert!(service.model().is_some());
+        service.forget();
+        assert_eq!(service.model(), None);
+        assert_eq!(service.session_upstream(), None);
     }
 
     #[test]

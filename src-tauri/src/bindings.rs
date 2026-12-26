@@ -141,6 +141,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             egress::get_egress_status,
             egress::set_aws_credentials,
             egress::set_aws_region,
+            egress::reset_sandbox,
             workflows::get_workflow,
             workflows::create_workflow,
             workflows::run_workflow,
