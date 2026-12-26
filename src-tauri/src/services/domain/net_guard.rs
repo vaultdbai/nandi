@@ -109,11 +109,12 @@ pub fn host_ip(host: &str) -> Option<IpAddr> {
         .ok()
 }
 
-/// A host name only this computer answers: `localhost`, `*.localhost`,
-/// and `*.local` (multicast DNS)
+/// A host name only this computer answers: `localhost` and `*.localhost`.
+/// A `*.local` name is an ordinary name (company Active Directory domains
+/// use it): it is judged after it resolves, like any other
 fn is_local_name(host: &str) -> bool {
     let name = host.trim_end_matches('.').to_ascii_lowercase();
-    name == "localhost" || name.ends_with(".localhost") || name.ends_with(".local")
+    name == "localhost" || name.ends_with(".localhost")
 }
 
 /// A URL host that is this computer: a local name, loopback or unspecified
@@ -325,7 +326,6 @@ mod tests {
         let this_computer = [
             "localhost",
             "a.localhost",
-            "printer.local",
             "127.0.0.1",
             "[::1]",
             "0.0.0.0",
@@ -334,8 +334,23 @@ mod tests {
         for host in this_computer {
             assert!(names_this_computer(host), "{host}");
         }
-        for host in ["10.0.0.5", "[fd00::1]", "example.com", "93.184.216.34"] {
+        for host in [
+            "10.0.0.5",
+            "[fd00::1]",
+            "example.com",
+            "93.184.216.34",
+            "mcp.corp.local",
+        ] {
             assert!(!names_this_computer(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_company_local_server_can_be_saved_but_localhost_needs_this_computer() {
+        use crate::services::domain::mcp_server::plan_url;
+        assert_eq!(plan_url("https://mcp.corp.local/mcp"), Ok(None));
+        for url in ["https://localhost/mcp", "https://foo.localhost/mcp"] {
+            assert!(plan_url(url).unwrap().is_some(), "{url}");
         }
     }
 
@@ -360,6 +375,10 @@ mod tests {
             assert!(remote_url(url, Reach::PrivateNetwork).is_err(), "{url}");
             assert!(remote_url(url, Reach::Internet).is_err(), "{url}");
         }
+        for reach in [Reach::Internet, Reach::PrivateNetwork] {
+            assert!(remote_url("https://mcp.corp.local/mcp", reach).is_ok());
+        }
+        assert!(remote_url("https://foo.localhost/mcp", Reach::PrivateNetwork).is_err());
         let private = [
             "https://10.0.0.5/mcp",
             "https://192.168.1.1/",
