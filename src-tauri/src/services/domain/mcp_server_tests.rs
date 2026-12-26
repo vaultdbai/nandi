@@ -114,10 +114,29 @@ fn urls_on_this_computer_need_this_computer() {
     assert!(plan_url("http://localhost:3000/mcp").unwrap().is_some());
     assert!(plan_url("http://127.0.0.1:8080").unwrap().is_some());
     assert!(plan_url("http://mcp.example.com").is_err(), "https only");
+    assert!(plan_url("http://[::ffff:127.0.0.1]/mcp").unwrap().is_some());
     assert_eq!(
         url_host("https://Mcp.Example.com:8443/x").unwrap(),
         "mcp.example.com:8443"
     );
+}
+
+#[test]
+fn urls_on_a_private_network_are_refused_when_saved() {
+    for url in [
+        "https://169.254.169.254/latest/meta-data",
+        "https://10.0.0.5/mcp",
+        "https://192.168.1.1/mcp",
+        "https://172.16.0.1/mcp",
+        "https://100.64.0.1/mcp",
+        "https://[fd00::1]/mcp",
+        "https://[fe80::1]/mcp",
+        "https://[::ffff:10.0.0.5]/mcp",
+    ] {
+        let err = plan_url(url).unwrap_err();
+        assert!(err.contains("internal address"), "{url}: {err}");
+    }
+    assert!(plan_url("https://93.184.216.34/mcp").unwrap().is_none());
 }
 
 #[test]

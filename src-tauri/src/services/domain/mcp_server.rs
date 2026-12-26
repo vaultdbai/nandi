@@ -20,6 +20,7 @@ use serde_json::Value;
 use specta::Type;
 
 use super::connector_package::PackageRunner;
+use super::net_guard;
 
 // ---------------------------------------------------------------------------
 // Command lines
@@ -320,21 +321,21 @@ pub fn pinned_image(image: &str) -> Result<(), String> {
     }
 }
 
-/// An HTTP server's address: `https://` elsewhere is fine; `localhost`
-/// is a server on this computer
+/// An HTTP server's address: `https://` on the internet is fine;
+/// `localhost` or a loopback IP is a server on this computer; another
+/// internal IP (the LAN, cloud metadata) is refused. Names are resolved
+/// and checked again at connect time (`connectors/remote.rs`)
 pub fn plan_url(url: &str) -> Result<Option<String>, String> {
     let parsed =
         reqwest::Url::parse(url.trim()).map_err(|_| format!("'{url}' isn't an address"))?;
     let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
-    let local = matches!(
-        host.as_str(),
-        "localhost" | "127.0.0.1" | "[::1]" | "::1" | "0.0.0.0"
-    ) || host.ends_with(".localhost")
-        || host.ends_with(".local");
-    if local {
+    if net_guard::names_this_computer(&host) {
         return Ok(Some(format!(
             "{host} is a server on this computer; Nandi reaches only servers on the internet"
         )));
+    }
+    if let Some(reason) = net_guard::internal_host(&host) {
+        return Err(reason);
     }
     if parsed.scheme() != "https" {
         return Err(format!("'{url}' must be an https:// address"));
