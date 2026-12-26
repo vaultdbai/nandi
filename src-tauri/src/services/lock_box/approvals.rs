@@ -122,6 +122,25 @@ pub async fn ask(
     args: Value,
     wait: Duration,
 ) -> Answer {
+    let (status, decided_by) = ask_status(state, run, prefix, tool, args, wait).await;
+    match status {
+        ApprovalStatus::Approved => {
+            Answer::Approved(decided_by.unwrap_or_else(|| crate::services::chat::decider(state)))
+        }
+        _ => Answer::Declined(decided_by),
+    }
+}
+
+/// [`ask`], answered with how the card closed (approved, rejected, or
+/// expired when nobody answered or the run ended) and who decided
+pub async fn ask_status(
+    state: &AppState,
+    run: &RunSummary,
+    prefix: &str,
+    tool: &str,
+    args: Value,
+    wait: Duration,
+) -> (ApprovalStatus, Option<String>) {
     let ctx = context(state, run).await;
     let planned = PlannedCall {
         id: format!("{prefix}{}", uuid::Uuid::new_v4().simple()),
@@ -134,7 +153,7 @@ pub async fn ask(
         Ok(id) => id,
         Err(e) => {
             log::warn!("Couldn't ask with a {tool} card: {e}");
-            return Answer::Declined(None);
+            return (ApprovalStatus::Expired, None);
         }
     };
     waiting().insert(approval_id.clone(), sender);
@@ -174,12 +193,7 @@ pub async fn ask(
             None
         }
     };
-    match status {
-        ApprovalStatus::Approved => {
-            Answer::Approved(decided_by.unwrap_or_else(|| crate::services::chat::decider(state)))
-        }
-        _ => Answer::Declined(decided_by),
-    }
+    (status, decided_by)
 }
 
 /// Whether the person declined (or let expire) a card for `key` at `host`
