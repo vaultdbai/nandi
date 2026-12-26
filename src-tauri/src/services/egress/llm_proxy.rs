@@ -206,4 +206,21 @@ mod tests {
             .unwrap()
             .contains("Unknown model provider"));
     }
+
+    #[tokio::test]
+    async fn a_build_token_is_refused_with_403() {
+        let tokens = ProxyTokens::default();
+        let guard = tokens.issue_temporary("build:layer:x");
+
+        let response = test_router(tokens)
+            .oneshot(post_llm(Some(guard.token()), VALID_BODY))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            json_body(response).await["error"],
+            super::super::build_registries::REFUSED
+        );
+    }
 }

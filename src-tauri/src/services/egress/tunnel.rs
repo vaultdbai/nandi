@@ -301,4 +301,17 @@ mod tests {
         headers.insert(header::PROXY_AUTHORIZATION, "Bearer xyz".parse().unwrap());
         assert_eq!(proxy_token(&headers).as_deref(), Some("xyz"));
     }
+
+    #[tokio::test]
+    async fn a_build_token_never_gets_a_tunnel() {
+        let tokens = ProxyTokens::default();
+        let guard = tokens.issue_temporary("build:layer:x");
+        let echo = start_echo().await;
+        let target = format!("127.0.0.1:{echo}");
+        // Even a host on the allow list is refused
+        let proxy = start_proxy(tokens, &[&target]).await;
+
+        let (_, head) = connect(proxy, &target, Some(guard.token())).await;
+        assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+    }
 }
