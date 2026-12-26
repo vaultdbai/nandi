@@ -101,9 +101,9 @@ pub fn builtins() -> Vec<ConnectorDefinition> {
         definition(
             AWS,
             "AWS",
-            "CloudWatch alarms, metrics and Logs, AWS Batch jobs, ECS services and EC2 status, through the AWS CLI with your profile. Restarting a failed job and redeploying a service wait for your approval. Credentials stay on this computer.",
+            "CloudWatch alarms, metrics and Logs, AWS Batch jobs, ECS services, EC2 status, S3 listings, cost summaries, Lambda functions and CloudFormation stacks, through the AWS CLI with your profile. Restarting or terminating a job and redeploying a service wait for your approval. Credentials stay on this computer.",
             ConnectorKind::Mcp,
-            &["batch_restart", "ecs_redeploy"],
+            &["batch_restart", "batch_terminate", "ecs_redeploy"],
         ),
         definition(
             S3_BACKUP,

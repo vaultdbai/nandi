@@ -1,7 +1,9 @@
 //! The `aws` connector: operations tools for an ops agent. It covers
 //! CloudWatch alarms, metrics and Logs (Insights queries and recent events),
-//! AWS Batch jobs, ECS services and EC2 instance status. Restarting a failed
-//! job and redeploying an ECS service wait for the user's approval.
+//! AWS Batch jobs, ECS services, EC2 instance status, S3 listings, Cost
+//! Explorer summaries, Lambda functions and CloudFormation stacks. Restarting
+//! a failed job, terminating a job and redeploying an ECS service wait for the
+//! user's approval.
 //!
 //! The calls run on the host through the AWS CLI (`aws … --output json`)
 //! under the profile and region set in Setup, so whatever the profile uses
@@ -28,6 +30,16 @@ const MAX_MESSAGE_CHARS: usize = 1_000;
 const MAX_SERVICES: usize = 10;
 /// The latest events kept per ECS service
 const SERVICE_EVENTS: usize = 5;
+/// S3 objects, Lambda functions and CloudFormation stacks per call
+const MAX_ITEMS: u64 = 200;
+const DEFAULT_ITEMS: u64 = 50;
+/// Cost Explorer groups kept per period (the biggest first)
+const MAX_COST_GROUPS: usize = 30;
+/// Cost Explorer only answers in this region
+const COST_REGION: &str = "us-east-1";
+const DEFAULT_COST_DAYS: i64 = 30;
+const MAX_COST_MONTHS: u32 = 12;
+const MAX_REASON_CHARS: usize = 500;
 
 /// Runs `aws <args> --output json` and returns the parsed JSON (tests fake it)
 pub trait AwsRunner: Send + Sync {
@@ -54,7 +66,9 @@ impl AwsRunner for CliRunner {
             if let Some(profile) = &self.profile {
                 command.args(["--profile", profile]);
             }
-            if let Some(region) = &self.region {
+            // A tool that needs a fixed region (Cost Explorer) passes its own
+            let region_set = args.iter().any(|a| a == "--region");
+            if let (Some(region), false) = (&self.region, region_set) {
                 command.args(["--region", region]);
             }
             command
@@ -189,6 +203,102 @@ fn str_list(args: &Value, key: &str, max: usize) -> Vec<String> {
         .collect()
 }
 
+/// Characters that never belong in an argument we build (shell and control)
+fn has_unsafe_chars(text: &str) -> bool {
+    text.chars()
+        .any(|c| c.is_control() || ";|&`$\\\"'<>".contains(c))
+}
+
+/// An S3 bucket name: 3 to 63 of a-z, 0-9, `.` and `-`, edges alphanumeric
+fn bucket_name(args: &Value) -> Result<Option<&str>, String> {
+    let Some(name) = opt_str(args, "bucket") else {
+        return Ok(None);
+    };
+    let edge = |c: Option<char>| c.is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    let valid = (3..=63).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
+        && edge(name.chars().next())
+        && edge(name.chars().last());
+    if valid {
+        Ok(Some(name))
+    } else {
+        Err(format!("'{name}' isn't a valid S3 bucket name"))
+    }
+}
+
+/// An S3 key prefix: no control or shell characters, no leading `-`
+fn s3_prefix(args: &Value) -> Result<Option<&str>, String> {
+    let Some(prefix) = opt_str(args, "prefix") else {
+        return Ok(None);
+    };
+    if prefix.len() > 1024 || prefix.starts_with('-') || has_unsafe_chars(prefix) {
+        return Err("The prefix has characters that aren't allowed".into());
+    }
+    Ok(Some(prefix))
+}
+
+/// An AWS Batch job ID (a UUID): letters, digits and `-`, not starting with `-`
+fn job_id(args: &Value) -> Result<&str, String> {
+    let id = str_arg(args, "job_id")?;
+    let valid = id.len() <= 128
+        && !id.starts_with('-')
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if valid {
+        Ok(id)
+    } else {
+        Err(format!("'{id}' isn't a valid AWS Batch job ID"))
+    }
+}
+
+/// Free text that goes in one argument: bounded, no control or shell characters
+fn reason_text(args: &Value) -> Result<&str, String> {
+    let reason = str_arg(args, "reason")?;
+    if reason.chars().count() > MAX_REASON_CHARS
+        || reason.starts_with('-')
+        || has_unsafe_chars(reason)
+    {
+        return Err(format!(
+            "The reason must be plain text of at most {MAX_REASON_CHARS} characters"
+        ));
+    }
+    Ok(reason)
+}
+
+/// A `YYYY-MM-DD` date argument
+fn date_arg(args: &Value, key: &str) -> Result<Option<chrono::NaiveDate>, String> {
+    opt_str(args, key)
+        .map(|text| {
+            chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                .map_err(|_| format!("'{key}' must be a date like 2026-10-31"))
+        })
+        .transpose()
+}
+
+/// The Cost Explorer window: `start` (default 30 days before the end) up to
+/// `end` (exclusive, default today), at most 12 months
+fn cost_window(
+    args: &Value,
+    today: chrono::NaiveDate,
+) -> Result<(chrono::NaiveDate, chrono::NaiveDate), String> {
+    let end = date_arg(args, "end")?.unwrap_or(today);
+    let start = date_arg(args, "start")?
+        .unwrap_or_else(|| end - chrono::Duration::days(DEFAULT_COST_DAYS));
+    if start >= end {
+        return Err("'start' must be before 'end'".into());
+    }
+    let limit = start
+        .checked_add_months(chrono::Months::new(MAX_COST_MONTHS))
+        .ok_or("The date range is out of bounds")?;
+    if end > limit {
+        return Err(format!(
+            "The range is longer than {MAX_COST_MONTHS} months: ask for a shorter one"
+        ));
+    }
+    Ok((start, end))
+}
+
 /// The last N minutes as the CLI's ISO 8601 start and end times
 fn iso_window(minutes: u64) -> (String, String) {
     let end = chrono::Utc::now();
@@ -319,6 +429,52 @@ impl AwsConnector {
             tool(
                 "batch_restart",
                 "Resubmit a failed AWS Batch job with the same definition, queue and parameters. Waits for the user's approval; give the reason and the evidence.",
+                json!({"type": "object", "properties": {
+                    "job_id": {"type": "string"},
+                    "reason": {"type": "string", "description": "why, with the evidence"},
+                }, "required": ["job_id", "reason"]}),
+                true,
+            ),
+            tool(
+                "s3_list",
+                "List S3 buckets (no bucket given), or the objects in a bucket under an optional prefix: key, size, last modified. Capped; says when there is more.",
+                json!({"type": "object", "properties": {
+                    "bucket": {"type": "string"},
+                    "prefix": {"type": "string"},
+                    "max_items": {"type": "integer", "minimum": 1, "maximum": MAX_ITEMS, "description": "default 50"},
+                }}),
+                false,
+            ),
+            tool(
+                "cost_summary",
+                "AWS cost from Cost Explorer for a date range (default the last 30 days, at most 12 months): unblended cost per period, optionally per service. Dates are YYYY-MM-DD, the end is exclusive.",
+                json!({"type": "object", "properties": {
+                    "start": {"type": "string", "description": "YYYY-MM-DD"},
+                    "end": {"type": "string", "description": "YYYY-MM-DD, exclusive; default today"},
+                    "granularity": {"type": "string", "enum": ["DAILY", "MONTHLY"], "description": "default MONTHLY"},
+                    "group_by_service": {"type": "boolean", "description": "split each period by AWS service (default false)"},
+                }}),
+                false,
+            ),
+            tool(
+                "lambda_list",
+                "Lambda functions: name, runtime, memory, timeout, last modified. Capped; says when there is more.",
+                json!({"type": "object", "properties": {
+                    "max_items": {"type": "integer", "minimum": 1, "maximum": MAX_ITEMS, "description": "default 50"},
+                }}),
+                false,
+            ),
+            tool(
+                "cloudformation_stacks",
+                "CloudFormation stacks (not deleted ones) with their status and the reason for it. Capped; says when there is more.",
+                json!({"type": "object", "properties": {
+                    "max_items": {"type": "integer", "minimum": 1, "maximum": MAX_ITEMS, "description": "default 50"},
+                }}),
+                false,
+            ),
+            tool(
+                "batch_terminate",
+                "Terminate an AWS Batch job (cancels it if it hasn't started, stops it if it runs). Waits for the user's approval; give the reason and the evidence.",
                 json!({"type": "object", "properties": {
                     "job_id": {"type": "string"},
                     "reason": {"type": "string", "description": "why, with the evidence"},
@@ -819,6 +975,208 @@ impl AwsConnector {
     }
 }
 
+impl AwsConnector {
+    async fn s3_list(&self, args: &Value) -> Result<Value, String> {
+        let limit = num(args, "max_items", DEFAULT_ITEMS, MAX_ITEMS);
+        let Some(bucket) = bucket_name(args)? else {
+            let out = self.aws(owned(&["s3api", "list-buckets"])).await?;
+            let all = out["Buckets"].as_array().cloned().unwrap_or_default();
+            let buckets: Vec<Value> = all
+                .iter()
+                .take(limit as usize)
+                .map(|b| json!({"name": b["Name"], "created": b["CreationDate"]}))
+                .collect();
+            return Ok(json!({
+                "count": buckets.len(),
+                "truncated": all.len() > buckets.len(),
+                "buckets": buckets,
+            }));
+        };
+        let prefix = s3_prefix(args)?;
+        let mut call = owned(&["s3api", "list-objects-v2", "--bucket", bucket]);
+        if let Some(prefix) = prefix {
+            call.extend(owned(&["--prefix", prefix]));
+        }
+        call.extend(owned(&["--max-items", &limit.to_string()]));
+        let out = self.aws(call).await?;
+        let objects: Vec<Value> = out["Contents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(limit as usize)
+            .map(|o| {
+                json!({
+                    "key": o["Key"],
+                    "size": o["Size"],
+                    "modified": o["LastModified"],
+                })
+            })
+            .collect();
+        Ok(json!({
+            "bucket": bucket,
+            "prefix": prefix,
+            "count": objects.len(),
+            "truncated": out["NextToken"].is_string(),
+            "objects": objects,
+        }))
+    }
+
+    async fn cost_summary(&self, args: &Value) -> Result<Value, String> {
+        let (start, end) = cost_window(args, chrono::Utc::now().date_naive())?;
+        let granularity = match opt_str(args, "granularity").unwrap_or("MONTHLY") {
+            g @ ("DAILY" | "MONTHLY") => g,
+            other => {
+                return Err(format!(
+                    "granularity must be DAILY or MONTHLY, not '{other}'"
+                ))
+            }
+        };
+        let by_service = args["group_by_service"].as_bool().unwrap_or(false);
+        let mut call = owned(&[
+            "ce",
+            "get-cost-and-usage",
+            "--time-period",
+            &format!("Start={start},End={end}"),
+            "--granularity",
+            granularity,
+            "--metrics",
+            "UnblendedCost",
+        ]);
+        if by_service {
+            call.extend(owned(&["--group-by", "Type=DIMENSION,Key=SERVICE"]));
+        }
+        call.extend(owned(&["--region", COST_REGION]));
+        let out = self.aws(call).await?;
+        let amount = |m: &Value| {
+            m["UnblendedCost"]["Amount"]
+                .as_str()
+                .and_then(|a| a.parse::<f64>().ok())
+        };
+        let periods: Vec<Value> = out["ResultsByTime"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                let mut groups: Vec<(String, f64)> = p["Groups"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|g| {
+                        (
+                            g["Keys"][0].as_str().unwrap_or_default().to_string(),
+                            amount(&g["Metrics"]).unwrap_or(0.0),
+                        )
+                    })
+                    .collect();
+                groups.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let more = groups.len().saturating_sub(MAX_COST_GROUPS);
+                let groups: Vec<Value> = groups
+                    .into_iter()
+                    .take(MAX_COST_GROUPS)
+                    .map(|(service, cost)| json!({"service": service, "cost": cost}))
+                    .collect();
+                let mut period = json!({
+                    "start": p["TimePeriod"]["Start"],
+                    "end": p["TimePeriod"]["End"],
+                    "estimated": p["Estimated"],
+                });
+                if by_service {
+                    period["groups"] = Value::from(groups);
+                    period["more_groups"] = Value::from(more);
+                } else {
+                    period["cost"] = amount(&p["Total"]).map_or(Value::Null, Value::from);
+                }
+                period
+            })
+            .collect();
+        Ok(json!({
+            "start": start.to_string(),
+            "end": end.to_string(),
+            "granularity": granularity,
+            "unit": "USD",
+            "periods": periods,
+        }))
+    }
+
+    async fn lambda_list(&self, args: &Value) -> Result<Value, String> {
+        let limit = num(args, "max_items", DEFAULT_ITEMS, MAX_ITEMS);
+        let out = self
+            .aws(owned(&[
+                "lambda",
+                "list-functions",
+                "--max-items",
+                &limit.to_string(),
+            ]))
+            .await?;
+        let functions: Vec<Value> = out["Functions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(limit as usize)
+            .map(|f| {
+                json!({
+                    "name": f["FunctionName"],
+                    "runtime": f["Runtime"],
+                    "memory_mb": f["MemorySize"],
+                    "timeout_s": f["Timeout"],
+                    "modified": f["LastModified"],
+                })
+            })
+            .collect();
+        Ok(json!({
+            "count": functions.len(),
+            "truncated": out["NextToken"].is_string(),
+            "functions": functions,
+        }))
+    }
+
+    async fn cloudformation_stacks(&self, args: &Value) -> Result<Value, String> {
+        let limit = num(args, "max_items", DEFAULT_ITEMS, MAX_ITEMS);
+        let out = self
+            .aws(owned(&[
+                "cloudformation",
+                "describe-stacks",
+                "--max-items",
+                &limit.to_string(),
+            ]))
+            .await?;
+        let stacks: Vec<Value> = out["Stacks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(limit as usize)
+            .map(|s| {
+                json!({
+                    "name": s["StackName"],
+                    "status": s["StackStatus"],
+                    "reason": s["StackStatusReason"],
+                    "updated": s["LastUpdatedTime"].as_str().or(s["CreationTime"].as_str()),
+                })
+            })
+            .collect();
+        Ok(json!({
+            "count": stacks.len(),
+            "truncated": out["NextToken"].is_string(),
+            "stacks": stacks,
+        }))
+    }
+
+    async fn batch_terminate(&self, args: &Value) -> Result<Value, String> {
+        let job_id = job_id(args)?;
+        let reason = reason_text(args)?;
+        self.aws(owned(&[
+            "batch",
+            "terminate-job",
+            "--job-id",
+            job_id,
+            "--reason",
+            reason,
+        ]))
+        .await?;
+        Ok(json!({"terminated": job_id, "reason": reason}))
+    }
+}
+
 impl Connector for AwsConnector {
     fn list_tools(&self) -> Vec<ToolDef> {
         Self::tool_defs()
@@ -842,6 +1200,11 @@ impl Connector for AwsConnector {
                 "ecs_services" => self.ecs_services(args).await,
                 "ec2_status" => self.ec2_status(args).await,
                 "ecs_redeploy" => self.ecs_redeploy(args).await,
+                "s3_list" => self.s3_list(args).await,
+                "cost_summary" => self.cost_summary(args).await,
+                "lambda_list" => self.lambda_list(args).await,
+                "cloudformation_stacks" => self.cloudformation_stacks(args).await,
+                "batch_terminate" => self.batch_terminate(args).await,
                 other => Err(format!("Unknown tool '{other}'")),
             }
         })
@@ -960,7 +1323,10 @@ mod tests {
             .filter(|t| t.sensitive)
             .map(|t| t.name)
             .collect();
-        assert_eq!(sensitive, ["ecs_redeploy", "batch_restart"]);
+        assert_eq!(
+            sensitive,
+            ["ecs_redeploy", "batch_restart", "batch_terminate"]
+        );
     }
 
     #[tokio::test]
@@ -1126,6 +1492,278 @@ mod tests {
                 "--force-new-deployment"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn s3_list_builds_its_argv_and_caps_the_items() {
+        let contents: Vec<Value> = (0..300)
+            .map(|i| json!({"Key": format!("logs/{i}"), "Size": 1, "LastModified": "2026-10-01T00:00:00Z"}))
+            .collect();
+        let fake = Fake::with(&[
+            (
+                "s3api list-buckets",
+                json!({"Buckets": [{"Name": "a-bucket", "CreationDate": "2026-01-01"}]}),
+            ),
+            (
+                "s3api list-objects-v2",
+                json!({"Contents": contents, "NextToken": "t"}),
+            ),
+        ]);
+        let aws = AwsConnector::new(fake.clone());
+        let out = aws.call_tool("s3_list", &json!({})).await.unwrap();
+        assert_eq!(out["buckets"][0]["name"], "a-bucket");
+        let out = aws
+            .call_tool(
+                "s3_list",
+                &json!({"bucket": "my.bucket-1", "prefix": "logs/2026/", "max_items": 9999}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out["count"], MAX_ITEMS);
+        assert_eq!(out["truncated"], true);
+        let calls = fake.calls();
+        assert_eq!(calls[0], ["s3api", "list-buckets"]);
+        assert_eq!(
+            calls[1],
+            [
+                "s3api",
+                "list-objects-v2",
+                "--bucket",
+                "my.bucket-1",
+                "--prefix",
+                "logs/2026/",
+                "--max-items",
+                "200"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn s3_list_refuses_bad_buckets_and_prefixes() {
+        let fake = Fake::with(&[]);
+        let aws = AwsConnector::new(fake.clone());
+        for bucket in [
+            "--profile x",
+            "b; rm -rf /",
+            "UPPER",
+            "ab",
+            "bucket\nname",
+            "-bucket",
+            "bucket-",
+        ] {
+            let args = json!({ "bucket": bucket });
+            assert!(aws.call_tool("s3_list", &args).await.is_err(), "{bucket}");
+        }
+        for prefix in ["--profile x", "a;b", "a\nb", "$(id)", "a`b`"] {
+            let args = json!({"bucket": "good-bucket", "prefix": prefix});
+            assert!(aws.call_tool("s3_list", &args).await.is_err(), "{prefix}");
+        }
+        assert!(fake.calls().is_empty(), "nothing reached the CLI");
+    }
+
+    #[tokio::test]
+    async fn cost_summary_defaults_to_30_days_monthly_in_us_east_1() {
+        let fake = Fake::with(&[(
+            "ce get-cost-and-usage",
+            json!({"ResultsByTime": [{
+                "TimePeriod": {"Start": "2026-10-01", "End": "2026-11-01"}, "Estimated": false,
+                "Total": {"UnblendedCost": {"Amount": "12.5", "Unit": "USD"}},
+            }]}),
+        )]);
+        let aws = AwsConnector::new(fake.clone());
+        let out = aws.call_tool("cost_summary", &json!({})).await.unwrap();
+        assert_eq!(out["periods"][0]["cost"], 12.5);
+        let today = chrono::Utc::now().date_naive();
+        let period = format!("Start={},End={today}", today - chrono::Duration::days(30));
+        assert_eq!(
+            fake.calls()[0],
+            [
+                "ce",
+                "get-cost-and-usage",
+                "--time-period",
+                &period,
+                "--granularity",
+                "MONTHLY",
+                "--metrics",
+                "UnblendedCost",
+                "--region",
+                "us-east-1"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn cost_summary_groups_by_service_biggest_first_and_capped() {
+        let groups: Vec<Value> = (0..40)
+            .map(|i| json!({"Keys": [format!("svc-{i}")], "Metrics": {"UnblendedCost": {"Amount": i.to_string()}}}))
+            .collect();
+        let fake = Fake::with(&[(
+            "ce get-cost-and-usage",
+            json!({"ResultsByTime": [{
+                "TimePeriod": {"Start": "2026-10-01", "End": "2026-10-02"}, "Groups": groups,
+            }]}),
+        )]);
+        let aws = AwsConnector::new(fake.clone());
+        let out = aws
+            .call_tool(
+                "cost_summary",
+                &json!({"start": "2026-10-01", "end": "2026-10-02", "granularity": "DAILY", "group_by_service": true}),
+            )
+            .await
+            .unwrap();
+        let period = &out["periods"][0];
+        assert_eq!(period["groups"].as_array().unwrap().len(), MAX_COST_GROUPS);
+        assert_eq!(period["groups"][0]["service"], "svc-39");
+        assert_eq!(period["more_groups"], 10);
+        assert_eq!(
+            fake.calls()[0],
+            [
+                "ce",
+                "get-cost-and-usage",
+                "--time-period",
+                "Start=2026-10-01,End=2026-10-02",
+                "--granularity",
+                "DAILY",
+                "--metrics",
+                "UnblendedCost",
+                "--group-by",
+                "Type=DIMENSION,Key=SERVICE",
+                "--region",
+                "us-east-1"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn cost_summary_refuses_bad_dates_ranges_and_granularity() {
+        let fake = Fake::with(&[]);
+        let aws = AwsConnector::new(fake.clone());
+        let bad = [
+            json!({"start": "2026-13-01"}),
+            json!({"start": "2026-10-01; ls"}),
+            json!({"start": "--profile x"}),
+            json!({"start": "2026-10-01\n"}),
+            json!({"start": "2026-10-05", "end": "2026-10-01"}),
+            json!({"start": "2025-01-01", "end": "2026-02-01"}),
+            json!({"granularity": "HOURLY"}),
+        ];
+        for args in bad {
+            assert!(aws.call_tool("cost_summary", &args).await.is_err(), "{args}");
+        }
+        assert!(fake.calls().is_empty());
+        let day = |s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        // Exactly 12 months is allowed, a day more is not
+        let twelve = json!({"start": "2025-02-01", "end": "2026-02-01"});
+        assert!(cost_window(&twelve, day("2026-03-01")).is_ok());
+        let more = json!({"start": "2025-02-01", "end": "2026-02-02"});
+        assert!(cost_window(&more, day("2026-03-01")).is_err());
+    }
+
+    #[tokio::test]
+    async fn lambda_and_stack_lists_build_their_argv_and_report_more() {
+        let fake = Fake::with(&[
+            (
+                "lambda list-functions",
+                json!({"Functions": [{"FunctionName": "f", "Runtime": "python3.13", "MemorySize": 128, "Timeout": 3, "LastModified": "x"}], "NextToken": "t"}),
+            ),
+            (
+                "cloudformation describe-stacks",
+                json!({"Stacks": [{"StackName": "s", "StackStatus": "ROLLBACK_COMPLETE", "StackStatusReason": "boom", "CreationTime": "c"}]}),
+            ),
+        ]);
+        let aws = AwsConnector::new(fake.clone());
+        let out = aws
+            .call_tool("lambda_list", &json!({"max_items": 5}))
+            .await
+            .unwrap();
+        assert_eq!(out["functions"][0]["runtime"], "python3.13");
+        assert_eq!(out["truncated"], true);
+        let out = aws
+            .call_tool("cloudformation_stacks", &json!({}))
+            .await
+            .unwrap();
+        assert_eq!(out["stacks"][0]["status"], "ROLLBACK_COMPLETE");
+        assert_eq!(out["truncated"], false);
+        let calls = fake.calls();
+        assert_eq!(calls[0], ["lambda", "list-functions", "--max-items", "5"]);
+        assert_eq!(
+            calls[1],
+            ["cloudformation", "describe-stacks", "--max-items", "50"]
+        );
+    }
+
+    #[tokio::test]
+    async fn lists_cut_what_the_cli_returns_beyond_the_cap() {
+        let functions: Vec<Value> = (0..500)
+            .map(|i| json!({"FunctionName": format!("f{i}")}))
+            .collect();
+        let fake = Fake::with(&[("lambda list-functions", json!({"Functions": functions}))]);
+        let aws = AwsConnector::new(fake);
+        let out = aws
+            .call_tool("lambda_list", &json!({"max_items": 7}))
+            .await
+            .unwrap();
+        assert_eq!(out["functions"].as_array().unwrap().len(), 7);
+    }
+
+    #[tokio::test]
+    async fn batch_terminate_passes_the_job_and_reason_as_separate_args() {
+        let fake = Fake::with(&[("batch terminate-job", Value::Null)]);
+        let aws = AwsConnector::new(fake.clone());
+        let id = "3f2c1b9e-1111-4222-8333-444455556666";
+        let reason = "stuck RUNNABLE for 3 hours, queue has no capacity";
+        let out = aws
+            .call_tool("batch_terminate", &json!({"job_id": id, "reason": reason}))
+            .await
+            .unwrap();
+        assert_eq!(out["terminated"], id);
+        assert_eq!(
+            fake.calls()[0],
+            ["batch", "terminate-job", "--job-id", id, "--reason", reason]
+        );
+    }
+
+    #[tokio::test]
+    async fn batch_terminate_refuses_injection_and_missing_reasons() {
+        let fake = Fake::with(&[("batch terminate-job", Value::Null)]);
+        let aws = AwsConnector::new(fake.clone());
+        let cases = [
+            json!({"job_id": "--profile x", "reason": "r"}),
+            json!({"job_id": "abc; rm -rf /", "reason": "r"}),
+            json!({"job_id": "abc\ndef", "reason": "r"}),
+            json!({"job_id": "abc def", "reason": "r"}),
+            json!({"job_id": "abc", "reason": "--profile x"}),
+            json!({"job_id": "abc", "reason": "a; b"}),
+            json!({"job_id": "abc", "reason": "a\nb"}),
+            json!({"job_id": "abc", "reason": "x".repeat(MAX_REASON_CHARS + 1)}),
+            json!({"job_id": "abc"}),
+        ];
+        for args in cases {
+            assert!(
+                aws.call_tool("batch_terminate", &args).await.is_err(),
+                "{args}"
+            );
+        }
+        assert!(fake.calls().is_empty());
+    }
+
+    #[test]
+    fn only_the_changing_tools_need_approval() {
+        let changing = ["batch_restart", "batch_terminate", "ecs_redeploy"];
+        for tool in AwsConnector::tool_defs() {
+            let changes = changing.contains(&tool.name.as_str());
+            assert_eq!(tool.sensitive, changes, "{}", tool.name);
+        }
+        let names: Vec<_> = AwsConnector::tool_defs().into_iter().map(|t| t.name).collect();
+        for new in [
+            "s3_list",
+            "cost_summary",
+            "lambda_list",
+            "cloudformation_stacks",
+            "batch_terminate",
+        ] {
+            assert!(names.contains(&new.to_string()), "{new}");
+        }
     }
 
     #[test]
