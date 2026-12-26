@@ -5426,6 +5426,10 @@
   "lockBox.problem.url": "Write the website like github.com or https://github.com/login.",
   "lockBox.problem.secret": "Type the value.",
   "lockBox.warning.loginNoSite": "It has no website, so a browser never fills it.",
+  "lockBox.basic.toggle": "Use for HTTP basic auth by agents",
+  "lockBox.basic.hint": "An agent names this login to call an API that asks for a username and password. Nandi adds them to the request at the website above only; the agent never sees them.",
+  "lockBox.problem.basicSite": "HTTP basic needs the login's website: type its address.",
+  "lockBox.problem.basicColon": "A username used for HTTP basic can't have a colon.",
   "settings.section.trust": "Trust",
   "standingTrust.description": "Everything you said yes to for good, in one place: phones that act without asking, sign-ins, auto-approve rules, connector access, the Lock box's keys, trackers, pilots and My Nandi browser. Remove any of them here. Nothing is granted from this page.",
   "standingTrust.loadFailed": "Couldn't read what is trusted",
@@ -5784,5 +5788,6 @@
   "registries.problem.dockerHost": "Write the host as docker login does, like registry.example.com",
   "registries.problem.httpsOnly": "Use an https URL on the default port, with no user name or query",
   "registries.problem.needsEntry": "Pick the Lock box entry the registry needs",
-  "registries.problem.needsUrl": "Add the registry's URL"
+  "registries.problem.needsUrl": "Add the registry's URL",
+  "registries.agentsNote": "An agent uses a registry only when its network.allow names pip.nandi.internal or npm.nandi.internal. Restart an agent after changing the registries."
 }

@@ -38,7 +38,7 @@ export function EntryForm({
 }) {
   const { t } = useTranslation()
   const { kind } = draft
-  const show = (field: FieldId) => shows(kind, field)
+  const show = (field: FieldId) => shows(kind, field, draft.basic)
   const label = (field: FieldId) => t(fieldLabelKey(field, kind))
   const text = (field: 'title' | 'name' | 'username' | 'url') => (
     <div className="flex flex-col gap-1.5">
@@ -74,7 +74,7 @@ export function EntryForm({
         </NativeSelect>
       </div>
       {show('title') && text('title')}
-      {show('name') && text('name')}
+      {show('name') && kind !== 'login' && text('name')}
       {show('username') && text('username')}
       {show('value') && (
         <div className="flex flex-col gap-1.5">
@@ -106,6 +106,25 @@ export function EntryForm({
         </div>
       )}
       {show('url') && text('url')}
+      {kind === 'login' && (
+        <div className="flex flex-col gap-2">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={draft.basic}
+              onCheckedChange={next => onChange({ basic: next === true })}
+            />
+            {t('lockBox.basic.toggle')}
+          </label>
+          {draft.basic && (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {t('lockBox.basic.hint')}
+              </p>
+              {text('name')}
+            </>
+          )}
+        </div>
+      )}
       {show('sites') && (
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="entry-sites">{label('sites')}</Label>

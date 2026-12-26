@@ -5426,6 +5426,10 @@
   "lockBox.problem.url": "Écrivez le site comme github.com ou https://github.com/login.",
   "lockBox.problem.secret": "Saisissez la valeur.",
   "lockBox.warning.loginNoSite": "Il n'a pas de site, donc le navigateur ne le remplit jamais.",
+  "lockBox.basic.toggle": "Utiliser pour l'authentification HTTP basic par les agents",
+  "lockBox.basic.hint": "Un agent nomme cet identifiant pour appeler une API qui demande un nom d'utilisateur et un mot de passe. Nandi les ajoute à la requête uniquement sur le site ci-dessus ; l'agent ne les voit jamais.",
+  "lockBox.problem.basicSite": "HTTP basic a besoin du site de l'identifiant : saisissez son adresse.",
+  "lockBox.problem.basicColon": "Un nom d'utilisateur employé avec HTTP basic ne peut pas contenir de deux-points.",
   "settings.section.trust": "Confiance",
   "standingTrust.description": "Tout ce que vous avez accepté pour de bon, au même endroit : téléphones qui agissent sans demander, connexions, règles d'approbation automatique, accès aux connecteurs, clés du coffre à clés, traqueurs, pilotes et Mon navigateur Nandi. Retirez-en ici. Cette page n'accorde rien.",
   "standingTrust.loadFailed": "Impossible de lire ce qui est autorisé",
@@ -5784,5 +5788,6 @@
   "registries.problem.dockerHost": "Écrivez l'hôte comme docker login, par exemple registry.example.com",
   "registries.problem.httpsOnly": "Utilisez une URL https sur le port par défaut, sans nom d'utilisateur ni requête",
   "registries.problem.needsEntry": "Choisissez l'entrée du coffre dont le registre a besoin",
-  "registries.problem.needsUrl": "Ajoutez l'URL du registre"
+  "registries.problem.needsUrl": "Ajoutez l'URL du registre",
+  "registries.agentsNote": "Un agent n'utilise un registre que si son network.allow nomme pip.nandi.internal ou npm.nandi.internal. Redémarrez un agent après avoir modifié les registres."
 }

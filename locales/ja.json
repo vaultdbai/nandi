@@ -5426,6 +5426,10 @@
   "lockBox.problem.url": "ウェブサイトは github.com や https://github.com/login のように入力してください。",
   "lockBox.problem.secret": "値を入力してください。",
   "lockBox.warning.loginNoSite": "ウェブサイトがないため、ブラウザーでは入力されません。",
+  "lockBox.basic.toggle": "エージェントの HTTP Basic 認証に使う",
+  "lockBox.basic.hint": "エージェントはこのログインの名前を指定して、ユーザー名とパスワードを求める API を呼び出します。Nandi は上のウェブサイトへのリクエストにだけそれらを追加し、エージェントには見えません。",
+  "lockBox.problem.basicSite": "HTTP Basic 認証にはログインのウェブサイトが必要です。アドレスを入力してください。",
+  "lockBox.problem.basicColon": "HTTP Basic 認証に使うユーザー名にはコロンを含められません。",
   "settings.section.trust": "信頼",
   "standingTrust.description": "ずっと許可しているものを一か所にまとめました：確認なしで動くスマートフォン、サインイン、自動承認ルール、コネクタへのアクセス、キーの保管庫のキー、トラッカー、パイロット、マイ Nandi ブラウザー。ここから削除できます。このページから許可することはありません。",
   "standingTrust.loadFailed": "信頼しているものを読み込めませんでした",
@@ -5784,5 +5788,6 @@
   "registries.problem.dockerHost": "docker login と同じ形式でホストを書いてください（例: registry.example.com）",
   "registries.problem.httpsOnly": "既定のポートの https URL を使ってください（ユーザー名やクエリは不可）",
   "registries.problem.needsEntry": "レジストリに必要なロックボックスの項目を選んでください",
-  "registries.problem.needsUrl": "レジストリの URL を追加してください"
+  "registries.problem.needsUrl": "レジストリの URL を追加してください",
+  "registries.agentsNote": "エージェントがレジストリを使うのは、その network.allow に pip.nandi.internal または npm.nandi.internal がある場合だけです。レジストリを変更したらエージェントを再起動してください。"
 }

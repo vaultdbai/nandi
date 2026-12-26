@@ -132,18 +132,22 @@ Every call to the route is written to `egress.log` as target `credentials`, with
 
 ## Package registries
 
-Settings › Package registries (`package_registries:` in settings.yaml) names the company's pip index and npm registry, each with a Lock box entry (an API key or a token). `egress::registry_proxy` forwards them; the token never enters a container.
+Settings › Package registries (`package_registries:` in settings.yaml) names the company's pip index and npm registry, each with a Lock box entry: an API key, a token, or a login set up for HTTP basic (an Artifactory user and token). `egress::registry_proxy` forwards them; the entry never enters a container.
 
-| Step          | What happens                                                                                                                                  |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Container env | `PIP_INDEX_URL=http://pip.nandi.internal/simple/`, `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/`: no credentials                           |
-| Request       | pip and npm send plain HTTP to `HTTP_PROXY` in absolute form, with the proxy token as `Proxy-Authorization` (407 without it)                  |
-| Methods       | GET and HEAD only                                                                                                                             |
-| Token         | Released through the normal Lock box release as `nandi:registries`: the entry's sites, allowed agents and lock level apply. https on 443 only |
-| Redirects     | Followed on the registry's own host only. Another host (a CDN) is refused with the reason                                                     |
-| Replies       | The registry's absolute URLs (npm `dist.tarball`, pip `href`s) point back at the virtual host; the token is hidden in text replies            |
+| Step          | What happens                                                                                                                                                                             |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Container env | `PIP_INDEX_URL=http://pip.nandi.internal/simple/`, `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/`: no credentials                                                                      |
+| Request       | pip and npm send plain HTTP to `HTTP_PROXY` in absolute form, with the proxy token as `Proxy-Authorization` (407 without it)                                                             |
+| Opt-in        | The agent's own `network.allow` names `pip.nandi.internal` or `npm.nandi.internal` (a `*` rule doesn't count). 403 otherwise                                                             |
+| Methods       | GET and HEAD only                                                                                                                                                                        |
+| Paths         | Package paths only: pip index pages and package files, npm metadata and tarballs. No `..`/`.` segments, no npm `/-/` API, no other registry API                                          |
+| Token         | `lock_box::release_for_registry`, judged as `nandi:registries`: sites, allowed agents and lock level apply; Ask is refused at once. https on 443 only                                    |
+| Kept          | One release per agent and registry for 15 minutes (one decision record per install), dropped when the box locks. Every file is in the egress log                                         |
+| Redirects     | Followed on the registry's own host, to a package path only. Another host (a CDN) is refused with the reason                                                                             |
+| Replies       | The registry's absolute URLs (npm `dist.tarball`, pip `href`s) point back at the virtual host; every form of the entry is hidden in headers and in every reply that isn't a package file |
 
 - `*.nandi.internal` must never be in `NO_PROXY`.
+- The environment is fixed when a container starts: restart an agent after changing the registries.
 - pip (`requests`) and npm 10 (`@npmcli/agent`, `http-proxy-agent`) send a proxy URL's user and password as `Proxy-Authorization`, so no `.npmrc` or `pip.conf` is written. If an npm version doesn't, the fallback in the design is a reverse-proxy path `/registry/npm/` with the per-container token from the environment.
 - An entry must list "Package registries" (`nandi:registries`) among its agents and be Open or Locked: a download has no run to ask in. Settings checks this on save (`lock_box::check_registry_entry`).
 - Docker uses the person's own `docker login` on the host.

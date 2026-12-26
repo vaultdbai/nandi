@@ -109,6 +109,48 @@ pub(crate) fn new_key(name: &str, value: &str, rules: KeyRules) -> NewEntry {
     }
 }
 
+/// The username and password of the logins [`basic_login`] makes
+pub(crate) const BASIC_USER: &str = "ada";
+pub(crate) const BASIC_PASSWORD: &str = "pw-basic-7d41e9c3";
+
+/// A login named `name` for agents' HTTP basic requests, bound to `site`
+pub(crate) fn basic_login(name: &str, site: &str, lock: LockLevel) -> NewEntry {
+    NewEntry {
+        kind: EntryKind::Login,
+        name: Some(name.into()),
+        title: Some("Internal API".into()),
+        username: Some(BASIC_USER.into()),
+        value: BASIC_PASSWORD.into(),
+        url: Some(format!("https://{site}")),
+        notes: None,
+        rules: KeyRules {
+            kind: EntryKind::Login,
+            hosts: Vec::new(),
+            agents: vec![AGENT.to_string()],
+            lock,
+            unlock_minutes: 15,
+            header: None,
+            auth: KeyAuth::Basic,
+        },
+    }
+}
+
+/// Adds [`basic_login`], opening the box first if it is locked
+pub(crate) async fn add_basic_login(state: &AppState, name: &str, site: &str, lock: LockLevel) {
+    if state.lock_box().box_key().is_none() {
+        open_the_box(state).await;
+    }
+    add_entry(state, basic_login(name, site, lock))
+        .await
+        .unwrap();
+}
+
+/// The base64 of `user:pass` for [`BASIC_USER`] and [`BASIC_PASSWORD`]
+pub(crate) fn basic_base64() -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(format!("{BASIC_USER}:{BASIC_PASSWORD}"))
+}
+
 /// The ID of the entry named `name`
 pub(crate) async fn id_of(state: &AppState, name: &str) -> String {
     row(state, name).await.unwrap().unwrap().id
@@ -907,7 +949,7 @@ async fn a_migrated_key_and_password_still_open_with_the_box_key() {
         .unwrap();
     assert_eq!(released.header, "authorization");
     assert_eq!(released.header_value, format!("Bearer {VALUE}"));
-    assert_eq!(released.secret, VALUE);
+    assert_eq!(released.secrets, [VALUE]);
     // The password fills a login on its own site, as before
     sign_in::allow(&state, AGENT.into(), "github.com".into())
         .await
@@ -982,7 +1024,7 @@ async fn an_entry_name_never_clashes_with_another_entry_s_keychain_entry() {
     let released = release(&state, AGENT, &login.id, &url("https://api.github.com/"))
         .await
         .unwrap();
-    assert_eq!(released.secret, VALUE);
+    assert_eq!(released.secrets, [VALUE]);
     // The login's own value is as it was
     let revealed = entries::reveal_entry(&state, login.id.clone(), None)
         .await
@@ -1011,7 +1053,7 @@ async fn renaming_an_entry_keeps_its_value() {
     let released = release(&state, AGENT, "gh", &url("https://api.github.com/"))
         .await
         .unwrap();
-    assert_eq!(released.secret, VALUE);
+    assert_eq!(released.secrets, [VALUE]);
     let old = release(&state, AGENT, "github", &url("https://api.github.com/")).await;
     assert!(old.unwrap_err().contains("no key of that name"));
 
@@ -1394,12 +1436,221 @@ async fn a_registry_entry_must_allow_nandi_registries_at_its_site_without_asking
     let released = release(&state, REGISTRIES_AGENT, "artifactory", &url)
         .await
         .unwrap();
-    assert_eq!(released.secret, VALUE);
+    assert_eq!(released.secrets, [VALUE.to_string()]);
     assert!(release(&state, REGISTRIES_AGENT, "agent-only", &url)
         .await
         .is_err());
     assert!(release(&state, REGISTRIES_AGENT, "artifactory", &elsewhere)
         .await
         .is_err());
+    // For a registry: recorded with the agent it fetched for; an entry that
+    // asks each time is refused at once, never waits on a card
+    release_for_registry(&state, AGENT, "artifactory", &url)
+        .await
+        .unwrap();
+    let record = decisions(&state);
+    assert!(
+        record.contains(&format!("package registry for '{AGENT}'")),
+        "{record}"
+    );
+    let asked = tokio::time::timeout(
+        Duration::from_secs(5),
+        release_for_registry(&state, AGENT, "asks", &url),
+    )
+    .await
+    .expect("refused at once");
+    assert!(asked.unwrap_err().contains("asks each time"));
+    // An Artifactory user and token: a login set up for HTTP basic
+    let mut login = basic_login(
+        "artifactory-basic",
+        "artifactory.example.com",
+        LockLevel::Open,
+    );
+    login.rules.agents = vec![REGISTRIES_AGENT.to_string()];
+    add_entry(&state, login).await.unwrap();
+    check_registry_entry(&state, "artifactory-basic", &url)
+        .await
+        .unwrap();
+    let released = release(&state, REGISTRIES_AGENT, "artifactory-basic", &url)
+        .await
+        .unwrap();
+    assert_eq!(released.header_value, format!("Basic {}", basic_base64()));
+    assert!(released.secrets.contains(&BASIC_PASSWORD.to_string()));
+    state.shutdown();
+}
+
+// --- HTTP basic (a named Login an agent uses by name) ------------------------
+
+#[tokio::test]
+async fn basic_auth_goes_only_to_the_bound_host() {
+    let state = state_with_agent();
+    add_basic_login(&state, "internal", "api.github.com", LockLevel::Open).await;
+    let released = release(
+        &state,
+        AGENT,
+        "internal",
+        &url("https://api.github.com/user"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(released.header, "authorization");
+    assert_eq!(released.header_value, format!("Basic {}", basic_base64()));
+    // The password, its base64 and `user:pass`: each one is hidden in a reply
+    assert_eq!(
+        released.secrets,
+        [
+            BASIC_PASSWORD.to_string(),
+            basic_base64(),
+            format!("{BASIC_USER}:{BASIC_PASSWORD}")
+        ]
+    );
+    // The entry shows its name and site, never its password
+    let shown = overview(&state).await.unwrap().entries.remove(0);
+    assert_eq!(shown.name.as_deref(), Some("internal"));
+    assert_eq!(shown.rules.hosts, ["api.github.com"]);
+    assert!(!format!("{shown:?}").contains(BASIC_PASSWORD));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn basic_auth_is_refused_for_another_host() {
+    let state = state_with_agent();
+    add_basic_login(&state, "internal", "api.github.com", LockLevel::Open).await;
+    for elsewhere in [
+        "https://evil.example/",
+        "https://api.github.com.evil.example/",
+        "https://x.api.github.com/",
+        "http://api.github.com/",
+        "https://api.github.com:8443/",
+        "https://user:pw@api.github.com/",
+        "https://140.82.112.6/",
+    ] {
+        let refused = release(&state, AGENT, "internal", &url(elsewhere))
+            .await
+            .unwrap_err();
+        assert!(!refused.contains(BASIC_PASSWORD), "{elsewhere}: {refused}");
+        assert!(!refused.contains(&basic_base64()), "{elsewhere}: {refused}");
+    }
+    // Another agent is refused even on the bound host
+    let other = release(
+        &state,
+        "reviewer",
+        "internal",
+        &url("https://api.github.com/"),
+    )
+    .await
+    .unwrap_err();
+    assert!(other.contains("isn't allowed"), "{other}");
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn basic_needs_a_login_with_a_username() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let add = |change: fn(&mut NewEntry)| {
+        let mut new = basic_login("internal", "api.github.com", LockLevel::Open);
+        change(&mut new);
+        add_entry(&state, new)
+    };
+    let refused = add(|n| n.username = None).await.unwrap_err();
+    assert_eq!(refused, "Type the username");
+    let refused = add(|n| n.username = Some("  ".into())).await.unwrap_err();
+    assert_eq!(refused, "Type the username");
+    let refused = add(|n| n.username = Some("a:b".into())).await.unwrap_err();
+    assert!(refused.contains("colon"), "{refused}");
+    let refused = add(|n| n.url = None).await.unwrap_err();
+    assert!(refused.contains("site"), "{refused}");
+    let refused = add(|n| n.name = None).await.unwrap_err();
+    assert!(refused.contains("name"), "{refused}");
+    // Only a login: a key goes in its header
+    let mut key = rules(&["api.github.com"], LockLevel::Open);
+    key.auth = KeyAuth::Basic;
+    let refused = add_entry(&state, new_key("a-key", VALUE, key))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("only for a login"), "{refused}");
+    assert!(entries::list(&state).await.unwrap().is_empty());
+
+    // A login kept without a username (an old row) is never released as basic
+    let box_key = state.lock_box().box_key().unwrap();
+    let sealed = vault::seal(&box_key, "login.nouser", SealedKind::Password, VALUE).unwrap();
+    state
+        .secrets()
+        .set(&keychain_entry("login.nouser"), &sealed)
+        .unwrap();
+    let no_username = migrated_row(
+        "login.nouser",
+        Some("nouser"),
+        SealedKind::Password,
+        KeyRules {
+            kind: EntryKind::Login,
+            header: None,
+            auth: KeyAuth::Basic,
+            ..rules(&["api.github.com"], LockLevel::Open)
+        },
+    );
+    state
+        .db()
+        .call(move |conn| store::insert(conn, &no_username))
+        .await
+        .unwrap();
+    let refused = release(&state, AGENT, "nouser", &url("https://api.github.com/"))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains("needs a login with a username"),
+        "{refused}"
+    );
+    assert!(!refused.contains(VALUE));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_plain_login_without_basic_is_still_never_released() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    // A name asked for on a plain login is not kept: it has no handle
+    let mut plain = plain_login(Some("api.github.com"));
+    plain.name = Some("bank".into());
+    let id = add_entry(&state, plain).await.unwrap();
+    for asked in ["bank", id.as_str()] {
+        let refused = release(&state, AGENT, asked, &url("https://api.github.com/"))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("no key of that name"), "{refused}");
+        assert!(!refused.contains("pw-bank"));
+    }
+    // Turning basic off makes a basic login unreleasable again
+    add_basic_login(&state, "internal", "api.github.com", LockLevel::Open).await;
+    let basic_id = id_of(&state, "internal").await;
+    let mut off = change_for_login(&basic_id);
+    off.name = Some("internal".into());
+    update_entry(&state, off).await.unwrap();
+    let refused = release(&state, AGENT, "internal", &url("https://api.github.com/"))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("no key of that name"), "{refused}");
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn widening_a_login_to_basic_needs_the_box_unlocked() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let id = add_entry(&state, plain_login(Some("api.github.com")))
+        .await
+        .unwrap();
+    vault::lock(&state);
+    let mut basic = change_for_login(&id);
+    basic.name = Some("internal".into());
+    basic.url = Some("https://api.github.com".into());
+    basic.rules = KeyRules {
+        agents: vec![AGENT.into()],
+        auth: KeyAuth::Basic,
+        ..KeyRules::plain(EntryKind::Login)
+    };
+    let refused = update_entry(&state, basic).await;
+    assert_eq!(refused.unwrap_err(), vault::LOCKED);
     state.shutdown();
 }

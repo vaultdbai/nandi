@@ -4,26 +4,40 @@
 //! A container gets `PIP_INDEX_URL=http://pip.nandi.internal/simple/` and
 //! `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/` ([`registry_env`]), with
 //! no credentials, and only when the registry is set (Settings › Package
-//! registries, `package_registries:` in settings.yaml). pip and npm send
-//! those plain-HTTP requests to the container's `HTTP_PROXY` (through the
-//! relay to this proxy) in absolute form, with the proxy token as
-//! `Proxy-Authorization`: pip's `requests` and npm 10's `@npmcli/agent`
-//! (`http-proxy-agent`) both send a proxy URL's user and password that way.
-//! For each request the proxy:
+//! registries, `package_registries:` in settings.yaml). The environment is
+//! fixed when the container starts: restart an agent after changing the
+//! registries. pip and npm send those plain-HTTP requests to the
+//! container's `HTTP_PROXY` (through the relay to this proxy) in absolute
+//! form, with the proxy token as `Proxy-Authorization`: pip's `requests` and
+//! npm 10's `@npmcli/agent` (`http-proxy-agent`) both send a proxy URL's
+//! user and password that way. For each request the proxy:
 //!
 //! 1. Checks the proxy token (407 without one).
-//! 2. Takes GET and HEAD only: nothing is published through it.
-//! 3. Maps the path onto the configured registry, on its own host only.
-//! 4. Releases the registry's Lock box entry through the normal release
-//!    ([`super::KeyRelease`], as `nandi:registries`): the entry's sites,
-//!    allowed agents and lock level all apply. Only `https` on 443.
-//! 5. Follows a redirect only on the registry's own host. A redirect to
-//!    another host (Artifactory sending files to a CDN) is refused with the
-//!    reason, never followed with or without the token.
-//! 6. Points the registry's absolute URLs in the reply (npm `dist.tarball`,
-//!    pip index `href`s) back at the virtual host, so the next request
-//!    comes here too, and hides the token wherever the reply echoes it.
-//!    Text replies (JSON, HTML) are read whole to do this; files stream.
+//! 2. Checks the agent opted in: the virtual host (`pip.nandi.internal`,
+//!    `npm.nandi.internal`) is a host of its own in its `network.allow`
+//!    (a `*` rule doesn't count). 403 with the reason otherwise.
+//! 3. Takes GET and HEAD only: nothing is published through it.
+//! 4. Maps the path onto the configured registry and lets through only
+//!    package paths: pip's index pages and package files, npm package
+//!    metadata and tarballs. Never a `..` or `.` segment (plain or
+//!    percent-encoded), npm's `/-/` API (tokens, whoami), or anything else
+//!    on the registry host (its own API would answer with other
+//!    credentials). `/.origin/<p>` reaches only package files.
+//! 5. Releases the registry's Lock box entry through the normal release
+//!    (`lock_box::release_for_registry`, judged as `nandi:registries`): the
+//!    entry's sites, allowed agents and lock level all apply, and an entry
+//!    that asks each time is refused at once. Only `https` on 443. The
+//!    release is kept for [`RELEASE_TTL`] per agent and registry, so one
+//!    install makes one decision record, not one per file; the egress log
+//!    still has every file. It is dropped when the box locks.
+//! 6. Follows a redirect only on the registry's own host, to a path step 4
+//!    allows. A redirect to another host (Artifactory sending files to a
+//!    CDN) is refused with the reason, never followed with or without the
+//!    token.
+//! 7. Points the registry's absolute URLs in the reply (npm `dist.tarball`,
+//!    pip index `href`s) back at the virtual host, and hides every form of
+//!    the entry (token, basic password, base64, `user:pass`) in headers and
+//!    in every reply that isn't a package file. Package files stream.
 //!
 //! Paths on the virtual host:
 //!
@@ -37,7 +51,8 @@
 //! `*.nandi.internal` must never be in `NO_PROXY`: the request would go
 //! straight to a name that doesn't resolve.
 
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -46,11 +61,11 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::Response;
 use reqwest::Url;
 
-use super::http_proxy::{client_builder, hide_key, redact_url, HOP_BY_HOP, KEY_HIDDEN};
+use super::http_proxy::{client_builder, hide_key, redact_url, HOP_BY_HOP};
 use super::{error, record, tunnel, EgressKind, EgressLogEntry, ProxyContext};
 use crate::audit;
-use crate::services::domain::lock_box::REGISTRIES_AGENT;
 use crate::services::domain::settings::{PackageRegistries, RegistryUpstream};
+use crate::services::lock_box::ReleasedKey;
 
 /// The virtual host pip reaches the company's pip index at
 pub const PIP_HOST: &str = "pip.nandi.internal";
@@ -65,8 +80,17 @@ const PIP_INDEX_MOUNT: &str = "/simple";
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// The largest JSON or HTML reply read whole (a big npm packument)
 const MAX_TEXT_BYTES: usize = 128 * 1024 * 1024;
+/// The largest other reply that isn't a package file, read whole to hide
+/// the entry in it
+const MAX_MASKED_BYTES: usize = 10 * 1024 * 1024;
 /// Redirects followed on the registry's own host
 const MAX_REDIRECTS: usize = 5;
+/// How long a release is kept for one agent and registry (one install)
+pub const RELEASE_TTL: Duration = Duration::from_secs(15 * 60);
+/// Package files: streamed, never read
+const PACKAGE_FILES: &[&str] = &[".whl", ".tar.gz", ".tgz", ".zip", ".tar.bz2"];
+/// Files pip also fetches next to a package (PEP 658 metadata)
+const PACKAGE_SIDE_FILES: &[&str] = &[".metadata"];
 /// The request headers pip and npm need upstream. Never `authorization`
 /// (the entry is the only credential) or `accept-encoding` (replies must
 /// arrive as text the proxy can read).
@@ -92,7 +116,7 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 });
 
 /// Which registry a request is for
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Registry {
     Pip,
     Npm,
@@ -153,14 +177,99 @@ pub(super) fn registry_of(request: &Request<Body>) -> Option<Registry> {
     }
 }
 
+/// Whether the agent opted in to `registry`: its virtual host is one of the
+/// agent's own `network.allow` hosts
+fn opted_in(capabilities: &super::Capabilities, registry: Registry) -> bool {
+    capabilities
+        .network
+        .allow
+        .iter()
+        .any(|rule| rule.host.eq_ignore_ascii_case(registry.host()))
+}
+
+/// `text` with each `%XX` decoded (anything else kept as it is)
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let hex = |b: u8| (b as char).to_digit(16);
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Whether a path (without its query) is free of `.` and `..` segments and
+/// backslashes, plain or percent-encoded, decoded once or twice
+fn has_no_dot_segments(path: &str) -> bool {
+    path.split('/').all(|raw| {
+        let once = percent_decode(raw);
+        let twice = percent_decode(&once);
+        [raw.to_string(), once, twice].iter().all(|segment| {
+            !segment.contains('\\') && segment.split('/').all(|part| part != "." && part != "..")
+        })
+    })
+}
+
+/// Whether a URL path ends in one of `extensions`
+fn ends_with_any(path: &str, extensions: &[&str]) -> bool {
+    let path = path.to_ascii_lowercase();
+    extensions.iter().any(|ext| path.ends_with(ext))
+}
+
+/// A package file the proxy streams without reading
+fn is_package_file(path: &str) -> bool {
+    ends_with_any(path, PACKAGE_FILES)
+}
+
+/// A file pip or npm fetches: a package, or its PEP 658 metadata
+fn is_fetched_file(path: &str) -> bool {
+    ends_with_any(path, PACKAGE_FILES) || ends_with_any(path, PACKAGE_SIDE_FILES)
+}
+
+/// One npm path segment of a package name (`left-pad`, `@scope%2fname`)
+fn npm_name(segment: &str) -> bool {
+    !segment.is_empty() && !segment.starts_with(['.', '-', '_']) && segment != "-"
+}
+
+/// What npm asks a registry for: a package's metadata (`name`,
+/// `@scope/name`, `@scope%2fname`) or its tarball (`name/-/file.tgz`,
+/// `@scope/name/-/file.tgz`). Never the `/-/` API.
+fn is_npm_package_path(rest: &str) -> bool {
+    let segments: Vec<&str> = rest.split('/').collect();
+    match segments.as_slice() {
+        [name] => npm_name(name),
+        [scope, name] => scoped(scope) && npm_name(name),
+        [name, "-", file] => npm_name(name) && !scoped(name) && is_package_file(file),
+        [scope, name, "-", file] => scoped(scope) && npm_name(name) && is_package_file(file),
+        _ => false,
+    }
+}
+
+/// Whether `text` starts a scoped npm name (`@scope`)
+fn scoped(text: &str) -> bool {
+    text.starts_with('@') && text.len() > 1
+}
+
 /// The registry's URLs as the proxy maps them: the configured URL, the
 /// folder above pip's index, and the host's root
 struct Mapping {
     registry: Registry,
     /// The configured URL, without a trailing `/`
     index: String,
+    /// Its path, without a trailing `/` (`""` at the host's root)
+    index_path: String,
     /// The folder holding pip's index (`.../simple` taken off)
     parent: String,
+    parent_path: String,
     /// `https://<host>`
     origin: String,
     host: Url,
@@ -176,8 +285,15 @@ impl Mapping {
             Some(slash) if slash >= origin.len() => index[..slash].to_string(),
             _ => origin.clone(),
         };
+        let path_of = |url: &str| {
+            Url::parse(url)
+                .map(|u| u.path().trim_end_matches('/').to_string())
+                .unwrap_or_default()
+        };
         Some(Self {
             registry,
+            index_path: path_of(&index),
+            parent_path: path_of(&parent),
             index,
             parent,
             origin,
@@ -186,24 +302,65 @@ impl Mapping {
     }
 
     /// The upstream URL for `path` (with its query) on the virtual host,
-    /// only ever on the registry's own scheme, host and port
-    fn upstream_url(&self, path: &str) -> Option<Url> {
-        if !path.starts_with('/') {
-            return None;
+    /// only on the registry's own host and only a package path; else why not
+    fn upstream_url(&self, path: &str) -> Result<Url, String> {
+        let refuse = || {
+            format!(
+                "Only {} package paths go through the {} registry",
+                self.registry.label(),
+                self.registry.label()
+            )
+        };
+        let bare = path.split(['?', '#']).next().unwrap_or_default();
+        if !path.starts_with('/') || bare.contains("//") || !has_no_dot_segments(bare) {
+            return Err(refuse());
         }
-        let target = if let Some(rest) = under(path, ORIGIN_MOUNT) {
-            format!("{}{rest}", self.origin)
+        let (target, origin) = if let Some(rest) = under(path, ORIGIN_MOUNT) {
+            (format!("{}{rest}", self.origin), true)
         } else {
-            match self.registry {
+            let target = match self.registry {
                 Registry::Npm => format!("{}{path}", self.index),
                 Registry::Pip => match under(path, PIP_INDEX_MOUNT) {
                     Some(rest) => format!("{}{rest}", self.index),
                     None => format!("{}{path}", self.parent),
                 },
-            }
+            };
+            (target, false)
         };
-        let url = Url::parse(&target).ok()?;
-        self.same_host(&url).then_some(url)
+        let url = Url::parse(&target).map_err(|_| refuse())?;
+        if !self.same_host(&url) {
+            return Err(refuse());
+        }
+        let allowed = if origin {
+            is_fetched_file(url.path())
+        } else {
+            self.allows_path(url.path())
+        };
+        if allowed {
+            Ok(url)
+        } else {
+            Err(refuse())
+        }
+    }
+
+    /// Whether an upstream path on the registry host is a package path:
+    /// npm metadata and tarballs under the registry URL; pip index pages
+    /// under the index, and package files beside it
+    fn allows_path(&self, path: &str) -> bool {
+        if !has_no_dot_segments(path) {
+            return false;
+        }
+        match self.registry {
+            Registry::Npm => path
+                .strip_prefix(&format!("{}/", self.index_path))
+                .is_some_and(is_npm_package_path),
+            Registry::Pip => {
+                path == self.index_path
+                    || path.starts_with(&format!("{}/", self.index_path))
+                    || (path.starts_with(&format!("{}/", self.parent_path))
+                        && is_fetched_file(path))
+            }
+        }
     }
 
     /// Whether `url` is on the registry's own scheme, host and port, with
@@ -259,6 +416,30 @@ fn replace_url(text: &str, from: &str, to: &str) -> String {
     out
 }
 
+/// Every form of the entry in `bytes` hidden, the longest first
+fn hide_all(mut bytes: Vec<u8>, secrets: &[&str]) -> Vec<u8> {
+    for secret in secrets {
+        bytes = hide_key(bytes, secret);
+    }
+    bytes
+}
+
+/// A release kept for one agent, registry and entry, until it expires or
+/// the box locks
+struct Kept {
+    until: Instant,
+    released: ReleasedKey,
+}
+
+/// (agent, registry, entry, registry URL) → its release
+type KeptKey = (String, Registry, String, String);
+
+static KEPT: LazyLock<Mutex<HashMap<KeptKey, Kept>>> = LazyLock::new(Mutex::default);
+
+fn kept() -> std::sync::MutexGuard<'static, HashMap<KeptKey, Kept>> {
+    KEPT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// 407: who is asking isn't known
 fn proxy_auth_required() -> Response {
     let mut response = error(
@@ -272,7 +453,7 @@ fn proxy_auth_required() -> Response {
     response
 }
 
-/// Whether a reply is text the proxy reads whole, to rewrite and mask
+/// Whether a reply is text the proxy rewrites (JSON, HTML, XML, text)
 fn is_text(headers: &HeaderMap) -> bool {
     let encoded = headers
         .get(header::CONTENT_ENCODING)
@@ -305,43 +486,18 @@ pub(super) async fn handle(
     else {
         return proxy_auth_required();
     };
-    let method = parts.method.clone();
-    if method != Method::GET && method != Method::HEAD {
-        return error(
-            StatusCode::METHOD_NOT_ALLOWED,
-            "the package registries take GET and HEAD only: nothing is published through Nandi",
-        );
-    }
-    let registries = (context.registries)();
     let label = registry.label();
-    let Some(upstream) = registry.upstream(&registries) else {
-        return error(
-            StatusCode::NOT_FOUND,
-            &format!("No {label} registry is set in Settings › Package registries"),
-        );
-    };
-    let Some(mapping) = Mapping::new(registry, upstream) else {
-        return error(
-            StatusCode::BAD_GATEWAY,
-            &format!("The {label} registry's URL in Settings isn't valid"),
-        );
-    };
+    let method = parts.method.clone();
     let path = parts
         .uri
         .path_and_query()
         .map(|p| p.as_str())
-        .unwrap_or("/");
-    let Some(url) = mapping.upstream_url(path) else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            &format!("That path isn't on the {label} registry"),
-        );
-    };
-
+        .unwrap_or("/")
+        .to_string();
     let target = format!(
-        "{method} {} [{label} registry, entry {}]",
-        redact_url(&url),
-        upstream.entry
+        "{method} http://{}{} [{label} registry]",
+        registry.host(),
+        { path.split('?').next().unwrap_or_default() }
     );
     let entry = |allowed: bool, status: Option<u16>, error: Option<String>| EgressLogEntry {
         ts: audit::now_ms() as f64,
@@ -354,19 +510,90 @@ pub(super) async fn handle(
         error,
     };
 
-    // The normal release: the entry's sites, agents and lock level
+    // The agent opted in: the virtual host is in its own network.allow
+    let capabilities = match context.capabilities(&identity) {
+        Ok(capabilities) => capabilities,
+        Err(response) => return response,
+    };
+    if !opted_in(&capabilities, registry) {
+        let message = format!(
+            "This agent doesn't use the {label} registry: add {} to its network.allow",
+            registry.host()
+        );
+        record(entry(false, Some(403), Some(message.clone()))).await;
+        return error(StatusCode::FORBIDDEN, &message);
+    }
+    if method != Method::GET && method != Method::HEAD {
+        let message =
+            "the package registries take GET and HEAD only: nothing is published through Nandi";
+        record(entry(false, Some(405), Some(message.to_string()))).await;
+        return error(StatusCode::METHOD_NOT_ALLOWED, message);
+    }
+    let registries = (context.registries)();
+    let Some(upstream) = registry.upstream(&registries) else {
+        return error(
+            StatusCode::NOT_FOUND,
+            &format!("No {label} registry is set in Settings › Package registries"),
+        );
+    };
+    let Some(mapping) = Mapping::new(registry, upstream) else {
+        return error(
+            StatusCode::BAD_GATEWAY,
+            &format!("The {label} registry's URL in Settings isn't valid"),
+        );
+    };
+    let url = match mapping.upstream_url(&path) {
+        Ok(url) => url,
+        Err(message) => {
+            record(entry(false, Some(400), Some(message.clone()))).await;
+            return error(StatusCode::BAD_REQUEST, &message);
+        }
+    };
+
+    // The normal release, kept for this agent and registry for a while
     let Some(keys) = &context.keys else {
         let message = "this proxy has no Lock box".to_string();
         record(entry(false, Some(403), Some(message.clone()))).await;
         return error(StatusCode::FORBIDDEN, &message);
     };
-    let released = match keys.release(REGISTRIES_AGENT, &upstream.entry, &url).await {
-        Ok(released) => released,
-        Err(message) => {
-            let message = format!("The {label} registry's token wasn't added: {message}");
-            record(entry(false, Some(403), Some(message.clone()))).await;
-            return error(StatusCode::FORBIDDEN, &message);
+    let kept_key: KeptKey = (
+        identity.clone(),
+        registry,
+        upstream.entry.clone(),
+        mapping.index.clone(),
+    );
+    let reused = {
+        let mut kept = kept();
+        kept.retain(|_, k| k.until > Instant::now());
+        if keys.box_open() {
+            kept.get(&kept_key).map(|k| k.released.clone())
+        } else {
+            kept.clear();
+            None
         }
+    };
+    let released = match reused {
+        Some(released) => released,
+        None => match keys
+            .release_for_registry(&identity, &upstream.entry, &url)
+            .await
+        {
+            Ok(released) => {
+                kept().insert(
+                    kept_key,
+                    Kept {
+                        until: Instant::now() + RELEASE_TTL,
+                        released: released.clone(),
+                    },
+                );
+                released
+            }
+            Err(message) => {
+                let message = format!("The {label} registry's token wasn't added: {message}");
+                record(entry(false, Some(403), Some(message.clone()))).await;
+                return error(StatusCode::FORBIDDEN, &message);
+            }
+        },
     };
     let Ok(mut auth) = HeaderValue::from_str(&released.header_value) else {
         return error(
@@ -376,6 +603,13 @@ pub(super) async fn handle(
     };
     // Kept out of any debug output of the request
     auth.set_sensitive(true);
+    let mut secrets: Vec<&str> = released
+        .secrets
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
 
     let mut current = url.clone();
     let mut redirects = 0;
@@ -404,11 +638,19 @@ pub(super) async fn handle(
         let Some(location) = location.filter(|_| response.status().is_redirection()) else {
             break response;
         };
+        let home = url.host_str().unwrap_or_default();
         if !mapping.same_host(&location) {
             let elsewhere = location.host_str().unwrap_or("another site");
-            let home = url.host_str().unwrap_or_default();
             let message = format!(
                 "The {label} registry sent this download to {elsewhere}, another site. Nandi adds the registry's token only at {home} and doesn't follow it elsewhere. Ask the registry's admin to serve files from {home} itself (in Artifactory: turn off redirects to cloud storage)"
+            );
+            record(entry(false, Some(502), Some(message.clone()))).await;
+            return error(StatusCode::BAD_GATEWAY, &message);
+        }
+        if !mapping.allows_path(location.path()) {
+            let message = format!(
+                "The {label} registry redirected to {}, which isn't a package path",
+                redact_url(&location)
             );
             record(entry(false, Some(502), Some(message.clone()))).await;
             return error(StatusCode::BAD_GATEWAY, &message);
@@ -424,8 +666,9 @@ pub(super) async fn handle(
     };
 
     let status = response.status().as_u16();
-    let secret = released.secret.as_str();
-    let text = method != Method::HEAD && is_text(response.headers());
+    let text = is_text(response.headers());
+    // A package file streams as it comes; anything else is read and masked
+    let package = !text && is_package_file(current.path());
     let mut reply = Response::builder().status(status);
     for (name, value) in response.headers() {
         if HOP_BY_HOP.contains(&name.as_str()) {
@@ -434,32 +677,37 @@ pub(super) async fn handle(
         let Ok(value) = value.to_str() else {
             continue;
         };
-        let mut value = mapping.rewrite(value);
-        if !secret.is_empty() {
-            value = value.replace(secret, KEY_HIDDEN);
-        }
-        if let Ok(value) = HeaderValue::from_str(&value) {
+        let value = hide_all(mapping.rewrite(value).into_bytes(), &secrets);
+        if let Ok(value) = HeaderValue::from_bytes(&value) {
             reply = reply.header(name, value);
         }
     }
     let body = if method == Method::HEAD {
         Body::empty()
-    } else if text {
-        let bytes = match read_limited(response).await {
+    } else if package {
+        Body::from_stream(response.bytes_stream())
+    } else {
+        let limit = if text {
+            MAX_TEXT_BYTES
+        } else {
+            MAX_MASKED_BYTES
+        };
+        let bytes = match read_limited(response, limit).await {
             Ok(bytes) => bytes,
             Err(message) => {
                 record(entry(true, Some(status), Some(message.clone()))).await;
                 return error(StatusCode::BAD_GATEWAY, &message);
             }
         };
-        let bytes = match String::from_utf8(bytes) {
-            Ok(text) => mapping.rewrite(&text).into_bytes(),
-            Err(e) => e.into_bytes(),
+        let bytes = if text {
+            match String::from_utf8(bytes) {
+                Ok(text) => mapping.rewrite(&text).into_bytes(),
+                Err(e) => e.into_bytes(),
+            }
+        } else {
+            bytes
         };
-        Body::from(hide_key(bytes, secret))
-    } else {
-        // A package file: streamed as it comes
-        Body::from_stream(response.bytes_stream())
+        Body::from(hide_all(bytes, &secrets))
     };
     record(entry(true, Some(status), None)).await;
     reply.body(body).unwrap_or_else(|_| {
@@ -470,17 +718,17 @@ pub(super) async fn handle(
     })
 }
 
-async fn read_limited(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
+async fn read_limited(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
         .map_err(|e| e.without_url().to_string())?
     {
-        if bytes.len() + chunk.len() > MAX_TEXT_BYTES {
+        if bytes.len() + chunk.len() > limit {
             return Err(format!(
-                "the registry's reply is larger than {} MB",
-                MAX_TEXT_BYTES / 1024 / 1024
+                "the registry's reply is larger than {} MB and isn't a package file",
+                limit / 1024 / 1024
             ));
         }
         bytes.extend_from_slice(&chunk);
@@ -490,15 +738,16 @@ async fn read_limited(mut response: reqwest::Response) -> Result<Vec<u8>, String
 
 #[cfg(test)]
 mod tests {
+    use super::super::http_proxy::KEY_HIDDEN;
     use super::super::tests::{allow_hosts, context_with_keys};
     use super::*;
     use crate::runtime::ProxyTokens;
+    use crate::services::domain::lock_box::REGISTRIES_AGENT;
     use crate::services::egress::KeyRelease;
-    use crate::services::lock_box::ReleasedKey;
     use axum::response::IntoResponse;
     use axum::routing::any;
     use axum::Router;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     const TOKEN: &str = "reg-token-5f0c9a1e77";
     const ENTRY: &str = "artifactory";
@@ -518,7 +767,7 @@ mod tests {
             Ok(ReleasedKey {
                 header: "authorization".into(),
                 header_value: format!("Bearer {TOKEN}"),
-                secret: TOKEN.into(),
+                secrets: vec![TOKEN.into()],
             })
         }
     }
@@ -555,7 +804,8 @@ mod tests {
     }
 
     /// A registry that wants `Bearer TOKEN`: an npm packument, a tarball,
-    /// a pip index page, an echo of what it got, and redirects
+    /// a pip index page, an echo of what it got, redirects, and an API
+    /// that answers with other credentials
     async fn start_registry(elsewhere: u16) -> (u16, Seen) {
         let seen: Seen = Arc::default();
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -604,9 +854,18 @@ mod tests {
                             format!("{{\"youSent\":\"Bearer {TOKEN}\"}}"),
                         )
                             .into_response(),
+                        // An error body that claims to be a file
+                        "/npm/echo-bytes" => {
+                            (bytes, format!("denied for Bearer {TOKEN}")).into_response()
+                        }
                         "/npm/same-host" => (
                             StatusCode::FOUND,
                             [(header::LOCATION, "/npm/left-pad/-/left-pad-1.0.0.tgz")],
+                        )
+                            .into_response(),
+                        "/npm/to-api" => (
+                            StatusCode::FOUND,
+                            [(header::LOCATION, "/api/security/apiKey")],
                         )
                             .into_response(),
                         "/npm/to-cdn" => (
@@ -629,6 +888,9 @@ mod tests {
                         "/pip/packages/requests-2.0.whl" | "/files/requests-2.1.whl" => {
                             (bytes, vec![0x50u8, 0x4b]).into_response()
                         }
+                        "/api/security/apiKey" | "/npm/-/npm/v1/tokens" | "/npm/-/whoami" => {
+                            (json, "{\"apiKey\":\"other-credential\"}").into_response()
+                        }
                         _ => StatusCode::NOT_FOUND.into_response(),
                     }
                 }
@@ -644,10 +906,12 @@ mod tests {
         releases: Arc<Registries>,
     }
 
-    /// The real proxy server with the registries at `registry`
-    async fn start_proxy(registry: u16) -> Proxy {
+    /// The real proxy server with the registries at `registry`, for an
+    /// agent whose network.allow names `hosts`
+    async fn start_proxy_for(registry: u16, hosts: &[&str]) -> Proxy {
         let tokens = ProxyTokens::default();
-        let token = tokens.issue("writer");
+        // Each test its own agent, so no test reuses another's release
+        let token = tokens.issue(&format!("writer-{}", uuid::Uuid::new_v4()));
         let releases = Arc::new(Registries::default());
         let configured = PackageRegistries {
             docker: None,
@@ -662,8 +926,7 @@ mod tests {
         };
         let context = ProxyContext {
             registries: Arc::new(move || configured.clone()),
-            // The agent may reach nothing itself: the registry is the proxy's
-            ..context_with_keys(tokens, allow_hosts(&[]), releases.clone())
+            ..context_with_keys(tokens, allow_hosts(hosts), releases.clone())
         };
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -675,6 +938,11 @@ mod tests {
             token,
             releases,
         }
+    }
+
+    /// An agent that opted in to both registries
+    async fn start_proxy(registry: u16) -> Proxy {
+        start_proxy_for(registry, &[PIP_HOST, NPM_HOST]).await
     }
 
     impl Proxy {
@@ -725,17 +993,18 @@ mod tests {
             "released through the Lock box, as nandi:registries"
         );
 
-        // A path that looks like another host stays on the registry's
+        // A path that looks like another host is refused, never sent
         let response = proxy
             .get(&format!(
                 "http://npm.nandi.internal//127.0.0.1:{elsewhere}/x"
             ))
             .await;
-        assert_eq!(response.status(), 404);
+        assert_eq!(response.status(), 400);
         assert!(
             stolen.lock().unwrap().is_empty(),
             "the other host got nothing"
         );
+        assert_eq!(seen.lock().unwrap().len(), 1, "nor did the registry");
     }
 
     #[tokio::test]
@@ -842,7 +1111,18 @@ mod tests {
         assert_eq!(response.status(), 200);
         let headers = format!("{:?}", response.headers());
         let body = response.text().await.unwrap();
-        assert!(!headers.contains(TOKEN), "{headers}");
+        assert!(!headers.contains(TOKEN), "a reply header: {headers}");
+        assert!(headers.contains(KEY_HIDDEN), "{headers}");
+        assert!(!body.contains(TOKEN), "{body}");
+        assert!(body.contains(KEY_HIDDEN), "{body}");
+
+        // Not a package file, whatever its content type says: masked too
+        let body = proxy
+            .get("http://npm.nandi.internal/echo-bytes")
+            .await
+            .text()
+            .await
+            .unwrap();
         assert!(!body.contains(TOKEN), "{body}");
         assert!(body.contains(KEY_HIDDEN), "{body}");
     }
@@ -906,6 +1186,15 @@ mod tests {
         assert!(message.contains("another site"), "{message}");
         assert!(stolen.lock().unwrap().is_empty(), "the CDN got nothing");
 
+        // On the registry's own host, but not to a package path: refused
+        let response = proxy.get("http://npm.nandi.internal/to-api").await;
+        assert_eq!(response.status(), 502);
+        assert!(!seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.contains("/api/security")));
+
         // On the registry's own host, followed with the token
         let response = proxy.get("http://npm.nandi.internal/same-host").await;
         assert_eq!(response.status(), 200);
@@ -918,6 +1207,66 @@ mod tests {
         assert!(seen.contains(&format!(
             "GET /npm/left-pad/-/left-pad-1.0.0.tgz Bearer {TOKEN}"
         )));
+    }
+
+    #[tokio::test]
+    async fn the_registry_api_and_dot_segments_are_never_reached() {
+        let (registry, seen) = start_registry(1).await;
+        let proxy = start_proxy(registry).await;
+        for url in [
+            "http://pip.nandi.internal/simple/../../../api/security/apiKey",
+            "http://pip.nandi.internal/simple/%2e%2e/%2E%2E/api/security/apiKey",
+            "http://pip.nandi.internal/%252e%252e/api/security/apiKey",
+            "http://pip.nandi.internal/.origin/api/security/apiKey",
+            "http://pip.nandi.internal/api/security/apiKey",
+            "http://npm.nandi.internal/-/npm/v1/tokens",
+            "http://npm.nandi.internal/-/whoami",
+            "http://npm.nandi.internal/left-pad/../-/whoami",
+        ] {
+            let response = proxy.get(url).await;
+            assert_eq!(response.status(), 400, "{url}");
+            let body = response.text().await.unwrap();
+            assert!(!body.contains("other-credential"), "{url}: {body}");
+        }
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "the registry got nothing: {:?}",
+            seen.lock().unwrap()
+        );
+        assert!(proxy.releases().is_empty(), "nothing was released");
+    }
+
+    #[tokio::test]
+    async fn an_agent_must_opt_in_to_a_registry() {
+        let (registry, seen) = start_registry(1).await;
+        // Its own network.allow has npm only; a `*` rule isn't an opt-in
+        let proxy = start_proxy_for(registry, &[NPM_HOST, "*"]).await;
+        let response = proxy
+            .get("http://pip.nandi.internal/simple/requests/")
+            .await;
+        assert_eq!(response.status(), 403);
+        let message = response.text().await.unwrap();
+        assert!(message.contains("pip.nandi.internal"), "{message}");
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(proxy.releases().is_empty());
+        let response = proxy.get("http://npm.nandi.internal/left-pad").await;
+        assert_eq!(response.status(), 200);
+    }
+
+    #[tokio::test]
+    async fn one_release_serves_a_whole_install() {
+        let (registry, seen) = start_registry(1).await;
+        let proxy = start_proxy(registry).await;
+        for _ in 0..3 {
+            for url in [
+                "http://npm.nandi.internal/left-pad",
+                "http://npm.nandi.internal/left-pad/-/left-pad-1.0.0.tgz",
+            ] {
+                assert_eq!(proxy.get(url).await.status(), 200, "{url}");
+            }
+        }
+        assert_eq!(seen.lock().unwrap().len(), 6, "every file was fetched");
+        assert_eq!(proxy.releases().len(), 1, "one release, one record");
     }
 
     #[test]
@@ -969,16 +1318,23 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rewriting_maps_each_url_once_and_only_whole_urls() {
-        let mapping = Mapping::new(
-            Registry::Pip,
+    fn mapping(registry: Registry, url: &str) -> Mapping {
+        Mapping::new(
+            registry,
             &RegistryUpstream {
-                url: "https://reg.example.com/api/pypi/repo/simple/".into(),
+                url: url.into(),
                 entry: ENTRY.into(),
             },
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn rewriting_maps_each_url_once_and_only_whole_urls() {
+        let mapping = mapping(
+            Registry::Pip,
+            "https://reg.example.com/api/pypi/repo/simple/",
+        );
         let text = "https://reg.example.com/api/pypi/repo/simple/x/ \
                     https://reg.example.com/api/pypi/repo/packages/y.whl \
                     https://reg.example.com/other/z.whl \
@@ -990,25 +1346,73 @@ mod tests {
              http://pip.nandi.internal/.origin/other/z.whl \
              https://reg.example.com.evil.net/w"
         );
-        assert_eq!(
-            mapping.upstream_url("/simple/x/").unwrap().as_str(),
-            "https://reg.example.com/api/pypi/repo/simple/x/"
+    }
+
+    #[test]
+    fn only_package_paths_map_onto_the_registry() {
+        let pip = mapping(
+            Registry::Pip,
+            "https://reg.example.com/api/pypi/repo/simple/",
         );
-        assert_eq!(
-            mapping.upstream_url("/packages/y.whl").unwrap().as_str(),
-            "https://reg.example.com/api/pypi/repo/packages/y.whl"
-        );
-        assert_eq!(
-            mapping
-                .upstream_url("/.origin/other/z.whl")
-                .unwrap()
-                .as_str(),
-            "https://reg.example.com/other/z.whl"
-        );
-        assert!(mapping.upstream_url("@evil.net/x").is_none());
-        assert_eq!(
-            mapping.upstream_url("//evil.net/x").unwrap().host_str(),
-            Some("reg.example.com")
-        );
+        for (path, upstream) in [
+            ("/simple/", "https://reg.example.com/api/pypi/repo/simple/"),
+            (
+                "/simple/x/",
+                "https://reg.example.com/api/pypi/repo/simple/x/",
+            ),
+            (
+                "/packages/y-1.0.whl",
+                "https://reg.example.com/api/pypi/repo/packages/y-1.0.whl",
+            ),
+            (
+                "/packages/y-1.0.whl.metadata",
+                "https://reg.example.com/api/pypi/repo/packages/y-1.0.whl.metadata",
+            ),
+            (
+                "/.origin/other/z.tar.gz",
+                "https://reg.example.com/other/z.tar.gz",
+            ),
+        ] {
+            assert_eq!(pip.upstream_url(path).unwrap().as_str(), upstream, "{path}");
+        }
+        for path in [
+            "/simple/../../x",
+            "/simple/./x/",
+            "/%2e%2e/api/x.whl",
+            "/simple/%2E%2E/%2e%2e/api",
+            "/simple/%252e%252e/api",
+            "/simple/..%5c..%5capi",
+            "/.origin/api/security/apiKey",
+            "/.origin/../api/x.whl",
+            "/api/security/encryptedPassword",
+            "//evil.net/x.whl",
+            "@evil.net/x",
+        ] {
+            assert!(pip.upstream_url(path).is_err(), "{path}");
+        }
+
+        let npm = mapping(Registry::Npm, "https://reg.example.com/api/npm/npm/");
+        for path in [
+            "/left-pad",
+            "/@scope%2fpkg",
+            "/@scope/pkg",
+            "/left-pad/-/left-pad-1.0.0.tgz",
+            "/@scope/pkg/-/pkg-1.0.0.tgz",
+        ] {
+            assert!(npm.upstream_url(path).is_ok(), "{path}");
+        }
+        for path in [
+            "/-/npm/v1/tokens",
+            "/-/whoami",
+            "/-/v1/search?text=x",
+            "/left-pad/../-/whoami",
+            "/auth/@scope",
+            "/left-pad/1.0.0",
+            "/left-pad/-/notes.txt",
+            "/.origin/api/npm/auth",
+            "/",
+        ] {
+            assert!(npm.upstream_url(path).is_err(), "{path}");
+        }
     }
 }

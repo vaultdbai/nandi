@@ -111,15 +111,19 @@ export function changed(
 }
 
 /**
- * The entries a registry may name: API keys and tokens with a name. Those
- * that list `nandi:registries` come first; the server checks the rest
- * (sites, header, lock level) when the form is saved.
+ * The entries a registry may name: API keys, tokens and logins set up for
+ * HTTP basic (an Artifactory user and token), with a name. Those that list
+ * `nandi:registries` come first; the server checks the rest (sites, header,
+ * lock level) when the form is saved.
  */
 export function entryChoices(entries: EntryView[]) {
   return entries
     .filter(
       (e): e is EntryView & { name: string } =>
-        (e.kind === 'apiKey' || e.kind === 'token') && e.name !== null
+        (e.kind === 'apiKey' ||
+          e.kind === 'token' ||
+          (e.kind === 'login' && e.rules.auth === 'basic')) &&
+        e.name !== null
     )
     .map(e => ({
       name: e.name,

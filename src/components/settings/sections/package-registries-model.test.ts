@@ -72,20 +72,23 @@ describe('package registries form', () => {
     const entry = (
       name: string | null,
       kind: EntryView['kind'],
-      agents: string[]
+      agents: string[],
+      auth = 'header'
     ) =>
       ({
         name,
         kind,
-        rules: { kind, hosts: [], agents },
+        rules: { kind, hosts: [], agents, auth },
       }) as unknown as EntryView
     const choices = entryChoices([
       entry('zeta', 'token', [REGISTRIES_AGENT]),
       entry('alpha', 'apiKey', ['writer']),
       entry('login', 'login', [REGISTRIES_AGENT]),
+      entry('basic', 'login', [REGISTRIES_AGENT], 'basic'),
       entry(null, 'token', [REGISTRIES_AGENT]),
     ])
     expect(choices).toEqual([
+      { name: 'basic', forRegistries: true },
       { name: 'zeta', forRegistries: true },
       { name: 'alpha', forRegistries: false },
     ])

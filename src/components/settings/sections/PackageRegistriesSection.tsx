@@ -118,6 +118,9 @@ function RegistriesForm({ saved }: { saved: PackageRegistries }) {
           {t('registries.openLockBox')}
         </Button>
       </p>
+      <p className="text-xs text-muted-foreground">
+        {t('registries.agentsNote')}
+      </p>
       <div className="flex justify-end">
         <Button
           size="sm"

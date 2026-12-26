@@ -95,7 +95,7 @@ pub enum KeyAuth {
     /// The value goes in the rule's header (the default)
     #[default]
     Header,
-    /// A Login's username and password as HTTP basic (not released yet)
+    /// A Login's username and password as HTTP basic, in `Authorization`
     Basic,
 }
 
@@ -214,7 +214,7 @@ pub struct KeyRules {
     /// Where the egress proxy puts it; `None`: the proxy never adds it
     #[serde(default)]
     pub header: Option<KeyHeader>,
-    /// How it goes on a request. Only `header` is released for now.
+    /// How it goes on a request: in its header, or (a Login only) as HTTP basic
     #[serde(default)]
     pub auth: KeyAuth,
 }
@@ -266,10 +266,23 @@ impl KeyRules {
                 "An unlock lasts from 1 to {MAX_UNLOCK_MINUTES} minutes"
             ));
         }
-        if self.auth != KeyAuth::Header {
-            return Err("HTTP basic isn't available yet: a key goes in a header".to_string());
-        }
-        let header = self.header.map(KeyHeader::validated).transpose()?;
+        let header = match self.auth {
+            KeyAuth::Header => self.header.map(KeyHeader::validated).transpose()?,
+            // HTTP basic is a login's own username and password, always in
+            // `Authorization`, bound to the one https site the login is for
+            KeyAuth::Basic => {
+                if self.kind != EntryKind::Login {
+                    return Err("HTTP basic is only for a login".to_string());
+                }
+                if hosts.len() != 1 || hosts[0].starts_with("*.") {
+                    return Err(
+                        "HTTP basic needs the one https site of the login: type its address"
+                            .to_string(),
+                    );
+                }
+                None
+            }
+        };
         Ok(Self {
             hosts,
             agents,
@@ -467,15 +480,29 @@ mod tests {
     }
 
     #[test]
-    fn rules_default_to_header_auth_and_refuse_basic_for_now() {
+    fn rules_default_to_header_auth_and_basic_is_for_a_login_on_one_site() {
         let json = r#"{"kind":"token","hosts":[],"agents":[]}"#;
         let parsed: KeyRules = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.auth, KeyAuth::Header);
-        let basic = KeyRules {
+        // A key goes in a header: basic is refused for it
+        let basic_key = KeyRules {
             auth: KeyAuth::Basic,
             ..rules(&["api.github.com"])
         };
-        assert!(basic.validated().is_err());
+        assert!(basic_key.validated().is_err());
+        let basic_login = |hosts: &[&str]| KeyRules {
+            kind: EntryKind::Login,
+            auth: KeyAuth::Basic,
+            header: None,
+            ..rules(hosts)
+        };
+        let kept = basic_login(&["API.github.com"]).validated().unwrap();
+        assert_eq!(kept.hosts, ["api.github.com"]);
+        assert!(kept.header.is_none());
+        let refused: [&[&str]; 3] = [&[], &["*.example.com"], &["a.example.com", "b.example.com"]];
+        for bad in refused {
+            assert!(basic_login(bad).validated().is_err(), "{bad:?}");
+        }
     }
 
     /// A URL the parser refuses never reaches a key

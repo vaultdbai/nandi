@@ -493,7 +493,7 @@ pub struct PackageRegistries {
 pub struct RegistryUpstream {
     /// `https://` on the default port, no user name, query or fragment
     pub url: String,
-    /// The Lock box entry (an API key or a token), by name
+    /// The Lock box entry (an API key, a token or an HTTP basic login), by name
     pub entry: String,
 }
 

@@ -105,6 +105,31 @@ describe('the entry form', () => {
     ).toHaveLength(2)
   })
 
+  it('reveals the name, agents and lock level of a login only for HTTP basic', async () => {
+    const user = userEvent.setup()
+    render(<Form />)
+    const toggle = screen.getByLabelText('Use for HTTP basic auth by agents')
+    expect(toggle).not.toBeChecked()
+    expect(labels('Name', 'Lock')).toEqual([false, false])
+    expect(screen.queryByLabelText('Writer')).not.toBeInTheDocument()
+
+    await user.click(toggle)
+    expect(labels('Name', 'Lock', 'Writer')).toEqual([true, true, true])
+    // The site is the login's own address: no separate sites field
+    expect(labels('Website')).toEqual([true])
+    expect(labels('Sites')).toEqual([false])
+
+    await user.click(toggle)
+    expect(labels('Name', 'Lock', 'Writer')).toEqual([false, false, false])
+  })
+
+  it('offers no HTTP basic toggle for other kinds', () => {
+    render(<Form initial={emptyDraft('token')} />)
+    expect(
+      screen.queryByLabelText('Use for HTTP basic auth by agents')
+    ).not.toBeInTheDocument()
+  })
+
   it('shows a custom header only when asked for', async () => {
     const user = userEvent.setup()
     render(<Form initial={emptyDraft('token')} />)

@@ -9836,7 +9836,7 @@ export type RegistryUpstream = {
  */
 url: string;
 /**
- * The Lock box entry (an API key or a token), by name
+ * The Lock box entry (an API key, a token or an HTTP basic login), by name
  */
 entry: string }
 /**

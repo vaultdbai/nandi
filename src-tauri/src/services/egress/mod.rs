@@ -524,6 +524,30 @@ pub trait KeyRelease: Send + Sync {
         key: &str,
         url: &reqwest::Url,
     ) -> Result<crate::services::lock_box::ReleasedKey, String>;
+
+    /// The release for a package registry (`registry_proxy`): judged as
+    /// `nandi:registries`, recorded for `requester`. An entry that asks
+    /// each time is refused at once.
+    async fn release_for_registry(
+        &self,
+        requester: &str,
+        key: &str,
+        url: &reqwest::Url,
+    ) -> Result<crate::services::lock_box::ReleasedKey, String> {
+        let _ = requester;
+        self.release(
+            crate::services::domain::lock_box::REGISTRIES_AGENT,
+            key,
+            url,
+        )
+        .await
+    }
+
+    /// Whether the box is still open, so a release kept for a while
+    /// (`registry_proxy`) is dropped as soon as the person locks it
+    fn box_open(&self) -> bool {
+        true
+    }
 }
 
 /// Who hears about a tunnel the rules refused, so an agent's browser can
