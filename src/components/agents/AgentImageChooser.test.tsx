@@ -48,21 +48,21 @@ describe('AgentImageChooser: an unfinished choice', () => {
     const user = userEvent.setup()
     const { onIncompleteChange } = setup()
     await user.click(screen.getByRole('radio', { name: /on this computer/ }))
-    expect(onIncompleteChange).toHaveBeenLastCalledWith(true)
+    expect(onIncompleteChange).toHaveBeenLastCalledWith(true, 'local')
     await user.click(screen.getByRole('radio', { name: /^Nandi's image/ }))
-    expect(onIncompleteChange).toHaveBeenLastCalledWith(false)
+    expect(onIncompleteChange).toHaveBeenLastCalledWith(false, 'default')
   })
 
   it('says a typed image is unfinished until Use this image', async () => {
     const user = userEvent.setup()
     const { onChange, onIncompleteChange } = setup()
     await user.click(screen.getByRole('radio', { name: /Your own image/ }))
-    expect(onIncompleteChange).toHaveBeenLastCalledWith(true)
+    expect(onIncompleteChange).toHaveBeenLastCalledWith(true, 'own')
     await user.type(
       screen.getByRole('textbox', { name: /Your own image/ }),
       'corp/other:1'
     )
-    expect(onIncompleteChange).toHaveBeenLastCalledWith(true)
+    expect(onIncompleteChange).toHaveBeenLastCalledWith(true, 'own')
     expect(onChange).not.toHaveBeenCalled()
   })
 })
