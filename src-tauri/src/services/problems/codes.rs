@@ -103,4 +103,6 @@ pub enum RetryAction {
     AgentNetwork,
     /// The network the model gateway runs on
     HarnessNetwork,
+    /// The headless browser pilot's image download
+    InstallHeadlessBrowser,
 }

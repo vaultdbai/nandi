@@ -266,5 +266,12 @@ pub async fn retry(state: &AppState, id: &str) -> Result<(), String> {
         RetryAction::BuildImage { image } => crate::services::images::start_build(state, image),
         RetryAction::AgentNetwork => crate::services::egress::relay::ensure_agent_network().await,
         RetryAction::HarnessNetwork => crate::services::harness::gateway::ensure_network().await,
+        RetryAction::InstallHeadlessBrowser => {
+            crate::services::pilots::install_pilot(
+                state,
+                crate::services::pilots::browser::HEADLESS,
+            )
+            .await
+        }
     }
 }

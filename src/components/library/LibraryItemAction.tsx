@@ -236,7 +236,11 @@ function PilotButton({
   pill: LibraryItem['pill']
 }) {
   const { t } = useTranslation()
-  const action = usePilotAction()
+  const action = usePilotAction((error, { action: failed }) =>
+    toast.error(t(`pilots.error.${failed}`, { name }), {
+      description: error.message,
+    })
+  )
   // "Problem" is a running pilot that failed its health check
   const next =
     pill === null
@@ -249,18 +253,7 @@ function PilotButton({
       size="sm"
       variant={next === 'stop' ? 'outline' : 'default'}
       disabled={action.isPending}
-      onClick={() =>
-        action.mutate(
-          { pilotId, action: next },
-          {
-            onError: error =>
-              toast.error(t(`pilots.error.${next}`, { name }), {
-                description:
-                  error instanceof Error ? error.message : String(error),
-              }),
-          }
-        )
-      }
+      onClick={() => action.mutate({ pilotId, action: next })}
     >
       {action.isPending && <Spinner />}
       {t(`library.action.${next}`)}

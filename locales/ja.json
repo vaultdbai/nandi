@@ -1573,6 +1573,8 @@
   "pilots.error.install": "{{name}} をインストールできませんでした",
   "pilots.error.start": "{{name}} を開始できませんでした",
   "pilots.error.stop": "{{name}} を停止できませんでした",
+  "pilots.log.toggle": "インストールの出力を表示",
+  "pilots.log.label": "インストールの出力",
   "pilots.grant.pickAgent": "エージェントを選択",
   "pilots.grant.agent": "{{name}} を許可するエージェント",
   "pilots.grant.allow": "許可…",

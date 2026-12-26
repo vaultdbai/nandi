@@ -1573,6 +1573,8 @@
   "pilots.error.install": "No se pudo instalar {{name}}",
   "pilots.error.start": "No se pudo iniciar {{name}}",
   "pilots.error.stop": "No se pudo detener {{name}}",
+  "pilots.log.toggle": "Mostrar la salida de la instalación",
+  "pilots.log.label": "Salida de la instalación",
   "pilots.grant.pickAgent": "Elige un agente",
   "pilots.grant.agent": "Agente para el que permitir {{name}}",
   "pilots.grant.allow": "Permitir…",
