@@ -51,7 +51,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
-use super::capabilities::{aws_action_kind, AwsActionKind};
+use super::capabilities::{aws_action_kind, AwsActionKind, Capabilities};
 use super::credentials::{
     AgentSession, AwsIdentity, SignInKeys, EXPIRED_MESSAGE, NEEDS_ROLE_MESSAGE,
 };
@@ -184,8 +184,9 @@ static SERVICES: [AwsService; 6] = [
 /// Services that hand out identities, keys or credentials: never proxied
 const REFUSED_SERVICES: [&str; 3] = ["sts", "iam", "kms"];
 
-/// `(service, POST path, action)` for REST-JSON services
-const REST_JSON_ROUTES: [(&str, &str, &str); 9] = [
+/// `(service, POST path, action)` for REST-JSON services. Batch's tags
+/// (`/v1/tags/{arn}`) are read in [`rest_json_call`].
+const REST_JSON_ROUTES: &[(&str, &str, &str)] = &[
     ("batch", "/v1/describejobs", "DescribeJobs"),
     ("batch", "/v1/describejobqueues", "DescribeJobQueues"),
     (
@@ -198,6 +199,12 @@ const REST_JSON_ROUTES: [(&str, &str, &str); 9] = [
         "/v1/describecomputeenvironments",
         "DescribeComputeEnvironments",
     ),
+    (
+        "batch",
+        "/v1/describeschedulingpolicies",
+        "DescribeSchedulingPolicies",
+    ),
+    ("batch", "/v1/getjobqueuesnapshot", "GetJobQueueSnapshot"),
     ("batch", "/v1/listjobs", "ListJobs"),
     (
         "batch",
@@ -207,6 +214,75 @@ const REST_JSON_ROUTES: [(&str, &str, &str); 9] = [
     ("batch", "/v1/submitjob", "SubmitJob"),
     ("batch", "/v1/terminatejob", "TerminateJob"),
     ("batch", "/v1/canceljob", "CancelJob"),
+    (
+        "batch",
+        "/v1/registerjobdefinition",
+        "RegisterJobDefinition",
+    ),
+    (
+        "batch",
+        "/v1/deregisterjobdefinition",
+        "DeregisterJobDefinition",
+    ),
+    ("batch", "/v1/createjobqueue", "CreateJobQueue"),
+    ("batch", "/v1/updatejobqueue", "UpdateJobQueue"),
+    ("batch", "/v1/deletejobqueue", "DeleteJobQueue"),
+    (
+        "batch",
+        "/v1/createcomputeenvironment",
+        "CreateComputeEnvironment",
+    ),
+    (
+        "batch",
+        "/v1/updatecomputeenvironment",
+        "UpdateComputeEnvironment",
+    ),
+    (
+        "batch",
+        "/v1/deletecomputeenvironment",
+        "DeleteComputeEnvironment",
+    ),
+    (
+        "batch",
+        "/v1/createschedulingpolicy",
+        "CreateSchedulingPolicy",
+    ),
+    (
+        "batch",
+        "/v1/updateschedulingpolicy",
+        "UpdateSchedulingPolicy",
+    ),
+    (
+        "batch",
+        "/v1/deleteschedulingpolicy",
+        "DeleteSchedulingPolicy",
+    ),
+];
+
+/// JSON body keys that name a resource, per service: `(key, ARN resource
+/// prefix)`. Keys are matched in any case; a list names one resource per
+/// item.
+const JSON_RESOURCE_KEYS: &[(&str, &str, &str)] = &[
+    ("batch", "jobqueue", "job-queue/"),
+    ("batch", "jobqueues", "job-queue/"),
+    ("batch", "jobid", "job/"),
+    ("batch", "jobs", "job/"),
+    ("logs", "loggroupname", "log-group:"),
+    ("logs", "loggroupidentifier", "log-group:"),
+    ("logs", "loggroupnames", "log-group:"),
+    ("logs", "loggroupidentifiers", "log-group:"),
+];
+
+/// A resource the request names that Nandi can't put an ARN to: only
+/// grants without resources (or with `*`) match it
+const UNKNOWN_RESOURCE: &str = "*";
+
+/// Query parameters an S3 bucket listing may carry
+const S3_LIST_BUCKETS_PARAMS: [&str; 4] = [
+    "max-buckets",
+    "continuation-token",
+    "prefix",
+    "bucket-region",
 ];
 
 /// Query parameters an S3 object listing may carry
@@ -580,6 +656,8 @@ fn amz_headers(signed: &[String], headers: &HeaderMap) -> Vec<(String, String)> 
 
 /// How much of a call's parameters a card shows
 const MAX_CARD_PARAMS: usize = 1500;
+/// How many of a call's resources its card lists
+const MAX_CARD_RESOURCES: usize = 20;
 /// What a card shows instead of a secret-looking value
 const HIDDEN: &str = "(hidden)";
 
@@ -946,7 +1024,15 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
             .await;
     }
     let query = parts.uri.query();
-    let api = match api_call(service, &parts.method, rest, query, &parts.headers, &body) {
+    let scope = ArnScope::new(aws.role.as_deref(), region);
+    let request = ApiRequest {
+        method: &parts.method,
+        rest,
+        query,
+        headers: &parts.headers,
+        body: &body,
+    };
+    let api = match api_call(service, &request, &scope) {
         Ok(api) => api,
         Err(e) => {
             return call
@@ -954,17 +1040,17 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
                 .await
         }
     };
-    call.target = if api.resource == "*" {
-        format!("{}:{} {region}", service.iam_name, api.action)
-    } else {
-        format!(
+    let shown = api.shown();
+    call.target = match &shown {
+        None => format!("{}:{} {region}", service.iam_name, api.action),
+        Some(resource) => format!(
             "{}:{} {region} {}",
             service.iam_name,
             api.action,
-            log_text(&api.resource, MAX_LOGGED_RESOURCE)
-        )
+            log_text(resource, MAX_LOGGED_RESOURCE)
+        ),
     };
-    if !capabilities.allows_aws(service.iam_name, &api.action, &api.resource) {
+    if !granted(&capabilities, service.iam_name, &api) {
         let message = format!(
             "{}:{} is not granted by this agent's aws capabilities",
             service.iam_name, api.action
@@ -1035,8 +1121,16 @@ async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
             "run": run.id,
             "unattended": run.unattended,
         });
-        if api.resource != "*" {
-            card["resource"] = json!(log_text(&api.resource, MAX_LOGGED_RESOURCE));
+        if let Some(resource) = &shown {
+            card["resource"] = json!(log_text(resource, MAX_LOGGED_RESOURCE));
+        }
+        let named_resources = api.named();
+        if named_resources.len() > 1 {
+            card["resources"] = json!(named_resources
+                .iter()
+                .take(MAX_CARD_RESOURCES)
+                .map(|r| log_text(r, MAX_LOGGED_RESOURCE))
+                .collect::<Vec<_>>());
         }
         if !run.others.is_empty() {
             card["otherRuns"] = json!(run.others);
@@ -1517,34 +1611,278 @@ fn log_text(text: &str, max: usize) -> String {
     text.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
-/// The API call a request makes, and the resource it names (`*`: not
-/// known yet; only grants without resources match it)
+/// The API call a request makes, and the resources it names as ARNs.
+/// None named, or [`UNKNOWN_RESOURCE`]: only grants without resources
+/// match it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ApiCall {
     action: String,
-    resource: String,
+    resources: Vec<String>,
+}
+
+impl ApiCall {
+    /// The resources Nandi could name
+    fn named(&self) -> Vec<&str> {
+        self.resources
+            .iter()
+            .map(String::as_str)
+            .filter(|r| *r != UNKNOWN_RESOURCE)
+            .collect()
+    }
+
+    /// The resource for the log and the card: the first, and how many more
+    fn shown(&self) -> Option<String> {
+        let named = self.named();
+        let first = named.first()?;
+        Some(match named.len() {
+            1 => (*first).to_string(),
+            n => format!("{first} (+{} more)", n - 1),
+        })
+    }
+}
+
+/// The parts of a request the action and resources are read from
+struct ApiRequest<'a> {
+    method: &'a Method,
+    /// The path after [`ROUTE`]
+    rest: &'a str,
+    query: Option<&'a str>,
+    headers: &'a HeaderMap,
+    body: &'a [u8],
+}
+
+/// What a resource's ARN is built from: the partition and account of the
+/// agent's role (calls run in the role's account), and the call's region.
+/// Without a role the account isn't known: names that aren't ARNs stay
+/// [`UNKNOWN_RESOURCE`].
+struct ArnScope<'a> {
+    partition: String,
+    region: &'a str,
+    account: Option<String>,
+}
+
+impl<'a> ArnScope<'a> {
+    fn new(role: Option<&str>, region: &'a str) -> Self {
+        let parts: Vec<&str> = role
+            .filter(|role| role.starts_with("arn:"))
+            .map(|role| role.split(':').collect())
+            .unwrap_or_default();
+        let account = parts
+            .get(4)
+            .filter(|a| a.len() == 12 && a.chars().all(|c| c.is_ascii_digit()))
+            .map(|a| (*a).to_string());
+        let partition = match parts.get(1) {
+            Some(partition) if !partition.is_empty() => (*partition).to_string(),
+            _ => partition_of(region).to_string(),
+        };
+        Self {
+            partition,
+            region,
+            account,
+        }
+    }
+
+    /// `value` as an ARN: an ARN as it is, a name as `prefix{name}` in the
+    /// role's account and the call's region
+    fn arn(&self, service: &str, prefix: &str, value: Option<&str>) -> String {
+        let Some(value) = value.filter(|v| !v.is_empty() && v.len() <= 2048) else {
+            return UNKNOWN_RESOURCE.to_string();
+        };
+        if value.starts_with("arn:") {
+            return if value.chars().all(arn_char) {
+                value.to_string()
+            } else {
+                UNKNOWN_RESOURCE.to_string()
+            };
+        }
+        match &self.account {
+            Some(account) if value.chars().all(name_char) => format!(
+                "arn:{}:{service}:{}:{account}:{prefix}{value}",
+                self.partition, self.region
+            ),
+            _ => UNKNOWN_RESOURCE.to_string(),
+        }
+    }
+}
+
+fn partition_of(region: &str) -> &'static str {
+    if region.starts_with("cn-") {
+        "aws-cn"
+    } else if region.starts_with("us-gov-") {
+        "aws-us-gov"
+    } else {
+        "aws"
+    }
+}
+
+/// Characters of a resource name (queues, jobs, log groups, instances).
+/// Never `:` or `*`, so a name can't reach another resource's ARN.
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '#')
+}
+
+fn arn_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c, '-' | '_' | '.' | '/' | '#' | ':' | '+' | '=' | ',' | '@')
+}
+
+/// The IAM action that also names an API action in grants (grants may use
+/// either)
+fn iam_alias(service: &str, action: &str) -> Option<&'static str> {
+    match (service, action) {
+        ("s3", "ListObjects" | "ListObjectsV2" | "HeadBucket") => Some("ListBucket"),
+        ("s3", "ListBuckets") => Some("ListAllMyBuckets"),
+        _ => None,
+    }
+}
+
+/// The agent's grants allow `api`: its action on every resource it names
+fn granted(capabilities: &Capabilities, service: &str, api: &ApiCall) -> bool {
+    let unknown = [UNKNOWN_RESOURCE.to_string()];
+    let resources: &[String] = if api.resources.is_empty() {
+        &unknown
+    } else {
+        &api.resources
+    };
+    std::iter::once(api.action.as_str())
+        .chain(iam_alias(service, &api.action))
+        .any(|action| {
+            resources
+                .iter()
+                .all(|resource| capabilities.allows_aws(service, action, resource))
+        })
 }
 
 fn api_call(
     service: &AwsService,
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-    headers: &HeaderMap,
-    body: &[u8],
+    request: &ApiRequest<'_>,
+    scope: &ArnScope<'_>,
 ) -> Result<ApiCall, String> {
-    let any_resource = |action: String| ApiCall {
-        action,
-        resource: "*".to_string(),
-    };
     match service.protocol {
         Protocol::Json | Protocol::Query | Protocol::Ec2 => {
-            rpc_action(service.protocol, rest, query, headers, body).map(any_resource)
+            let action = rpc_action(
+                service.protocol,
+                request.rest,
+                request.query,
+                request.headers,
+                request.body,
+            )?;
+            let resources = rpc_resources(service, request, scope)?;
+            Ok(ApiCall { action, resources })
         }
-        Protocol::RestJson => {
-            rest_json_action(service.signing_name, method, rest, query).map(any_resource)
+        Protocol::RestJson => rest_json_call(service.signing_name, request, scope),
+        Protocol::RestXml => s3_call(
+            request.method,
+            request.rest,
+            request.query,
+            request.headers,
+            scope,
+        ),
+    }
+}
+
+/// The resources an RPC call names: EC2's `InstanceId` / `InstanceId.N`,
+/// Logs' log groups. Other services name none Nandi reads.
+fn rpc_resources(
+    service: &AwsService,
+    request: &ApiRequest<'_>,
+    scope: &ArnScope<'_>,
+) -> Result<Vec<String>, String> {
+    match service.signing_name {
+        "ec2" => {
+            let mut pairs = form_pairs(request.query.unwrap_or_default());
+            if !request.body.is_empty() {
+                let body =
+                    std::str::from_utf8(request.body).map_err(|_| "The form body isn't text")?;
+                pairs.extend(form_pairs(body));
+            }
+            Ok(pairs
+                .iter()
+                .filter(|(name, _)| instance_param(name))
+                .map(|(_, id)| scope.arn("ec2", "instance/", Some(id.as_str())))
+                .collect())
         }
-        Protocol::RestXml => s3_call(method, rest, query, headers),
+        "logs" => Ok(json_resources("logs", request.body, scope)),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// `InstanceId` or `InstanceId.N`, in any case
+fn instance_param(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name == "instanceid"
+        || name
+            .strip_prefix("instanceid.")
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The resources a JSON body names under [`JSON_RESOURCE_KEYS`]. A body
+/// Nandi can't read as one object (CBOR, a key named twice) names an
+/// unknown resource, so grants with resources refuse it.
+fn json_resources(service: &str, body: &[u8], scope: &ArnScope<'_>) -> Vec<String> {
+    let Some(object) = json_object(body) else {
+        return vec![UNKNOWN_RESOURCE.to_string()];
+    };
+    let mut resources = Vec::new();
+    for (key, value) in &object {
+        let key = key.to_ascii_lowercase();
+        let Some((_, _, prefix)) = JSON_RESOURCE_KEYS
+            .iter()
+            .find(|(s, k, _)| *s == service && *k == key)
+        else {
+            continue;
+        };
+        let values: Vec<Option<&str>> = match value {
+            Value::Array(items) => items.iter().map(Value::as_str).collect(),
+            value => vec![value.as_str()],
+        };
+        for name in values {
+            // `log-group:name:*` is the same group
+            let name = name.map(|n| n.strip_suffix(":*").unwrap_or(n));
+            resources.push(scope.arn(service, prefix, name));
+        }
+    }
+    resources
+}
+
+/// A JSON body as one object, each key (in any case) once. Empty: no keys.
+fn json_object(body: &[u8]) -> Option<serde_json::Map<String, Value>> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Some(serde_json::Map::new());
+    }
+    serde_json::from_slice::<UniqueKeys>(body)
+        .ok()
+        .map(|object| object.0)
+}
+
+/// A JSON object whose keys are each named once (any case): AWS and Nandi
+/// then read the same value
+struct UniqueKeys(serde_json::Map<String, Value>);
+
+impl<'de> serde::Deserialize<'de> for UniqueKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Keys;
+        impl<'de> serde::de::Visitor<'de> for Keys {
+            type Value = UniqueKeys;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<UniqueKeys, A::Error> {
+                let mut seen = std::collections::HashSet::new();
+                let mut object = serde_json::Map::new();
+                while let Some((key, value)) = map.next_entry::<String, Value>()? {
+                    if !seen.insert(key.to_ascii_lowercase()) {
+                        return Err(serde::de::Error::custom("a key is named twice"));
+                    }
+                    object.insert(key, value);
+                }
+                Ok(UniqueKeys(object))
+            }
+        }
+        deserializer.deserialize_map(Keys)
     }
 }
 
@@ -1614,32 +1952,84 @@ fn form_pairs(form: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// REST-JSON actions from [`REST_JSON_ROUTES`]
-fn rest_json_action(
+/// REST-JSON calls: actions from [`REST_JSON_ROUTES`] with the resources
+/// their JSON body names, and Batch's tags on the ARN in the path
+fn rest_json_call(
     service: &str,
-    method: &Method,
-    rest: &str,
-    query: Option<&str>,
-) -> Result<String, String> {
-    REST_JSON_ROUTES
+    request: &ApiRequest<'_>,
+    scope: &ArnScope<'_>,
+) -> Result<ApiCall, String> {
+    let unsupported = || format!("This AWS {service} call isn't supported through Nandi yet");
+    let no_query = request.query.is_none_or(str::is_empty);
+    if let Some(arn) = request.rest.strip_prefix("/v1/tags/") {
+        if service != "batch" {
+            return Err(unsupported());
+        }
+        let params = form_pairs(request.query.unwrap_or_default());
+        let action = match request.method {
+            &Method::GET if no_query => "ListTagsForResource",
+            &Method::POST if no_query => "TagResource",
+            &Method::DELETE if params.iter().all(|(name, _)| name == "tagKeys") => "UntagResource",
+            _ => return Err(unsupported()),
+        };
+        let arn = percent_decode(arn).ok_or("The resource ARN isn't valid")?;
+        if !arn.starts_with("arn:") {
+            return Err("The resource ARN isn't valid".to_string());
+        }
+        return Ok(ApiCall {
+            action: action.to_string(),
+            resources: vec![scope.arn(service, "", Some(arn.as_str()))],
+        });
+    }
+    let action = REST_JSON_ROUTES
         .iter()
-        .find(|(s, path, _)| *s == service && *path == rest)
-        .filter(|_| *method == Method::POST && query.is_none_or(str::is_empty))
+        .find(|(s, path, _)| *s == service && *path == request.rest)
+        .filter(|_| *request.method == Method::POST && no_query)
         .map(|(_, _, action)| (*action).to_string())
-        .ok_or_else(|| format!("This AWS {service} call isn't supported through Nandi yet"))
+        .ok_or_else(unsupported)?;
+    Ok(ApiCall {
+        action,
+        resources: json_resources(service, request.body, scope),
+    })
 }
 
-/// S3, path-style (`/bucket/key`): listing, reading and writing objects.
-/// Anything else is refused until S3's route table lands.
+/// S3, path-style (`/bucket/key`): listing buckets and objects, a bucket's
+/// region, and reading, writing and deleting single objects. Anything else
+/// (ACLs, policies, multipart uploads, copies) is refused.
 fn s3_call(
     method: &Method,
     rest: &str,
     query: Option<&str>,
     headers: &HeaderMap,
+    scope: &ArnScope<'_>,
 ) -> Result<ApiCall, String> {
-    const UNSUPPORTED: &str =
-        "This S3 call isn't supported through Nandi yet (only listing and reading objects)";
+    const UNSUPPORTED: &str = "This S3 call isn't supported through Nandi yet (listing buckets and objects, and reading, writing or deleting single objects)";
     let path = rest.strip_prefix('/').unwrap_or(rest);
+    let params = form_pairs(query.unwrap_or_default());
+    let only = |allowed: &[&str]| {
+        params
+            .iter()
+            .all(|(name, _)| name == "x-id" || allowed.contains(&name.as_str()))
+    };
+    // The SDK's `x-id` names the action; it must be the one checked
+    let checked = |action: &'static str| -> Result<&'static str, String> {
+        if params
+            .iter()
+            .any(|(name, value)| name == "x-id" && value != action)
+        {
+            return Err(UNSUPPORTED.to_string());
+        }
+        Ok(action)
+    };
+    if path.is_empty() {
+        if *method != Method::GET || !only(&S3_LIST_BUCKETS_PARAMS) {
+            return Err(UNSUPPORTED.to_string());
+        }
+        return Ok(ApiCall {
+            action: checked("ListBuckets")?.to_string(),
+            resources: Vec::new(),
+        });
+    }
     let (bucket, key) = match path.split_once('/') {
         Some((bucket, key)) => (bucket, Some(key).filter(|k| !k.is_empty())),
         None => (path, None),
@@ -1647,13 +2037,10 @@ fn s3_call(
     if !valid_bucket(bucket) {
         return Err(UNSUPPORTED.to_string());
     }
-    let params = form_pairs(query.unwrap_or_default());
-    let only = |allowed: &[&str]| {
-        params
-            .iter()
-            .all(|(name, _)| name == "x-id" || allowed.contains(&name.as_str()))
-    };
+    let names_location = params.iter().any(|(name, _)| name == "location");
     let action = match (method, key) {
+        (&Method::GET, None) if names_location && only(&["location"]) => "GetBucketLocation",
+        (&Method::HEAD, None) if only(&[]) => "HeadBucket",
         (&Method::GET, None) if only(&S3_LIST_PARAMS) => {
             if params.iter().any(|(k, v)| k == "list-type" && v == "2") {
                 "ListObjectsV2"
@@ -1669,22 +2056,18 @@ fn s3_call(
         (&Method::DELETE, Some(_)) if only(&[]) => "DeleteObject",
         _ => return Err(UNSUPPORTED.to_string()),
     };
-    if params
-        .iter()
-        .any(|(name, value)| name == "x-id" && value != action)
-    {
-        return Err(UNSUPPORTED.to_string());
-    }
+    let action = checked(action)?;
+    let partition = &scope.partition;
     let resource = match key {
         Some(key) => {
             let key = percent_decode(key).ok_or("The object key isn't valid")?;
-            format!("arn:aws:s3:::{bucket}/{key}")
+            format!("arn:{partition}:s3:::{bucket}/{key}")
         }
-        None => format!("arn:aws:s3:::{bucket}"),
+        None => format!("arn:{partition}:s3:::{bucket}"),
     };
     Ok(ApiCall {
         action: action.to_string(),
-        resource,
+        resources: vec![resource],
     })
 }
 
@@ -2740,6 +3123,273 @@ aws:
         assert!(seen.lock().unwrap().is_empty());
     }
 
+    const ROLE: &str = "arn:aws:iam::123456789012:role/nandi-agents";
+
+    fn granting(yaml: &str) -> Capabilities {
+        serde_yaml::from_str::<Capabilities>(yaml)
+            .unwrap()
+            .validate()
+            .unwrap()
+    }
+
+    /// An S3 call the agent holding `token` signed
+    fn s3(token: &str, method: &str, path: &str, body: &[u8]) -> axum::http::Request<Body> {
+        signed_as(
+            &placeholder_access_key_id(token),
+            token,
+            method,
+            &format!("/aws/sigv4{path}"),
+            &[],
+            body,
+            ("s3", "us-east-1"),
+            HOST,
+        )
+    }
+
+    /// A Batch call (REST, JSON body) the agent holding `token` signed
+    fn batch(token: &str, path: &str, body: &str) -> axum::http::Request<Body> {
+        signed_as(
+            &placeholder_access_key_id(token),
+            token,
+            "POST",
+            &format!("/aws/sigv4{path}"),
+            &[("content-type", "application/json")],
+            body.as_bytes(),
+            ("batch", "us-east-1"),
+            HOST,
+        )
+    }
+
+    #[tokio::test]
+    async fn s3_get_put_list_route_and_resource_check() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let reports = granting(
+            r#"
+aws:
+  regions: [us-east-1]
+  services:
+    - service: s3
+      actions: [GetObject, PutObject, ListObjectsV2, GetBucketLocation]
+      resources: ["arn:aws:s3:::reports", "arn:aws:s3:::reports/*"]
+    - service: s3
+      actions: [ListAllMyBuckets]
+"#,
+        );
+        let (ask, person) = person();
+        // The one changing call that is granted gets approved
+        person.answer.send(Asked::Approved).unwrap();
+        let app = gated(
+            tokens,
+            port,
+            entries.clone(),
+            (reports, ask, Duration::from_secs(5)),
+        );
+        let ok = [
+            ("GET", "/reports/2026/q1.csv"),
+            ("GET", "/reports?list-type=2&prefix=2026"),
+            ("GET", "/reports?location"),
+            // ListBuckets, granted by its IAM name
+            ("GET", "/?x-id=ListBuckets"),
+        ];
+        for (method, path) in ok {
+            let (status, body) = send(&app, s3(&token, method, path, b"")).await;
+            assert_eq!(status, StatusCode::OK, "{method} {path}: {body}");
+        }
+        let denied = [
+            ("GET", "/payroll/2026/q1.csv"),
+            ("GET", "/payroll?list-type=2"),
+            ("GET", "/reports-old/q1.csv"),
+            ("DELETE", "/reports/2026/q1.csv"),
+        ];
+        for (method, path) in denied {
+            let (status, body) = send(&app, s3(&token, method, path, b"")).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {body}");
+            assert!(body.contains("not granted"), "{method} {path}: {body}");
+        }
+        // Writing: a granted key asks the person, another bucket never does
+        let put = s3(&token, "PUT", "/payroll/new.csv", b"a,b\n");
+        assert_eq!(send(&app, put).await.0, StatusCode::FORBIDDEN);
+        let put = s3(&token, "PUT", "/reports/new.csv", b"a,b\n");
+        assert_eq!(send(&app, put).await.0, StatusCode::OK);
+        // Not in S3's route table
+        let acl = s3(&token, "PUT", "/reports/new.csv?acl", b"<x/>");
+        assert_eq!(send(&app, acl).await.0, StatusCode::BAD_REQUEST);
+
+        let cards = person.cards.lock().unwrap();
+        assert_eq!(cards.len(), 1, "only the granted write asked");
+        assert_eq!(cards[0]["action"], "PutObject");
+        assert_eq!(cards[0]["resource"], "arn:aws:s3:::reports/new.csv");
+        assert_eq!(seen.lock().unwrap().len(), 5, "four reads and one write");
+        let entries = entries.lock().unwrap();
+        assert_eq!(
+            entries[0].target,
+            "s3:GetObject us-east-1 arn:aws:s3:::reports/2026/q1.csv"
+        );
+        assert_eq!(entries[3].target, "s3:ListBuckets us-east-1");
+    }
+
+    #[tokio::test]
+    async fn batch_terminate_resource_glob() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let etl = granting(&format!(
+            r#"
+aws:
+  role: {ROLE}
+  regions: [us-east-1]
+  services:
+    - service: batch
+      actions: [TerminateJob, DescribeJobs, ListJobs]
+      resources:
+        - "arn:aws:batch:us-east-1:123456789012:job/*"
+        - "arn:aws:batch:us-east-1:123456789012:job-queue/etl-*"
+"#
+        ));
+        let (ask, person) = person();
+        person.answer.send(Asked::Approved).unwrap();
+        let app = gated(
+            tokens,
+            port,
+            entries.clone(),
+            (etl, ask, Duration::from_secs(5)),
+        );
+        // Names become ARNs in the role's account and the call's region
+        let ok = [
+            ("/v1/listjobs", r#"{"jobQueue":"etl-nightly"}"#),
+            (
+                "/v1/listjobs",
+                r#"{"jobQueue":"arn:aws:batch:us-east-1:123456789012:job-queue/etl-hourly"}"#,
+            ),
+            ("/v1/describejobs", r#"{"jobs":["8d2f","91ac"]}"#),
+            ("/v1/terminatejob", r#"{"jobId":"8d2f","reason":"stuck"}"#),
+        ];
+        for (path, body) in ok {
+            let (status, answer) = send(&app, batch(&token, path, body)).await;
+            assert_eq!(status, StatusCode::OK, "{path} {body}: {answer}");
+        }
+        let denied = [
+            ("/v1/listjobs", r#"{"jobQueue":"ml-train"}"#),
+            // Another account's job, even with a granted one next to it
+            (
+                "/v1/terminatejob",
+                r#"{"jobId":"arn:aws:batch:us-east-1:999999999999:job/8d2f","reason":"x"}"#,
+            ),
+            (
+                "/v1/describejobs",
+                r#"{"jobs":["8d2f","arn:aws:batch:us-east-1:999999999999:job/b"]}"#,
+            ),
+            // A key named twice: AWS might read the other one
+            (
+                "/v1/listjobs",
+                r#"{"jobQueue":"etl-nightly","JobQueue":"ml-train"}"#,
+            ),
+            // A name that would reach into another ARN
+            ("/v1/listjobs", r#"{"jobQueue":"etl-x:job/y"}"#),
+            // No resource named: grants with resources don't match it
+            ("/v1/listjobs", r#"{"jobStatus":"RUNNING"}"#),
+        ];
+        for (path, body) in denied {
+            let (status, answer) = send(&app, batch(&token, path, body)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path} {body}: {answer}");
+        }
+        let (status, _) = send(&app, batch(&token, "/v1/frobnicate", "{}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let cards = person.cards.lock().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["action"], "TerminateJob");
+        assert_eq!(
+            cards[0]["resource"],
+            "arn:aws:batch:us-east-1:123456789012:job/8d2f"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 4);
+        let entries = entries.lock().unwrap();
+        assert_eq!(
+            entries[2].target,
+            "batch:DescribeJobs us-east-1 arn:aws:batch:us-east-1:123456789012:job/8d2f (+1 more)"
+        );
+    }
+
+    #[tokio::test]
+    async fn ec2_instance_resource_check() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let web = granting(&format!(
+            r#"
+aws:
+  role: {ROLE}
+  regions: [us-east-1]
+  services:
+    - service: ec2
+      actions: [TerminateInstances, DescribeInstances]
+      resources: ["arn:aws:ec2:us-east-1:123456789012:instance/i-0web*"]
+"#
+        ));
+        let (ask, person) = person();
+        person.answer.send(Asked::Approved).unwrap();
+        let app = gated(
+            tokens,
+            port,
+            entries,
+            (web.clone(), ask, Duration::from_secs(5)),
+        );
+        let granted_form = "Action=TerminateInstances&Version=2016-11-15&InstanceId.1=i-0web1";
+        assert_eq!(
+            send(&app, ec2(&token, granted_form)).await.0,
+            StatusCode::OK
+        );
+        for form in [
+            "Action=TerminateInstances&Version=2016-11-15&InstanceId.1=i-0web1&InstanceId.2=i-0db2",
+            "Action=TerminateInstances&Version=2016-11-15&instanceid.1=i-0db2",
+            // Every instance: not what the grant names
+            "Action=DescribeInstances&Version=2016-11-15",
+        ] {
+            let (status, body) = send(&app, ec2(&token, form)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{form}: {body}");
+        }
+        let describe = "Action=DescribeInstances&Version=2016-11-15&InstanceId.1=i-0web7";
+        assert_eq!(send(&app, ec2(&token, describe)).await.0, StatusCode::OK);
+
+        let cards = person.cards.lock().unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(
+            cards[0]["resource"],
+            "arn:aws:ec2:us-east-1:123456789012:instance/i-0web1"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 2);
+
+        // Without a role the account isn't known: names stay unknown and
+        // grants with resources refuse them
+        let no_role = ArnScope::new(None, "us-east-1");
+        let service = find_service("ec2").unwrap();
+        let headers = {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CONTENT_TYPE, FORM.parse().unwrap());
+            headers
+        };
+        let request = ApiRequest {
+            method: &Method::POST,
+            rest: "/",
+            query: None,
+            headers: &headers,
+            body: granted_form.as_bytes(),
+        };
+        let api = api_call(service, &request, &no_role).unwrap();
+        assert_eq!(api.resources, [UNKNOWN_RESOURCE]);
+        assert!(!granted(&web, "ec2", &api));
+        // Logs: a log group by name, in the role's account
+        let scope = ArnScope::new(Some(ROLE), "eu-west-1");
+        assert_eq!(
+            json_resources("logs", br#"{"logGroupName":"/app/web"}"#, &scope),
+            ["arn:aws:logs:eu-west-1:123456789012:log-group:/app/web"]
+        );
+        assert_eq!(
+            json_resources("logs", b"\xa1cbor", &scope),
+            [UNKNOWN_RESOURCE]
+        );
+    }
+
     #[tokio::test]
     async fn expired_card_then_retry_opens_a_new_card() {
         let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
@@ -3003,6 +3653,7 @@ aws:
         assert!(rpc_action(Protocol::Ec2, "/", None, &headers, body).is_err());
         assert!(rpc_action(Protocol::Ec2, "/", None, &HeaderMap::new(), b"").is_err());
         assert!(rpc_action(
+            Protocol::Ec2,
             "/other",
             Some("Action=DescribeInstances"),
             &HeaderMap::new(),
@@ -3014,19 +3665,37 @@ aws:
     #[test]
     fn s3_paths_mean_one_object() {
         let none = HeaderMap::new();
-        let get = s3_call(&Method::GET, "/reports/2026/q3.csv", None, &none).unwrap();
+        let scope = ArnScope::new(None, "us-east-1");
+        let call = |method: &Method, rest: &str, query: Option<&str>| {
+            s3_call(method, rest, query, &none, &scope)
+        };
+        let get = call(&Method::GET, "/reports/2026/q3.csv", None).unwrap();
         assert_eq!(get.action, "GetObject");
-        assert_eq!(get.resource, "arn:aws:s3:::reports/2026/q3.csv");
-        let list = s3_call(
-            &Method::GET,
-            "/reports",
-            Some("list-type=2&prefix=a"),
-            &none,
-        )
-        .unwrap();
+        assert_eq!(get.resources, ["arn:aws:s3:::reports/2026/q3.csv"]);
+        let list = call(&Method::GET, "/reports", Some("list-type=2&prefix=a")).unwrap();
         assert_eq!(list.action, "ListObjectsV2");
-        assert!(s3_call(&Method::GET, "/reports/a", Some("acl"), &none).is_err());
-        assert!(s3_call(&Method::GET, "/", None, &none).is_err());
+        assert_eq!(list.resources, ["arn:aws:s3:::reports"]);
+        assert!(call(&Method::GET, "/reports/a", Some("acl")).is_err());
+        // Buckets: listing all, one's region, whether one is there
+        let buckets = call(&Method::GET, "/", Some("x-id=ListBuckets")).unwrap();
+        assert_eq!(buckets.action, "ListBuckets");
+        assert!(buckets.resources.is_empty());
+        assert!(call(&Method::GET, "/", Some("x-id=GetObject")).is_err());
+        assert!(call(&Method::DELETE, "/", None).is_err());
+        let location = call(&Method::GET, "/reports", Some("location")).unwrap();
+        assert_eq!(location.action, "GetBucketLocation");
+        assert_eq!(location.resources, ["arn:aws:s3:::reports"]);
+        assert!(call(&Method::GET, "/reports", Some("location&prefix=a")).is_err());
+        assert_eq!(
+            call(&Method::HEAD, "/reports", None).unwrap().action,
+            "HeadBucket"
+        );
+        // Multipart uploads and copies stay refused
+        assert!(call(&Method::POST, "/reports/big.bin", Some("uploads")).is_err());
+        // The partition follows the region
+        let china = ArnScope::new(None, "cn-north-1");
+        let get = s3_call(&Method::GET, "/r/k", None, &none, &china).unwrap();
+        assert_eq!(get.resources, ["arn:aws-cn:s3:::r/k"]);
         for path in [
             "/reports/public/../secret",
             "/reports/public/%2e%2e/secret",

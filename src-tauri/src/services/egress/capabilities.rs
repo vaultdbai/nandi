@@ -469,8 +469,14 @@ fn split_global(service: &str, actions: Vec<String>) -> (Vec<String>, Vec<String
         return (Vec::new(), actions);
     }
     const LIST_ALL: &str = "ListAllMyBuckets";
-    let reaches_list_all =
-        |action: &String| glob_match(&action.to_ascii_lowercase(), &LIST_ALL.to_ascii_lowercase());
+    // Its API name: grants may use either
+    const LIST_BUCKETS: &str = "ListBuckets";
+    let reaches_list_all = |action: &String| {
+        let action = action.to_ascii_lowercase();
+        [LIST_ALL, LIST_BUCKETS]
+            .iter()
+            .any(|name| glob_match(&action, &name.to_ascii_lowercase()))
+    };
     let global: Vec<String> = actions
         .iter()
         .any(reaches_list_all)
@@ -479,7 +485,9 @@ fn split_global(service: &str, actions: Vec<String>) -> (Vec<String>, Vec<String
         .collect();
     let regional = actions
         .into_iter()
-        .filter(|action| !action.eq_ignore_ascii_case(LIST_ALL))
+        .filter(|action| {
+            !action.eq_ignore_ascii_case(LIST_ALL) && !action.eq_ignore_ascii_case(LIST_BUCKETS)
+        })
         .collect();
     (global, regional)
 }
@@ -488,7 +496,8 @@ fn split_global(service: &str, actions: Vec<String>) -> (Vec<String>, Vec<String
 /// listing objects is authorized by `s3:ListBucket`.
 fn iam_action(service: &str, action: &str) -> String {
     match (service, action) {
-        ("s3", "ListObjects" | "ListObjectsV2") => "s3:ListBucket".to_string(),
+        ("s3", "ListObjects" | "ListObjectsV2" | "HeadBucket") => "s3:ListBucket".to_string(),
+        ("s3", "ListBuckets") => "s3:ListAllMyBuckets".to_string(),
         _ => format!("{service}:{action}"),
     }
 }
