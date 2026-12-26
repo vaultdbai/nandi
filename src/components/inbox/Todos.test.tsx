@@ -300,6 +300,7 @@ describe('Inbox: the user’s to-dos', () => {
       status: 'ok' as const,
       data: {
         allowOutbound: false,
+        allowedTargets: [],
         acceptInbound: accepting.includes(agentId),
         maxConcurrent: null,
         overrides: [],

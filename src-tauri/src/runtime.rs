@@ -420,6 +420,9 @@ pub enum FolderSkip {
     /// A network share (`\\server\share`, or a mapped drive that is one):
     /// Docker Desktop can't bind-mount it
     NetworkShare,
+    /// Writable, and it holds Nandi's own files (the home folder, or
+    /// `~/.nandi`): an agent could rewrite its own agent.md
+    NandiOwn,
 }
 
 /// A shared folder left out of the container, and why
@@ -456,7 +459,18 @@ fn mount_source(resolved: &str) -> Result<String, FolderSkip> {
 pub fn plan_folders(
     folders: &[crate::services::connectors::folders::SharedFolder],
 ) -> (Vec<FolderMount>, Vec<SkippedFolder>) {
-    use crate::services::connectors::folders::Access;
+    plan_folders_in(
+        folders,
+        crate::services::connectors::folders::own_dir().as_deref(),
+    )
+}
+
+/// [`plan_folders`] with Nandi's own folder (`nandi`) named
+fn plan_folders_in(
+    folders: &[crate::services::connectors::folders::SharedFolder],
+    nandi: Option<&std::path::Path>,
+) -> (Vec<FolderMount>, Vec<SkippedFolder>) {
+    use crate::services::connectors::folders::{writes_into_nandi, Access};
     let mut mounts = Vec::new();
     let mut skipped = Vec::new();
     for folder in folders {
@@ -470,6 +484,11 @@ pub fn plan_folders(
             skipped.push(skip(FolderSkip::Missing));
             continue;
         };
+        // Never writable over Nandi's own files; read-only is fine
+        if writes_into_nandi(&resolved, folder.access, nandi) {
+            skipped.push(skip(FolderSkip::NandiOwn));
+            continue;
+        }
         match mount_source(&resolved.display().to_string()) {
             Ok(source) => mounts.push(FolderMount {
                 source,
@@ -518,6 +537,9 @@ pub fn folder_mounts_reporting(
         let why = match folder.reason {
             FolderSkip::Missing => "it isn't there, or isn't a folder",
             FolderSkip::NetworkShare => "Docker can't mount network drives",
+            FolderSkip::NandiOwn => {
+                "it holds Nandi's own files, so it can only be shared read-only"
+            }
         };
         problems::report(Report::new(
             source(&folder.id),
@@ -830,5 +852,56 @@ mod tests {
             ..skill()
         };
         assert!(env(&slow).contains(&"NANDI_SHELL_TIMEOUT_SECONDS=600".to_string()));
+    }
+
+    #[test]
+    fn a_writable_folder_over_nandis_own_files_is_not_mounted() {
+        use crate::services::connectors::folders::{Access, SharedFolder};
+        let home = tempfile::tempdir().unwrap();
+        let home_path = std::fs::canonicalize(home.path()).unwrap();
+        let nandi = home_path.join(".nandi");
+        for dir in [".nandi/repo", ".nandi/notes", "work"] {
+            std::fs::create_dir_all(home_path.join(dir)).unwrap();
+        }
+        let folder = |id: &str, path: std::path::PathBuf, access| SharedFolder {
+            id: id.into(),
+            path: path.display().to_string(),
+            access,
+        };
+        let (mounts, skipped) = plan_folders_in(
+            &[
+                folder("home", home_path.clone(), Access::Write),
+                folder("nandi", nandi.clone(), Access::Write),
+                folder("repo", nandi.join("repo"), Access::Write),
+                folder("notes", nandi.join("notes"), Access::Write),
+                folder("work", home_path.join("work"), Access::Write),
+                // Read-only is fine, even over the same folders
+                folder("home-ro", home_path.clone(), Access::Read),
+                folder("repo-ro", nandi.join("repo"), Access::Read),
+            ],
+            Some(&nandi),
+        );
+        let mounted: Vec<_> = mounts
+            .iter()
+            .map(|m| (m.target.as_str(), m.read_only))
+            .collect();
+        assert_eq!(
+            mounted,
+            [
+                ("/agent/folders/notes", false),
+                ("/agent/folders/work", false),
+                ("/agent/folders/home-ro", true),
+                ("/agent/folders/repo-ro", true),
+            ]
+        );
+        let refused: Vec<_> = skipped.iter().map(|s| (s.id.as_str(), &s.reason)).collect();
+        assert_eq!(
+            refused,
+            [
+                ("home", &FolderSkip::NandiOwn),
+                ("nandi", &FolderSkip::NandiOwn),
+                ("repo", &FolderSkip::NandiOwn),
+            ]
+        );
     }
 }

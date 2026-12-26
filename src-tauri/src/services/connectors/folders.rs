@@ -154,6 +154,38 @@ pub fn shared_folders(decl: &ConnectorDecl) -> Result<Vec<SharedFolder>, String>
     Ok(folders)
 }
 
+/// Why a writable folder that touches Nandi's own files is refused
+pub const NANDI_OWN_WHY: &str =
+    "it holds Nandi's own files, so an agent could rewrite its own settings: share it read-only";
+
+/// Nandi's own folder, canonical like the paths it is compared with
+/// (`None` when it can't be found)
+pub fn own_dir() -> Option<std::path::PathBuf> {
+    let dir = crate::utils::nandi_config::nandi_dir().ok()?;
+    Some(std::fs::canonicalize(&dir).unwrap_or(dir))
+}
+
+/// Whether sharing `folder` (canonical) at `access` would let an agent write
+/// into Nandi's own folder `nandi` (the gold copy with every agent.md, the
+/// databases, the keys' folder): a writable folder that is it, contains it
+/// (the home folder), or is inside it, except under its managed `notes`
+/// folder. Read-only is always fine. Pure over the paths.
+pub fn writes_into_nandi(folder: &Path, access: Access, nandi: Option<&Path>) -> bool {
+    let Some(nandi) = nandi else {
+        return false;
+    };
+    if access != Access::Write {
+        return false;
+    }
+    if nandi.starts_with(folder) {
+        return true;
+    }
+    match folder.strip_prefix(nandi) {
+        Ok(inside) => !inside.starts_with(crate::services::notes::MANAGED_DIR),
+        Err(_) => false,
+    }
+}
+
 /// `path` as it's stored, so the repo works on another machine: under the
 /// Nandi home, relative to it (`notes`); under the user's home, `~/…`;
 /// anything else as it is, since it's only on this machine. Always `/`.
@@ -382,5 +414,42 @@ mod tests {
         assert!(grants(None).unwrap().is_empty());
         assert!(grants(Some(&yaml("filesystem"))).unwrap().is_empty());
         assert!(grants(Some(&yaml("{folders: docs}"))).is_err());
+    }
+
+    #[test]
+    fn a_writable_folder_never_touches_nandis_own_files() {
+        let nandi = Path::new("/home/u/.nandi");
+        let writes =
+            |folder: &str, access| writes_into_nandi(Path::new(folder), access, Some(nandi));
+        // The home folder holds it; so do it, its repo and its databases
+        for folder in [
+            "/home/u",
+            "/home",
+            "/",
+            "/home/u/.nandi",
+            "/home/u/.nandi/repo",
+            "/home/u/.nandi/repo/.nandi/agents/writer",
+            "/home/u/.nandi/local",
+        ] {
+            assert!(writes(folder, Access::Write), "{folder} was allowed");
+            assert!(!writes(folder, Access::Read), "{folder} read-only is fine");
+        }
+        // My notes is the managed exception, and the rest of the disk is fine
+        for folder in [
+            "/home/u/.nandi/notes",
+            "/home/u/.nandi/notes/runbooks",
+            "/home/u/work",
+            "/home/u/.nandi-other",
+            "/home/u/.nandi2/repo",
+            "/data/shared",
+        ] {
+            assert!(!writes(folder, Access::Write), "{folder} was refused");
+        }
+        // Nothing to compare with: nothing refused
+        assert!(!writes_into_nandi(
+            Path::new("/home/u"),
+            Access::Write,
+            None
+        ));
     }
 }

@@ -18,6 +18,7 @@ const papers = sharedAgent(agentCard('me', 'papers', { name: 'Papers' }), {
 
 const delegation = {
   allowOutbound: true,
+  allowedTargets: [],
   acceptInbound: true,
   maxConcurrent: 2,
   overrides: [],

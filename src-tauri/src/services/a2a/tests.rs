@@ -477,8 +477,10 @@ async fn declaring_approvals_without_the_tool_skips_approval() {
 async fn settings_are_written_to_agent_md() {
     let state = AppState::for_tests(vec![]);
     save_agent(&state, "papers", "serves: [{name: summarize}]\n");
+    save_agent(&state, "reviewer", "");
     let settings = AgentDelegationSettings {
         allow_outbound: true,
+        allowed_targets: vec!["reviewer".into()],
         accept_inbound: true,
         max_concurrent: Some(2),
         overrides: vec![DelegationOverride {
@@ -496,6 +498,21 @@ async fn settings_are_written_to_agent_md() {
     let md = std::fs::read_to_string(state.store().layout().agent_md_path("papers")).unwrap();
     assert!(md.contains("accepts_delegation: true"), "{md}");
     assert!(md.contains("delegation_outbound: true"), "{md}");
+    assert!(md.contains("delegation_allowed_targets"), "{md}");
+    // A grant is for an agent of the user's that exists
+    for bad in ["ghost", "other-instance/reviewer"] {
+        let mut ghost = settings.clone();
+        ghost.allowed_targets = vec![bad.into()];
+        assert!(
+            set_agent_delegation(&state, "papers", ghost).await.is_err(),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        get_agent_delegation(&state, "papers").await.unwrap(),
+        settings,
+        "a refused save changed nothing"
+    );
     assert!(state
         .store()
         .agent("papers")
@@ -1247,4 +1264,281 @@ What is http.server for?"
     };
     assert!(executor::prompt(&task(&unnamed, json!("hi")))
         .starts_with("desktop-q2hvhvb-1e161e92/_user delegated"));
+}
+
+// ---------------------------------------------------------------------------
+// Always allow: a standing yes to hand work to one agent
+// ---------------------------------------------------------------------------
+
+/// An agent that delegates, with no run plan in the way
+const HANDS_ON: &str = "delegation_outbound: true\nmiddlewares: []\n";
+
+const SUMMARIZER: &str = "serves: [{name: summarize}]\naccepts_delegation: true\nmiddlewares: []\n";
+
+/// Each agent in `agents` replays its own steps; the rest echo
+async fn scripts(state: &AppState, agents: Value) {
+    state
+        .db()
+        .call(move |conn| {
+            db::set_setting(conn, db::ENGINE_KEY, &json!("canned"))?;
+            db::set_setting(
+                conn,
+                CANNED_SCRIPT_KEY,
+                &json!({
+                    "agent": [{ "text": "[{{input}}]" }],
+                    "studio": [],
+                    "agents": agents,
+                    "tokenDelayMs": 0
+                }),
+            )
+        })
+        .await
+        .unwrap();
+}
+
+/// A step that hands a task to `target`, then the final answer
+fn handing_to(target: &str) -> Value {
+    json!([
+        { "text": "Asking.", "toolCalls": [{
+            "tool": "delegate_to_agent",
+            "args": { "capability": "summarize", "input": { "text": "hello" }, "target": target },
+            "result": "unused"
+        }] },
+        { "text": "All done." }
+    ])
+}
+
+async fn pending_of(state: &AppState, agent: &str) -> Vec<crate::model::PendingApproval> {
+    let agent = agent.to_string();
+    state
+        .db()
+        .call(move |conn| db::pending_approvals(conn, Some(&agent)))
+        .await
+        .unwrap()
+}
+
+async fn the_approval(state: &AppState, agent: &str) -> crate::model::PendingApproval {
+    eventually("the approval card", || async {
+        pending_of(state, agent).await.into_iter().next()
+    })
+    .await
+}
+
+async fn until_finished(state: &AppState, run_id: &str) {
+    wait_until("the run to end", || {
+        let db = state.db().clone();
+        let id = run_id.to_string();
+        async move {
+            db.call(move |conn| db::get_run(conn, &id))
+                .await
+                .unwrap()
+                .is_some_and(|run| run.status.is_finished())
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn always_allow_saves_the_grant_from_the_approval_row() {
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({ "writer": handing_to("papers") })).await;
+    save_agent(&state, "writer", HANDS_ON);
+    save_agent(&state, "papers", SUMMARIZER);
+    let sent = chat::send_message(&state, "writer".into(), "Summarize".into(), vec![], None)
+        .await
+        .unwrap();
+    let approval = the_approval(&state, "writer").await;
+    assert!(get_agent_delegation(&state, "writer")
+        .await
+        .unwrap()
+        .allowed_targets
+        .is_empty());
+
+    // The card offers the grant, read from the approval row alone
+    let offer = grants::offer(&state, &approval.id).await.unwrap().unwrap();
+    assert_eq!(
+        offer,
+        grants::DelegationGrantOffer {
+            agent_id: "writer".into(),
+            target: "papers".into(),
+            target_name: "papers".into(),
+        }
+    );
+    grants::always_allow(&state, &approval.id).await.unwrap();
+    let saved = get_agent_delegation(&state, "writer").await.unwrap();
+    assert_eq!(saved.allowed_targets, ["papers"]);
+    assert!(saved.allow_outbound, "the rest of the settings are kept");
+    let md = std::fs::read_to_string(state.store().layout().agent_md_path("writer")).unwrap();
+    assert!(md.contains("delegation_allowed_targets"), "{md}");
+    // Again changes nothing
+    grants::always_allow(&state, &approval.id).await.unwrap();
+    assert_eq!(
+        get_agent_delegation(&state, "writer")
+            .await
+            .unwrap()
+            .allowed_targets,
+        ["papers"]
+    );
+
+    // The card is then decided as usual; once decided, nothing is offered
+    chat::approve_action(
+        &state,
+        None,
+        approval.id.clone(),
+        ApprovalDecision::Approved,
+    )
+    .await
+    .unwrap();
+    until_finished(&state, &sent.run_id).await;
+    assert_eq!(grants::offer(&state, &approval.id).await.unwrap(), None);
+    assert!(grants::always_allow(&state, &approval.id).await.is_err());
+    // Nobody else got a grant out of it
+    assert!(get_agent_delegation(&state, "papers")
+        .await
+        .unwrap()
+        .allowed_targets
+        .is_empty());
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn always_allow_refuses_an_unattended_run_or_non_delegation_approval() {
+    let state = AppState::for_tests(vec![]);
+    scripts(&state, json!({ "writer": handing_to("papers") })).await;
+    save_agent(&state, "writer", HANDS_ON);
+    save_agent(&state, "papers", SUMMARIZER);
+    chat::send_message(&state, "writer".into(), "Summarize".into(), vec![], None)
+        .await
+        .unwrap();
+    let approval = the_approval(&state, "writer").await;
+    let grants_of_writer = || async {
+        get_agent_delegation(&state, "writer")
+            .await
+            .unwrap()
+            .allowed_targets
+    };
+
+    // A trigger or a check started the run: its text is untrusted
+    let set_source = |source: crate::model::SourceType| {
+        let run_id = approval.run_id.clone();
+        let db = state.db().clone();
+        async move {
+            db.call(move |conn| {
+                conn.execute(
+                    "UPDATE runs SET source_type = ?2 WHERE id = ?1",
+                    rusqlite::params![run_id, source.as_str()],
+                )
+            })
+            .await
+            .unwrap();
+        }
+    };
+    set_source(crate::model::SourceType::Cron).await;
+    assert_eq!(grants::offer(&state, &approval.id).await.unwrap(), None);
+    assert!(grants::always_allow(&state, &approval.id).await.is_err());
+    assert!(grants_of_writer().await.is_empty(), "nothing was written");
+
+    // An approval of anything else, in an attended run
+    set_source(crate::model::SourceType::User).await;
+    let other = {
+        let id = approval.id.clone();
+        let mut row = state
+            .db()
+            .call(move |conn| db::get_approval(conn, &id))
+            .await
+            .unwrap()
+            .unwrap();
+        row.id = "shell-approval".into();
+        row.tool_call_id = "shell-call".into();
+        row.tool = "shell".into();
+        row
+    };
+    let insert = other.clone();
+    state
+        .db()
+        .call(move |conn| db::insert_approval(conn, &insert))
+        .await
+        .unwrap();
+    assert_eq!(grants::offer(&state, &other.id).await.unwrap(), None);
+    assert!(grants::always_allow(&state, &other.id).await.is_err());
+    // An approval that isn't there
+    assert_eq!(grants::offer(&state, "nope").await.unwrap(), None);
+    assert!(grants::always_allow(&state, "nope").await.is_err());
+    assert!(grants_of_writer().await.is_empty());
+
+    // The attended delegation approval is still good
+    assert!(grants::offer(&state, &approval.id).await.unwrap().is_some());
+    state.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_next_call_runs_without_asking() {
+    let state = AppState::for_tests(vec![]);
+    scripts(
+        &state,
+        json!({
+            "writer": handing_to("papers"),
+            "scribe": handing_to("papers"),
+            "editor": handing_to("linguist"),
+        }),
+    )
+    .await;
+    save_agent(
+        &state,
+        "writer",
+        &format!("{HANDS_ON}delegation_allowed_targets: [papers]\n"),
+    );
+    // Same hand-off, no grant; and a grant for another agent
+    save_agent(&state, "scribe", HANDS_ON);
+    save_agent(
+        &state,
+        "editor",
+        &format!("{HANDS_ON}delegation_allowed_targets: [papers]\n"),
+    );
+    save_agent(&state, "papers", SUMMARIZER);
+    save_agent(&state, "linguist", SUMMARIZER);
+
+    // Granted: no card, the work is handed on and comes back
+    let sent = chat::send_message(&state, "writer".into(), "Summarize".into(), vec![], None)
+        .await
+        .unwrap();
+    until_finished(&state, &sent.run_id).await;
+    assert!(pending_of(&state, "writer").await.is_empty());
+    let rows = history::list(state.db(), 10).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, TaskStatus::Completed, "{:?}", rows[0].error);
+    assert!(rows[0].provider_agent.ends_with("/papers"));
+    let run = state
+        .db()
+        .call({
+            let id = sent.run_id.clone();
+            move |conn| db::get_run(conn, &id)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.status, RunStatus::Completed);
+
+    // Not granted: the card, and nothing is handed on before it
+    chat::send_message(&state, "scribe".into(), "Summarize".into(), vec![], None)
+        .await
+        .unwrap();
+    assert_eq!(
+        the_approval(&state, "scribe").await.tool,
+        "delegate_to_agent"
+    );
+    // Granted for papers only: a hand-off to linguist asks
+    chat::send_message(&state, "editor".into(), "Summarize".into(), vec![], None)
+        .await
+        .unwrap();
+    assert_eq!(
+        the_approval(&state, "editor").await.tool,
+        "delegate_to_agent"
+    );
+    assert_eq!(
+        history::list(state.db(), 10).await.unwrap().len(),
+        1,
+        "only the granted call was handed on"
+    );
+    state.shutdown();
 }

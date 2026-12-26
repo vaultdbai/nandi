@@ -30,6 +30,9 @@ export const delegationQueryKeys = {
   providers: (capability: string) =>
     ['delegation', 'providers', capability] as const,
   settings: (agentId: string) => ['delegation', 'settings', agentId] as const,
+  settingsAll: ['delegation', 'settings'] as const,
+  grantOffer: (approvalId: string) =>
+    ['delegation', 'grantOffer', approvalId] as const,
   trust: ['delegation', 'trust'] as const,
 }
 
@@ -267,6 +270,30 @@ export function useSetAgentDelegation(agentId: string) {
         })
       },
     }
+  )
+}
+
+/**
+ * What a waiting hand-off approval lets the user always allow ("Always allow
+ * handing work to X"), read by the core from the approval; `null` when
+ * nothing (someone else's agent, a run nobody is in, a decided call)
+ */
+export function useDelegationGrantOffer(approvalId: string, enabled: boolean) {
+  return useClientQuery(
+    delegationQueryKeys.grantOffer(approvalId),
+    () => client.delegationGrantOffer(approvalId),
+    { enabled }
+  )
+}
+
+/**
+ * Always allows the agent of a waiting approval to hand work to its target.
+ * Takes only the approval's ID: the core reads who and to whom from it.
+ */
+export function useAlwaysAllowDelegation() {
+  return useClientMutation(
+    (approvalId: string) => client.alwaysAllowDelegation(approvalId),
+    { invalidates: delegationQueryKeys.settingsAll }
   )
 }
 

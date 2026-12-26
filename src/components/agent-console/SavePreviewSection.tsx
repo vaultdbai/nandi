@@ -26,6 +26,7 @@ export function SavePreviewSection({
     ['savePreview.connectors', preview.connectors],
     ['savePreview.tools', preview.tools],
     ['savePreview.runs', preview.runs],
+    ['savePreview.handsWorkTo', preview.handsWorkTo],
   ]
 
   return (

@@ -62,8 +62,27 @@ Nandi, the built-in agent, is the supervisor. There is no routing code: the work
 - **The tool.** `delegate_to_agent` is in Nandi's `allowed-tools`, so the delegation gate offers it. `requires_approval` lists it, so every call asks the user first.
 - **Who it can see.** `llm_step` adds "The user's other agents" to Nandi's prompt: each agent that accepts delegation, with its ID as the `target`, its name, description and the capabilities it serves. Names and descriptions only; an agent's body and playbooks load when it runs.
 - **The rules.** Answer simple things itself. Hand a clear piece of work to the agent that fits best. Fan out independent pieces in one step, each task self-contained. Name itself as the target for a long independent sub-task. Wait, check the answers, and report once with what each child did. Never pass personal data to an agent that doesn't need it.
-- **Approvals.** The gate asks per call, by tool. There is no standing grant per target agent, and none was added. Every tool call inside a child keeps the child's own approvals ([Child Chats](#child-chats), Trust).
+- **Approvals.** The gate asks per call, by tool, unless the user chose **Always allow handing work to X** on the card ([Always Allow](#always-allow-handing-work-to-one-agent)). Every tool call inside a child keeps the child's own approvals ([Child Chats](#child-chats), Trust).
 - **LangGraph.** This is the supervisor pattern. The mapping table is in [Agent Runtime](./agent-runtime.md) (child chats and LangGraph).
+
+## Always Allow Handing Work to One Agent
+
+The user's standing yes for one agent to hand work to another, so a hand-off the user already said yes to doesn't ask again. State is kept in the gold copy; trust is decided by the user alone.
+
+- **Where it lives.** `delegation_allowed_targets: [papers]` in the caller's agent.md, next to `delegation_outbound` (`a2a/settings.rs`: `allowed_targets`, `check_target`, `covered_target`). `AgentDelegationSettings.allowed_targets` carries it to the Delegation panel (**Hands work to without asking**, with Remove). Turning outbound off clears the list. An entry must be a bare local agent ID: a card (`<instance>/<agent>`), `studio` and `gateway` are refused on save, and `set_agent_delegation` checks each entry is an agent of the user's.
+- **Who adds one.** Only the user, from the approval card: `delegation_grant_offer(approval_id)` and `always_allow_delegation(approval_id)` (`a2a/grants.rs`). The command reads the approval row (a pending `delegate_to_agent` of a non-Studio agent that may delegate, handing work to a local bare target or to the agent of the chat it names, in a tree the user started) and takes nothing else from the frontend. No model tool calls it. The card grants first and then approves; a grant that fails leaves the call waiting.
+- **What it skips.** `tool::grant_covers(store, db, agent, args)` is true when the caller isn't Studio or the gateway, may delegate, and the call's target (or the chat's agent) is listed and exists locally. `ToolGate::asks(.., allowed)` then doesn't ask (`llm_step.rs`, `executor.rs`). A call with no `target`, a card, an unlisted agent, or a `chat` whose agent is unlisted or differs from `target` still asks.
+- **Only a tree the user started uses a grant** (`grants::grant_usable`). It follows the run up its compaction chain and child chats to the root (`budget::tree_root`) and needs a `User` root. A root a trigger, a check, a schedule, a workflow or a Request started (and a child of one, whatever the child's own source) always asks and offers no grant, and so does another Nandi's inbound task (`SourceType::Agent` with no parent run). Their text is untrusted. A delegated child's own calls are checked against the child's own list.
+- **No self-grants through folders.** A writable shared folder that is, contains or sits inside `~/.nandi` (except `notes`) is never mounted or opened (`folders::writes_into_nandi`, `runtime::plan_folders`, the filesystem connector), so a container can't rewrite its own agent.md. Read-only is fine.
+- **Self-grants.** When an agent saves its own agent.md (`nandi_save_artifact`), `SavePreview.hands_work_to` lists a grant it didn't have, so the save card shows it.
+
+```rust
+// ✅ GOOD: agent and target come from the approval row, never from the caller
+pub async fn always_allow(state: &AppState, approval_id: &str) -> Result<(), String>
+
+// ❌ BAD: the frontend names who may hand work to whom
+pub async fn always_allow(state: &AppState, agent: &str, target: &str) -> Result<(), String>
+```
 
 ## From Mail to Work
 
@@ -77,7 +96,7 @@ What the email check, the calendar check and triggers (the daily `mail-check`, `
 | Nandi hands it on with no rule         | `delegate_to_agent`                                                           | yes, every call          |
 | `work_start` from such a run           | queued in the intake for the person's yes                                     | yes                      |
 
-- **Unattended runs** (`requests::tool::unattended`: triggers, schedules and both checks) always ask before `delegate_to_agent`, whatever agent.md says (`ToolGate::asks`), and their `work_start` queues. Their text is untrusted.
+- **Unattended runs** (`requests::tool::unattended`: triggers, schedules and both checks) always ask before `delegate_to_agent`, whatever agent.md says (`ToolGate::asks`), and their `work_start` queues. Their text is untrusted. An Always allow grant never skips this.
 - **Automations** (`a2a/automations.rs`, `domain/automation.rs`) live in `settings.yaml` (`delegation.automations`: `id`, `work`, `agent`), written only by `add_automation` and `remove_automation` (a to-do's **Always hand work like this…**, Settings › Trust). No tool the model can call writes them. Nandi's prompt lists them; the model decides whether an item matches.
 - **What a rule allows** (`automations::rule_for_call`): only Nandi's call, naming the rule, to the rule's agent by its bare ID. A card on another instance, another agent or an unknown rule asks as before.
 - **What the child is told**: the task, then "(Handed on by the user's automation "…" [id]. From <source>.)" (`automations::provenance`). Without a rule, the approval card shows the call's `source` ("From: …").

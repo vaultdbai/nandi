@@ -12,6 +12,8 @@
 //!   JSONL audit log (`~/.nandi/local/logs/delegations.log`)
 //! - `settings`: per-agent delegation settings, kept in agent.md
 //! - `tool`: the `delegate_to_agent` tool the orchestrator offers
+//! - `grants`: the user's "Always allow handing work to X", read from the
+//!   approval card and written into agent.md
 //! - `children`: child chats, the durable wait of a run on the work its
 //!   calls gave this Nandi's own agents
 //!
@@ -32,6 +34,7 @@ pub mod child_control;
 pub mod children;
 pub mod delegator;
 pub mod executor;
+pub mod grants;
 pub mod history;
 pub mod people;
 pub mod returns;
@@ -164,6 +167,10 @@ pub trait A2ADelegator: Send + Sync {
 pub struct AgentDelegationSettings {
     /// The agent may call `delegate_to_agent` (default off)
     pub allow_outbound: bool,
+    /// Local agents (bare IDs) it hands work to without asking: the user's
+    /// standing "Always allow". Empty when outbound is off. Unattended runs
+    /// still ask.
+    pub allowed_targets: Vec<String>,
     /// Remote agents may send it tasks: `accepts_delegation` (default off)
     pub accept_inbound: bool,
     pub max_concurrent: Option<u32>,
@@ -368,6 +375,13 @@ pub async fn set_agent_delegation(
     settings: AgentDelegationSettings,
 ) -> Result<(), String> {
     let agent = state.store().agent(agent_id)?;
+    // A grant is for one of the user's own agents, which must exist
+    for target in &settings.allowed_targets {
+        state
+            .store()
+            .agent(target.trim())
+            .map_err(|_| format!("'{target}' isn't one of your agents"))?;
+    }
     let updated = settings::apply(&agent, &settings)?;
     state
         .store()

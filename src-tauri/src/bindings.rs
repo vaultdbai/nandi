@@ -263,6 +263,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             delegation::list_automations,
             delegation::add_automation,
             delegation::remove_automation,
+            delegation::delegation_grant_offer,
+            delegation::always_allow_delegation,
             shared::list_agents_shared_with_me,
             shared::list_agents_shared_by_me,
             shared::list_capability_providers,

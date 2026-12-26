@@ -781,14 +781,14 @@ Shared preconditions used below:
 
 ### AG-19 — Settings tab: Sharing (delegation settings)
 
-- **What:** Outbound ("Can call other agents") and inbound ("Accepts tasks from other agents") toggles, off by default. Turning inbound on asks "Let other Nandis send <name> work?" (Cancel / Turn on) first; once on, shows "Who can send them: the N people you trust." with a **Manage in Network** link, and "Tasks at once" (1–64). Per-capability exceptions (allow / deny / ask; ask = no exception; add by name), the agents it can call grouped by capability (load or "not accepting"), and who can call it. Saved to agent.md via `set_agent_delegation`.
+- **What:** Outbound ("Can call other agents") and inbound ("Accepts tasks from other agents") toggles, off by default. "Hands work to without asking" lists the agents the user chose "Always allow" for (CH-48), each with Remove; turning outbound off clears the list. Turning inbound on asks "Let other Nandis send <name> work?" (Cancel / Turn on) first; once on, shows "Who can send them: the N people you trust." with a **Manage in Network** link, and "Tasks at once" (1–64). Per-capability exceptions (allow / deny / ask; ask = no exception; add by name), the agents it can call grouped by capability (load or "not accepting"), and who can call it. Saved to agent.md via `set_agent_delegation`.
 - **Where:** Agent page → Settings → Sharing. `src/components/agent-console/DelegationPanel.tsx`.
 - **Preconditions:** None (lists need relay or local providers).
 - **Steps:**
   1. Turn on inbound; Cancel; turn on again and click Turn on.
   2. Set Tasks at once to 3; add an exception `finance.risk` = deny.
 - **Expected:** After confirm, agent.md has `accepts_delegation: true`, `max_delegation_concurrent: 3`, and the override. The Agents list shows Accepts requests On.
-- **Edge / negative cases:** Capability names with spaces or duplicates aren't added; a save error toasts.
+- **Edge / negative cases:** Capability names with spaces or duplicates aren't added; a save error toasts. Remove on a "hands work to" row drops only that agent; the list shows only while it has entries.
 - **Automation:** Covered by: `src/components/agent-console/DelegationPanel.test.tsx` | Layer: unit | Gap: none. Overlaps the network/delegation section.
 - **Needs relay:** no
 - **Status:** Shipped
@@ -1542,6 +1542,22 @@ Shared preconditions used below:
 - **Expected:** Step 2: no new child chat appears; the earlier card now reads Done and a new card for the follow-up shows the same chat Working, then Done; the answer builds on the first. Step 3: a second child chat is opened.
 - **Edge / negative cases:** Chats of other agents or other chats are never reused. Stopping a child stops only the follow-up's task. A restart mid-follow-up ends the follow-up's row with the interrupted run's failure and never closes it with the first task's answer. The token tree of each call counts its own runs once.
 - **Automation:** Covered by: Rust `services::a2a::children_tests` (`a_follow_up_continues_the_targets_finished_chat`, `chat_new_always_starts_a_fresh_chat`, `naming_a_chat_continues_it_with_its_agent`, `naming_a_chat_with_a_different_target_is_refused`, `a_chat_from_another_parent_is_refused`, `a_working_chat_named_explicitly_is_refused`, `two_parallel_calls_to_one_agent_get_two_chats`, `an_old_runs_late_end_never_closes_the_new_task`), `services::orchestrator::budget::tests::a_reused_chat_counts_each_tasks_runs_once`, `db::tests::list_chats_lists_every_call_of_a_reused_chat`; `nandi-home-model.test.ts` (`chatForCall`) | Layer: unit | Gap: whether the model chooses to continue or start fresh is manual.
+- **Needs relay:** no
+- **Status:** Shipped
+
+### CH-48 — Always allow handing work to an agent
+
+- **What:** The approval card of a `delegate_to_agent` call has **Always allow handing work to <agent>** next to Allow once. It saves `delegation_allowed_targets` in the caller's agent.md (Delegation panel › "Hands work to without asking", with Remove) and then approves the call. From then on, that agent's calls to that one local agent run with no card. Only the user can add one: the command reads the approval row, and no model tool reaches it. The button shows only for a call handing work to one of the user's own agents (a bare agent ID, or the agent of the chat it names), never for someone else's agent, Studio or the gateway. An agent saving its own agent.md with a new grant shows "Hands work to without asking" on the save card.
+- **Where:** `services/a2a/grants.rs` (`grant_of`, `always_allow`), `a2a/settings.rs` (`covered_target`), `a2a::tool::grant_covers`, `ToolGate::asks`. UI: `agent-console/ApprovalRequestCard.tsx`, `DelegationPanel.tsx`, `SavePreviewSection.tsx`; hooks `useDelegationGrantOffer`, `useAlwaysAllowDelegation` (`useDelegation.ts`).
+- **Preconditions:** Two local agents; the first has "Can call other agents" on.
+- **Steps:**
+  1. Ask the first agent to hand a task to the second. On its card, click **Always allow handing work to <second>**.
+  2. Ask again.
+  3. Ask it to hand work to a third agent. Remove the second in the Delegation panel and ask again.
+  4. Start the same hand-off from a trigger or an email check.
+- **Expected:** Step 1: the call goes through and the second agent shows in "Hands work to without asking". Step 2: no card. Step 3: a card for the third agent; after Remove, a card for the second. Step 4: the card shows every time, with no Always allow button, and so does a hand-off the first agent's child makes further on (the whole tree asks).
+- **Edge / negative cases:** If saving the grant fails, the card stays waiting. A call with no `target` (Nandi picks), a card ID for another instance, an unlisted agent, or a named `chat` of an unlisted agent still asks. A hand-edited agent.md that lists a card, `studio`, `gateway` or an agent that no longer exists grants nothing. Turning outbound off clears the list. A writable shared folder over `~/.nandi` or the home folder is refused (read-only works), so an agent can't edit its own list.
+- **Automation:** Covered by: Rust `services::a2a::settings::tests` (`allowed_targets_round_trip`, `turning_outbound_off_clears_allowed_targets`, `a_card_id_or_gateway_target_is_rejected`, `a_listed_bare_target_is_covered`, `an_unlisted_remote_or_missing_target_is_not_covered`, `a_named_chat_is_covered_by_its_own_agent`), `a2a::tool::tests` (`a_listed_target_skips_the_card`, `a_named_chat_is_covered_by_its_agent`, `unattended_runs_still_ask_for_a_listed_target`, `a_remote_or_unknown_target_still_asks`, `a_grant_needs_outbound_delegation`, `a_run_a_trigger_started_never_uses_a_grant`), `a2a::grants::tests` (`a_pending_hand_off_in_an_attended_run_is_offered`, `nothing_is_offered_for_what_a_grant_must_never_cover`, `only_a_new_grant_is_shown_on_a_save`, `a_grant_is_usable_only_in_a_tree_the_user_started`), `a2a::tests` (`always_allow_saves_the_grant_from_the_approval_row`, `always_allow_refuses_an_unattended_run_or_non_delegation_approval`, `the_next_call_runs_without_asking`, `settings_are_written_to_agent_md`), `studio::save::tests::a_preview_shows_a_grant_the_save_would_add`, `folders::tests::a_writable_folder_never_touches_nandis_own_files`, `runtime::tests::a_writable_folder_over_nandis_own_files_is_not_mounted`; `DelegationGrantApproval.test.tsx` (grant then approve, grant fails stays pending), `DelegationPanel.test.tsx` | Layer: unit | Gap: the real click through a running app is manual.
 - **Needs relay:** no
 - **Status:** Shipped
 
