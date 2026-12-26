@@ -173,6 +173,25 @@ export function useInstallTools(bundle: ToolBundle) {
   })
 }
 
+/** A harness card's Install / Update: the same install, by harness id */
+export function useInstallHarness(harnessId: string, bundle: ToolBundle) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async () => {
+      const result = await client.installHarness(harnessId)
+      if (result.status === 'error') throw new Error(result.error)
+    },
+    onMutate: () =>
+      queryClient.setQueryData<ToolsStatus>(
+        imageQueryKeys.tools(bundle),
+        current =>
+          current && { ...current, installing: true, log: [], error: null }
+      ),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: imageQueryKeys.tools(bundle) }),
+  })
+}
+
 /**
  * The images on this computer an agent may run in, newest first. Docker
  * not running is an error the chooser shows calmly; an agent's image job

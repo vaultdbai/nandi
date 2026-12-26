@@ -3,6 +3,7 @@
 
 use crate::services::harness;
 use crate::services::harness::{HarnessDefault, HarnessHealth, HarnessInfo, HarnessTestResult};
+use crate::services::images::tools;
 
 super::commands! {
     /// Every known harness with its last detected health
@@ -15,6 +16,10 @@ super::commands! {
 
     /// Starts the CLI over ACP, opens a session, and closes it
     fn test_harness(state, harness_id: String) -> HarnessTestResult => harness::test_harness(&state, &harness_id).await;
+
+    /// The card's Install / Update: fetches the harness's tools into the
+    /// sandbox volume in the background (output on `images://tools`)
+    fn install_harness(harness_id: String) -> () => tools::install_for_harness(&harness_id);
 
     fn set_harness_default(state, harness_id: String, model: Option<String>) -> HarnessDefault => harness::set_harness_default(&state, &harness_id, model).await;
 

@@ -8,6 +8,7 @@ import {
   NandiRuntimeCard,
   PendingRuntimeCard,
 } from '@/components/harness/HarnessCard'
+import { HarnessInstall } from '@/components/harness/HarnessInstall'
 import { HarnessHealthDialog } from '@/components/harness/HarnessHealthDialog'
 import { LitellmGatewayStatus } from '@/components/harness/LitellmGatewayStatus'
 import { keyProviderFor } from '@/components/harness/runtime-options'
@@ -117,6 +118,7 @@ export function RuntimesPanel() {
                     setDefault.mutate({ harnessId: harness.id, model: null })
                   }
                   onDetails={() => setDetails(harness)}
+                  installSlot={<HarnessInstall harnessId={harness.id} />}
                   onAddKey={() =>
                     openSettings(
                       'models',
@@ -137,6 +139,12 @@ export function RuntimesPanel() {
               />
             ))}
       </div>
+      <p
+        className="text-xs text-muted-foreground"
+        data-testid="antigravity-note"
+      >
+        {t('harness.card.antigravityNote')}
+      </p>
 
       <SettingsGroup
         title={t('harness.bedrock.models')}

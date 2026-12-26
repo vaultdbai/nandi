@@ -246,6 +246,21 @@ pub async fn ensure(bundle: ToolBundle) -> Result<VolumeMount, String> {
     }
 }
 
+/// The bundle "Install" on a harness card fetches: the same one a first run
+/// of that harness would. Unknown harnesses and ones with nothing to fetch
+/// (Codex is in the image, Gemini CLI isn't supported yet) are refused.
+pub fn bundle_for_install(harness_id: &str) -> Result<ToolBundle, String> {
+    ToolBundle::for_harness(harness_id).ok_or_else(|| {
+        format!("Nandi has nothing to install for \"{harness_id}\": it is in the sandbox image or not supported yet")
+    })
+}
+
+/// `install_harness`: the card's Install / Update. The same install as
+/// first use (company registries included), in the background.
+pub fn install_for_harness(harness_id: &str) -> Result<(), String> {
+    start_install(bundle_for_install(harness_id)?)
+}
+
 /// "Get it now" / Retry: starts the install in the background (refused
 /// while one runs)
 pub fn start_install(bundle: ToolBundle) -> Result<(), String> {
@@ -457,6 +472,8 @@ async fn install(bundle: ToolBundle, output: &impl Fn(&str)) -> Result<(), Strin
             let Some(stream) = stream else { return };
             let mut lines = BufReader::new(stream).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                // Registry tokens and keys never reach the log or an error
+                let line = crate::audit::redact_text(&line);
                 output(&line);
                 if !line.trim().is_empty() {
                     *last.lock().unwrap_or_else(|e| e.into_inner()) = line;
@@ -611,6 +628,26 @@ mod tests {
         assert!(message.starts_with("Couldn't get Claude Code (ENOTFOUND)"));
         assert!(message.contains("try again"));
         assert!(message.contains("registry.npmjs.org"));
+    }
+
+    #[test]
+    fn install_harness_fetches_the_first_use_bundle() {
+        let bundle = bundle_for_install("claude-code").unwrap();
+        assert_eq!(Some(bundle), ToolBundle::for_harness("claude-code"));
+        let names = ["NPM_CONFIG_REGISTRY".to_string()];
+        assert_eq!(
+            install_args(bundle, &names, Some("nandi-agents")),
+            install_args(ToolBundle::ClaudeCode, &names, Some("nandi-agents"))
+        );
+    }
+
+    #[test]
+    fn install_harness_refuses_unknown_and_bundle_less_harnesses() {
+        for id in ["nope", "custom:acme", "codex", "gemini-cli", ""] {
+            let error = bundle_for_install(id).unwrap_err();
+            assert!(error.contains("nothing to install"), "{id}: {error}");
+        }
+        assert!(install_for_harness("nope").is_err());
     }
 
     #[test]
