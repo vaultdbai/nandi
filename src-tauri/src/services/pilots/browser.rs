@@ -989,6 +989,7 @@ fn container_args(
         .remove_on_exit()
         .name(name)
         .label("nandi.pilot", pilot)
+        .label(crate::services::agents::INSTANCE_LABEL, crate::utils::nandi_config::instance_tag())
         .label("nandi.agent", agent)
         // Microsoft's image runs as its own user and writes outside its
         // mounts (Chrome's caches)
