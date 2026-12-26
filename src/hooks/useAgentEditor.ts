@@ -180,6 +180,25 @@ export function toDefinitionInput(draft: EditorDraft): AgentDefinitionInput {
   }
 }
 
+/**
+ * The draft after the saved definition moved from `before` to `after`
+ * (mounts or connectors saved on their own, Studio saved): fields the person
+ * hasn't touched follow the new saved value, fields they have keep their edit.
+ */
+export function rebaseDraft(
+  draft: EditorDraft,
+  before: EditorDraft,
+  after: EditorDraft
+): EditorDraft {
+  const next = { ...draft }
+  for (const key of Object.keys(after) as (keyof EditorDraft)[]) {
+    if (JSON.stringify(draft[key]) === JSON.stringify(before[key])) {
+      Object.assign(next, { [key]: after[key] })
+    }
+  }
+  return next
+}
+
 // ---------------------------------------------------------------------------
 // Validation (mirrors the domain's rules, so most errors show before saving)
 // ---------------------------------------------------------------------------
@@ -315,10 +334,18 @@ function useInvalidateRepo() {
 /** Writes the definition to the agent's files (gold copy) */
 export function useSaveAgent(agentId: string) {
   const invalidate = useInvalidateRepo()
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: AgentDefinitionInput): Promise<AgentInfo> =>
       unwrap(client.repoSaveAgent(agentId, input), 'Failed to save the agent'),
-    onSuccess: () => invalidate(agentId),
+    // Returned, so the caller's onSuccess runs once the saved definition is
+    // read back (the form adopts it)
+    onSuccess: async () => {
+      invalidate(agentId)
+      await queryClient.refetchQueries({
+        queryKey: editorQueryKeys.definition(agentId),
+      })
+    },
   })
 }
 

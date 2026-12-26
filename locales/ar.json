@@ -2502,6 +2502,8 @@
   "agentPage.image.errors.digest": "الملخّص هو sha256: يليه 64 رقمًا ست عشريًا.",
   "agentPage.image.errors.lowercase": "يجب أن يكون اسم الصورة بأحرف صغيرة. يمكن أن يحتوي الوسم على أحرف كبيرة.",
   "agentPage.image.cliNote": "وكلاء البرمجة (Claude Code وCodex وGemini CLI) يعملون في بيئة Nandi المعزولة للبرمجة. هذا الخيار للوكلاء الذين يشغّلهم Nandi بنفسه.",
+  "agentPage.image.waitConfirm": "أكّد مرجع الصورة للحفظ.",
+  "agentPage.image.waitLocal": "اختر صورة محلية للحفظ.",
   "agentPage.image.check.button": "جهّز واختبر",
   "agentPage.image.check.running": "جارٍ التجهيز والاختبار…",
   "agentPage.image.check.hint": "تجهّز الصورة الآن (التنزيل وطبقة Nandi)، ثم تُجري اختبارًا سريعًا بلا شبكة. لا حاجة للحفظ أولًا.",

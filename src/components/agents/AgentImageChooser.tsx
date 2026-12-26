@@ -45,7 +45,8 @@ export function AgentImageChooser({
   idPrefix: string
   value: ImageFields
   onChange: (fields: ImageFields) => void
-  onIncompleteChange?: (incomplete: boolean) => void
+  /** `kind` is the choice being made, so the form can say what is missing */
+  onIncompleteChange?: (incomplete: boolean, kind: ImageChoiceKind) => void
   disabled?: boolean
 }) {
   const { t } = useTranslation()
@@ -64,7 +65,10 @@ export function AgentImageChooser({
     nextTyped: string,
     fields: ImageFields
   ) =>
-    onIncompleteChange?.(choiceIncomplete(nextKind, nextTyped, fields, local))
+    onIncompleteChange?.(
+      choiceIncomplete(nextKind, nextTyped, fields, local),
+      nextKind
+    )
 
   const change = (fields: ImageFields) => {
     onChange(fields)

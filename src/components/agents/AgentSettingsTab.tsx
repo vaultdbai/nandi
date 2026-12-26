@@ -33,6 +33,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  rebaseDraft,
   toDefinitionInput,
   useAgentDefinition,
   useResetAgentInstructions,
@@ -61,6 +62,7 @@ import type { AgentInfo } from '@/types/agent'
 import { DeleteAgentDialog } from './DeleteAgentDialog'
 import { ResetNandiDialog } from './ResetNandiDialog'
 import { NetworkAccess } from './NetworkAccess'
+import type { ImageChoiceKind } from './agent-image-model'
 import {
   agentModelLine,
   hasModelFormatError,
@@ -126,9 +128,8 @@ export function AgentSettingsTab({
 
   return (
     <SettingsForm
-      // A fresh form whenever the files change (e.g. Studio saved, or
-      // Your rules saved)
-      key={`${definition.data.renderedAgentMd}\n${definition.data.draft.instructions}`}
+      // No key on the files: mounts, connectors or Studio saving on their
+      // own must not throw away what is typed here (the form rebases)
       agent={agent}
       saved={definition.data.draft}
       networkRules={definition.data.networkRules}
@@ -167,7 +168,31 @@ function SettingsForm({
   const [deleting, setDeleting] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [revision, setRevision] = useState(0)
-  const [imageIncomplete, setImageIncomplete] = useState(false)
+  const [imageIncomplete, setImageIncomplete] =
+    useState<ImageChoiceKind | null>(null)
+  const [lastSaved, setLastSaved] = useState(saved)
+  // What Save sent. Once the save succeeded and was read back, the draft
+  // adopts the saved files (they come back trimmed, numbers formatted, or
+  // unchanged) instead of staying "unsaved"
+  const [submitted, setSubmitted] = useState<EditorDraft | null>(null)
+  const [saveDone, setSaveDone] = useState(false)
+  // The saved definition moved (e.g. a mount was saved): keep the edits
+  if (!sameDraft(lastSaved, saved)) {
+    setLastSaved(saved)
+    setDraft(current => rebaseDraft(current, lastSaved, saved))
+    if (
+      lastSaved.image !== saved.image ||
+      lastSaved.baseImage !== saved.baseImage
+    ) {
+      setImageIncomplete(null)
+    }
+  }
+  if (saveDone) {
+    setSaveDone(false)
+    setSubmitted(null)
+    // Only when nothing was typed since Save
+    if (submitted && sameDraft(draft, submitted)) setDraft(saved)
+  }
   const dirty = !sameDraft(draft, saved)
   const errors = validateDraft(draft)
   const memoryError = resourceError('memoryMb', draft.memoryMb)
@@ -176,7 +201,7 @@ function SettingsForm({
     Object.keys(errors).length > 0 ||
     memoryError !== null ||
     cpuError !== null ||
-    (imageIncomplete && !isCliRuntime(draft.runtime))
+    (imageIncomplete !== null && !isCliRuntime(draft.runtime))
 
   useEffect(() => {
     onDirtyChange(dirty)
@@ -187,11 +212,13 @@ function SettingsForm({
     setDraft(current => ({ ...current, ...patch }))
   }
 
-  const submit = () =>
+  const submit = () => {
+    setSubmitted(draft)
     save.mutate(toDefinitionInput(draft), {
       onSuccess: () => {
         toast.success(t('agentPage.settings.saved'))
         onDirtyChange(false)
+        setSaveDone(true)
       },
       onError: error => {
         const message = error instanceof Error ? error.message : String(error)
@@ -201,8 +228,10 @@ function SettingsForm({
             ? t('agentPage.settings.pickModel')
             : message
         )
+        setSubmitted(null)
       },
     })
+  }
 
   return (
     <div className="flex min-h-full flex-col">
@@ -264,6 +293,7 @@ function SettingsForm({
         </fieldset>
 
         <YourRules
+          key={saved.instructions}
           agentId={agent.id}
           saved={saved.instructions}
           installed={readOnly}
@@ -304,18 +334,20 @@ function SettingsForm({
             </p>
           ) : (
             <AgentImageChooser
-              key={revision}
+              key={`${revision}:${saved.image}:${saved.baseImage}`}
               idPrefix="agent"
               disabled={readOnly}
               value={{ image: draft.image, baseImage: draft.baseImage }}
               onChange={fields => update(fields)}
-              onIncompleteChange={setImageIncomplete}
+              onIncompleteChange={(incomplete, kind) =>
+                setImageIncomplete(incomplete ? kind : null)
+              }
             />
           )}
           {!isCliRuntime(draft.runtime) && (
             <AgentImageCheck
               agentId={agent.id}
-              disabled={imageIncomplete}
+              disabled={imageIncomplete !== null}
               value={{ image: draft.image, baseImage: draft.baseImage }}
             />
           )}
@@ -426,12 +458,21 @@ function SettingsForm({
             variant="ghost"
             onClick={() => {
               update(saved)
-              setImageIncomplete(false)
+              setImageIncomplete(null)
               setRevision(current => current + 1)
             }}
           >
             {t('agentPage.settings.revert')}
           </Button>
+          {imageIncomplete !== null && !isCliRuntime(draft.runtime) && (
+            <p className="text-sm text-muted-foreground">
+              {t(
+                imageIncomplete === 'local'
+                  ? 'agentPage.image.waitLocal'
+                  : 'agentPage.image.waitConfirm'
+              )}
+            </p>
+          )}
           <Button disabled={invalid || save.isPending} onClick={submit}>
             {save.isPending && <Spinner />}
             {t('agentPage.settings.save')}
