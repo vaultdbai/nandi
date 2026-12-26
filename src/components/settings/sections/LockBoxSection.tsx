@@ -60,10 +60,9 @@ import {
   draftProblem,
   emptyDraft,
   entryLabel,
-  entrySummary,
   entryWarning,
   filterEntries,
-  isKeyKind,
+  isAgentEntry,
   KIND_FILTERS,
   lockKey,
   newEntryOf,
@@ -209,10 +208,9 @@ function EntryCard({
   const label = entryLabel(entry)
   const warning = entryWarning(entry)
   const rules = entry.rules
-  const keyKind = isKeyKind(entry.kind)
+  const keyKind = isAgentEntry(entry)
   const locked = keyKind && rules.lock === 'locked' && entry.name !== null
   const Icon = KIND_ICONS[entry.kind]
-  const summary = entrySummary(entry)
   return (
     <section
       className="flex flex-col gap-2 rounded-lg border p-4"
@@ -300,7 +298,9 @@ function EntryCard({
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">{t('lockBox.sites')}</dt>
           <dd className="font-mono text-xs break-all">
-            {summary.length > 0 ? summary.join(', ') : t('lockBox.noneSet')}
+            {rules.hosts.length > 0
+              ? rules.hosts.join(', ')
+              : t('lockBox.noneSet')}
           </dd>
           <dt className="text-muted-foreground">{t('lockBox.agents')}</dt>
           <dd>

@@ -35,6 +35,17 @@ export function isKeyKind(kind: EntryKind): boolean {
   return kind === 'apiKey' || kind === 'token'
 }
 
+/**
+ * Whether an agent can use the entry by name: an API key, a token, or a
+ * login set up for HTTP basic
+ */
+export function isAgentEntry(entry: EntryView): boolean {
+  return (
+    isKeyKind(entry.kind) ||
+    (entry.kind === 'login' && entry.rules.auth === 'basic')
+  )
+}
+
 /** How the proxy puts the key in a request */
 export type HeaderPreset = 'bearer' | 'apiKey' | 'custom' | 'none'
 
@@ -73,8 +84,18 @@ export function fieldsOf(kind: EntryKind): FieldId[] {
   return FIELDS[kind]
 }
 
-export function shows(kind: EntryKind, field: FieldId): boolean {
-  return FIELDS[kind].includes(field)
+/** What a login shows more when agents use it for HTTP basic: a name, and who */
+const BASIC_FIELDS: FieldId[] = ['name', 'agents', 'lock']
+
+/**
+ * Whether the form shows `field` for `kind`. `basic`: the login is used by
+ * agents for HTTP basic (its site is the login's own address).
+ */
+export function shows(kind: EntryKind, field: FieldId, basic = false): boolean {
+  return (
+    FIELDS[kind].includes(field) ||
+    (kind === 'login' && basic && BASIC_FIELDS.includes(field))
+  )
 }
 
 /** A private key and a note are many lines; a password, key and token one */
@@ -132,6 +153,8 @@ export interface EntryDraft {
   header: HeaderPreset
   customHeader: string
   customPrefix: string
+  /** A login only: agents use it by name for HTTP basic */
+  basic: boolean
 }
 
 export function emptyDraft(kind: EntryKind = 'login'): EntryDraft {
@@ -150,6 +173,7 @@ export function emptyDraft(kind: EntryKind = 'login'): EntryDraft {
     header: 'bearer',
     customHeader: '',
     customPrefix: '',
+    basic: false,
   }
 }
 
@@ -184,6 +208,7 @@ export function draftOf(entry: EntryView): EntryDraft {
     header: header.preset,
     customHeader: header.name,
     customPrefix: header.prefix,
+    basic: entry.kind === 'login' && entry.rules.auth === 'basic',
   }
 }
 
@@ -217,6 +242,18 @@ function headerOf(draft: EntryDraft): KeyHeader | null {
 
 /** The rules the core gets: only an API key or a token has any to set */
 export function rulesOf(draft: EntryDraft): KeyRules {
+  // A login for HTTP basic: its site is its address (the core binds it)
+  if (draft.kind === 'login' && draft.basic) {
+    return {
+      kind: 'login',
+      hosts: [],
+      agents: draft.agents,
+      lock: draft.lock,
+      unlockMinutes: draft.unlockMinutes,
+      header: null,
+      auth: 'basic',
+    }
+  }
   if (!isKeyKind(draft.kind)) {
     return {
       kind: draft.kind,
@@ -250,7 +287,7 @@ export function newEntryOf(draft: EntryDraft): NewEntry {
   const { kind } = draft
   return {
     kind,
-    name: shows(kind, 'name') ? draft.name.trim() : null,
+    name: shows(kind, 'name', draft.basic) ? draft.name.trim() : null,
     title: shows(kind, 'title') ? blank(draft.title) : null,
     username: shows(kind, 'username') ? blank(draft.username) : null,
     value: draft.value,
@@ -305,11 +342,18 @@ export function draftProblem(
   adding: boolean
 ): string | null {
   const { kind } = draft
-  if (shows(kind, 'name') && !NAME.test(draft.name.trim().toLowerCase()))
+  if (
+    shows(kind, 'name', draft.basic) &&
+    !NAME.test(draft.name.trim().toLowerCase())
+  )
     return 'lockBox.problem.name'
   if (kind === 'note' && !draft.title.trim()) return 'lockBox.problem.title'
   if (adding && shows(kind, 'username') && !draft.username.trim())
     return 'lockBox.problem.username'
+  if (kind === 'login' && draft.basic) {
+    if (!draft.url.trim()) return 'lockBox.problem.basicSite'
+    if (draft.username.includes(':')) return 'lockBox.problem.basicColon'
+  }
   if (adding && !draft.value.trim())
     return isKeyKind(kind) ? 'lockBox.problem.value' : 'lockBox.problem.secret'
   if (!isMultiline(kind) && /[\r\n]/.test(draft.value.trim()))
@@ -364,8 +408,12 @@ export function entrySummary(entry: EntryView): string[] {
 /** Whether an entry can't be used at all, and why (an i18n key) */
 export function entryWarning(entry: EntryView): string | null {
   if (!entry.stored) return 'lockBox.warning.missing'
-  if (entry.kind === 'login')
-    return entry.rules.hosts.length === 0 ? 'lockBox.warning.loginNoSite' : null
+  if (entry.kind === 'login') {
+    if (entry.rules.hosts.length === 0) return 'lockBox.warning.loginNoSite'
+    if (entry.rules.auth === 'basic' && entry.rules.agents.length === 0)
+      return 'lockBox.warning.noAgents'
+    return null
+  }
   if (!isKeyKind(entry.kind)) return null
   if (entry.rules.hosts.length === 0) return 'lockBox.warning.noSites'
   if (entry.rules.agents.length === 0) return 'lockBox.warning.noAgents'

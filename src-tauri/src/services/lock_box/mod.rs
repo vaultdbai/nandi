@@ -56,9 +56,9 @@ use specta::Type;
 
 use crate::db;
 use crate::services::domain::lock_box::{
-    self as rules, Destination, EntryKind, KeyRules, LockLevel,
+    self as rules, Destination, EntryKind, KeyAuth, KeyHeader, KeyRules, LockLevel,
 };
-use crate::services::domain::lock_box_vault::{self as crypto, BoxKey};
+use crate::services::domain::lock_box_vault::{self as crypto, BoxKey, SealedKind};
 use crate::services::inbox::audit::{self, Decided};
 use crate::services::AppState;
 
@@ -336,10 +336,12 @@ pub struct LockBoxOverview {
 pub struct ReleasedKey {
     /// Lowercase header name
     pub header: String,
-    /// `<prefix><key>`
+    /// `<prefix><key>`, or `Basic <base64>`
     pub header_value: String,
-    /// The key alone, so the proxy can take it out of what comes back
-    pub secret: String,
+    /// Every form the value takes on the wire (the key; or a login's
+    /// password, the base64 and `user:pass`), so the proxy can take each out
+    /// of what comes back
+    pub secrets: Vec<String>,
 }
 
 impl std::fmt::Debug for ReleasedKey {
@@ -439,7 +441,9 @@ pub async fn prompt(state: &AppState, agent: &str) -> String {
     let usable: Vec<String> = rows
         .iter()
         .filter(|row| {
-            is_agent_key(row) && row.rules.allows_agent(agent) && row.rules.header.is_some()
+            is_agent_key(row)
+                && row.rules.allows_agent(agent)
+                && (row.rules.header.is_some() || is_basic_login(row))
         })
         .filter(|row| !row.rules.hosts.is_empty())
         .map(|row| format!("- `{}`: {}", row.key_name(), row.rules.hosts.join(", ")))
@@ -458,9 +462,15 @@ pub async fn prompt(state: &AppState, agent: &str) -> String {
     )
 }
 
-/// Whether an entry is a key an agent may use: an API key or a token
+/// Whether an entry is a key an agent may use: an API key or a token, or a
+/// named login set up for HTTP basic. Any other login stays unreleasable.
 fn is_agent_key(row: &store::EntryRow) -> bool {
-    matches!(row.rules.kind, EntryKind::ApiKey | EntryKind::Token)
+    matches!(row.rules.kind, EntryKind::ApiKey | EntryKind::Token) || is_basic_login(row)
+}
+
+/// A login the person named and set up for agents' HTTP basic requests
+fn is_basic_login(row: &store::EntryRow) -> bool {
+    row.rules.kind == EntryKind::Login && row.rules.auth == KeyAuth::Basic && row.name.is_some()
 }
 
 /// Why nothing is released while the box is locked, for the agent
@@ -646,12 +656,33 @@ pub async fn release(
             ));
         }
     };
-    let Some(header) = key_rules.header.clone() else {
+    let basic = key_rules.auth == KeyAuth::Basic;
+    let header = if basic {
+        Some(KeyHeader {
+            name: "authorization".to_string(),
+            prefix: String::new(),
+        })
+    } else {
+        key_rules.header.clone()
+    };
+    let Some(header) = header else {
         return Err(refused(
             &name,
             "it has no header for the proxy to put it in (set one in the Lock box)",
         ));
     };
+    if basic && row.username.is_none() {
+        release.record(
+            state,
+            "refused",
+            Some(RULES.into()),
+            "no username for HTTP basic".into(),
+        );
+        return Err(refused(
+            &name,
+            "HTTP basic needs a login with a username (add one in the Lock box)",
+        ));
+    }
 
     // Nothing leaves a box that isn't set up and unlocked
     if state.lock_box().box_key().is_none() {
@@ -714,7 +745,14 @@ pub async fn release(
             ))
         }
     };
-    let header_value = format!("{}{}", header.prefix, value.as_str());
+    let (header_value, secrets) = if basic {
+        basic_credentials(&box_key, &row, value.as_str()).map_err(|why| refused(&name, &why))?
+    } else {
+        (
+            format!("{}{}", header.prefix, value.as_str()),
+            vec![value.to_string()],
+        )
+    };
     if axum::http::HeaderValue::from_str(&header_value).is_err() {
         return Err(refused(&name, "its value can't go in a request header"));
     }
@@ -730,8 +768,35 @@ pub async fn release(
     Ok(ReleasedKey {
         header: header.name,
         header_value,
-        secret: value.to_string(),
+        secrets,
     })
+}
+
+/// A login's `Authorization: Basic base64(user:pass)` value, and the three
+/// forms the proxy must hide in the reply: the password, the base64 and
+/// `user:pass`
+fn basic_credentials(
+    box_key: &BoxKey,
+    row: &store::EntryRow,
+    password: &str,
+) -> Result<(String, Vec<String>), String> {
+    use base64::Engine as _;
+    let sealed = row
+        .username
+        .as_deref()
+        .ok_or_else(|| "HTTP basic needs a login with a username".to_string())?;
+    let username = crypto::open(box_key, &row.keychain_id, SealedKind::Username, sealed)
+        .map_err(|_| "its username doesn't open with this Lock box: add it again".to_string())?;
+    // RFC 7617: the user name holds no colon
+    if username.contains(':') {
+        return Err("a username with a colon can't go in HTTP basic".to_string());
+    }
+    let pair = format!("{}:{password}", username.as_str());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(pair.as_bytes());
+    Ok((
+        format!("Basic {encoded}"),
+        vec![password.to_string(), encoded, pair],
+    ))
 }
 
 /// Whether `run` was asked from a paired phone

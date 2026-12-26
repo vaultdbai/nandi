@@ -11,6 +11,7 @@ import {
   fieldsOf,
   filterEntries,
   headerPreset,
+  isAgentEntry,
   isBoundHost,
   isLoginAddress,
   minutesLeft,
@@ -18,6 +19,7 @@ import {
   parseHosts,
   passwordProblem,
   rulesOf,
+  shows,
   skipReasonKey,
   unlockChoices,
 } from './lock-box-model'
@@ -258,6 +260,88 @@ describe('what the form says early', () => {
     const note = { ...emptyDraft('note'), value: 'text' }
     expect(draftProblem(note, true)).toBe('lockBox.problem.title')
     expect(draftProblem({ ...note, title: 'Wifi' }, true)).toBeNull()
+  })
+})
+
+describe('a login used by agents for HTTP basic', () => {
+  const typed = {
+    ...emptyDraft('login'),
+    username: 'ada',
+    value: 'pw',
+    url: 'internal.example.com',
+    basic: true,
+    name: 'Internal',
+    agents: ['writer'],
+    lock: 'open' as const,
+  }
+
+  it('shows a name, agents and a lock level only once the toggle is on', () => {
+    for (const field of ['name', 'agents', 'lock'] as const) {
+      expect(shows('login', field)).toBe(false)
+      expect(shows('login', field, true)).toBe(true)
+    }
+    // The toggle is for a login only
+    expect(shows('note', 'name', true)).toBe(false)
+    expect(shows('note', 'agents', true)).toBe(false)
+  })
+
+  it('sends a name and basic rules, and no header or sites (the core binds the address)', () => {
+    expect(newEntryOf(typed)).toMatchObject({
+      kind: 'login',
+      name: 'Internal',
+      url: 'internal.example.com',
+      rules: {
+        kind: 'login',
+        hosts: [],
+        agents: ['writer'],
+        lock: 'open',
+        header: null,
+        auth: 'basic',
+      },
+    })
+    // Off: unnamed and plain, whatever else was typed
+    expect(newEntryOf({ ...typed, basic: false })).toMatchObject({
+      name: null,
+      rules: { agents: [], lock: 'ask', auth: 'header' },
+    })
+  })
+
+  it('needs a valid name and the login address, and no colon in the username', () => {
+    expect(draftProblem(typed, true)).toBeNull()
+    expect(draftProblem({ ...typed, name: '' }, true)).toBe(
+      'lockBox.problem.name'
+    )
+    expect(draftProblem({ ...typed, url: '' }, true)).toBe(
+      'lockBox.problem.basicSite'
+    )
+    expect(draftProblem({ ...typed, username: 'a:b' }, true)).toBe(
+      'lockBox.problem.basicColon'
+    )
+    // A plain login needs none of it
+    expect(
+      draftProblem({ ...typed, basic: false, name: '', url: '' }, true)
+    ).toBeNull()
+  })
+
+  it('reads back from a saved entry, and counts as usable by an agent', () => {
+    const saved = login({
+      name: 'internal',
+      rules: { ...login().rules, auth: 'basic', agents: ['writer'] },
+    })
+    expect(draftOf(saved)).toMatchObject({
+      basic: true,
+      name: 'internal',
+      agents: ['writer'],
+    })
+    expect(draftOf(login()).basic).toBe(false)
+    expect(rulesOf(draftOf(saved)).auth).toBe('basic')
+    expect(isAgentEntry(saved)).toBe(true)
+    expect(isAgentEntry(login())).toBe(false)
+    expect(isAgentEntry(entry())).toBe(true)
+    expect(entryWarning(saved)).toBeNull()
+    expect(
+      entryWarning({ ...saved, rules: { ...saved.rules, agents: [] } })
+    ).toBe('lockBox.warning.noAgents')
   })
 })
 
