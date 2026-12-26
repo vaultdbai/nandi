@@ -1308,7 +1308,8 @@ Find papers.
 
     #[test]
     fn accepts_pilot_options_under_the_pilot_and_keeps_other_extra_keys() {
-        let md = "---\npilots:\n  - id: browser\n    allow: [interact]\ncommand: run.sh\n---\nBody\n";
+        let md =
+            "---\npilots:\n  - id: browser\n    allow: [interact]\ncommand: run.sh\n---\nBody\n";
         let agent = Agent::from_agent_md(id("a"), md).unwrap();
         assert!(agent.extra.contains_key("command"));
         assert!(!agent.extra.contains_key("allow"));
