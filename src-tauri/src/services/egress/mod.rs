@@ -35,6 +35,8 @@ pub mod door;
 mod http_proxy;
 mod llm_proxy;
 pub mod model_proxy;
+pub mod registry_proxy;
+pub mod registry_settings;
 pub mod relay;
 pub mod reset;
 pub mod sigv4;
@@ -57,6 +59,7 @@ use crate::audit::{self, AuditLog};
 use crate::model::Timestamp;
 use crate::runtime::ProxyTokens;
 use crate::services::agents::SkillConfig;
+use crate::services::domain::settings::PackageRegistries;
 use crate::services::problems::{self, ProblemCode, Report};
 use crate::services::secrets::Secrets;
 use crate::services::AppState;
@@ -255,6 +258,21 @@ pub fn model_proxy_url(api: model_proxy::ModelApi) -> String {
 /// attributed like other routes. The relay is on the agents' network and
 /// reached directly.
 pub fn proxy_env(proxy_token: &str) -> Vec<String> {
+    proxy_env_with(proxy_token, &configured_registries())
+}
+
+/// The package registries set in Settings, as this process's proxy reads
+/// them; none before the proxy starts
+fn configured_registries() -> PackageRegistries {
+    SERVER
+        .get()
+        .map(|server| (server.context.registries)())
+        .unwrap_or_default()
+}
+
+/// [`proxy_env`] with `registries`: their virtual hosts are added only when
+/// set, and never to `NO_PROXY` (they exist only on the proxy)
+pub fn proxy_env_with(proxy_token: &str, registries: &PackageRegistries) -> Vec<String> {
     let host = relay::RELAY_HOST;
     let port = relay::RELAY_PORT;
     let base = format!("http://{host}:{port}");
@@ -275,6 +293,9 @@ pub fn proxy_env(proxy_token: &str) -> Vec<String> {
         format!("NO_PROXY={no_proxy}"),
         format!("no_proxy={no_proxy}"),
     ]
+    .into_iter()
+    .chain(registry_proxy::registry_env(registries))
+    .collect()
 }
 
 /// Hosts a running harness session's CLI needs for its own model calls
@@ -386,6 +407,8 @@ fn routes() -> Vec<EgressRoute> {
         (EgressKind::Aws, "GET", "/aws/credentials"),
         (EgressKind::Aws, "ANY", "/aws/sigv4/{*rest}"),
         (EgressKind::Fetch, "POST", "/fetch"),
+        (EgressKind::Fetch, "GET", "http://pip.nandi.internal/"),
+        (EgressKind::Fetch, "GET", "http://npm.nandi.internal/"),
         (EgressKind::Tunnel, "CONNECT", "host:443"),
     ]
     .into_iter()
@@ -487,6 +510,9 @@ async fn record(entry: EgressLogEntry) {
 /// Loads an agent's capabilities (from agent.md in production).
 pub(crate) type CapabilitiesFn = Arc<dyn Fn(&str) -> Result<Capabilities, String> + Send + Sync>;
 
+/// Reads the package registries set in Settings (settings.yaml in production)
+pub(crate) type RegistriesFn = Arc<dyn Fn() -> PackageRegistries + Send + Sync>;
+
 /// Where `/fetch` gets a Lock box key for one request (`services::lock_box`).
 /// The release checks every rule (the agent, the site, the lock level) and
 /// may wait for the person; an error says why nothing was released.
@@ -517,6 +543,8 @@ pub(crate) struct ProxyContext {
     keys: Option<Arc<dyn KeyRelease>>,
     /// Told about refused tunnels; `None` where nobody asks
     refused: Option<Arc<dyn RefusedSite>>,
+    /// The company's pip and npm registries (`registry_proxy`)
+    registries: RegistriesFn,
 }
 
 impl ProxyContext {
@@ -668,6 +696,10 @@ pub fn start_server(state: &AppState) {
         },
         keys: Some(Arc::new(crate::services::lock_box::Releaser(state.clone()))),
         refused: Some(Arc::new(crate::services::pilots::sites::SiteRefusals)),
+        registries: {
+            let store = state.store().clone();
+            Arc::new(move || store.read(|repo| repo.settings().package_registries().clone()))
+        },
     };
     let router = llm_proxy::router(llm_proxy::ProxyState::new(state))
         .merge(model_proxy::router(model_proxy::ModelProxyState::new(
@@ -780,6 +812,8 @@ async fn serve(
         async move {
             if request.method() == Method::CONNECT {
                 Ok::<_, Infallible>(tunnel::handle_connect(context, request).await)
+            } else if let Some(registry) = registry_proxy::registry_of(&request) {
+                Ok(registry_proxy::handle(context, registry, request).await)
             } else if let Some(page) = agent_page(&context, &request) {
                 Ok(page)
             } else {
@@ -806,6 +840,7 @@ pub(crate) mod tests {
             capabilities: Arc::new(move |_| Ok(capabilities.clone())),
             keys: None,
             refused: None,
+            registries: Arc::new(PackageRegistries::default),
         }
     }
 

@@ -928,6 +928,28 @@ async resetSandbox() : Promise<Result<SandboxReset, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The company's Docker registry, pip index and npm registry (settings.yaml)
+ */
+async getPackageRegistries() : Promise<Result<PackageRegistries, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_package_registries") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Saves the package registries, after checking each named Lock box entry can serve its registry
+ */
+async setPackageRegistries(registries: PackageRegistries) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_package_registries", { registries }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getWorkflow(id: string) : Promise<Result<Workflow, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_workflow", { id }) };
@@ -8929,7 +8951,26 @@ runs: string; placement: Placement;
  * Its own image, when it needs something unusual
  */
 image: string | null; auth: AuthSpec; reads: string[]; writes: string[]; hosts: string[]; tools: PackageTool[] }
-export type PackageTool = { name: string; description: string; access: GrantAccess }
+/**
+ * A company's own package registries (`package_registries:`). Each names
+ * a Lock box entry, never a secret. Containers reach pip and npm through
+ * the egress proxy (`egress::registry_proxy`), which adds the entry; Docker
+ * uses the person's own `docker login` on this computer.
+ */
+export type PackageRegistries = {
+/**
+ * The Docker registry images come from: `host[:port][/path]`
+ */
+docker?: string | null;
+/**
+ * The pip index, e.g. `https://artifactory.example.com/api/pypi/pypi/simple`
+ */
+pip?: RegistryUpstream | null;
+/**
+ * The npm registry, e.g. `https://artifactory.example.com/api/npm/npm/`
+ */
+npm?: RegistryUpstream | null }
+export type PackageTool ={ name: string; description: string; access: GrantAccess }
 /**
  * What the Nandi's pairing QR code holds, for the phone
  */
@@ -9786,6 +9827,18 @@ fetchedAt: string | null;
  * Why it couldn't be read, or a staleness warning
  */
 warning: string | null }
+/**
+ * One registry the proxy forwards to, and the Lock box entry it adds
+ */
+export type RegistryUpstream = {
+/**
+ * `https://` on the default port, no user name, query or fragment
+ */
+url: string;
+/**
+ * The Lock box entry (an API key or a token), by name
+ */
+entry: string }
 /**
  * `GET /relay/account`: the account, its Nandis, its limits and today's
  * usage

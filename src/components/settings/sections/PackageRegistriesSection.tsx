@@ -1,0 +1,194 @@
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useLockBox } from '@/hooks/useLockBox'
+import {
+  usePackageRegistries,
+  useSavePackageRegistries,
+} from '@/hooks/usePackageRegistries'
+import type { PackageRegistries } from '@/lib/bindings'
+import { openSettings } from '@/lib/settings-nav'
+import { SettingsGroup, SettingsSectionFrame } from '../SettingsFrame'
+import {
+  changed,
+  draftFrom,
+  entryChoices,
+  problems,
+  registriesFrom,
+  type DraftProblem,
+  type RegistriesDraft,
+} from './package-registries-model'
+
+/**
+ * Settings › Package registries: where images, pip and npm packages come
+ * from. pip and npm go through Nandi's proxy, which adds the picked Lock
+ * box entry; containers never hold it. Docker uses this computer's own
+ * `docker login`.
+ */
+export function PackageRegistriesSection() {
+  const { t } = useTranslation()
+  const { data, error } = usePackageRegistries()
+  return (
+    <SettingsSectionFrame
+      title={t('settings.section.packages')}
+      description={t('registries.description')}
+    >
+      {error && <p className="text-sm text-destructive">{error.message}</p>}
+      {!data && !error && <Skeleton className="h-40 w-full" />}
+      {data && <RegistriesForm key={JSON.stringify(data)} saved={data} />}
+    </SettingsSectionFrame>
+  )
+}
+
+function RegistriesForm({ saved }: { saved: PackageRegistries }) {
+  const { t } = useTranslation()
+  const save = useSavePackageRegistries()
+  const { data: lockBox } = useLockBox()
+  const choices = entryChoices(lockBox?.entries ?? [])
+  const [draft, setDraft] = useState<RegistriesDraft>(() => draftFrom(saved))
+  const found = problems(draft)
+  const ready = registriesFrom(draft)
+  const set = (patch: Partial<RegistriesDraft>) =>
+    setDraft(current => ({ ...current, ...patch }))
+
+  const submit = () => {
+    if (!ready) return
+    save.mutate(ready, {
+      onSuccess: () => toast.success(t('registries.saved')),
+      onError: e =>
+        toast.error(t('registries.saveFailed'), { description: e.message }),
+    })
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <SettingsGroup
+        title={t('registries.docker.title')}
+        description={t('registries.docker.note')}
+      >
+        <label className="flex flex-col gap-1 text-sm">
+          {t('registries.docker.host')}
+          <Input
+            value={draft.docker}
+            placeholder="registry.example.com"
+            onChange={event => set({ docker: event.target.value })}
+            aria-invalid={found.docker !== null}
+          />
+          {found.docker && (
+            <span className="text-xs text-destructive">{t(found.docker)}</span>
+          )}
+        </label>
+      </SettingsGroup>
+
+      <UpstreamGroup
+        title={t('registries.pip.title')}
+        urlLabel={t('registries.pip.url')}
+        placeholder="https://artifactory.example.com/api/pypi/pypi/simple"
+        url={draft.pipUrl}
+        entry={draft.pipEntry}
+        problem={found.pip}
+        choices={choices}
+        onUrl={pipUrl => set({ pipUrl })}
+        onEntry={pipEntry => set({ pipEntry })}
+      />
+      <UpstreamGroup
+        title={t('registries.npm.title')}
+        urlLabel={t('registries.npm.url')}
+        placeholder="https://artifactory.example.com/api/npm/npm/"
+        url={draft.npmUrl}
+        entry={draft.npmEntry}
+        problem={found.npm}
+        choices={choices}
+        onUrl={npmUrl => set({ npmUrl })}
+        onEntry={npmEntry => set({ npmEntry })}
+      />
+
+      <p className="text-xs text-muted-foreground">
+        {t('registries.httpsNote')}{' '}
+        <Button
+          variant="link"
+          size="sm"
+          className="h-auto p-0 text-xs"
+          onClick={() => openSettings('lockBox')}
+        >
+          {t('registries.openLockBox')}
+        </Button>
+      </p>
+      <div className="flex justify-end">
+        <Button
+          size="sm"
+          disabled={!ready || !changed(draft, saved) || save.isPending}
+          onClick={submit}
+        >
+          {t('registries.save')}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function UpstreamGroup({
+  title,
+  urlLabel,
+  placeholder,
+  url,
+  entry,
+  problem,
+  choices,
+  onUrl,
+  onEntry,
+}: {
+  title: string
+  urlLabel: string
+  placeholder: string
+  url: string
+  entry: string
+  problem: DraftProblem | null
+  choices: { name: string; forRegistries: boolean }[]
+  onUrl: (url: string) => void
+  onEntry: (entry: string) => void
+}) {
+  const { t } = useTranslation()
+  const listed = choices.some(choice => choice.name === entry)
+  return (
+    <SettingsGroup title={title}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-sm">
+          {urlLabel}
+          <Input
+            value={url}
+            placeholder={placeholder}
+            onChange={event => onUrl(event.target.value)}
+            aria-invalid={problem === 'registries.problem.httpsOnly'}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          {t('registries.entry')}
+          <NativeSelect
+            value={entry}
+            onChange={event => onEntry(event.target.value)}
+          >
+            <NativeSelectOption value="">
+              {t('registries.noEntry')}
+            </NativeSelectOption>
+            {!listed && entry && (
+              <NativeSelectOption value={entry}>{entry}</NativeSelectOption>
+            )}
+            {choices.map(choice => (
+              <NativeSelectOption key={choice.name} value={choice.name}>
+                {choice.forRegistries
+                  ? choice.name
+                  : t('registries.entryNotAllowed', { name: choice.name })}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </label>
+      </div>
+      {problem && <p className="text-xs text-destructive">{t(problem)}</p>}
+    </SettingsGroup>
+  )
+}

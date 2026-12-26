@@ -38,6 +38,10 @@
 //! budget:                             # token caps (`Budget`); omitted: the defaults
 //!   run_tokens: 5000000               # one run
 //!   tree_tokens: 10000000             # a run and all its child chats
+//! package_registries:                 # the company's own (`PackageRegistries`)
+//!   docker: registry.example.com      # uses this computer's `docker login`
+//!   pip: { url: "https://artifactory.example.com/api/pypi/pypi/simple", entry: artifactory }
+//!   npm: { url: "https://artifactory.example.com/api/npm/npm/", entry: artifactory }
 //! ```
 //!
 //! Machine-specific preferences (the quick pane shortcut) stay in the local
@@ -465,6 +469,144 @@ pub struct AgentDefaults {
     pub requires_approval: Option<Vec<String>>,
 }
 
+/// A company's own package registries (`package_registries:`). Each names
+/// a Lock box entry, never a secret. Containers reach pip and npm through
+/// the egress proxy (`egress::registry_proxy`), which adds the entry; Docker
+/// uses the person's own `docker login` on this computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(default, deny_unknown_fields)]
+pub struct PackageRegistries {
+    /// The Docker registry images come from: `host[:port][/path]`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub docker: Option<String>,
+    /// The pip index, e.g. `https://artifactory.example.com/api/pypi/pypi/simple`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pip: Option<RegistryUpstream>,
+    /// The npm registry, e.g. `https://artifactory.example.com/api/npm/npm/`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub npm: Option<RegistryUpstream>,
+}
+
+/// One registry the proxy forwards to, and the Lock box entry it adds
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(deny_unknown_fields)]
+pub struct RegistryUpstream {
+    /// `https://` on the default port, no user name, query or fragment
+    pub url: String,
+    /// The Lock box entry (an API key or a token), by name
+    pub entry: String,
+}
+
+impl PackageRegistries {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The registries as kept: trimmed, blanks dropped, each URL and host
+    /// checked
+    pub fn validated(self) -> DomainResult<Self> {
+        let docker = match self.docker.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(host) => Some(docker_registry(host)?),
+        };
+        Ok(Self {
+            docker,
+            pip: self
+                .pip
+                .map(|u| u.validated("package_registries.pip"))
+                .transpose()?
+                .flatten(),
+            npm: self
+                .npm
+                .map(|u| u.validated("package_registries.npm"))
+                .transpose()?
+                .flatten(),
+        })
+    }
+}
+
+impl RegistryUpstream {
+    /// `None` when both fields are blank (the registry is off)
+    fn validated(self, field: &'static str) -> DomainResult<Option<Self>> {
+        let (url, entry) = (self.url.trim(), self.entry.trim());
+        if url.is_empty() && entry.is_empty() {
+            return Ok(None);
+        }
+        let parsed = reqwest::Url::parse(url)
+            .map_err(|_| DomainError::invalid("settings", field, format!("'{url}' isn't a URL")))?;
+        if parsed.scheme() != "https"
+            || parsed.port().is_some()
+            || parsed.domain().is_none()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            return Err(DomainError::invalid(
+                "settings",
+                field,
+                format!(
+                    "'{url}' must be https on the default port, with no user name, query or fragment: a Lock box entry goes only over https on 443"
+                ),
+            ));
+        }
+        if entry.is_empty() {
+            return Err(DomainError::invalid(
+                "settings",
+                field,
+                "pick the Lock box entry the registry needs".to_string(),
+            ));
+        }
+        let entry = super::lock_box::validate_name(entry)
+            .map_err(|e| DomainError::invalid("settings", field, e))?;
+        Ok(Some(Self {
+            url: url.to_string(),
+            entry,
+        }))
+    }
+
+    /// The host the entry goes to
+    pub fn host(&self) -> Option<String> {
+        reqwest::Url::parse(&self.url)
+            .ok()?
+            .domain()
+            .map(str::to_string)
+    }
+}
+
+/// A Docker registry as `docker login` names it: `host[:port][/path]`
+fn docker_registry(text: &str) -> DomainResult<String> {
+    let refuse = || {
+        DomainError::invalid(
+            "settings",
+            "package_registries.docker",
+            format!("'{text}' isn't a registry host: write it as docker login does, like registry.example.com"),
+        )
+    };
+    let text = text.trim_end_matches('/');
+    let host = text.split('/').next().unwrap_or_default();
+    let name = host.split(':').next().unwrap_or_default();
+    let valid_chars = text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '/'));
+    if text.is_empty() || text.len() > 255 || text.contains("://") || !valid_chars {
+        return Err(refuse());
+    }
+    if name.is_empty() || name.starts_with('-') || name.starts_with('.') {
+        return Err(refuse());
+    }
+    if let Some(port) = host.split_once(':').map(|(_, port)| port) {
+        if !port.parse::<u16>().is_ok_and(|p| p != 0) {
+            return Err(refuse());
+        }
+    }
+    Ok(text.to_ascii_lowercase())
+}
+
+fn is_default_package_registries(value: &PackageRegistries) -> bool {
+    value.is_empty()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     default_model: ModelRef,
@@ -483,6 +625,7 @@ pub struct Settings {
     /// Saved connector grants: they travel with the repo
     connector_grants: Grants,
     budget: Budget,
+    package_registries: PackageRegistries,
 }
 
 impl Default for Settings {
@@ -501,6 +644,7 @@ impl Default for Settings {
             delegation: DelegationPrefs::default(),
             connector_grants: Grants::default(),
             budget: Budget::default(),
+            package_registries: PackageRegistries::default(),
         }
     }
 }
@@ -532,6 +676,8 @@ struct SettingsFile {
     connector_grants: Grants,
     #[serde(default, skip_serializing_if = "is_default_budget")]
     budget: Budget,
+    #[serde(default, skip_serializing_if = "is_default_package_registries")]
+    package_registries: PackageRegistries,
 }
 
 fn is_default_delegation(value: &DelegationPrefs) -> bool {
@@ -570,6 +716,7 @@ impl Settings {
             delegation: file.delegation,
             connector_grants: Grants::new(file.connector_grants.iter().cloned().collect())?,
             budget: file.budget,
+            package_registries: file.package_registries.validated()?,
         };
         settings.check()?;
         Ok(settings)
@@ -645,6 +792,7 @@ impl Settings {
             delegation: self.delegation.clone(),
             connector_grants: self.connector_grants.clone(),
             budget: self.budget,
+            package_registries: self.package_registries.clone(),
         };
         serde_yaml::to_string(&file).unwrap_or_default()
     }
@@ -652,6 +800,18 @@ impl Settings {
     /// The token caps runs get unless their agent.md sets its own
     pub fn budget(&self) -> Budget {
         self.budget
+    }
+
+    /// The company's own pip, npm and Docker registries
+    pub fn package_registries(&self) -> &PackageRegistries {
+        &self.package_registries
+    }
+
+    /// Replaces the package registries; refused (and unchanged) when one is
+    /// invalid
+    pub fn set_package_registries(&mut self, registries: PackageRegistries) -> DomainResult<()> {
+        self.package_registries = registries.validated()?;
+        Ok(())
     }
 
     /// Sets the token caps; refused (and unchanged) when one is invalid
@@ -1193,5 +1353,79 @@ secret_refs:
         });
         assert!(refused.is_err());
         assert_eq!(settings.budget(), Budget::default(), "unchanged");
+    }
+
+    fn upstream(url: &str, entry: &str) -> Option<RegistryUpstream> {
+        Some(RegistryUpstream {
+            url: url.into(),
+            entry: entry.into(),
+        })
+    }
+
+    #[test]
+    fn package_registries_round_trip_and_name_entries_only() {
+        let mut settings = Settings::default();
+        settings
+            .set_package_registries(PackageRegistries {
+                docker: Some(" Registry.Example.com:5000/team ".into()),
+                pip: upstream(
+                    " https://artifactory.example.com/api/pypi/pypi/simple ",
+                    " Artifactory ",
+                ),
+                npm: upstream("", ""),
+            })
+            .unwrap();
+        let kept = settings.package_registries().clone();
+        assert_eq!(
+            kept.docker.as_deref(),
+            Some("registry.example.com:5000/team")
+        );
+        assert_eq!(
+            kept.pip,
+            upstream(
+                "https://artifactory.example.com/api/pypi/pypi/simple",
+                "artifactory"
+            )
+        );
+        assert_eq!(kept.npm, None, "blank is off");
+
+        let yaml = settings.to_yaml();
+        assert!(yaml.contains("package_registries:"), "{yaml}");
+        assert!(!yaml.contains("npm"), "{yaml}");
+        let loaded = Settings::from_yaml(&yaml).unwrap();
+        assert_eq!(loaded.package_registries(), &kept);
+        assert!(!Settings::default().to_yaml().contains("package_registries"));
+    }
+
+    #[test]
+    fn package_registries_refuse_what_a_key_can_t_go_to() {
+        for url in [
+            "http://artifactory.example.com/simple",
+            "https://artifactory.example.com:8443/simple",
+            "https://user:pw@artifactory.example.com/simple",
+            "https://artifactory.example.com/simple?token=x",
+            "https://10.0.0.5/simple",
+            "artifactory.example.com/simple",
+        ] {
+            let mut settings = Settings::default();
+            let refused = settings.set_package_registries(PackageRegistries {
+                pip: upstream(url, "artifactory"),
+                ..Default::default()
+            });
+            assert!(refused.is_err(), "{url}");
+            assert!(settings.package_registries().is_empty(), "unchanged");
+        }
+        let no_entry = PackageRegistries {
+            npm: upstream("https://npm.example.com/", ""),
+            ..Default::default()
+        };
+        assert!(no_entry.validated().is_err());
+        for host in ["https://registry.example.com", "a b", "host:0", "-x"] {
+            let docker = PackageRegistries {
+                docker: Some(host.into()),
+                ..Default::default()
+            };
+            assert!(docker.validated().is_err(), "{host}");
+        }
     }
 }

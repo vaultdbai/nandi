@@ -734,6 +734,49 @@ pub async fn release(
     })
 }
 
+/// Why entry `name` can't serve the package registry at `url`, if it can't.
+/// The proxy releases it through [`release`] as `nandi:registries`
+/// (`egress::registry_proxy`), so the same rules apply: an API key or a
+/// token with a header, allowed for `nandi:registries`, bound to the
+/// registry's host. A package download has no run to ask in, so an entry
+/// that asks each time is refused here, not at the first `pip install`.
+pub async fn check_registry_entry(state: &AppState, name: &str, url: &Url) -> Result<(), String> {
+    let name = rules::validate_name(name)?;
+    let Some(row) = row(state, &name).await?.filter(is_agent_key) else {
+        return Err(format!(
+            "There is no API key or token named '{name}' in the Lock box"
+        ));
+    };
+    let key_rules = &row.rules;
+    if !key_rules.allows_agent(rules::REGISTRIES_AGENT) {
+        return Err(format!(
+            "Allow 'Package registries' among the agents of '{name}' in the Lock box"
+        ));
+    }
+    match rules::destination(key_rules, url) {
+        Destination::Bound { .. } => {}
+        Destination::NotHttps => {
+            return Err("A registry's entry goes only over https on port 443".to_string())
+        }
+        Destination::NotBound(host) => {
+            return Err(format!(
+                "Add {host} to the sites of '{name}' in the Lock box"
+            ))
+        }
+    }
+    if key_rules.header.is_none() {
+        return Err(format!(
+            "Set the header '{name}' goes in (e.g. Authorization, Bearer) in the Lock box"
+        ));
+    }
+    if key_rules.lock == LockLevel::Ask {
+        return Err(format!(
+            "'{name}' asks each time, and a package download has no task to ask in: set it to Open or Locked"
+        ));
+    }
+    Ok(())
+}
+
 /// Whether `run` was asked from a paired phone
 fn phone_run(run: Option<&crate::model::RunSummary>) -> bool {
     run.and_then(crate::services::own_devices::controls::asked_from)

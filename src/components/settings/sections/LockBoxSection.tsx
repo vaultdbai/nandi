@@ -54,6 +54,7 @@ import { SettingsSectionFrame } from '../SettingsFrame'
 import { EntryForm } from './EntryForm'
 import { LockBoxPasswords } from './LockBoxPasswords'
 import { LockBoxVault } from './LockBoxVault'
+import { REGISTRIES_AGENT } from './package-registries-model'
 import {
   changeOf,
   draftOf,
@@ -205,7 +206,10 @@ function EntryCard({
       resetReveal()
     }
   }, [unlocked, resetReveal])
-  const nameOf = (id: string) => agents.find(a => a.id === id)?.name ?? id
+  const nameOf = (id: string) =>
+    id === REGISTRIES_AGENT
+      ? t('registries.agentName')
+      : (agents.find(a => a.id === id)?.name ?? id)
   const label = entryLabel(entry)
   const warning = entryWarning(entry)
   const rules = entry.rules
@@ -485,7 +489,11 @@ function EntryDialog({
         <EntryForm
           draft={draft}
           adding={adding}
-          agents={agents}
+          agents={[
+            ...agents,
+            // Not an agent: the proxy's package registries
+            { id: REGISTRIES_AGENT, name: t('registries.agentName') },
+          ]}
           onChange={patch => setDraft(current => ({ ...current, ...patch }))}
         />
         {problem && hasTyped(draft) && (

@@ -105,13 +105,13 @@ Sessions are cached per `(agent_id, sha256(policy), profile)` until 60s before t
 
 A `mode: keys` container holds no AWS key (`services/egress/aws_helper.rs`, `aws_credentials.rs`).
 
-| Piece                                   | What it does                                                                                                                                                                                                                                  |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `~/.nandi/local/aws-helper/`            | Written by the host (only when it changed): `config`, the launcher `nandi-aws-creds` (POSIX `sh`) and `nandi-aws-creds.py` (standard library only). Bound read-only at `/agent/aws`. Source: `runtimes/nandi-aws-creds/`                      |
-| `AWS_CONFIG_FILE=/agent/aws/config`     | One `[default]` profile: `credential_process = /bin/sh /agent/aws/nandi-aws-creds`, `retry_mode = standard`, `max_attempts = 10`. No host profile, SSO setting or `credential_process` line is ever written. `AWS_SHARED_CREDENTIALS_FILE=/dev/null` |
-| `GET /aws/credentials?agent=<id>`       | Bearer proxy token. 401 without a valid token or when the sign-in expired (`EXPIRED_MESSAGE`), 403 for another agent's name, an identity with `:` in it (browser pilots, connectors), an agent not in keys mode, or no usable grant, 502 otherwise |
-| Reply                                   | `credential_process` JSON: `Version`, `AccessKeyId`, `SecretAccessKey`, `SessionToken`, `Expiration`. The session is cached per agent, and handed out only while more than 20 minutes remain, so the SDK always has time to refresh          |
-| `EgressState::container_env`            | Still issues a session at start (a missing sign-in fails the start with the reason, and the first fetch finds it cached), but returns only the config pointers and `AWS_REGION`, `AWS_DEFAULT_REGION`                                          |
+| Piece                               | What it does                                                                                                                                                                                                                                         |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `~/.nandi/local/aws-helper/`        | Written by the host (only when it changed): `config`, the launcher `nandi-aws-creds` (POSIX `sh`) and `nandi-aws-creds.py` (standard library only). Bound read-only at `/agent/aws`. Source: `runtimes/nandi-aws-creds/`                             |
+| `AWS_CONFIG_FILE=/agent/aws/config` | One `[default]` profile: `credential_process = /bin/sh /agent/aws/nandi-aws-creds`, `retry_mode = standard`, `max_attempts = 10`. No host profile, SSO setting or `credential_process` line is ever written. `AWS_SHARED_CREDENTIALS_FILE=/dev/null` |
+| `GET /aws/credentials?agent=<id>`   | Bearer proxy token. 401 without a valid token or when the sign-in expired (`EXPIRED_MESSAGE`), 403 for another agent's name, an identity with `:` in it (browser pilots, connectors), an agent not in keys mode, or no usable grant, 502 otherwise   |
+| Reply                               | `credential_process` JSON: `Version`, `AccessKeyId`, `SecretAccessKey`, `SessionToken`, `Expiration`. The session is cached per agent, and handed out only while more than 20 minutes remain, so the SDK always has time to refresh                  |
+| `EgressState::container_env`        | Still issues a session at start (a missing sign-in fails the start with the reason, and the first fetch finds it cached), but returns only the config pointers and `AWS_REGION`, `AWS_DEFAULT_REGION`                                                |
 
 Every call to the route is written to `egress.log` as target `credentials`, with no key material.
 
@@ -127,6 +127,26 @@ Every call to the route is written to `egress.log` as target `credentials`, with
 | `NANDI_FETCH_PROXY`                         | `http://nandi-egress:11435/fetch`         |
 | `HTTPS_PROXY`, `HTTP_PROXY` (and lowercase) | `http://nandi:<token>@nandi-egress:11435` |
 | `NO_PROXY`, `no_proxy`                      | `nandi-egress,localhost,127.0.0.1`        |
+| `PIP_INDEX_URL`, `PIP_TRUSTED_HOST`         | Only with a pip registry set (below)      |
+| `NPM_CONFIG_REGISTRY`                       | Only with an npm registry set (below)     |
+
+## Package registries
+
+Settings › Package registries (`package_registries:` in settings.yaml) names the company's pip index and npm registry, each with a Lock box entry (an API key or a token). `egress::registry_proxy` forwards them; the token never enters a container.
+
+| Step          | What happens                                                                                                                                  |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Container env | `PIP_INDEX_URL=http://pip.nandi.internal/simple/`, `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/`: no credentials                           |
+| Request       | pip and npm send plain HTTP to `HTTP_PROXY` in absolute form, with the proxy token as `Proxy-Authorization` (407 without it)                  |
+| Methods       | GET and HEAD only                                                                                                                             |
+| Token         | Released through the normal Lock box release as `nandi:registries`: the entry's sites, allowed agents and lock level apply. https on 443 only |
+| Redirects     | Followed on the registry's own host only. Another host (a CDN) is refused with the reason                                                     |
+| Replies       | The registry's absolute URLs (npm `dist.tarball`, pip `href`s) point back at the virtual host; the token is hidden in text replies            |
+
+- `*.nandi.internal` must never be in `NO_PROXY`.
+- pip (`requests`) and npm 10 (`@npmcli/agent`, `http-proxy-agent`) send a proxy URL's user and password as `Proxy-Authorization`, so no `.npmrc` or `pip.conf` is written. If an npm version doesn't, the fallback in the design is a reverse-proxy path `/registry/npm/` with the per-container token from the environment.
+- An entry must list "Package registries" (`nandi:registries`) among its agents and be Open or Locked: a download has no run to ask in. Settings checks this on save (`lock_box::check_registry_entry`).
+- Docker uses the person's own `docker login` on the host.
 
 ## Testing
 

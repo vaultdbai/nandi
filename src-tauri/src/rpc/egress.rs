@@ -1,6 +1,7 @@
-//! Egress commands: proxy status and AWS credentials.
+//! Egress commands: proxy status, AWS credentials and package registries.
 
-use crate::services::egress::{self, EgressStatus};
+use crate::services::domain::settings::PackageRegistries;
+use crate::services::egress::{self, registry_settings, EgressStatus};
 
 super::commands! {
     fn get_egress_status(state) -> EgressStatus => egress::get_egress_status(&state).await;
@@ -12,4 +13,10 @@ super::commands! {
     fn reset_sandbox(state) -> egress::reset::SandboxReset => egress::reset::reset_sandbox(&state).await;
 
     fn set_aws_region(state, region: String) -> () => egress::set_aws_region(&state, region).await;
+
+    /// The company's Docker registry, pip index and npm registry (settings.yaml)
+    fn get_package_registries(state) -> PackageRegistries => Ok(registry_settings::settings(&state));
+
+    /// Saves the package registries, after checking each named Lock box entry can serve its registry
+    fn set_package_registries(state, registries: PackageRegistries) -> () => registry_settings::save_settings(&state, registries).await;
 }

@@ -251,7 +251,9 @@ fn describe_with_rules(row: &EntryRow) -> String {
 
 /// Checks that every allowed agent exists
 fn known_agents(state: &AppState, rules: &KeyRules) -> Result<(), String> {
-    for agent in &rules.agents {
+    // `nandi:registries` is the proxy's package registries, not an agent
+    let registries = crate::services::domain::lock_box::REGISTRIES_AGENT;
+    for agent in rules.agents.iter().filter(|a| *a != registries) {
         state.store().require_agent(agent)?;
     }
     Ok(())

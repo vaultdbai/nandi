@@ -33,7 +33,7 @@ const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Never forwarded in either direction
-const HOP_BY_HOP: &[&str] = &[
+pub(super) const HOP_BY_HOP: &[&str] = &[
     "connection",
     "content-length",
     "host",
@@ -73,10 +73,10 @@ struct FetchRequest {
 }
 
 /// What stands in a reply where a released key was
-const KEY_HIDDEN: &str = "[key hidden]";
+pub(super) const KEY_HIDDEN: &str = "[key hidden]";
 
 /// `bytes` with every copy of `secret` replaced by [`KEY_HIDDEN`]
-fn hide_key(bytes: Vec<u8>, secret: &str) -> Vec<u8> {
+pub(super) fn hide_key(bytes: Vec<u8>, secret: &str) -> Vec<u8> {
     let needle = secret.as_bytes();
     if needle.is_empty() || bytes.len() < needle.len() {
         return bytes;
@@ -108,7 +108,7 @@ struct FetchResponse {
 }
 
 /// How the proxy's requests go out
-fn client_builder() -> reqwest::ClientBuilder {
+pub(super) fn client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         // The host's own proxy settings must not apply (or loop back here)
@@ -351,7 +351,7 @@ async fn read_limited(mut response: reqwest::Response) -> Result<Vec<u8>, String
 }
 
 /// `https://host:port/path`: no credentials, query, or fragment.
-fn redact_url(url: &Url) -> String {
+pub(super) fn redact_url(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default();
     match url.port() {
         Some(port) => format!("{}://{host}:{port}{}", url.scheme(), url.path()),

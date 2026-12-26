@@ -27,6 +27,10 @@ pub const MAX_HOSTS: usize = 20;
 pub const DEFAULT_UNLOCK_MINUTES: u32 = 15;
 /// Longest unlock: a working day
 pub const MAX_UNLOCK_MINUTES: u32 = 8 * 60;
+/// The built-in allowed-agent value for the egress proxy's package
+/// registries (`egress::registry_proxy`): an entry that lists it may be
+/// added to pip and npm requests to its own sites. No agent has this ID.
+pub const REGISTRIES_AGENT: &str = "nandi:registries";
 /// Longest text before the key in its header (`Bearer `)
 const MAX_PREFIX_CHARS: usize = 32;
 

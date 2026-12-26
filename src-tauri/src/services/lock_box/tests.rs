@@ -1352,3 +1352,54 @@ async fn an_update_never_changes_an_entry_s_kind_and_needs_the_box_to_widen_its_
     }
     state.shutdown();
 }
+
+#[tokio::test]
+async fn a_registry_entry_must_allow_nandi_registries_at_its_site_without_asking() {
+    use crate::services::domain::lock_box::REGISTRIES_AGENT;
+    let state = state_with_agent();
+    let for_registries = |lock| KeyRules {
+        agents: vec![REGISTRIES_AGENT.to_string()],
+        ..rules(&["artifactory.example.com"], lock)
+    };
+    // `nandi:registries` isn't an agent, and is still a known value
+    add_key(&state, "artifactory", for_registries(LockLevel::Open)).await;
+    add_key(&state, "asks", for_registries(LockLevel::Ask)).await;
+    add_key(
+        &state,
+        "agent-only",
+        rules(&["artifactory.example.com"], LockLevel::Open),
+    )
+    .await;
+    let url = Url::parse("https://artifactory.example.com/api/npm/npm").unwrap();
+
+    check_registry_entry(&state, "artifactory", &url)
+        .await
+        .unwrap();
+    let elsewhere = Url::parse("https://npm.example.org/").unwrap();
+    let refused = check_registry_entry(&state, "artifactory", &elsewhere)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("npm.example.org"), "{refused}");
+    let refused = check_registry_entry(&state, "agent-only", &url)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("Package registries"), "{refused}");
+    let refused = check_registry_entry(&state, "asks", &url)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("asks each time"), "{refused}");
+    assert!(check_registry_entry(&state, "missing", &url).await.is_err());
+
+    // The release the proxy makes: the same rules
+    let released = release(&state, REGISTRIES_AGENT, "artifactory", &url)
+        .await
+        .unwrap();
+    assert_eq!(released.secret, VALUE);
+    assert!(release(&state, REGISTRIES_AGENT, "agent-only", &url)
+        .await
+        .is_err());
+    assert!(release(&state, REGISTRIES_AGENT, "artifactory", &elsewhere)
+        .await
+        .is_err());
+    state.shutdown();
+}
