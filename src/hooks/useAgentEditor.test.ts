@@ -98,10 +98,10 @@ describe('environment variables', () => {
     )
   })
 
-  it('refuse a secret with the first row error', () => {
-    expect(
-      validateDraft(draft({ env: rows(['API_KEY', 'x']) })).env
-    ).toBe('agentPage.env.errors.secret')
+  it('report the first row error', () => {
+    expect(validateDraft(draft({ env: rows(['lower', 'x']) })).env).toBe(
+      'agentPage.env.errors.name'
+    )
   })
 
   it('load as sorted rows', () => {

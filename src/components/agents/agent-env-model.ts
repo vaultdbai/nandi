@@ -1,9 +1,9 @@
 /**
  * An agent's own environment variables (`env:` in agent.md), as the person
- * edits them: name/value rows. Mirrors `domain::agent::container_env`, which
- * decides: names `[A-Z_][A-Z0-9_]*`, at most 32, values up to 1024
- * characters, and no secrets (those go in the Lock box) or variables Nandi
- * sets itself.
+ * edits them: name/value rows. Mirrors the shape rules of
+ * `domain::agent::container_env`: names `[A-Z_][A-Z0-9_]*`, at most 32,
+ * values up to 1024 characters. The backend alone refuses secrets, Nandi's
+ * own variables and TLS settings, and says why when saving.
  */
 
 export const MAX_ENV_VARS = 32
@@ -15,46 +15,6 @@ export interface EnvRow {
   value: string
 }
 
-/** Set by Nandi in every container, in any case */
-const NANDI_OWNED = [
-  'HOME',
-  'USER',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'ALL_PROXY',
-]
-
-/** Cloud and model-provider variables: credentials, or routing past Nandi */
-const REFUSED_PREFIXES = [
-  'NANDI_',
-  'AWS_',
-  'ANTHROPIC_',
-  'OPENAI_',
-  'GEMINI_',
-  'GOOGLE_API',
-  'DEEPSEEK_',
-  'MISTRAL_',
-  'COHERE_',
-  'GROQ_',
-  'LITELLM_',
-  'AZURE_OPENAI_',
-]
-
-const SECRET_PARTS = [
-  'KEY',
-  'KEYS',
-  'TOKEN',
-  'TOKENS',
-  'SECRET',
-  'SECRETS',
-  'PASSWORD',
-  'PASSWD',
-  'CREDENTIAL',
-  'CREDENTIALS',
-  'APIKEY',
-]
-
 export interface CheckedEnv {
   /** The rows that count, NAME to value, once the draft is valid */
   env: Record<string, string>
@@ -64,16 +24,13 @@ export interface CheckedEnv {
   error: string | null
 }
 
-/** Why a name can't be used, as an `agentPage.env.errors.*` key */
+/**
+ * Why a name can't be used, as an `agentPage.env.errors.*` key. Only the
+ * shape is checked here. Whether a name is a secret, Nandi's own or a TLS
+ * setting is the backend's call (`container_env`): saving shows its message,
+ * which points to the Lock box, so the lists live in one place.
+ */
 function nameError(name: string): string | null {
-  const upper = name.toUpperCase()
-  if (
-    NANDI_OWNED.includes(upper) ||
-    REFUSED_PREFIXES.some(prefix => upper.startsWith(prefix))
-  )
-    return 'agentPage.env.errors.reserved'
-  if (upper.split('_').some(part => SECRET_PARTS.includes(part)))
-    return 'agentPage.env.errors.secret'
   if (name.length > MAX_ENV_NAME_CHARS || !/^[A-Z_][A-Z0-9_]*$/.test(name))
     return 'agentPage.env.errors.name'
   return null

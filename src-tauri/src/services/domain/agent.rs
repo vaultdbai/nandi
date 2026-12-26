@@ -229,11 +229,24 @@ const NANDI_OWNED_ENV: &[&str] = &[
     "ALL_PROXY",
 ];
 
+/// Variables that point a client at its own certificate authorities or turn
+/// certificate checks off. The egress proxy's tunnel and the sandbox image
+/// rely on the system's, so setting these breaks every HTTPS call.
+const TLS_ENV: &[&str] = &[
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+];
+
 /// Prefixes of cloud and model-provider variables: credentials, or routing
 /// that would bypass Nandi's egress proxy
 const REFUSED_ENV_PREFIXES: &[&str] = &[
     "NANDI_",
     "AWS_",
+    "AZURE_",
     "ANTHROPIC_",
     "OPENAI_",
     "GEMINI_",
@@ -243,29 +256,72 @@ const REFUSED_ENV_PREFIXES: &[&str] = &[
     "COHERE_",
     "GROQ_",
     "LITELLM_",
-    "AZURE_OPENAI_",
 ];
 
-/// Name parts that mark a secret: `API_KEY`, `DB_PASSWORD`, `GITHUB_TOKEN`
+/// Whole `_`-separated name parts that mark a secret: `DB_PASSWORD`,
+/// `GITHUB_PAT`, `SENTRY_DSN`. Whole parts, so `AUTHOR` and `PATH` pass.
 const SECRET_ENV_PARTS: &[&str] = &[
-    "KEY",
     "KEYS",
-    "TOKEN",
-    "TOKENS",
-    "SECRET",
     "SECRETS",
     "PASSWORD",
     "PASSWD",
+    "PASS",
+    "PAT",
+    "AUTH",
+    "DSN",
+    "BEARER",
+    "COOKIE",
+    "COOKIES",
+    "SESSION",
     "CREDENTIAL",
     "CREDENTIALS",
     "APIKEY",
 ];
 
+/// Whether a name looks like it holds a secret: a secret part, `KEY` at the
+/// end, or `TOKEN` or `SECRET` anywhere (`GITHUBTOKEN`). Words that only
+/// contain them, like `TOKENIZERS_PARALLELISM`, are not secrets.
+fn secret_like_name(upper: &str) -> bool {
+    let name = upper.replace("TOKENIZ", "");
+    name.split('_').any(|part| SECRET_ENV_PARTS.contains(&part))
+        || name.ends_with("KEY")
+        || name.contains("TOKEN")
+        || name.contains("SECRET")
+}
+
+/// Whether a value looks like a secret whatever its name: a well-known key
+/// prefix, a private key, or a URL with a password (`://user:pass@host`)
+fn secret_like_value(value: &str) -> bool {
+    let value = value.trim();
+    let aws_id = (value.starts_with("AKIA") || value.starts_with("ASIA"))
+        && value.len() == 20
+        && value
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    let slack = value.starts_with("xox")
+        && value.chars().nth(3).is_some_and(|c| "bparso".contains(c))
+        && value.contains('-');
+    let url_password = value.split_once("://").is_some_and(|(_, rest)| {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        authority
+            .rsplit_once('@')
+            .is_some_and(|(userinfo, _)| userinfo.contains(':'))
+    });
+    aws_id
+        || slack
+        || url_password
+        || ["sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+            .iter()
+            .any(|prefix| value.starts_with(prefix))
+        || value.contains("-----BEGIN")
+}
+
 /// `env:` checked: names `[A-Z_][A-Z0-9_]*`, at most [`MAX_ENV_VARS`],
 /// values single-line text of at most [`MAX_ENV_VALUE_CHARS`]. Refuses what
-/// looks like a secret (those belong in the Lock box, which adds a key to
-/// one request and never puts it in a container) and what Nandi sets
-/// itself, so a collision can never reach the container spec.
+/// looks like a secret, by name or by value (those belong in the Lock box,
+/// which adds a key to one request and never puts it in a container; env
+/// values are plain text in agent.md, which may be committed and pushed),
+/// what Nandi sets itself, and TLS settings that break the egress proxy.
 pub fn container_env(env: BTreeMap<String, String>) -> DomainResult<BTreeMap<String, String>> {
     let invalid = |reason: String| Err(DomainError::invalid("container", "env", reason));
     if env.len() > MAX_ENV_VARS {
@@ -281,10 +337,12 @@ pub fn container_env(env: BTreeMap<String, String>) -> DomainResult<BTreeMap<Str
                  Keys and tokens belong in the Lock box"
             ));
         }
-        if upper
-            .split('_')
-            .any(|part| SECRET_ENV_PARTS.contains(&part))
-        {
+        if TLS_ENV.contains(&upper.as_str()) {
+            return invalid(format!(
+                "{name} changes which certificates the container trusts, which would break its HTTPS calls through Nandi's egress proxy, so it can't be set"
+            ));
+        }
+        if secret_like_name(&upper) {
             return invalid(format!(
                 "{name} looks like a secret, and env values are plain text in agent.md. \
                  Put it in the Lock box instead"
@@ -308,6 +366,12 @@ pub fn container_env(env: BTreeMap<String, String>) -> DomainResult<BTreeMap<Str
         }
         if value.contains(['\n', '\r', '\0']) {
             return invalid(format!("{name} must be a single line of text"));
+        }
+        if secret_like_value(value) {
+            return invalid(format!(
+                "the value of {name} looks like a key, token or password, and env values are plain text in agent.md. \
+                 Put it in the Lock box instead"
+            ));
         }
     }
     Ok(env)
@@ -1818,11 +1882,100 @@ Body";
                 .to_string();
             assert!(err.contains("Lock box"), "{name}: {err}");
         }
+        // Lower case is refused at load time too, not just upper case
+        for name in ["https_proxy", "http_proxy", "no_proxy"] {
+            let md = format!("---\nenv:\n  {name}: http://proxy\n---\n");
+            let err = Agent::from_agent_md(id("a"), &md).unwrap_err().to_string();
+            assert!(err.contains("Lock box"), "{name}: {err}");
+        }
         // Refused when read from agent.md too
         let err = Agent::from_agent_md(id("a"), "---\nenv:\n  API_KEY: abc\n---\n")
             .unwrap_err()
             .to_string();
         assert!(err.contains("Lock box"), "{err}");
+    }
+
+    #[test]
+    fn env_catches_secrets_by_name_and_by_value() {
+        for name in [
+            "DB_PASS",
+            "GITHUB_PAT",
+            "BASIC_AUTH",
+            "SENTRY_DSN",
+            "BEARER",
+            "SESSION_COOKIE",
+            "GITHUBTOKEN",
+            "MYAPIKEY",
+            "STRIPE_SECRETKEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "AZURE_CLIENT_SECRET",
+            "AZURE_TENANT_ID",
+        ] {
+            let err = container_env(env_of(&[(name, "x")]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("Lock box"), "{name}: {err}");
+        }
+        // Names that only resemble a secret stay allowed
+        let fine = env_of(&[
+            ("DEVELOPMENT", "true"),
+            ("LOG_LEVEL", "debug"),
+            ("AUTHOR", "Ada"),
+            ("PATH_PREFIX", "/app"),
+            ("PATHS", "a"),
+            ("PASSIVE_MODE", "1"),
+            ("KEYBOARD_LAYOUT", "us"),
+            ("TOKENIZERS_PARALLELISM", "false"),
+        ]);
+        assert!(container_env(fine).is_ok());
+
+        for value in [
+            "sk-ant-api03-abcdef",
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "github_pat_11ABCDEFG0abcdef",
+            "AKIAIOSFODNN7EXAMPLE",
+            "xoxb-123-456-abc",
+            "https://user:hunter2@example.com/repo.git",
+            "postgres://app:s3cret@db:5432/app",
+            "-----BEGIN PRIVATE KEY-----",
+        ] {
+            let err = container_env(env_of(&[("TARGET", value)]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("Lock box"), "{value}: {err}");
+        }
+        // Plain values and URLs without a password pass
+        for value in [
+            "true",
+            "https://example.com/path?a=b",
+            "https://user@example.com/repo.git",
+            "postgres://db:5432/app",
+            "task-1",
+            "AKIA",
+        ] {
+            assert!(
+                container_env(env_of(&[("TARGET", value)])).is_ok(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn env_refuses_tls_settings_with_the_reason() {
+        for name in [
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+            "NODE_EXTRA_CA_CERTS",
+            "NODE_TLS_REJECT_UNAUTHORIZED",
+            "ssl_cert_file",
+        ] {
+            let err = container_env(env_of(&[(name, "x")]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("egress proxy"), "{name}: {err}");
+        }
     }
 
     #[test]

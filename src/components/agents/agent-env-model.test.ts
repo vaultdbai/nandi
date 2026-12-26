@@ -20,28 +20,11 @@ describe('checkEnvRows', () => {
     expect(checked.error).toBeNull()
   })
 
-  it('refuses secrets, pointing at the Lock box message', () => {
-    for (const name of ['API_KEY', 'GITHUB_TOKEN', 'DB_PASSWORD', 'X_SECRET'])
-      expect(checkEnvRows([row(name)]).rowErrors, name).toEqual([
-        'agentPage.env.errors.secret',
-      ])
-  })
-
-  it('refuses what Nandi owns, in any case', () => {
-    for (const name of [
-      'AWS_REGION',
-      'ANTHROPIC_BASE_URL',
-      'OPENAI_API_BASE',
-      'GOOGLE_API_ENDPOINT',
-      'NANDI_AGENT_ID',
-      'HTTPS_PROXY',
-      'http_proxy',
-      'no_proxy',
-      'HOME',
-    ])
-      expect(checkEnvRows([row(name)]).rowErrors, name).toEqual([
-        'agentPage.env.errors.reserved',
-      ])
+  it('leaves secrets and Nandi names to the backend', () => {
+    // One source of truth: `container_env` refuses these on save, with its
+    // message that points to the Lock box
+    for (const name of ['API_KEY', 'AWS_REGION', 'HTTPS_PROXY'])
+      expect(checkEnvRows([row(name)]).rowErrors, name).toEqual([null])
   })
 
   it('checks names, duplicates, values and count', () => {
