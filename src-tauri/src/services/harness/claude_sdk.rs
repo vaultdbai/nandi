@@ -551,13 +551,17 @@ fn shim_step(path: &Path) -> Option<PathBuf> {
 }
 
 /// Only Claude Code's own files: a shim that runs `cmd.exe /c ...` must not
-/// resolve to `cmd.exe`
+/// resolve to `cmd.exe`, nor another package's `cli.js`. A `cli.js` counts
+/// only in a folder named for Claude (`@anthropic-ai/claude-code/cli.js`)
 fn names_claude(target: &Path) -> bool {
-    target
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(str::to_ascii_lowercase)
-        .is_some_and(|name| name.contains("claude") || name.ends_with("cli.js"))
+    let lower = |name: Option<&std::ffi::OsStr>| {
+        name.and_then(|name| name.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default()
+    };
+    let name = lower(target.file_name());
+    let folder = lower(target.parent().and_then(Path::file_name));
+    name.contains("claude") || (name == "cli.js" && folder.contains("claude"))
 }
 
 /// Says so when Claude Code is still a shim after `shim_target`, instead of
@@ -655,6 +659,13 @@ mod tests {
         .unwrap();
         assert_eq!(shim_target(&wrapper), wrapper);
         assert!(launchable(&wrapper).is_err());
+        // Nor to another package's cli.js
+        let other_pkg = dir.path().join("some-other-package");
+        std::fs::create_dir_all(&other_pkg).unwrap();
+        std::fs::write(other_pkg.join("cli.js"), "").unwrap();
+        let other_shim = dir.path().join("other.cmd");
+        std::fs::write(&other_shim, "\"%dp0%\\some-other-package\\cli.js\" %*\r\n").unwrap();
+        assert_eq!(shim_target(&other_shim), other_shim);
     }
 
     #[test]
