@@ -27,6 +27,11 @@ const draft = (patch: Partial<EditorDraft> = {}): EditorDraft => ({
   runtime: 'native',
   runtimeModel: '',
   awsProfile: '',
+  awsMode: 'proxy',
+  awsRole: '',
+  awsSessionMinutes: '',
+  awsRegions: '',
+  awsAllowChanges: false,
   ...patch,
 })
 
@@ -222,6 +227,77 @@ describe('AWS profile', () => {
       'work'
     )
     expect(toDefinitionInput(draft({ awsProfile: ' ' })).awsProfile).toBeNull()
+  })
+})
+
+describe('AWS keys settings', () => {
+  const role = 'arn:aws:iam::123456789012:role/nandi-agents'
+
+  it('are read from the definition', () => {
+    const loaded = parseAgentDefinition({
+      id: 'ops',
+      name: 'Ops',
+      awsMode: 'keys',
+      awsRole: role,
+      awsSessionMinutes: 45,
+      awsRegions: ['us-east-1', 'eu-west-1'],
+      awsAllowChanges: true,
+    })
+    expect(loaded.draft).toMatchObject({
+      awsMode: 'keys',
+      awsRole: role,
+      awsSessionMinutes: '45',
+      awsRegions: 'us-east-1, eu-west-1',
+      awsAllowChanges: true,
+    })
+    expect(parseAgentDefinition({ id: 'a', name: 'A' }).draft.awsMode).toBe(
+      'proxy'
+    )
+  })
+
+  it('are saved trimmed, and the keys-only ones only in keys mode', () => {
+    const keys = toDefinitionInput(
+      draft({
+        awsMode: 'keys',
+        awsRole: ` ${role} `,
+        awsSessionMinutes: ' 45 ',
+        awsRegions: 'US-East-1 eu-west-1',
+        awsAllowChanges: true,
+      })
+    )
+    expect(keys).toMatchObject({
+      awsMode: 'keys',
+      awsRole: role,
+      awsSessionMinutes: 45,
+      awsRegions: ['us-east-1', 'eu-west-1'],
+      awsAllowChanges: true,
+    })
+    const proxy = toDefinitionInput(
+      draft({ awsSessionMinutes: '45', awsAllowChanges: true })
+    )
+    expect(proxy).toMatchObject({
+      awsMode: 'proxy',
+      awsRole: null,
+      awsSessionMinutes: null,
+      awsRegions: [],
+      awsAllowChanges: false,
+    })
+  })
+
+  it('are checked before saving', () => {
+    expect(validateDraft(draft({ awsRole: 'nope' })).awsRole).toBe(
+      'editor.errors.awsRole'
+    )
+    expect(validateDraft(draft({ awsRegions: 'mars' })).awsRegions).toBe(
+      'editor.errors.awsRegions'
+    )
+    const keys = draft({ awsMode: 'keys', awsSessionMinutes: '90' })
+    expect(validateDraft(keys).awsMinutes).toBe('editor.errors.awsMinutes')
+    // Minutes only count in keys mode
+    expect(
+      validateDraft(draft({ awsSessionMinutes: '90' })).awsMinutes
+    ).toBeUndefined()
+    expect(validateDraft(draft({ awsMode: 'keys', awsRole: role }))).toEqual({})
   })
 })
 

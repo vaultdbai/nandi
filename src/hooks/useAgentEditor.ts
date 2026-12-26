@@ -25,6 +25,12 @@ import {
   type EnvRow,
 } from '@/components/agents/agent-env-model'
 import { formatPorts, parsePorts } from '@/components/agents/agent-ports-model'
+import {
+  minutesError,
+  parseRegions,
+  roleError,
+  type AwsAccessMode,
+} from '@/components/agents/aws-settings-model'
 
 const editorQueryKeys = {
   definition: (agentId: string) => ['agent-definition', agentId] as const,
@@ -68,6 +74,16 @@ export interface EditorDraft {
   runtimeModel: string
   /** `aws.profile`; `''`: Settings' access key, else the sign-in profile */
   awsProfile: string
+  /** `aws.mode` */
+  awsMode: AwsAccessMode
+  /** `aws.role`, a role ARN; `''`: none */
+  awsRole: string
+  /** `aws.session_minutes` as typed (keys mode); `''`: the default */
+  awsSessionMinutes: string
+  /** `aws.regions` as typed, "us-east-1, eu-west-1"; `''`: any */
+  awsRegions: string
+  /** `aws.allow_changes` (keys mode) */
+  awsAllowChanges: boolean
 }
 
 /** An agent as `repoLoadEntity('agent', id)` returns it */
@@ -148,6 +164,11 @@ export function parseAgentDefinition(value: JsonValue): AgentDefinition {
       runtime: str(value.runtime) || 'native',
       runtimeModel: str(value.runtimeModel),
       awsProfile: str(value.awsProfile),
+      awsMode: value.awsMode === 'keys' ? 'keys' : 'proxy',
+      awsRole: str(value.awsRole),
+      awsSessionMinutes: num(value.awsSessionMinutes),
+      awsRegions: strings(value.awsRegions).join(', '),
+      awsAllowChanges: value.awsAllowChanges === true,
     },
     readOnly: value.readOnly === true,
     instructionsOverridden: value.instructionsOverridden === true,
@@ -174,6 +195,7 @@ const clean = (items: string[]) =>
 
 /** What `repoSaveAgent` takes. Call after `validateDraft` finds no errors. */
 export function toDefinitionInput(draft: EditorDraft): AgentDefinitionInput {
+  const keys = draft.awsMode === 'keys'
   return {
     name: draft.name.trim(),
     description: draft.description.trim(),
@@ -196,6 +218,14 @@ export function toDefinitionInput(draft: EditorDraft): AgentDefinitionInput {
     runtimeModel:
       draft.runtime === 'native' ? null : optional(draft.runtimeModel),
     awsProfile: optional(draft.awsProfile),
+    awsMode: draft.awsMode,
+    awsRole: optional(draft.awsRole),
+    awsSessionMinutes:
+      keys && draft.awsSessionMinutes.trim()
+        ? Number(draft.awsSessionMinutes)
+        : null,
+    awsRegions: parseRegions(draft.awsRegions).regions,
+    awsAllowChanges: keys && draft.awsAllowChanges,
   }
 }
 
@@ -235,6 +265,9 @@ type DraftField =
   | 'cpu'
   | 'network'
   | 'pilots'
+  | 'awsRole'
+  | 'awsMinutes'
+  | 'awsRegions'
 
 /** Field → an `editor.errors.*` translation key */
 type DraftErrors = Partial<Record<DraftField, string>>
@@ -300,6 +333,13 @@ export function validateDraft(draft: EditorDraft): DraftErrors {
 
   if (clean(draft.network).some(host => !isValidHost(host)))
     errors.network = 'editor.errors.invalidHost'
+  const awsRole = roleError(draft.awsRole)
+  if (awsRole) errors.awsRole = awsRole
+  const awsMinutes =
+    draft.awsMode === 'keys' ? minutesError(draft.awsSessionMinutes) : null
+  if (awsMinutes) errors.awsMinutes = awsMinutes
+  const awsRegions = parseRegions(draft.awsRegions).error
+  if (awsRegions) errors.awsRegions = awsRegions
   const pilots = clean(draft.pilots)
   if (new Set(pilots).size !== pilots.length)
     errors.pilots = 'editor.errors.duplicatePilot'

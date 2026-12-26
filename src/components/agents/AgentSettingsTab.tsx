@@ -13,7 +13,7 @@ import { AgentImageChooser } from './AgentImageChooser'
 import { AgentPagesLink } from './AgentPagesLink'
 import { AgentEnvField } from './AgentEnvField'
 import { AgentPortsField } from './AgentPortsField'
-import { AwsProfileField } from './AwsProfileField'
+import { AwsSettingsFields } from './AwsSettingsFields'
 import { AgentDelegationTab } from '@/components/agents/AgentDelegationTab'
 import {
   runtimeOptions,
@@ -285,10 +285,7 @@ function SettingsForm({
 
           {usesAws && (
             <Section title={t('agentPage.settings.aws')}>
-              <AwsProfileField
-                value={draft.awsProfile}
-                onChange={awsProfile => update({ awsProfile })}
-              />
+              <AwsSettingsFields value={draft} onChange={update} />
             </Section>
           )}
         </fieldset>
