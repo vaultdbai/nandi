@@ -98,7 +98,7 @@
     "codemirror": "6.0.2",
     "cronstrue": "2.59.0",
     "d3-force": "3.0.0",
-    "i18next": "^25.7.3",
+    "i18next": "^26.3.4",
     "lucide-react": "^1.7.0",
     "react": "^19.2.3",
     "react-day-picker": "^9.12.0",
