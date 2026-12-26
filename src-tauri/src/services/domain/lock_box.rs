@@ -50,6 +50,15 @@ const RESERVED_HEADERS: &[&str] = &[
     "x-forwarded-host",
 ];
 
+/// The shortest password a login may have to be used for HTTP basic: a
+/// shorter one would mangle every reply the proxy hides it in
+pub const MIN_BASIC_PASSWORD_CHARS: usize = 8;
+
+/// Why a basic login's password is refused
+pub fn basic_password_problem() -> String {
+    format!("A password used for HTTP basic is at least {MIN_BASIC_PASSWORD_CHARS} characters")
+}
+
 /// What an entry is, for the person reading the list
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

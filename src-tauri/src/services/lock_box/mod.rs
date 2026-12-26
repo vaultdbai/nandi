@@ -61,6 +61,7 @@ use crate::services::domain::lock_box::{
 use crate::services::domain::lock_box_vault::{self as crypto, BoxKey, SealedKind};
 use crate::services::inbox::audit::{self, Decided};
 use crate::services::AppState;
+use zeroize::Zeroizing;
 
 use unlock::{SystemUnlock, UnlockOutcome};
 
@@ -791,12 +792,85 @@ fn basic_credentials(
     if username.contains(':') {
         return Err("a username with a colon can't go in HTTP basic".to_string());
     }
-    let pair = format!("{}:{password}", username.as_str());
-    let encoded = base64::engine::general_purpose::STANDARD.encode(pair.as_bytes());
-    Ok((
-        format!("Basic {encoded}"),
-        vec![password.to_string(), encoded, pair],
-    ))
+    if password.chars().count() < rules::MIN_BASIC_PASSWORD_CHARS {
+        return Err(rules::basic_password_problem());
+    }
+    let pair = Zeroizing::new(format!("{}:{password}", username.as_str()));
+    let encoded = Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(pair.as_bytes()));
+    let header_value = format!("Basic {}", encoded.as_str());
+    // Everything the proxy must hide in a reply. These copies live only for
+    // this request; the `Zeroizing` locals are wiped, the proxy drops the rest.
+    let mut secrets: Vec<String> = Vec::new();
+    let mut add = |text: String| {
+        if !text.is_empty() && !secrets.contains(&text) {
+            secrets.push(text);
+        }
+    };
+    for text in [password, pair.as_str()] {
+        add(text.to_string());
+        for variant in text_variants(text) {
+            add(variant);
+        }
+    }
+    add(encoded.to_string());
+    for engine in [
+        &base64::engine::general_purpose::URL_SAFE,
+        &base64::engine::general_purpose::STANDARD_NO_PAD,
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+    ] {
+        add(engine.encode(pair.as_bytes()));
+    }
+    Ok((header_value, secrets))
+}
+
+/// The ways a site may echo `text` back: percent-encoded (both hex cases,
+/// and `+` for a space) and JSON-escaped (quotes and backslashes, an escaped
+/// slash, every symbol as a unicode escape)
+fn text_variants(text: &str) -> Vec<String> {
+    let percent = |upper: bool, plus: bool| -> String {
+        let mut out = String::new();
+        for byte in text.bytes() {
+            match byte {
+                b if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') => {
+                    out.push(char::from(b))
+                }
+                b' ' if plus => out.push('+'),
+                b if upper => out.push_str(&format!("%{b:02X}")),
+                b => out.push_str(&format!("%{b:02x}")),
+            }
+        }
+        out
+    };
+    let json = serde_json::to_string(text)
+        .map(|quoted| quoted.trim_matches('"').to_string())
+        .unwrap_or_default();
+    let unicode = |upper: bool| -> String {
+        let mut out = String::new();
+        for c in text.chars() {
+            if c.is_ascii_alphanumeric() {
+                out.push(c);
+                continue;
+            }
+            for unit in c.encode_utf16(&mut [0; 2]).iter() {
+                if upper {
+                    out.push_str(&format!("\\u{unit:04X}"));
+                } else {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+        out
+    };
+    vec![
+        percent(true, false),
+        percent(false, false),
+        percent(true, true),
+        percent(false, true),
+        json.replace('/', "\\/"),
+        json,
+        unicode(true),
+        unicode(false),
+    ]
 }
 
 /// Whether `run` was asked from a paired phone
