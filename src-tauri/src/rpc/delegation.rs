@@ -36,4 +36,13 @@ super::commands! {
 
     /// The person removes a standing hand-off
     fn remove_automation(state, id: String) -> () => a2a::automations::remove(&state, id).await;
+
+    /// What a waiting `delegate_to_agent` approval lets the person always
+    /// allow: its agent handing work to the target, both read from the
+    /// approval, nothing when the run has nobody in it
+    fn delegation_grant_offer(state, approval_id: String) -> Option<a2a::grants::DelegationGrantOffer> => a2a::grants::offer(&state, &approval_id).await;
+
+    /// The person always allows the agent of approval `approval_id` to hand
+    /// work to its target. No tool the model calls does this.
+    fn always_allow_delegation(state, approval_id: String) -> () => a2a::grants::always_allow(&state, &approval_id).await;
 }

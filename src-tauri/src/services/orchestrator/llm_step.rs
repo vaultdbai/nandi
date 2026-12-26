@@ -448,23 +448,41 @@ pub(super) async fn llm_step(
     // work on always asks, whatever agent.md says, unless one of the
     // user's automations covers it
     let unattended = requests::tool::unattended(run_source(deps, &ctx.run_id).await);
+    // A hand-off the user always allowed skips its card, in a run someone
+    // is in (an unattended run always asks)
+    let mut allowed = Vec::with_capacity(response.tool_calls.len());
+    for call in &response.tool_calls {
+        allowed.push(
+            call.name == a2a::tool::NAME
+                && !unattended
+                && a2a::tool::grant_covers(
+                    &deps.store,
+                    &deps.bus.db,
+                    &ctx.agent_id,
+                    &call.arguments,
+                )
+                .await,
+        );
+    }
     Ok(AssistantMeta {
         step: step_index,
         planned_calls: response
             .tool_calls
             .into_iter()
-            .map(|call| {
+            .zip(allowed)
+            .map(|(call, allowed)| {
                 let automated = call.name == a2a::tool::NAME
                     && a2a::automations::automated(&deps.store, &ctx.agent_id, &call.arguments)
                         .is_some();
                 PlannedCall {
                     requires_approval: !automated
+                        && !allowed
                         && (((skill.as_ref().is_some_and(|s| s.needs_approval(&call.name))
                             || pilot_tools.requires_approval(&call.name, &call.arguments)
                             || sensitive_tools.contains(&call.name))
                             // The user let agents keep their notes current (My notes)
                             && !crate::services::notes::is_notes_write(&call.name, &call.arguments))
-                            || delegation.asks(&call.name, unattended, false)),
+                            || delegation.asks(&call.name, unattended, false, false)),
                     id: call.id,
                     tool: call.name,
                     args: call.arguments,

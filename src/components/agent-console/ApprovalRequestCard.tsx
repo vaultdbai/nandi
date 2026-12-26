@@ -33,6 +33,10 @@ import {
 } from '@/components/inbox/approval-model'
 import { useNetworkSnapshot } from '@/hooks/useNetwork'
 import { useAllowSignIn } from '@/hooks/useLockBox'
+import {
+  useAlwaysAllowDelegation,
+  useDelegationGrantOffer,
+} from '@/hooks/useDelegation'
 import { useSetDeviceTrust, useTrustOffer } from '@/hooks/useOwnDevices'
 import { useSavePreview } from '@/hooks/useSavePreview'
 import { openEditInStudio } from '@/lib/ask'
@@ -190,6 +194,14 @@ function ToolApprovalCard({
   const signIn =
     pending && onDecide ? signInOf(message.tool, message.args) : null
   const allowSignIn = useAllowSignIn()
+  // Handing work to one of the user's own agents: the person may always
+  // allow it. The core reads who and to whom from the approval itself
+  const handOff = useDelegationGrantOffer(
+    message.id,
+    pending && !!onDecide && message.tool === 'delegate_to_agent'
+  )
+  const handOffOffer = handOff.data ?? null
+  const allowHandOff = useAlwaysAllowDelegation()
 
   // The status changes when Rust's approval_resolved event arrives; until
   // then, block double submits (and re-enable if the command failed)
@@ -222,6 +234,19 @@ function ToolApprovalCard({
     setSubmitting(true)
     try {
       await allowSignIn.mutateAsync(signIn)
+    } catch {
+      setSubmitting(false)
+      return
+    }
+    await decide('approved')
+  }
+
+  // The grant first: one that failed leaves the hand-off waiting
+  const alwaysHandOff = async () => {
+    if (!handOffOffer) return
+    setSubmitting(true)
+    try {
+      await allowHandOff.mutateAsync(message.id)
     } catch {
       setSubmitting(false)
       return
@@ -346,6 +371,19 @@ function ToolApprovalCard({
               })}
             </Button>
           )}
+          {handOffOffer && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={submitting}
+              onClick={() => void alwaysHandOff()}
+            >
+              <CheckCheck />
+              {t('approval.alwaysHandOff', {
+                agent: handOffOffer.targetName,
+              })}
+            </Button>
+          )}
           {trust && (
             <Button
               size="sm"
@@ -370,7 +408,7 @@ function ToolApprovalCard({
               ? t('savePreview.create')
               : summary.key === 'pilotSetup'
                 ? t('approval.install')
-                : trust || signIn
+                : trust || signIn || handOffOffer
                   ? t('approval.allowOnce')
                   : t('approval.approve')}
           </Button>

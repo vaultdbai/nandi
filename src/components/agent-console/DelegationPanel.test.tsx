@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
-import { render, screen, waitFor } from '@/test/test-utils'
+import { render, screen, waitFor, within } from '@/test/test-utils'
 import type { AgentCard, AgentDelegationSettings } from '@/lib/bindings'
 import { DelegationPanel } from './DelegationPanel'
 
@@ -47,6 +47,7 @@ function card(
 
 const off: AgentDelegationSettings = {
   allowOutbound: false,
+  allowedTargets: [],
   acceptInbound: false,
   maxConcurrent: null,
   overrides: [],
@@ -169,6 +170,44 @@ describe('DelegationPanel', () => {
         })
       )
     )
+  })
+
+  it('lists the agents it hands work to without asking, and removes one', async () => {
+    const user = userEvent.setup()
+    mockClient.getAgentDelegation.mockResolvedValue({
+      status: 'ok',
+      data: {
+        ...off,
+        allowOutbound: true,
+        allowedTargets: ['papers', 'linguist'],
+      },
+    })
+    render(<DelegationPanel agentId="writer" agentName="Writer" />)
+    const list = await screen.findByRole('list', {
+      name: 'Hands work to without asking',
+    })
+    expect(within(list).getByText('papers')).toBeInTheDocument()
+    expect(within(list).getByText('linguist')).toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Ask again before handing work to papers',
+      })
+    )
+    // Only that agent is dropped; the rest of the settings are kept
+    expect(mockClient.setAgentDelegation).toHaveBeenCalledWith('writer', {
+      ...off,
+      allowOutbound: true,
+      allowedTargets: ['linguist'],
+    })
+  })
+
+  it('shows no hands-work-to list while nothing is allowed', async () => {
+    render(<DelegationPanel agentId="writer" agentName="Writer" />)
+    await screen.findByRole('switch', { name: 'Can call other agents' })
+    expect(
+      screen.queryByText('Hands work to without asking')
+    ).not.toBeInTheDocument()
   })
 
   it('says why it can’t list agents to call when delegation is unavailable', async () => {

@@ -355,6 +355,8 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | CH-44 | Token limits per run and per tree                                       | Shipped            | unit          | no          |                                             |
 | CH-45 | Steer and stop child chats                                              | Shipped            | unit          | no          |                                             |
 | CH-46 | Nandi supervises its child chats                                        | Shipped            | unit          | no          |                                             |
+| CH-47 | Follow-ups continue the same child chat                                 | Shipped            | unit          | no          |                                             |
+| CH-48 | Always allow handing work to an agent                                   | Shipped            | unit          | no          |                                             |
 | RN-01 | Run Detail page and header                                              | Shipped            | unit + ui-e2e | no          |                                             |
 | RN-02 | Overview tab: key results                                               | Shipped            | unit          | no          |                                             |
 | RN-03 | Timeline tab                                                            | Shipped            | unit          | no          |                                             |

@@ -3,7 +3,9 @@
 //! - Offered only to agents that may delegate (`settings::outbound_allowed`).
 //! - Needs approval through the orchestrator's usual approval path (the
 //!   call is persisted, the user approves or rejects it, the run resumes),
-//!   unless agent.md declares `requires_approval` without it.
+//!   unless agent.md declares `requires_approval` without it, or the user
+//!   chose "Always allow" for that target ([`grant_covers`]: only for an
+//!   attended run, only a local agent agent.md lists).
 //! - Runs on the delegator whatever the engine, so canned runs exercise it.
 //! - From a run, work for this Nandi's own agents starts a child chat the
 //!   run waits for ([`start`], see `children`); the rest waits in the call.
@@ -50,9 +52,14 @@ impl ToolGate {
     /// trigger or a check (`unattended`) always asks before it hands work
     /// on, whatever agent.md says: what it read is untrusted. A call one
     /// of the user's automations covers (`automated`,
-    /// `automations::automated`) is the one that doesn't.
-    pub fn asks(&self, tool: &str, unattended: bool, automated: bool) -> bool {
+    /// `automations::automated`) is the one that doesn't, and neither is
+    /// one the user always allowed (`allowed`, [`grant_covers`]) in a run
+    /// someone is in.
+    pub fn asks(&self, tool: &str, unattended: bool, automated: bool, allowed: bool) -> bool {
         if automated && tool == NAME {
+            return false;
+        }
+        if allowed && !unattended && tool == NAME {
             return false;
         }
         self.requires_approval_for(tool) || (unattended && tool == NAME)
@@ -163,6 +170,34 @@ pub fn policy(store: &RepoStore, agent_id: &str) -> ToolGate {
         offered: settings::outbound_allowed(&agent),
         requires_approval,
     }
+}
+
+/// Whether the user always allowed this call: `agent_id` may delegate, the
+/// call hands work to a local agent its agent.md lists (by bare ID, or the
+/// agent of the chat it names), and that agent exists. Studio and the
+/// gateway never. A run nobody is in (`requests::tool::unattended`) never
+/// uses a grant: the caller checks that.
+pub async fn grant_covers(store: &RepoStore, db: &Db, agent_id: &str, args: &Value) -> bool {
+    if agent_id == STUDIO_AGENT_ID || agent_id == GATEWAY_AGENT_ID {
+        return false;
+    }
+    let Ok(agent) = store.agent(agent_id) else {
+        return false;
+    };
+    let allowed = settings::allowed_targets(&agent);
+    if allowed.is_empty() || !settings::outbound_allowed(&agent) {
+        return false;
+    }
+    let chat_agent = match children::ChatChoice::of(args) {
+        children::ChatChoice::Chat(chat) => db
+            .call(move |conn| crate::db::conversation_agent(conn, &chat))
+            .await
+            .ok()
+            .flatten(),
+        _ => None,
+    };
+    settings::covered_target(&allowed, args, chat_agent.as_deref())
+        .is_some_and(|target| store.agent(&target).is_ok())
 }
 
 pub fn spec() -> ToolSpec {
@@ -499,9 +534,11 @@ pub async fn ask_requester(
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::save_agent;
     use super::*;
     use crate::services::domain::agent_card::OwnerRef;
     use crate::services::gateway::GatewayCard;
+    use crate::services::AppState;
 
     fn member(name: &str, online: bool, accepting: bool) -> NetworkMember {
         NetworkMember {
@@ -550,5 +587,181 @@ mod tests {
         let gate = STUDIO_GATE;
         assert!(gate.offered);
         assert!(gate.requires_approval_for(NAME));
+    }
+
+    fn hand(target: &str) -> Value {
+        json!({"capability": "summarize", "input": {"text": "hi"}, "target": target})
+    }
+
+    #[tokio::test]
+    async fn a_listed_target_skips_the_card() {
+        let state = AppState::for_tests(vec![]);
+        save_agent(
+            &state,
+            "writer",
+            "delegation_outbound: true
+delegation_allowed_targets: [papers]
+",
+        );
+        save_agent(
+            &state,
+            "papers",
+            "accepts_delegation: true
+",
+        );
+        save_agent(
+            &state,
+            "linguist",
+            "accepts_delegation: true
+",
+        );
+        let gate = policy(state.store(), "writer");
+        assert!(gate.requires_approval_for(NAME), "asks by default");
+
+        let covered = |args: Value| {
+            let state = &state;
+            async move { grant_covers(state.store(), state.db(), "writer", &args).await }
+        };
+        let listed = covered(hand("papers")).await;
+        assert!(listed);
+        assert!(!gate.asks(NAME, false, false, listed), "a listed target");
+        assert!(!gate.asks(NAME, false, false, covered(hand(" papers ")).await));
+        let mut fresh = hand("papers");
+        fresh["chat"] = json!("new");
+        assert!(covered(fresh).await);
+
+        // Another agent of the user's, not listed, still asks
+        let unlisted = covered(hand("linguist")).await;
+        assert!(!unlisted);
+        assert!(gate.asks(NAME, false, false, unlisted));
+        state.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_named_chat_is_covered_by_its_agent() {
+        let state = AppState::for_tests(vec![]);
+        save_agent(
+            &state,
+            "writer",
+            "delegation_outbound: true
+delegation_allowed_targets: [papers]
+",
+        );
+        save_agent(
+            &state,
+            "papers",
+            "accepts_delegation: true
+",
+        );
+        save_agent(
+            &state,
+            "linguist",
+            "accepts_delegation: true
+",
+        );
+        state
+            .db()
+            .call(move |conn| {
+                let parent = crate::db::ensure_agent_conversation(conn, "writer")?;
+                crate::db::ensure_child_conversation(conn, "child:p", "papers", &parent, "p")?;
+                crate::db::ensure_child_conversation(conn, "child:l", "linguist", &parent, "l")
+            })
+            .await
+            .unwrap();
+        let covered = |args: Value| {
+            let state = &state;
+            async move { grant_covers(state.store(), state.db(), "writer", &args).await }
+        };
+        let in_chat = |chat: &str, target: Option<&str>| {
+            let mut args = json!({"capability": "x", "input": {}, "chat": chat});
+            if let Some(target) = target {
+                args["target"] = json!(target);
+            }
+            args
+        };
+        // The chat of a listed agent, with or without its target
+        assert!(covered(in_chat("child:p", None)).await);
+        assert!(covered(in_chat("child:p", Some("papers"))).await);
+        // A chat of an agent that isn't listed, a chat that isn't there, a
+        // target that isn't the chat's agent (even a listed one)
+        assert!(!covered(in_chat("child:l", None)).await);
+        assert!(!covered(in_chat("child:nope", None)).await);
+        assert!(!covered(in_chat("child:l", Some("papers"))).await);
+        assert!(!covered(in_chat("child:p", Some("linguist"))).await);
+        state.shutdown();
+    }
+
+    #[test]
+    fn unattended_runs_still_ask_for_a_listed_target() {
+        let gate = ToolGate {
+            offered: true,
+            requires_approval: true,
+        };
+        // Attended and always allowed: no card
+        assert!(!gate.asks(NAME, false, false, true));
+        // A trigger or a check started the run: its text is untrusted
+        assert!(gate.asks(NAME, true, false, true));
+        // Only the user's automations skip the card there
+        assert!(!gate.asks(NAME, true, true, true));
+        // No grant, no skip
+        assert!(gate.asks(NAME, false, false, false));
+    }
+
+    #[tokio::test]
+    async fn a_remote_or_unknown_target_still_asks() {
+        let state = AppState::for_tests(vec![]);
+        // A hand-edited agent.md may list anything
+        save_agent(
+            &state,
+            "writer",
+            "delegation_outbound: true
+delegation_allowed_targets: [\"other/papers\", ghost, gateway, studio, papers]
+",
+        );
+        save_agent(
+            &state,
+            "papers",
+            "accepts_delegation: true
+",
+        );
+        let covered = |caller: &'static str, args: Value| {
+            let state = &state;
+            async move { grant_covers(state.store(), state.db(), caller, &args).await }
+        };
+        // The card of someone else's agent, even listed
+        assert!(!covered("writer", hand("other/papers")).await);
+        // Listed but no such agent
+        assert!(!covered("writer", hand("ghost")).await);
+        // The gateway and Studio are never covered
+        assert!(!covered("writer", hand("gateway")).await);
+        assert!(!covered("writer", hand("studio")).await);
+        // No target: the router picks, so no listed agent was named
+        assert!(!covered("writer", json!({"capability": "x", "input": {}})).await);
+        // Studio and an unknown caller never use a grant
+        assert!(!covered("studio", hand("papers")).await);
+        assert!(!covered("ghost", hand("papers")).await);
+        // The one valid entry does work
+        assert!(covered("writer", hand("papers")).await);
+        state.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_grant_needs_outbound_delegation() {
+        let state = AppState::for_tests(vec![]);
+        // Listed targets without the outbound switch (a hand-edited file)
+        save_agent(
+            &state,
+            "writer",
+            "delegation_allowed_targets: [papers]
+",
+        );
+        save_agent(
+            &state,
+            "papers",
+            "accepts_delegation: true
+",
+        );
+        assert!(!grant_covers(state.store(), state.db(), "writer", &hand("papers")).await);
+        state.shutdown();
     }
 }

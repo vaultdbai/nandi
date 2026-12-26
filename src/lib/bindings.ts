@@ -2138,6 +2138,31 @@ async removeAutomation(id: string) : Promise<Result<null, string>> {
 }
 },
 /**
+ * What a waiting `delegate_to_agent` approval lets the person always
+ * allow: its agent handing work to the target, both read from the
+ * approval, nothing when the run has nobody in it
+ */
+async delegationGrantOffer(approvalId: string) : Promise<Result<DelegationGrantOffer | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delegation_grant_offer", { approvalId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The person always allows the agent of approval `approval_id` to hand
+ * work to its target. No tool the model calls does this.
+ */
+async alwaysAllowDelegation(approvalId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("always_allow_delegation", { approvalId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Agents online at the relay
  */
 async listAgentsSharedWithMe() : Promise<Result<SharedAgent[], string>> {
@@ -5236,6 +5261,12 @@ export type AgentDelegationSettings = {
  */
 allowOutbound: boolean; 
 /**
+ * Local agents (bare IDs) it hands work to without asking: the user's
+ * standing "Always allow". Empty when outbound is off. Unattended runs
+ * still ask.
+ */
+allowedTargets: string[]; 
+/**
  * Remote agents may send it tasks: `accepts_delegation` (default off)
  */
 acceptInbound: boolean; maxConcurrent: number | null; overrides: DelegationOverride[] }
@@ -6809,6 +6840,22 @@ trial: TrialStatus | null }
  * its serde name: both are camelCase.
  */
 export type DelegationDirection = "outbound" | "inbound"
+/**
+ * What approval `approvalId` lets the user always allow
+ */
+export type DelegationGrantOffer = { 
+/**
+ * The agent that would hand work on
+ */
+agentId: string; 
+/**
+ * The local agent it would hand work to (a bare ID)
+ */
+target: string; 
+/**
+ * The target's name, for the button
+ */
+targetName: string }
 /**
  * A per-capability exception to the agent's inbound setting.
  */
@@ -10561,6 +10608,12 @@ tools: string[];
  * For a workflow, its steps' agents; for a trigger, what it starts
  */
 runs: string[]; 
+/**
+ * An agent that would hand work to these agents without asking, that
+ * it didn't before (`delegation_allowed_targets`): an agent saving its
+ * own agent.md may be giving itself a grant
+ */
+handsWorkTo: string[]; 
 /**
  * Why the save would be refused, if it would
  */

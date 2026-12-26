@@ -39,6 +39,7 @@ describe('RequestDetailView', () => {
       rateWork: ok(null),
       getAgentDelegation: ok({
         allowOutbound: false,
+        allowedTargets: [],
         acceptInbound: false,
         maxConcurrent: null,
         overrides: [],

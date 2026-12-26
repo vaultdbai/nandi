@@ -115,6 +115,13 @@ export function DelegationPanel({
         checked={current.allowOutbound}
         onChange={allowOutbound => update({ allowOutbound })}
       />
+      {current.allowedTargets.length > 0 && (
+        <AllowedTargets
+          agentId={agentId}
+          targets={current.allowedTargets}
+          onChange={allowedTargets => update({ allowedTargets })}
+        />
+      )}
       <Toggle
         id={`delegation-inbound-${agentId}`}
         label={t('delegation.panel.inbound')}
@@ -222,6 +229,53 @@ function Toggle({
         <p className="text-xs text-muted-foreground">{hint}</p>
       </div>
       <Switch id={id} checked={checked} onCheckedChange={onChange} />
+    </div>
+  )
+}
+
+/** The agents it hands work to without asking (the user's "Always allow") */
+function AllowedTargets({
+  agentId,
+  targets,
+  onChange,
+}: {
+  agentId: string
+  targets: string[]
+  onChange: (targets: string[]) => void
+}) {
+  const { t } = useTranslation()
+  const headingId = `delegation-allowed-${agentId}`
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-0.5">
+        <h3 id={headingId} className="text-xs font-medium">
+          {t('delegation.panel.allowedTargets')}
+        </h3>
+        <p className="text-xs text-muted-foreground">
+          {t('delegation.panel.allowedTargetsHint')}
+        </p>
+      </div>
+      <ul aria-labelledby={headingId} className="flex flex-col gap-1">
+        {targets.map(target => (
+          <li key={target} className="flex items-center justify-between gap-2">
+            <span className="truncate font-mono text-xs" dir="ltr">
+              {target}
+            </span>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t('delegation.panel.removeAllowedTarget', {
+                agent: target,
+              })}
+              onClick={() =>
+                onChange(targets.filter(other => other !== target))
+              }
+            >
+              <X />
+            </Button>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

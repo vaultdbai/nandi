@@ -697,13 +697,13 @@ Notes that apply to the whole section:
 
 ### RL-13 — `delegate_to_agent` tool, with approval
 
-- **What:** An agent with outbound delegation can call `delegate_to_agent(capability, input, target?)`. Each call goes through the normal approval path (an approval row and `agent://approval_request`), and the provider is picked only after you approve. Declaring `requires_approval` without the tool skips approval.
+- **What:** An agent with outbound delegation can call `delegate_to_agent(capability, input, target?)`. Each call goes through the normal approval path (an approval row and `agent://approval_request`), and the provider is picked only after you approve. Declaring `requires_approval` without the tool skips approval. So does "Always allow handing work to <agent>" on the card, for that local agent only and never in a run started by a trigger or a check (CH-48).
 - **Where:** `services/a2a/tool.rs`, the orchestrator approval path; Approve/Deny in the chat or Inbox.
 - **Preconditions:** An agent with "Can call other agents" on, another agent that serves the capability, and a model key.
 - **Steps:** 1. Ask the agent to have someone summarize a text. 2. Approve the tool call.
 - **Expected:** The task runs on the provider and the agent receives the result. A `delegations` row and a `~/.nandi/local/logs/delegations.log` line are written, and the `delegation://task_started` and `delegation://task_completed` events fire.
-- **Edge / negative cases:** If you deny, the task never starts.
-- **Automation:** Covered by: `a2a/tests.rs` (`the_delegation_tool_waits_for_approval`, `declaring_approvals_without_the_tool_skips_approval`, `local_delegation_works_without_a_relay`) | Layer: api (mock LLM) / manual (real model) | Gap: none.
+- **Edge / negative cases:** If you deny, the task never starts. A run started by a trigger or a check asks even for an agent you always allowed.
+- **Automation:** Covered by: `a2a/tests.rs` (`the_delegation_tool_waits_for_approval`, `declaring_approvals_without_the_tool_skips_approval`, `local_delegation_works_without_a_relay`, `the_next_call_runs_without_asking`) | Layer: api (mock LLM) / manual (real model) | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 

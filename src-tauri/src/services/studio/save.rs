@@ -106,6 +106,10 @@ pub struct SavePreview {
     pub tools: Vec<String>,
     /// For a workflow, its steps' agents; for a trigger, what it starts
     pub runs: Vec<String>,
+    /// An agent that would hand work to these agents without asking, that
+    /// it didn't before (`delegation_allowed_targets`): an agent saving its
+    /// own agent.md may be giving itself a grant
+    pub hands_work_to: Vec<String>,
     /// Why the save would be refused, if it would
     pub problems: Vec<String>,
 }
@@ -143,6 +147,15 @@ pub async fn preview(state: &AppState, args: &Value) -> Result<SavePreview, Stri
                 preview
                     .tools
                     .extend(capabilities.pilots().iter().map(|p| p.as_str().to_string()));
+                let saved = state
+                    .store()
+                    .agent(&preview.id)
+                    .ok()
+                    .map(|saved| crate::services::a2a::settings::allowed_targets(&saved));
+                preview.hands_work_to = crate::services::a2a::grants::new_grants(
+                    saved.as_deref(),
+                    &crate::services::a2a::settings::allowed_targets(&agent),
+                );
             }
             Err(e) => preview.problems.push(e.to_string()),
         },
@@ -480,6 +493,56 @@ Read papers.
             .problems
             .is_empty());
         assert!(super::preview(&state, &json!({})).await.is_err());
+        state.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_preview_shows_a_grant_the_save_would_add() {
+        let state = AppState::for_tests(vec![]);
+        let agent_md = |targets: &str| {
+            format!(
+                "---
+name: Writer
+delegation_outbound: true
+delegation_allowed_targets: {targets}
+---
+
+Write.
+"
+            )
+        };
+        let save = |targets: &str| json!({ "kind": "agent", "id": "writer", "content": agent_md(targets) });
+        // A new agent that hands work on without asking says so
+        let created = preview(&state, &save("[papers]")).await.unwrap();
+        assert_eq!(created.hands_work_to, ["papers"]);
+        // No grant, no line
+        let plain = json!({ "kind": "agent", "id": "writer",
+            "content": "---
+name: Writer
+---
+
+Write.
+" });
+        assert!(preview(&state, &plain)
+            .await
+            .unwrap()
+            .hands_work_to
+            .is_empty());
+
+        // Once saved, only a grant it didn't have shows
+        {
+            use crate::services::domain::{Agent, AgentId, EntityKind};
+            use crate::services::repos::Repository;
+            let saved =
+                Agent::from_agent_md(AgentId::parse("writer").unwrap(), &agent_md("[papers]"))
+                    .unwrap();
+            state.store().repos().agents.save(&saved).unwrap();
+            state.store().commit(EntityKind::Agent, "writer").unwrap();
+        }
+        let same = preview(&state, &save("[papers]")).await.unwrap();
+        assert!(same.replaces && same.hands_work_to.is_empty());
+        let more = preview(&state, &save("[papers, linguist]")).await.unwrap();
+        assert_eq!(more.hands_work_to, ["linguist"]);
         state.shutdown();
     }
 }

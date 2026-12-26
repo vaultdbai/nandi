@@ -335,17 +335,19 @@ pub(super) async fn drive_run(
                 // A2A: the agent's policy decides the approval
                 let policy = a2a::tool::policy(&deps.store, agent_id);
                 let unattended = requests::tool::unattended(Some(run.source_type));
-                let planned_calls = step
-                    .calls
-                    .into_iter()
-                    .map(|mut call| {
-                        let automated =
-                            a2a::automations::automated(&deps.store, agent_id, &call.args)
-                                .is_some();
-                        call.requires_approval |= policy.asks(&call.tool, unattended, automated);
-                        call
-                    })
-                    .collect();
+                let mut planned_calls = Vec::with_capacity(step.calls.len());
+                for mut call in step.calls {
+                    let automated =
+                        a2a::automations::automated(&deps.store, agent_id, &call.args).is_some();
+                    // A hand-off the user always allowed skips its card
+                    let allowed = call.tool == a2a::tool::NAME
+                        && !unattended
+                        && a2a::tool::grant_covers(&deps.store, &deps.bus.db, agent_id, &call.args)
+                            .await;
+                    call.requires_approval |=
+                        policy.asks(&call.tool, unattended, automated, allowed);
+                    planned_calls.push(call);
+                }
                 AssistantMeta {
                     step: step_index,
                     planned_calls,

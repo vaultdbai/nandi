@@ -11,6 +11,7 @@ import { agentInfo } from '@/test/fixtures'
 
 const delegation = {
   allowOutbound: false,
+  allowedTargets: [],
   acceptInbound: false,
   maxConcurrent: null,
   overrides: [],
