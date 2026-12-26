@@ -1,10 +1,11 @@
-//! The Lock box: keys agents can use but never see.
+//! The Lock box: logins, keys, tokens, SSH keys and notes. Agents can use
+//! an API key or a token but never see it.
 //!
 //! ```text
 //! Settings › Lock box ─▶ set up its password (`vault`), unlock it for a time
-//!                      ─▶ add: the value, sealed with the box key, goes
-//!                         into the OS keychain (`nandi.lockbox.<name>`);
-//!                         state.db keeps the rules
+//!                      ─▶ add an entry: the value, sealed with the box key,
+//!                         goes into the OS keychain (`nandi.lockbox.<id>`);
+//!                         state.db keeps the fields and rules (`entries`)
 //!
 //! agent ─▶ POST /fetch { url, key: "<name>" } ─▶ egress proxy ─▶ release():
 //!   known key?                     no ─▶ refused
@@ -28,7 +29,7 @@
 //! error message.
 
 pub mod approvals;
-pub mod passwords;
+pub mod entries;
 pub mod second_step;
 pub mod sign_in;
 mod store;
@@ -50,20 +51,20 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use specta::Type;
 
 use crate::db;
 use crate::services::domain::lock_box::{
     self as rules, Destination, EntryKind, KeyRules, LockLevel,
 };
-use crate::services::domain::lock_box_vault::{self as crypto, BoxKey, SealedKind};
+use crate::services::domain::lock_box_vault::{self as crypto, BoxKey};
 use crate::services::inbox::audit::{self, Decided};
 use crate::services::AppState;
 
 use unlock::{SystemUnlock, UnlockOutcome};
 
-/// The keychain entry of a key: `nandi.lockbox.<name>`
+/// The keychain entry of an entry: `nandi.lockbox.<id>`
 const KEYCHAIN_PREFIX: &str = "nandi.lockbox.";
 /// The synthetic tool of a key release's approval card
 pub const KEY_TOOL: &str = "lock_box_key";
@@ -76,8 +77,8 @@ const OPEN_RULE: &str = "Lock box rule (open)";
 /// Who refused a release the rules don't allow
 const RULES: &str = "Lock box rules";
 
-fn keychain_entry(name: &str) -> String {
-    format!("{KEYCHAIN_PREFIX}{name}")
+fn keychain_entry(id: &str) -> String {
+    format!("{KEYCHAIN_PREFIX}{id}")
 }
 
 /// A Locked key's open unlock
@@ -314,60 +315,19 @@ impl LockBoxState {
     }
 }
 
-/// One key as the Lock box page shows it. Never its value.
-#[derive(Debug, Clone, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct KeyView {
-    pub name: String,
-    pub rules: KeyRules,
-    /// Whether its value is in the keychain
-    pub stored: bool,
-    #[specta(type = f64)]
-    pub created_at: i64,
-    #[specta(type = Option<f64>)]
-    pub last_used_at: Option<i64>,
-    /// The agent that used it last
-    pub last_used_by: Option<String>,
-    pub last_used_host: Option<String>,
-    /// A Locked key's open unlock ends then (epoch ms)
-    #[specta(type = Option<f64>)]
-    pub unlocked_until: Option<i64>,
-}
-
 /// The Lock box page
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LockBoxOverview {
     /// Set up, and unlocked until when
     pub vault: vault::VaultStatus,
-    pub keys: Vec<KeyView>,
-    /// Sites and usernames (only while unlocked), never a password
-    pub passwords: Vec<passwords::PasswordView>,
+    /// Every entry, never a value (a login's username only while unlocked)
+    pub entries: Vec<entries::EntryView>,
     /// "Always allow <agent> to sign in to <site>"
     pub sign_ins: Vec<sign_in::SignInView>,
     /// The OS prompt a Locked key uses here (`Windows Hello`); `None`:
     /// Locked keys ask each time on this computer
     pub system_unlock: Option<String>,
-}
-
-/// A key to add: its value is typed once and goes straight into the
-/// keychain
-#[derive(Clone, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct NewKey {
-    pub name: String,
-    pub value: String,
-    pub rules: KeyRules,
-}
-
-impl std::fmt::Debug for NewKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NewKey")
-            .field("name", &self.name)
-            .field("value", &"[hidden]")
-            .field("rules", &self.rules)
-            .finish()
-    }
 }
 
 /// A key released for one request: the header and its value. Only the
@@ -403,162 +363,20 @@ async fn row(state: &AppState, name: &str) -> Result<Option<store::EntryRow>, St
         .await
 }
 
-/// Every key, by name, and the OS prompt Locked keys use here
+/// Every entry, and the OS prompt Locked keys use here
 pub async fn overview(state: &AppState) -> Result<LockBoxOverview, String> {
-    let lock_box = state.lock_box();
-    let secrets = state.secrets().clone();
-    let keys = rows(state)
-        .await?
-        .into_iter()
-        .map(|row| KeyView {
-            stored: secrets
-                .get(&keychain_entry(&row.keychain_id))
-                .is_ok_and(|v| v.is_some()),
-            unlocked_until: lock_box.unlocked(row.key_name()).map(|u| u.until),
-            name: row.key_name().to_string(),
-            rules: row.rules,
-            created_at: row.created_at,
-            last_used_at: row.last_used_at,
-            last_used_by: row.last_used_by,
-            last_used_host: row.last_used_host,
-        })
-        .collect();
-    let system_unlock = lock_box.unlocker().available().await.map(str::to_string);
+    let system_unlock = state
+        .lock_box()
+        .unlocker()
+        .available()
+        .await
+        .map(str::to_string);
     Ok(LockBoxOverview {
         vault: vault::status(state).await?,
-        keys,
-        passwords: passwords::list(state).await?,
+        entries: entries::list(state).await?,
         sign_ins: sign_in::allowed(state).await?,
         system_unlock,
     })
-}
-
-/// Checks that every allowed agent exists
-fn known_agents(state: &AppState, rules: &KeyRules) -> Result<(), String> {
-    for agent in &rules.agents {
-        state.store().require_agent(agent)?;
-    }
-    Ok(())
-}
-
-/// Adds a key: its value sealed into the keychain, its rules into
-/// state.db. The box must be set up and unlocked.
-pub async fn add(state: &AppState, key: NewKey) -> Result<(), String> {
-    let name = rules::validate_name(&key.name)?;
-    let rules = key.rules.validated()?;
-    known_agents(state, &rules)?;
-    let value = key.value.trim();
-    if value.is_empty() {
-        return Err("Type the key's value".to_string());
-    }
-    if value.contains(['\r', '\n']) {
-        return Err("A key's value is one line".to_string());
-    }
-    if !matches!(rules.kind, EntryKind::ApiKey | EntryKind::Token) {
-        return Err("A key is an API key or a token".to_string());
-    }
-    if row(state, &name).await?.is_some() {
-        return Err(format!("There is already a key named '{name}'"));
-    }
-    let box_key = vault::require_open(state).await?;
-    let sealed = vault::seal(&box_key, &name, SealedKind::Key, value)?;
-    state.secrets().set(&keychain_entry(&name), &sealed)?;
-    let now = db::now_ms();
-    let entry = store::EntryRow {
-        // A key's name is its keychain entry until entries get their own IDs
-        id: name.clone(),
-        keychain_id: name.clone(),
-        name: Some(name.clone()),
-        sealed_as: SealedKind::Key,
-        title: None,
-        username: None,
-        url: None,
-        notes: None,
-        rules: rules.clone(),
-        created_at: now,
-        updated_at: now,
-        last_used_at: None,
-        last_used_by: None,
-        last_used_host: None,
-    };
-    let added = state
-        .db()
-        .call(move |conn| store::insert(conn, &entry))
-        .await;
-    match added {
-        Ok(true) => {}
-        Ok(false) => return Err(format!("There is already a key named '{name}'")),
-        Err(e) => {
-            // No rules, so no value either
-            let _ = state.secrets().delete(&keychain_entry(&name));
-            return Err(e);
-        }
-    }
-    log::info!("Lock box: key '{name}' added");
-    audit::record(
-        state,
-        Decided::new(RECORD_KIND, &name, "added").subject(rules_subject(&name, &rules)),
-    );
-    Ok(())
-}
-
-/// The record's few words on a key's rules
-fn rules_subject(name: &str, rules: &KeyRules) -> String {
-    format!(
-        "key '{name}': sites {}; agents {}; {}",
-        list_or_none(&rules.hosts),
-        list_or_none(&rules.agents),
-        rules.lock.label()
-    )
-}
-
-fn list_or_none(items: &[String]) -> String {
-    if items.is_empty() {
-        "none".to_string()
-    } else {
-        items.join(", ")
-    }
-}
-
-/// New rules for a key (its value stays as it is). A key that is no
-/// longer Locked loses its open unlock.
-pub async fn update(state: &AppState, name: String, rules: KeyRules) -> Result<(), String> {
-    let name = rules::validate_name(&name)?;
-    let rules = rules.validated()?;
-    known_agents(state, &rules)?;
-    let (n, r, now) = (name.clone(), rules.clone(), db::now_ms());
-    let changed = state
-        .db()
-        .call(move |conn| store::update_rules(conn, &n, &r, now))
-        .await?;
-    if !changed {
-        return Err(format!("There is no key named '{name}'"));
-    }
-    // A new unlock time or lock level starts from locked
-    state.lock_box().lock(&name);
-    audit::record(
-        state,
-        Decided::new(RECORD_KIND, &name, "changed").subject(rules_subject(&name, &rules)),
-    );
-    Ok(())
-}
-
-/// Removes a key: its keychain entry first, then its rules
-pub async fn delete(state: &AppState, name: String) -> Result<(), String> {
-    let name = rules::validate_name(&name)?;
-    let Some(gone) = row(state, &name).await? else {
-        return Err(format!("There is no key named '{name}'"));
-    };
-    state.secrets().delete(&keychain_entry(&gone.keychain_id))?;
-    let id = gone.id;
-    state
-        .db()
-        .call(move |conn| store::delete(conn, &id))
-        .await?;
-    state.lock_box().lock(&name);
-    log::info!("Lock box: key '{name}' deleted");
-    audit::record(state, Decided::new(RECORD_KIND, &name, "deleted"));
-    Ok(())
 }
 
 /// Unlocks a Locked key now, through the OS prompt, for its unlock time.
@@ -620,7 +438,9 @@ pub async fn prompt(state: &AppState, agent: &str) -> String {
     };
     let usable: Vec<String> = rows
         .iter()
-        .filter(|row| row.rules.allows_agent(agent) && row.rules.header.is_some())
+        .filter(|row| {
+            is_agent_key(row) && row.rules.allows_agent(agent) && row.rules.header.is_some()
+        })
         .filter(|row| !row.rules.hosts.is_empty())
         .map(|row| format!("- `{}`: {}", row.key_name(), row.rules.hosts.join(", ")))
         .collect();
@@ -636,6 +456,11 @@ pub async fn prompt(state: &AppState, agent: &str) -> String {
          The proxy adds the key; the person may be asked first.\n\n{}\n",
         usable.join("\n")
     )
+}
+
+/// Whether an entry is a key an agent may use: an API key or a token
+fn is_agent_key(row: &store::EntryRow) -> bool {
+    matches!(row.rules.kind, EntryKind::ApiKey | EntryKind::Token)
 }
 
 /// Why nothing is released while the box is locked, for the agent
@@ -760,6 +585,13 @@ pub async fn release(
             "there is no key of that name in the Lock box",
         ));
     };
+    // A login, an SSH key and a note are never released to an agent
+    if !is_agent_key(&row) {
+        return Err(refused(
+            &name,
+            "there is no key of that name in the Lock box",
+        ));
+    }
     let key_rules = &row.rules;
     let run = {
         let agent = agent.to_string();

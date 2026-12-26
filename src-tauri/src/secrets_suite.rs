@@ -186,11 +186,12 @@ async fn no_secret_reaches_the_repo_or_its_history() {
         .join(" ");
     secrets.push(("Lock box recovery phrase", phrase_text));
     let lock_box_key = "ghp_dt04LockBoxKey0123456789abcdef";
-    rpc(
+    let lock_box_id = rpc(
         &router,
-        "add_lock_box_key",
-        json!({ "key": {
-            "name": "github", "value": lock_box_key,
+        "add_lock_box_entry",
+        json!({ "entry": {
+            "kind": "token", "name": "github", "title": null, "username": null,
+            "value": lock_box_key, "url": null, "notes": null,
             "rules": {
                 "kind": "token", "hosts": ["api.github.com"], "agents": ["shopper"],
                 "lock": "ask", "unlockMinutes": 15,
@@ -220,7 +221,10 @@ async fn no_secret_reaches_the_repo_or_its_history() {
     );
     let sealed = state
         .secrets()
-        .get("nandi.lockbox.github")
+        .get(&format!(
+            "nandi.lockbox.{}",
+            lock_box_id.as_str().expect("the entry's ID")
+        ))
         .unwrap()
         .unwrap();
     assert!(

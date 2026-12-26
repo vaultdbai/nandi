@@ -3,10 +3,12 @@
 
 use reqwest::Url;
 
+use super::entries::add_entry;
 use super::tests::{
-    add_key, decisions, open_the_box, rules, state_with_agent, AGENT, BOX_PASSWORD, VALUE,
+    add_key, decisions, new_key, open_the_box, rules, state_with_agent, AGENT, BOX_PASSWORD, VALUE,
 };
 use super::*;
+use crate::services::domain::lock_box_vault::SealedKind;
 
 const NEW_PASSWORD: &str = "another long password, five words";
 
@@ -121,20 +123,16 @@ async fn nothing_is_released_or_added_until_the_box_is_set_up_and_unlocked() {
     );
     assert!(!refused.contains(VALUE));
     assert!(decisions(&state).contains("the Lock box is locked"));
-    let new_key = NewKey {
-        name: "other".into(),
-        value: VALUE.into(),
-        rules: rules(&["api.github.com"], LockLevel::Open),
-    };
+    let other = new_key("other", VALUE, rules(&["api.github.com"], LockLevel::Open));
     assert_eq!(
-        add(&state, new_key.clone()).await.unwrap_err(),
+        add_entry(&state, other.clone()).await.unwrap_err(),
         vault::NOT_SET_UP
     );
 
     set_up(&state).await;
     vault::lock(&state);
     assert!(release(&state, AGENT, "github", &github()).await.is_err());
-    assert_eq!(add(&state, new_key).await.unwrap_err(), vault::LOCKED);
+    assert_eq!(add_entry(&state, other).await.unwrap_err(), vault::LOCKED);
     let wrong = vault::unlock(&state, "not the box password".into()).await;
     assert!(wrong.unwrap_err().contains("isn't the Lock box's password"));
     assert!(vault::status(&state)
@@ -227,17 +225,23 @@ async fn reset_deletes_every_value_after_a_typed_confirm() {
         "url,username,password\nhttps://a.example.com,ada,pw-a\n",
     )
     .unwrap();
-    passwords::import(&state, csv.display().to_string(), false)
+    entries::import(&state, csv.display().to_string(), false)
         .await
         .unwrap();
-    let id = passwords::list(&state).await.unwrap()[0].id.clone();
+    let id = entries::list(&state)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.kind == EntryKind::Login)
+        .unwrap()
+        .id;
 
     assert!(vault::reset(&state, "reset please".into()).await.is_err());
     assert!(vault::status(&state).await.unwrap().set_up);
     vault::reset(&state, "RESET".into()).await.unwrap();
     let shown = overview(&state).await.unwrap();
     assert!(!shown.vault.set_up);
-    assert!(shown.keys.is_empty() && shown.passwords.is_empty());
+    assert!(shown.entries.is_empty());
     assert_eq!(state.secrets().get("nandi.lockbox.github").unwrap(), None);
     assert_eq!(state.secrets().get(&keychain_entry(&id)).unwrap(), None);
     // A new box can be set up after
@@ -262,14 +266,10 @@ async fn passwords_import_from_a_csv_and_never_come_back_out() {
     .unwrap();
 
     // Locked or not set up: nothing is read
-    assert!(passwords::preview_import(&state, path.clone())
-        .await
-        .is_err());
+    assert!(entries::preview_import(&state, path.clone()).await.is_err());
     open_the_box(&state).await;
 
-    let preview = passwords::preview_import(&state, path.clone())
-        .await
-        .unwrap();
+    let preview = entries::preview_import(&state, path.clone()).await.unwrap();
     let shown = serde_json::to_string(&preview).unwrap();
     assert!(
         shown.contains("github.com") && shown.contains("ada-user-71"),
@@ -284,17 +284,22 @@ async fn passwords_import_from_a_csv_and_never_come_back_out() {
     assert_eq!(preview.skipped.len(), 1);
     assert_eq!(preview.skipped[0].line, 4);
 
-    let done = passwords::import(&state, path.clone(), false)
-        .await
-        .unwrap();
+    let done = entries::import(&state, path.clone(), false).await.unwrap();
     assert_eq!(
         (done.added, done.updated, done.kept, done.skipped),
         (2, 0, 0, 1)
     );
-    let list = passwords::list(&state).await.unwrap();
+    let mut list = entries::list(&state).await.unwrap();
+    // A CSV makes Logins: no name, an ID of `login.<hex>`, sealed as passwords
+    for entry in &list {
+        assert_eq!(entry.kind, EntryKind::Login);
+        assert!(entry.name.is_none() && entry.id.starts_with("login."));
+        assert!(entry.stored && entry.url.is_some() && !entry.has_notes);
+    }
+    list.sort_by(|a, b| a.rules.hosts.cmp(&b.rules.hosts));
     let sites: Vec<(&str, Option<&str>)> = list
         .iter()
-        .map(|p| (p.site.as_str(), p.username.as_deref()))
+        .map(|p| (p.rules.hosts[0].as_str(), p.username.as_deref()))
         .collect();
     assert_eq!(
         sites,
@@ -339,20 +344,16 @@ async fn passwords_import_from_a_csv_and_never_come_back_out() {
     assert_eq!(opened.as_str(), "pw-github-5c1e");
 
     // Again: saved ones are kept, or take the file's password after a yes
-    let preview = passwords::preview_import(&state, path.clone())
-        .await
-        .unwrap();
+    let preview = entries::preview_import(&state, path.clone()).await.unwrap();
     assert!(preview.rows.iter().all(|row| row.saved));
-    let done = passwords::import(&state, path.clone(), false)
-        .await
-        .unwrap();
+    let done = entries::import(&state, path.clone(), false).await.unwrap();
     assert_eq!((done.added, done.kept), (0, 2));
     std::fs::write(
         &csv,
         "url,username,password\nhttps://github.com/,ada-user-71,pw-github-new\n",
     )
     .unwrap();
-    let done = passwords::import(&state, path.clone(), true).await.unwrap();
+    let done = entries::import(&state, path.clone(), true).await.unwrap();
     assert_eq!((done.added, done.updated), (0, 1));
     let sealed = state
         .secrets()
@@ -370,21 +371,25 @@ async fn passwords_import_from_a_csv_and_never_come_back_out() {
 
     // Locked: the list keeps its sites and hides the usernames
     vault::lock(&state);
-    let locked = passwords::list(&state).await.unwrap();
+    let locked = entries::list(&state).await.unwrap();
     assert_eq!(locked.len(), 2);
     assert!(locked.iter().all(|p| p.username.is_none()));
 
     // The file imported last can be deleted, and only that one
-    passwords::delete_imported_file(&state).await.unwrap();
+    entries::delete_imported_file(&state).await.unwrap();
     assert!(!csv.exists());
-    assert!(passwords::delete_imported_file(&state).await.is_err());
+    assert!(entries::delete_imported_file(&state).await.is_err());
 
-    passwords::delete(&state, github.id.clone()).await.unwrap();
+    entries::delete_entry(&state, github.id.clone())
+        .await
+        .unwrap();
     assert_eq!(
         state.secrets().get(&keychain_entry(&github.id)).unwrap(),
         None
     );
-    assert!(passwords::delete(&state, "github".into()).await.is_err());
+    assert!(entries::delete_entry(&state, "github".into())
+        .await
+        .is_err());
 
     let record = decisions(&state);
     assert!(record.contains("2 added"), "{record}");
@@ -407,13 +412,13 @@ async fn a_csv_without_password_columns_is_refused_calmly() {
     let dir = tempfile::tempdir().unwrap();
     let csv = dir.path().join("notes.csv");
     std::fs::write(&csv, "title,notes\nA,secret-note\n").unwrap();
-    let error = passwords::preview_import(&state, csv.display().to_string())
+    let error = entries::preview_import(&state, csv.display().to_string())
         .await
         .unwrap_err();
     assert!(error.contains("url and password"), "{error}");
     assert!(!error.contains("secret-note"));
     let missing =
-        passwords::preview_import(&state, dir.path().join("none.csv").display().to_string()).await;
+        entries::preview_import(&state, dir.path().join("none.csv").display().to_string()).await;
     assert!(missing.unwrap_err().contains("Couldn't read"));
     state.shutdown();
 }

@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import type { KeyView } from '@/lib/bindings'
+import type { EntryKind, EntryView } from '@/lib/bindings'
 import {
-  emptyForm,
-  formOf,
-  formProblem,
+  changeOf,
+  draftOf,
+  draftProblem,
+  emptyDraft,
+  entryLabel,
+  entrySummary,
+  entryWarning,
+  fieldsOf,
+  filterEntries,
   headerPreset,
   isBoundHost,
-  keyWarning,
+  isLoginAddress,
   minutesLeft,
+  newEntryOf,
   parseHosts,
   passwordProblem,
   rulesOf,
@@ -15,8 +22,14 @@ import {
   unlockChoices,
 } from './lock-box-model'
 
-const key = (patch: Partial<KeyView> = {}): KeyView => ({
+const entry = (patch: Partial<EntryView> = {}): EntryView => ({
+  id: 'token.1',
+  kind: 'token',
   name: 'github',
+  title: null,
+  username: null,
+  url: null,
+  hasNotes: false,
   rules: {
     kind: 'token',
     hosts: ['api.github.com'],
@@ -28,6 +41,7 @@ const key = (patch: Partial<KeyView> = {}): KeyView => ({
   },
   stored: true,
   createdAt: 1,
+  updatedAt: 1,
   lastUsedAt: null,
   lastUsedBy: null,
   lastUsedHost: null,
@@ -35,14 +49,135 @@ const key = (patch: Partial<KeyView> = {}): KeyView => ({
   ...patch,
 })
 
-describe('lock box model', () => {
-  it('asks each time by default and puts the key in a Bearer header', () => {
-    const rules = rulesOf({ ...emptyForm(), name: 'github' })
+const login = (patch: Partial<EntryView> = {}): EntryView =>
+  entry({
+    id: 'login.1',
+    kind: 'login',
+    name: null,
+    title: 'GitHub',
+    username: 'ada',
+    url: 'https://github.com',
+    rules: {
+      kind: 'login',
+      hosts: ['github.com'],
+      agents: [],
+      lock: 'ask',
+      unlockMinutes: 15,
+      header: null,
+      auth: 'header',
+    },
+    ...patch,
+  })
+
+describe('what each kind asks for', () => {
+  it('shows KeePass-like fields for each kind', () => {
+    expect(fieldsOf('login')).toEqual([
+      'title',
+      'username',
+      'value',
+      'url',
+      'notes',
+    ])
+    expect(fieldsOf('apiKey')).toEqual(fieldsOf('token'))
+    expect(fieldsOf('apiKey')).toEqual([
+      'name',
+      'value',
+      'sites',
+      'agents',
+      'lock',
+      'header',
+    ])
+    expect(fieldsOf('sshKey')).toEqual(['name', 'value', 'notes'])
+    expect(fieldsOf('note')).toEqual(['title', 'value'])
+  })
+
+  it('sends only the fields its kind shows, and plain rules for all but keys', () => {
+    const typed = {
+      ...emptyDraft('login'),
+      name: 'ignored',
+      title: ' GitHub ',
+      username: ' ada ',
+      value: 'pw',
+      url: ' github.com ',
+      notes: ' note ',
+      hosts: 'api.github.com',
+      agents: ['writer'],
+      lock: 'open' as const,
+    }
+    expect(newEntryOf(typed)).toEqual({
+      kind: 'login',
+      name: null,
+      title: 'GitHub',
+      username: 'ada',
+      value: 'pw',
+      url: 'github.com',
+      notes: 'note',
+      rules: {
+        kind: 'login',
+        hosts: [],
+        agents: [],
+        lock: 'ask',
+        unlockMinutes: 15,
+        header: null,
+        auth: 'header',
+      },
+    })
+    const note = newEntryOf({
+      ...emptyDraft('note'),
+      title: 'Wifi',
+      value: 'a\nb',
+      notes: 'ignored',
+    })
+    expect([note.title, note.name, note.notes, note.value]).toEqual([
+      'Wifi',
+      null,
+      null,
+      'a\nb',
+    ])
+  })
+
+  it('asks each time by default and puts a key in a Bearer header', () => {
+    const rules = rulesOf({ ...emptyDraft('apiKey'), name: 'github' })
     expect(rules.lock).toBe('ask')
     expect(rules.header).toEqual({ name: 'authorization', prefix: 'Bearer ' })
     expect(rules.hosts).toEqual([])
   })
 
+  it('keeps a secret left blank out of a change, so the core keeps it', () => {
+    const draft = draftOf(login())
+    expect(draft.value).toBe('')
+    expect(changeOf('login.1', draft).value).toBeNull()
+    expect(changeOf('login.1', { ...draft, value: 'new-pw' }).value).toBe(
+      'new-pw'
+    )
+    // Blank notes are sent as null: the core keeps the saved notes
+    expect(changeOf('login.1', draft).notes).toBeNull()
+    expect(changeOf('login.1', draft)).toMatchObject({
+      id: 'login.1',
+      title: 'GitHub',
+      username: 'ada',
+      url: 'https://github.com',
+    })
+  })
+
+  it('reads a saved key back into the form it was made with', () => {
+    const form = draftOf(entry())
+    expect(form.header).toBe('bearer')
+    expect(form.name).toBe('github')
+    expect(rulesOf(form)).toEqual(entry().rules)
+    expect(headerPreset({ name: 'x-api-key', prefix: '' }).preset).toBe(
+      'apiKey'
+    )
+    expect(headerPreset({ name: 'x-token', prefix: 'Token ' })).toEqual({
+      preset: 'custom',
+      name: 'x-token',
+      prefix: 'Token ',
+    })
+    expect(headerPreset(null).preset).toBe('none')
+  })
+})
+
+describe('what the form says early', () => {
   it('reads sites one per line or comma, lowercase, once each', () => {
     expect(
       parseHosts('API.github.com\n, api.github.com ,*.example.com\n')
@@ -65,50 +200,127 @@ describe('lock box model', () => {
       expect(isBoundHost(bad)).toBe(false)
   })
 
-  it('says early what the core will refuse', () => {
-    const form = { ...emptyForm(), name: 'github', hosts: 'api.github.com' }
-    expect(formProblem(form, 'v')).toBeNull()
-    expect(formProblem(form, null)).toBeNull()
-    expect(formProblem({ ...form, name: 'Has Space' }, 'v')).toBe(
+  it('takes a login address as a site or an https address only', () => {
+    for (const ok of ['github.com', 'https://github.com/login?x=1'])
+      expect(isLoginAddress(ok)).toBe(true)
+    for (const bad of ['http://github.com', 'ftp://x.com', '*.github.com', 'x'])
+      expect(isLoginAddress(bad)).toBe(false)
+  })
+
+  it('says early what the core will refuse, for each kind', () => {
+    const key = {
+      ...emptyDraft('apiKey'),
+      name: 'github',
+      value: 'v',
+      hosts: 'api.github.com',
+    }
+    expect(draftProblem(key, true)).toBeNull()
+    expect(draftProblem({ ...key, value: '' }, false)).toBeNull()
+    expect(draftProblem({ ...key, name: 'Has Space' }, true)).toBe(
       'lockBox.problem.name'
     )
-    expect(formProblem(form, ' ')).toBe('lockBox.problem.value')
-    expect(formProblem(form, 'a\nb')).toBe('lockBox.problem.valueLines')
-    expect(formProblem({ ...form, hosts: 'https://x.com' }, 'v')).toBe(
+    expect(draftProblem({ ...key, value: ' ' }, true)).toBe(
+      'lockBox.problem.value'
+    )
+    expect(draftProblem({ ...key, value: 'a\nb' }, true)).toBe(
+      'lockBox.problem.valueLines'
+    )
+    expect(draftProblem({ ...key, hosts: 'https://x.com' }, true)).toBe(
       'lockBox.problem.host'
     )
     expect(
-      formProblem({ ...form, header: 'custom', customHeader: 'a b' }, 'v')
+      draftProblem({ ...key, header: 'custom', customHeader: 'a b' }, true)
     ).toBe('lockBox.problem.header')
+
+    const typedLogin = {
+      ...emptyDraft('login'),
+      username: 'ada',
+      value: 'pw',
+    }
+    expect(draftProblem(typedLogin, true)).toBeNull()
+    expect(draftProblem({ ...typedLogin, username: '' }, true)).toBe(
+      'lockBox.problem.username'
+    )
+    // Editing: a blank username or password means "keep it"
+    expect(
+      draftProblem({ ...typedLogin, username: '', value: '' }, false)
+    ).toBeNull()
+    expect(draftProblem({ ...typedLogin, value: '' }, true)).toBe(
+      'lockBox.problem.secret'
+    )
+    expect(draftProblem({ ...typedLogin, url: 'http://x.com' }, true)).toBe(
+      'lockBox.problem.url'
+    )
+    expect(draftProblem({ ...typedLogin, url: '' }, true)).toBeNull()
+
+    const ssh = { ...emptyDraft('sshKey'), name: 'deploy', value: 'a\nb' }
+    expect(draftProblem(ssh, true)).toBeNull()
+    const note = { ...emptyDraft('note'), value: 'text' }
+    expect(draftProblem(note, true)).toBe('lockBox.problem.title')
+    expect(draftProblem({ ...note, title: 'Wifi' }, true)).toBeNull()
+  })
+})
+
+describe('the list', () => {
+  const entries = [
+    entry({ id: 'token.2', name: 'zeta' }),
+    login(),
+    entry({
+      id: 'note.1',
+      kind: 'note',
+      name: null,
+      title: 'Wifi',
+      rules: { ...entry().rules, kind: 'note', hosts: [], agents: [] },
+    }),
+  ]
+
+  it('filters by kind and sorts by what each is called', () => {
+    expect(filterEntries(entries, 'all').map(entryLabel)).toEqual([
+      'GitHub',
+      'Wifi',
+      'zeta',
+    ])
+    const kinds = (kind: EntryKind) =>
+      filterEntries(entries, kind).map(found => found.id)
+    expect(kinds('login')).toEqual(['login.1'])
+    expect(kinds('note')).toEqual(['note.1'])
+    expect(kinds('sshKey')).toEqual([])
   })
 
-  it('reads a saved key back into the form it was made with', () => {
-    const form = formOf(key())
-    expect(form.header).toBe('bearer')
-    expect(rulesOf(form)).toEqual(key().rules)
-    expect(headerPreset({ name: 'x-api-key', prefix: '' }).preset).toBe(
-      'apiKey'
-    )
-    expect(headerPreset({ name: 'x-token', prefix: 'Token ' })).toEqual({
-      preset: 'custom',
-      name: 'x-token',
-      prefix: 'Token ',
-    })
-    expect(headerPreset(null).preset).toBe('none')
+  it('labels an entry by its name, else its title, else its site', () => {
+    expect(entryLabel(entry())).toBe('github')
+    expect(entryLabel(login())).toBe('GitHub')
+    expect(entryLabel(login({ title: null }))).toBe('github.com')
+    expect(
+      entryLabel(login({ title: null, rules: { ...login().rules, hosts: [] } }))
+    ).toBe('login.1')
   })
 
-  it('warns about a key that can never be released', () => {
-    expect(keyWarning(key())).toBeNull()
-    expect(keyWarning(key({ stored: false }))).toBe('lockBox.warning.missing')
-    expect(keyWarning(key({ rules: { ...key().rules, hosts: [] } }))).toBe(
-      'lockBox.warning.noSites'
+  it('summarizes a login by username and site, a key by its sites', () => {
+    expect(entrySummary(login())).toEqual(['ada', 'github.com'])
+    expect(entrySummary(entry())).toEqual(['api.github.com'])
+    expect(entrySummary(entries[2] as EntryView)).toEqual([])
+  })
+
+  it('warns about an entry that can never be used', () => {
+    expect(entryWarning(entry())).toBeNull()
+    expect(entryWarning(entry({ stored: false }))).toBe(
+      'lockBox.warning.missing'
     )
-    expect(keyWarning(key({ rules: { ...key().rules, agents: [] } }))).toBe(
-      'lockBox.warning.noAgents'
-    )
-    expect(keyWarning(key({ rules: { ...key().rules, header: null } }))).toBe(
-      'lockBox.warning.noHeader'
-    )
+    expect(
+      entryWarning(entry({ rules: { ...entry().rules, hosts: [] } }))
+    ).toBe('lockBox.warning.noSites')
+    expect(
+      entryWarning(entry({ rules: { ...entry().rules, agents: [] } }))
+    ).toBe('lockBox.warning.noAgents')
+    expect(
+      entryWarning(entry({ rules: { ...entry().rules, header: null } }))
+    ).toBe('lockBox.warning.noHeader')
+    expect(entryWarning(login())).toBeNull()
+    expect(
+      entryWarning(login({ rules: { ...login().rules, hosts: [] } }))
+    ).toBe('lockBox.warning.loginNoSite')
+    expect(entryWarning(entries[2] as EntryView)).toBeNull()
   })
 })
 

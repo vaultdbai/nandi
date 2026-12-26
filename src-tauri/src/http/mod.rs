@@ -289,6 +289,22 @@ mod tests {
         state.shutdown();
     }
 
+    /// A Lock box value is shown only in the desktop window: no web route
+    #[tokio::test]
+    async fn the_web_has_no_route_to_reveal_a_lock_box_value() {
+        let (state, app) = app();
+        let response = app
+            .oneshot(authed(
+                "POST",
+                "/api/rpc/reveal_lock_box_entry",
+                r#"{"id":"token.1"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        state.shutdown();
+    }
+
     #[tokio::test]
     async fn service_errors_are_400_with_the_message() {
         let (_, app) = app();

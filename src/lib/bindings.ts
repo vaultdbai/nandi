@@ -3676,7 +3676,7 @@ async setGroupAccess(groupId: string, level: AccessLevel) : Promise<Result<Acces
 }
 },
 /**
- * Every key by name and rules, and the OS unlock this computer has. Never a value.
+ * Every entry and the OS unlock this computer has. Never a value.
  */
 async getLockBox() : Promise<Result<LockBoxOverview, string>> {
     try {
@@ -3687,33 +3687,44 @@ async getLockBox() : Promise<Result<LockBoxOverview, string>> {
 }
 },
 /**
- * Adds a key: its value straight into the OS keychain
+ * Adds an entry (a login, API key, token, SSH key or note): its value straight into the OS keychain; returns its ID
  */
-async addLockBoxKey(key: NewKey) : Promise<Result<null, string>> {
+async addLockBoxEntry(entry: NewEntry) : Promise<Result<string, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("add_lock_box_key", { key }) };
+    return { status: "ok", data: await TAURI_INVOKE("add_lock_box_entry", { entry }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * New rules for a key; its value stays as it is
+ * Changes an entry's fields and rules; a secret left out stays as it is
  */
-async updateLockBoxKey(name: string, rules: KeyRules) : Promise<Result<null, string>> {
+async updateLockBoxEntry(change: EntryChange) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("update_lock_box_key", { name, rules }) };
+    return { status: "ok", data: await TAURI_INVOKE("update_lock_box_entry", { change }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
 /**
- * Removes a key and its keychain entry
+ * Shows an entry's value and notes to the person, with the box unlocked; on the record
  */
-async deleteLockBoxKey(name: string) : Promise<Result<null, string>> {
+async revealLockBoxEntry(id: string) : Promise<Result<RevealedEntry, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_lock_box_key", { name }) };
+    return { status: "ok", data: await TAURI_INVOKE("reveal_lock_box_entry", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Removes an entry and its keychain entry
+ */
+async deleteLockBoxEntry(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_lock_box_entry", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3846,17 +3857,6 @@ async importPasswords(path: string, updateSaved: boolean) : Promise<Result<Impor
 async deleteImportedPasswordFile() : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("delete_imported_password_file") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
- * Removes a password and its keychain entry
- */
-async deleteLockBoxPassword(id: string) : Promise<Result<null, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_lock_box_password", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -8092,9 +8092,43 @@ name: string;
  */
 prefix?: string }
 /**
+ * What a person changed on an entry. A secret left out stays as it is:
+ * `value` and `username` blank or missing; `notes` missing (a blank
+ * `notes` removes them).
+ */
+export type EntryChange = { id: string; name: string | null; title: string | null; username: string | null; value: string | null; url: string | null; notes: string | null; rules: KeyRules }
+/**
  * What an entry is, for the person reading the list
  */
 export type EntryKind = "login" | "apiKey" | "token" | "sshKey" | "note"
+/**
+ * One entry as the Lock box page shows it. Never its value or its notes.
+ */
+export type EntryView = { id: string; kind: EntryKind; 
+/**
+ * The handle an agent passes as `key:"<name>"`
+ */
+name: string | null; title: string | null; 
+/**
+ * A login's username; `None` while the box is locked
+ */
+username: string | null; url: string | null; 
+/**
+ * Whether it has notes (to read them: reveal)
+ */
+hasNotes: boolean; rules: KeyRules; 
+/**
+ * Whether its value is in the keychain
+ */
+stored: boolean; createdAt: number; updatedAt: number; lastUsedAt: number | null; 
+/**
+ * The agent that used it last
+ */
+lastUsedBy: string | null; lastUsedHost: string | null; 
+/**
+ * A Locked key's open unlock ends then (epoch ms)
+ */
+unlockedUntil: number | null }
 /**
  * A new access-key profile, or new keys for an existing one. No `Debug`:
  * it holds the secret.
@@ -8152,22 +8186,6 @@ export type KeyTestFailure =
  * A Lock box key's rules: who may use it where (edited in Settings › Lock box)
  */
 export type KeyTrust = { name: string; hosts: string[]; agents: string[]; lock: LockLevel }
-/**
- * One key as the Lock box page shows it. Never its value.
- */
-export type KeyView = { name: string; rules: KeyRules; 
-/**
- * Whether its value is in the keychain
- */
-stored: boolean; createdAt: number; lastUsedAt: number | null; 
-/**
- * The agent that used it last
- */
-lastUsedBy: string | null; lastUsedHost: string | null; 
-/**
- * A Locked key's open unlock ends then (epoch ms)
- */
-unlockedUntil: number | null }
 /**
  * Providers that need an API key (Ollama runs locally without one).
  */
@@ -8352,11 +8370,11 @@ export type LockBoxOverview = {
 /**
  * Set up, and unlocked until when
  */
-vault: VaultStatus; keys: KeyView[]; 
+vault: VaultStatus; 
 /**
- * Sites and usernames (only while unlocked), never a password
+ * Every entry, never a value (a login's username only while unlocked)
  */
-passwords: PasswordView[]; 
+entries: EntryView[]; 
 /**
  * "Always allow <agent> to sign in to <site>"
  */
@@ -8756,10 +8774,26 @@ handle: string | null }
  */
 export type NetworkSnapshot = { relayUrl: string | null; relayConnected: boolean; members: NetworkMember[]; fetchedAt: number }
 /**
- * A key to add: its value is typed once and goes straight into the
+ * An entry to add: its value is typed once and goes straight into the
  * keychain
  */
-export type NewKey = { name: string; value: string; rules: KeyRules }
+export type NewEntry = { kind: EntryKind; 
+/**
+ * An API key's or token's handle, an SSH key's name
+ */
+name: string | null; title: string | null; 
+/**
+ * A login's username
+ */
+username: string | null; 
+/**
+ * The password, key, private key or note text
+ */
+value: string; 
+/**
+ * A login's address
+ */
+url: string | null; notes: string | null; rules: KeyRules }
 export type NextAction = { 
 /**
  * English, with IDs: for Details only. The UI writes the message from
@@ -8941,14 +8975,6 @@ args?: JsonValue | null;
  * The navigation-store `View` (as JSON) that opens this result
  */
 navigate?: JsonValue | null }
-/**
- * One password as the Lock box page shows it. Never the password.
- */
-export type PasswordView = { id: string; site: string; title: string | null; 
-/**
- * `None` while the box is locked
- */
-username: string | null; updatedAt: number }
 /**
  * A member's key, as the profile shows it
  */
@@ -10401,6 +10427,10 @@ export type ReturnOutcome =
  * Ended with an error
  */
 "failed"
+/**
+ * An entry's secrets, shown to the person on request
+ */
+export type RevealedEntry = { value: string; notes: string | null }
 /**
  * Why a candidate is where it is in the plan: a code and its
  * parameters. `name` is the candidate's display name.

@@ -117,6 +117,8 @@ const handWritten: HandWrittenCommands = {
   pickAttachments: () => notSupported(),
   // It would open on the host, not in this browser
   openRunFile: () => notSupported(),
+  // A plain value goes only to the desktop window, never over HTTP
+  revealLockBoxEntry: () => notSupported(),
   // Profiles are folders on the host and new processes there
   listProfiles: () => notSupported(),
   createProfile: () => notSupported(),

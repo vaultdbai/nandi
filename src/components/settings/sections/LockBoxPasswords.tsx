@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FileUp, Trash2 } from 'lucide-react'
+import { FileUp } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -26,18 +26,12 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import {
   useDeleteImportedFile,
-  useDeletePassword,
   useImportPasswords,
   usePreviewImport,
   useRemoveSignIn,
 } from '@/hooks/useLockBox'
 import { useAgents } from '@/hooks/useAgents'
-import type {
-  ImportDone,
-  ImportPreview,
-  PasswordView,
-  SignInView,
-} from '@/lib/bindings'
+import type { ImportDone, ImportPreview, SignInView } from '@/lib/bindings'
 import { isDesktop } from '@/lib/client'
 import { skipReasonKey } from './lock-box-model'
 
@@ -58,17 +52,15 @@ async function pickCsv(): Promise<string | null> {
 }
 
 /**
- * The Lock box's passwords: site and username (only while the box is
- * unlocked), never the password. Import reads a browser's or password
- * manager's CSV export on this computer, then offers to delete the file.
+ * Passwords from a CSV, and the sign-ins always allowed. Import reads a
+ * browser's or password manager's CSV export on this computer, makes a Login
+ * of each row (they are in the entry list), then offers to delete the file.
  * Desktop only: the browser can't pick a file on this computer.
  */
 export function LockBoxPasswords({
-  passwords,
   signIns,
   unlocked,
 }: {
-  passwords: PasswordView[]
   signIns: SignInView[]
   unlocked: boolean
 }) {
@@ -116,17 +108,6 @@ export function LockBoxPasswords({
       <p className="text-sm text-muted-foreground">
         {t('lockBox.passwords.description')}
       </p>
-      {passwords.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {t('lockBox.passwords.none')}
-        </p>
-      ) : (
-        <ul className="flex flex-col divide-y rounded-lg border">
-          {passwords.map(password => (
-            <PasswordRow key={password.id} password={password} />
-          ))}
-        </ul>
-      )}
       {signIns.length > 0 && <SignIns signIns={signIns} />}
       {picked && (
         <ImportDialog
@@ -189,59 +170,6 @@ function SignIns({ signIns }: { signIns: SignInView[] }) {
         ))}
       </ul>
     </div>
-  )
-}
-
-function PasswordRow({ password }: { password: PasswordView }) {
-  const { t } = useTranslation()
-  const remove = useDeletePassword()
-  const [confirming, setConfirming] = useState(false)
-  return (
-    <li className="flex items-center gap-3 px-3 py-2 text-sm">
-      <div className="min-w-0 flex-1">
-        <p className="font-mono text-xs break-all">{password.site}</p>
-        <p className="text-muted-foreground">
-          {password.username ?? t('lockBox.passwords.usernameHidden')}
-          {password.title && ` · ${password.title}`}
-        </p>
-      </div>
-      <Button
-        size="sm"
-        variant="outline"
-        aria-label={t('lockBox.passwords.delete', { site: password.site })}
-        disabled={remove.isPending}
-        onClick={() => setConfirming(true)}
-      >
-        <Trash2 />
-      </Button>
-      <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('lockBox.passwords.deleteTitle', { site: password.site })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('lockBox.passwords.deleteDescription')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('lockBox.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() =>
-                remove.mutate(password.id, {
-                  onError: error =>
-                    toast.error(t('lockBox.deleteFailed'), {
-                      description: errorText(error),
-                    }),
-                })
-              }
-            >
-              {t('lockBox.deleteConfirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </li>
   )
 }
 
