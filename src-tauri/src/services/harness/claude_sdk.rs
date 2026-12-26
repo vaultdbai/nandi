@@ -139,7 +139,7 @@ impl Readiness {
     }
 
     pub fn usable(&self) -> bool {
-        self.claude.is_some() && self.node.is_some() && (self.signed_in || self.bedrock.is_some())
+        self.problem().is_none()
     }
 
     /// Claude Code's environment for a session: the team's Bedrock route,
@@ -153,8 +153,11 @@ impl Readiness {
 
     /// What's missing, in words the user can act on
     pub fn problem(&self) -> Option<HarnessError> {
-        if self.claude.is_none() {
-            Some(HarnessError::NotInstalled("Claude Code".to_string()))
+        let Some(claude) = &self.claude else {
+            return Some(HarnessError::NotInstalled("Claude Code".to_string()));
+        };
+        if let Err(error) = launchable(claude) {
+            Some(error)
         } else if self.node.is_none() {
             Some(HarnessError::NotInstalled(
                 "Node.js (the Claude Agent SDK runs on it)".to_string(),
@@ -358,7 +361,7 @@ async fn spawn_bridge(
     };
     let script = ensure_bridge(env).await?;
     let config = BridgeConfig {
-        claude_path: shim_target(&claude).display().to_string(),
+        claude_path: launchable(&claude)?.display().to_string(),
         ..config
     };
     // The one harness process on the host: Nandi's own tool-less model call
@@ -487,39 +490,79 @@ pub async fn complete(
     result.map_err(|e| format!("Claude Code: {e}"))
 }
 
-/// What an npm `.cmd`/`.bat` shim launches: its `claude.exe` or `cli.js`.
-/// Node refuses to spawn a shim without a shell (EINVAL, CVE-2024-27980),
-/// and npm installs `claude` on Windows as one. Anything else, or a shim we
-/// can't read, is returned as it is
-fn shim_target(path: &Path) -> PathBuf {
-    let is_shim = path
-        .extension()
+/// How many shims deep `shim_target` follows (yarn's shim calls npm's)
+const SHIM_HOPS: usize = 4;
+
+/// A `.cmd`/`.bat` file: Node refuses to spawn one without a shell
+/// (EINVAL, CVE-2024-27980)
+fn is_batch_script(path: &Path) -> bool {
+    path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
-    let (true, Some(dir)) = (is_shim, path.parent()) else {
-        return path.to_path_buf();
-    };
-    let Ok(script) = std::fs::read_to_string(path) else {
-        return path.to_path_buf();
-    };
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+}
+
+/// What a `.cmd`/`.bat` shim (npm, pnpm, yarn) launches: its `claude.exe`
+/// or `cli.js`, following a shim that calls another shim. npm installs
+/// `claude` on Windows as one, and the SDK spawns it without a shell.
+/// Anything else, or a shim we can't read, is returned as it is
+fn shim_target(path: &Path) -> PathBuf {
+    let mut current = path.to_path_buf();
+    for _ in 0..SHIM_HOPS {
+        match shim_step(&current) {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    current
+}
+
+/// One shim's target, if `path` is a shim naming one that exists
+fn shim_step(path: &Path) -> Option<PathBuf> {
+    if !is_batch_script(path) {
+        return None;
+    }
+    let dir = path.parent()?;
+    let script = std::fs::read_to_string(path).ok()?;
     script
         .split('"')
         .filter_map(|quoted| {
-            let rest = quoted
-                .strip_prefix("%dp0%")
-                .or_else(|| quoted.strip_prefix("%~dp0"))?;
-            let lower = rest.to_ascii_lowercase();
+            let lower = quoted.to_ascii_lowercase();
             // A shim may also name the node.exe it runs the script with
-            let launched =
-                (lower.ends_with(".exe") || lower.ends_with(".js")) && !lower.ends_with("node.exe");
-            launched.then(|| {
-                rest.split(['\\', '/'])
-                    .filter(|part| !part.is_empty())
-                    .fold(dir.to_path_buf(), |path, part| path.join(part))
-            })
+            let launched = [".exe", ".js", ".mjs", ".cjs", ".cmd", ".bat"]
+                .iter()
+                .any(|ext| lower.ends_with(ext))
+                && !lower.ends_with("node.exe");
+            if !launched {
+                return None;
+            }
+            match quoted
+                .strip_prefix("%dp0%")
+                .or_else(|| quoted.strip_prefix("%~dp0"))
+            {
+                Some(rest) => Some(
+                    rest.split(['\\', '/'])
+                        .filter(|part| !part.is_empty())
+                        .fold(dir.to_path_buf(), |path, part| path.join(part)),
+                ),
+                None => Some(PathBuf::from(quoted)).filter(|target| target.is_absolute()),
+            }
         })
-        .find(|target| target.is_file())
-        .unwrap_or_else(|| path.to_path_buf())
+        .find(|target| target.is_file() && target != path)
+}
+
+/// Says so when Claude Code is still a shim after `shim_target`, instead of
+/// letting the SDK fail with `spawn EINVAL`
+fn launchable(claude: &Path) -> Result<PathBuf, HarnessError> {
+    let target = shim_target(claude);
+    if is_batch_script(&target) {
+        return Err(HarnessError::Other(format!(
+            "Claude Code at {} is a script Nandi can't start directly. Install it with \
+             Claude Code's native installer, or with `npm install -g @anthropic-ai/claude-code`, \
+             then try again",
+            claude.display()
+        )));
+    }
+    Ok(target)
 }
 
 #[cfg(test)]
@@ -562,6 +605,52 @@ mod tests {
         let broken = dir.path().join("broken.cmd");
         std::fs::write(&broken, "\"%dp0%\\missing\\claude.exe\" %*").unwrap();
         assert_eq!(shim_target(&broken), broken);
+    }
+
+    #[test]
+    fn a_shim_calling_a_shim_resolves_to_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("npm");
+        std::fs::create_dir_all(bin.join("node_modules")).unwrap();
+        let exe = bin.join("node_modules").join("claude.exe");
+        std::fs::write(&exe, "").unwrap();
+        let npm_shim = bin.join("claude.cmd");
+        std::fs::write(&npm_shim, "\"%dp0%\\node_modules\\claude.exe\" %*").unwrap();
+        // yarn's global shim calls the npm-style one, by a relative path
+        let yarn = dir.path().join("yarn");
+        std::fs::create_dir_all(&yarn).unwrap();
+        let yarn_shim = yarn.join("claude.cmd");
+        std::fs::write(&yarn_shim, "@\"%~dp0\\..\\npm\\claude.cmd\" %*\r\n").unwrap();
+        assert_eq!(
+            shim_target(&yarn_shim).canonicalize().unwrap(),
+            exe.canonicalize().unwrap()
+        );
+        // A shim naming its target by an absolute path
+        let absolute = dir.path().join("abs.cmd");
+        std::fs::write(&absolute, format!("@\"{}\" %*\r\n", exe.display())).unwrap();
+        assert_eq!(shim_target(&absolute), exe);
+        assert_eq!(launchable(&absolute).unwrap(), exe);
+        // A shim naming itself doesn't loop
+        let selfish = dir.path().join("self.cmd");
+        std::fs::write(&selfish, format!("@\"{}\" %*\r\n", selfish.display())).unwrap();
+        assert_eq!(shim_target(&selfish), selfish);
+    }
+
+    #[test]
+    fn a_shim_nandi_cannot_resolve_is_named_not_spawned() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("claude.cmd");
+        std::fs::write(&shim, "@call %SOME_TOOL% claude %*\r\n").unwrap();
+        let error = launchable(&shim).unwrap_err().to_string();
+        assert!(error.contains("claude.cmd") && error.contains("native installer"), "{error}");
+        let readiness = Readiness {
+            claude: Some(shim),
+            node: Some("node".into()),
+            signed_in: true,
+            bedrock: None,
+        };
+        assert!(!readiness.usable());
+        assert!(matches!(readiness.problem(), Some(HarnessError::Other(_))));
     }
 
     #[test]
