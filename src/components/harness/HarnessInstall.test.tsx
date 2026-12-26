@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
-import { act, render, screen } from '@/test/test-utils'
+import { act, render, screen, waitFor } from '@/test/test-utils'
 import { commands } from '@/lib/tauri-bindings'
 import type { ToolsStatus } from '@/lib/bindings'
 import { emitMockEvent } from '@/test/mock-events'
@@ -41,7 +41,7 @@ describe('HarnessInstall', () => {
       })
     )
     expect(
-      await screen.findByRole('button', { name: 'Installing…' })
+      await screen.findByRole('button', { name: /Installing…/ })
     ).toBeDisabled()
     expect(screen.getByText('added 3 packages')).toBeInTheDocument()
   })
@@ -49,18 +49,18 @@ describe('HarnessInstall', () => {
   it('shows a failure with its message and offers Install again', async () => {
     mock(status({ error: 'Couldn’t get Claude Code (E401)' }))
     render(<HarnessInstall harnessId="claude-code" />)
-    expect(
-      await screen.findByTestId('harness-install-state')
-    ).toHaveTextContent('E401')
+    const state = await screen.findByTestId('harness-install-state')
+    await waitFor(() => expect(state).toHaveTextContent('E401'))
     expect(screen.getByRole('button', { name: 'Install' })).toBeEnabled()
   })
 
   it('shows installed, and offers Update', async () => {
     mock(status({ ready: true }))
     render(<HarnessInstall harnessId="claude-code" />)
-    expect(
-      await screen.findByTestId('harness-install-state')
-    ).toHaveTextContent('Installed in the sandbox')
+    const state = await screen.findByTestId('harness-install-state')
+    await waitFor(() =>
+      expect(state).toHaveTextContent('Installed in the sandbox')
+    )
     expect(screen.getByRole('button', { name: 'Update' })).toBeInTheDocument()
   })
 
