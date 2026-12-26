@@ -37,6 +37,7 @@ mod github;
 mod host_launch;
 mod mcp;
 pub mod mcp_oauth;
+mod remote;
 mod s3_backup;
 mod tools;
 mod web_search;
