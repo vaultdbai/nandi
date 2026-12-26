@@ -281,7 +281,7 @@ fn plant_credentials(home: &Path) {
 /// Files under `/` (but `/proc`, `/sys`, `/dev`) that hold a planted value
 async fn files_with_the_mark(container: &str) -> String {
     let search = format!(
-        "grep -rIl --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev '{MARK_PATTERN}' / 2>/dev/null; true"
+        "grep -rl --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev '{MARK_PATTERN}' / 2>/dev/null; true"
     );
     let (_, found, _) = exec(container, &["sh", "-c", &search]).await;
     found
@@ -1120,11 +1120,15 @@ async fn the_native_tool_server_is_confined() {
 // Package registries (Settings › Package registries, `registry_proxy`)
 //
 // The company's registry is a small HTTP server in the test, on the host's
-// loopback. The proxy's forwarder reaches its upstream by whatever scheme
-// Settings names (the https-on-443 rule is Settings' validation, not the
-// forwarder's, and `registry_proxy`'s own tests use http the same way), so no
-// TLS fixture or test-only allowance is needed. What the tests prove is on
-// the container side: the token never gets there.
+// loopback. In production https on 443 is enforced twice: by Settings'
+// validation and by the Lock box's release (`release_with`, `NotHttps`;
+// unit-tested in `domain::lock_box`). The suite's `MarkKeys` fake release
+// bypasses the second check, and the forwarder itself reaches whatever
+// scheme Settings names (as `registry_proxy`'s own tests do), so no TLS
+// fixture is needed. What these tests prove is on the container side: the
+// token never gets there. The image test uses its own Dockerfile in the
+// layer's shape; that the real `layer::DOCKERFILE` declares no proxy
+// argument is a unit test in `images::layer`.
 // ---------------------------------------------------------------------------
 
 /// What the package registries' Lock box entry holds. Contains `MARK`, so
@@ -1461,6 +1465,18 @@ fn tar_entries_with(bytes: &[u8], needles: &[&str], within: &str, found: &mut Ve
         {
             continue;
         }
+        // The containerd image store's `docker save` writes layers as gzip
+        // blobs: read through them, or the scan finds nothing in any layer
+        if body.starts_with(&[0x1f, 0x8b]) {
+            let mut inflated = Vec::new();
+            if flate2::read::GzDecoder::new(body.as_slice())
+                .take(2 * 1024 * 1024 * 1024)
+                .read_to_end(&mut inflated)
+                .is_ok()
+            {
+                body = inflated;
+            }
+        }
         for needle in needles {
             if body.windows(needle.len()).any(|w| w == needle.as_bytes()) {
                 found.push(format!("{name} holds {needle}"));
@@ -1568,7 +1584,16 @@ async fn the_registry_token_is_never_in_an_image() {
         assert!(output.status.success(), "{output:?}");
         let bytes = std::fs::read(&saved).unwrap();
         let mut found = Vec::new();
-        tar_entries_with(&bytes, &needles, "image", &mut found);
+        let mut scanned = needles.to_vec();
+        scanned.push(FIXTURE_VALUE);
+        tar_entries_with(&bytes, &scanned, "image", &mut found);
+        // Positive control: the scan reads the layer that holds the installed
+        // package, so an empty result for the tokens means something
+        assert!(
+            found.iter().any(|f| f.ends_with(FIXTURE_VALUE)),
+            "the scan never saw the installed package in a layer: {found:?}"
+        );
+        found.retain(|f| !f.ends_with(FIXTURE_VALUE));
         assert!(found.is_empty(), "a token is in the image: {found:?}");
 
         // The build did install the package, so the scan had something to scan

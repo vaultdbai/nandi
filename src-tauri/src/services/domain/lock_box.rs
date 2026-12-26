@@ -678,6 +678,30 @@ mod tests {
         }
     }
 
+    /// The package registries are https on 443 only in production: the Lock
+    /// box's release (`release_with` asks `destination`) refuses an `http://`
+    /// registry URL even for `nandi:registries` and its own bound host. The
+    /// sandbox suite's fake registry is http because its `MarkKeys` stands in
+    /// for this check.
+    #[test]
+    fn a_registry_entry_is_refused_an_http_registry() {
+        let mut rules = rules(&["registry.example.com"]);
+        rules.agents = vec![REGISTRIES_AGENT.into()];
+        assert!(rules.allows_agent(REGISTRIES_AGENT));
+        for url in [
+            "http://registry.example.com/npm/",
+            "http://registry.example.com:80/npm/",
+            "https://registry.example.com:8443/npm/",
+            "http://127.0.0.1:4873/npm/",
+        ] {
+            assert_eq!(to(&rules, url), Destination::NotHttps, "{url}");
+        }
+        assert!(matches!(
+            to(&rules, "https://registry.example.com/npm/"),
+            Destination::Bound { .. }
+        ));
+    }
+
     #[test]
     fn a_subdomain_rule_covers_whole_labels_only() {
         let rules = rules(&["*.example.com"]);

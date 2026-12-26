@@ -156,6 +156,8 @@ relay-tests = []
 
 [dev-dependencies]
 tempfile = "3"
+# The sandbox suite reads gzip layers in `docker save` (containerd image store)
+flate2 = "1"
 # The browser sign-in check's local https page (`fill_login_check`): a
 # self-signed certificate and its TLS server
 rcgen = "0.13"
