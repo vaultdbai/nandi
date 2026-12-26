@@ -51,10 +51,21 @@ pub fn never_reachable(ip: IpAddr) -> bool {
                 || ip.is_broadcast()
                 // 240.0.0.0/4, reserved
                 || ip.octets()[0] >= 240
+                || ip == METADATA_IN_CGNAT
         }
-        Ip::V6(ip) => ip.is_unspecified() || ip.is_unicast_link_local() || ip.is_multicast(),
+        Ip::V6(ip) => {
+            ip.is_unspecified()
+                || ip.is_unicast_link_local()
+                || ip.is_multicast()
+                || ip == METADATA_IN_UNIQUE_LOCAL
+        }
     }
 }
+
+/// Alibaba Cloud's metadata endpoint, inside CGNAT
+const METADATA_IN_CGNAT: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 200);
+/// AWS's IPv6 metadata endpoint, inside unique-local `fd00::/8`
+const METADATA_IN_UNIQUE_LOCAL: Ipv6Addr = Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254);
 
 /// A private network: RFC 1918, CGNAT (100.64.0.0/10), IPv6 unique-local
 pub fn is_private(ip: IpAddr) -> bool {
@@ -278,10 +289,34 @@ mod tests {
         }
         for text in private {
             assert!(is_private(ip(text)), "{text}");
-            assert!(!never_reachable(ip(text)) && !is_this_computer(ip(text)), "{text}");
+            assert!(
+                !never_reachable(ip(text)) && !is_this_computer(ip(text)),
+                "{text}"
+            );
         }
         for text in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
-            assert!(is_this_computer(ip(text)) && !is_private(ip(text)), "{text}");
+            assert!(
+                is_this_computer(ip(text)) && !is_private(ip(text)),
+                "{text}"
+            );
+        }
+        // Metadata endpoints inside private ranges: never reached, even
+        // where the private network may be
+        for text in ["100.100.100.200", "fd00:ec2::254", "::ffff:100.100.100.200"] {
+            assert!(never_reachable(ip(text)), "{text}");
+            let host = url_host(text);
+            let err = remote_url(&format!("https://{host}/"), Reach::PrivateNetwork).unwrap_err();
+            assert!(err.contains("cloud metadata"), "{text}: {err}");
+        }
+        assert!(!never_reachable(ip("100.100.100.201")));
+        assert!(!never_reachable(ip("fd00:ec2::253")));
+    }
+
+    /// `ip` as a URL writes it: IPv6 in brackets
+    fn url_host(text: &str) -> String {
+        match ip(text) {
+            IpAddr::V4(_) => text.to_string(),
+            IpAddr::V6(_) => format!("[{text}]"),
         }
     }
 

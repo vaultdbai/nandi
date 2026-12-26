@@ -150,7 +150,10 @@ mod tests {
             "https://100.64.0.1/mcp",
             "https://[fd00::1]/mcp",
         ] {
-            assert!(GUARD.check(url, Reach::PrivateNetwork).await.is_ok(), "{url}");
+            assert!(
+                GUARD.check(url, Reach::PrivateNetwork).await.is_ok(),
+                "{url}"
+            );
             let err = GUARD.check(url, Reach::Internet).await.unwrap_err();
             assert!(err.contains("private network"), "{url}: {err}");
         }
@@ -181,10 +184,19 @@ mod tests {
     async fn the_test_guard_lets_only_loopback_http_through() {
         let guard = RemoteGuard::TEST_LOOPBACK;
         let chosen = Reach::PrivateNetwork;
-        assert!(guard.check("http://127.0.0.1:8080/mcp", chosen).await.is_ok());
-        assert!(guard.check("http://169.254.169.254/", chosen).await.is_err());
+        assert!(guard
+            .check("http://127.0.0.1:8080/mcp", chosen)
+            .await
+            .is_ok());
+        assert!(guard
+            .check("http://169.254.169.254/", chosen)
+            .await
+            .is_err());
         assert!(guard.check("http://10.0.0.5/", chosen).await.is_err());
-        assert!(guard.check("http://mcp.example.com/", chosen).await.is_err());
+        assert!(guard
+            .check("http://mcp.example.com/", chosen)
+            .await
+            .is_err());
         assert!(GUARD
             .check("http://127.0.0.1:8080/mcp", chosen)
             .await

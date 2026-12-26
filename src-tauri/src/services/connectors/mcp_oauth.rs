@@ -77,6 +77,12 @@ async fn access_token_with(
     let registration = load(id, secrets).ok_or_else(|| {
         TokenError::NeedsSignIn("Not signed in: sign in from Library › Connectors".into())
     })?;
+    let entry = oauth_entry(id);
+    // A valid token needs no network: the token address is checked only
+    // when it's reached
+    if let Some(token) = oauth::stored_access_token(&entry, secrets) {
+        return Ok(token);
+    }
     let provider = registration.provider(id, LoopbackRedirect::CALLBACK);
     let sites = SignInSites::new(guard, &registration.resource)
         .await
@@ -85,7 +91,7 @@ async fn access_token_with(
         .client(&registration.token_url)
         .await
         .map_err(|e| TokenError::NeedsSignIn(format!("The sign-in can't be renewed: {e}")))?;
-    oauth::fresh_access_token_with(&oauth_entry(id), &provider, secrets, &http).await
+    oauth::fresh_access_token_with(&entry, &provider, secrets, &http).await
 }
 
 fn load(id: &str, secrets: &Secrets) -> Option<Registration> {
@@ -436,13 +442,20 @@ pub async fn start(
     let port = free_port().await?;
     let redirect = LoopbackRedirect::CALLBACK.on_port(port);
     let registration = discover_and_register(server, &redirect.uri(port)).await?;
+    // The browser's code goes to the token address discovery checked:
+    // pinned to its checked addresses, no redirects
+    let http = SignInSites::new(RemoteGuard::CHECKED, server)
+        .await?
+        .client(&registration.token_url)
+        .await?;
     let json = serde_json::to_string(&registration).map_err(|e| e.to_string())?;
     secrets.set(&client_entry(id), &json)?;
     flows
-        .start(
+        .start_with(
             &oauth_entry(id),
             registration.provider(id, redirect),
             secrets.clone(),
+            http,
         )
         .await
 }

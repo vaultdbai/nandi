@@ -531,6 +531,20 @@ impl OAuthFlows {
         provider: OAuthProvider,
         secrets: Secrets,
     ) -> Result<DeviceFlowState, String> {
+        self.start_with(entry, provider, secrets, http_client().clone())
+            .await
+    }
+
+    /// [`OAuthFlows::start`], redeeming the browser's code through `http`:
+    /// a client the caller checked and pinned to the token address (an MCP
+    /// server's sign-in, `connectors/remote.rs`)
+    pub async fn start_with(
+        &self,
+        entry: &str,
+        provider: OAuthProvider,
+        secrets: Secrets,
+        http: reqwest::Client,
+    ) -> Result<DeviceFlowState, String> {
         let client_id = provider.client_id.clone().ok_or_else(|| {
             format!(
                 "{} sign-in isn't configured: no client_id is set",
@@ -539,7 +553,7 @@ impl OAuthFlows {
         })?;
         lock(&self.0).remove(entry);
         if provider.authorize_url.is_some() {
-            match start_pkce(entry, &provider, &client_id, secrets).await {
+            match start_pkce(entry, &provider, &client_id, secrets, http).await {
                 Ok((flow, state)) => {
                     lock(&self.0).insert(entry.to_string(), Flow::Pkce(flow));
                     return Ok(state);
@@ -719,6 +733,7 @@ struct Exchange {
     state: String,
     secrets: Secrets,
     token_params: Vec<(String, String)>,
+    http: reqwest::Client,
 }
 
 impl Exchange {
@@ -738,7 +753,7 @@ impl Exchange {
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.as_str())),
         );
-        match interpret(post_token(&self.token_url, &form).await?)? {
+        match interpret(post_token_with(&self.http, &self.token_url, &form).await?)? {
             TokenPoll::Token(token) => store_token(&self.entry, &token, &self.secrets),
             _ => Err("The sign-in server didn't return a token".into()),
         }
@@ -782,6 +797,7 @@ async fn start_pkce(
     provider: &OAuthProvider,
     client_id: &str,
     secrets: Secrets,
+    http: reqwest::Client,
 ) -> Result<(PkceFlow, DeviceFlowState), String> {
     let authorize_url = provider.authorize_url.as_deref().unwrap_or_default();
     let (listeners, port) = Listeners::bind(provider.redirect).await?;
@@ -820,6 +836,7 @@ async fn start_pkce(
         state,
         secrets,
         token_params: provider.token_params.clone(),
+        http,
     };
     let task_outcome = outcome.clone();
     let server = tokio::spawn(async move {
@@ -1150,6 +1167,44 @@ mod tests {
         );
         let raw = secrets.get(ENTRY).unwrap().unwrap();
         assert!(raw.contains("ref-1"), "refresh token kept in the keyring");
+    }
+
+    #[tokio::test]
+    async fn the_code_is_redeemed_through_the_callers_client() {
+        // The token address redirects elsewhere: the caller's client follows
+        // no redirects, so the code never reaches the trap
+        let captured: Captured = Arc::default();
+        let trap = serve(token_router(captured.clone(), json!({"access_token": "t"}))).await;
+        let base = serve(Router::new().route(
+            "/token",
+            post(move || {
+                let to = format!("{trap}/token");
+                async move { axum::response::Redirect::temporary(&to) }
+            }),
+        ))
+        .await;
+        let secrets = Secrets::in_memory();
+        let flows = OAuthFlows::default();
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let started = flows
+            .start_with(ENTRY, mock_provider(&base, true), secrets.clone(), http)
+            .await
+            .unwrap();
+        let auth = reqwest::Url::parse(&started.verification_uri).unwrap();
+        let params: HashMap<String, String> = auth.query_pairs().into_owned().collect();
+        reqwest::get(format!(
+            "{}?code=abc&state={}",
+            params["redirect_uri"], params["state"]
+        ))
+        .await
+        .unwrap();
+        // The page comes back after the code exchange
+        assert!(!matches!(flows.poll(ENTRY, &secrets).await, Ok(true)));
+        assert!(lock(&captured).is_empty(), "the redirect was followed");
+        assert!(stored_access_token(ENTRY, &secrets).is_none());
     }
 
     #[tokio::test]

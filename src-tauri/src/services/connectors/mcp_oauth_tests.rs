@@ -392,6 +392,37 @@ async fn a_refresh_never_goes_to_cloud_metadata() {
     }
 }
 
+#[tokio::test]
+async fn a_valid_token_is_used_without_reaching_the_token_address() {
+    // Nothing is resolved or checked until a refresh is due: a token
+    // address that would be refused doesn't stop a valid token
+    let secrets = Secrets::in_memory();
+    let registration = Registration {
+        authorize_url: "https://mcp.example.com/authorize".into(),
+        token_url: "https://169.254.169.254/token".into(),
+        client_id: "nandi-client-1".into(),
+        client_secret: None,
+        scopes: vec![],
+        resource: "https://93.184.216.34/mcp".into(),
+    };
+    secrets
+        .set(
+            &client_entry("tickets"),
+            &serde_json::to_string(&registration).unwrap(),
+        )
+        .unwrap();
+    secrets
+        .set(
+            &oauth_entry("tickets"),
+            &json!({"access_token": "still-good", "refresh_token": "r1"}).to_string(),
+        )
+        .unwrap();
+    assert_eq!(
+        access_token("tickets", &secrets).await.unwrap(),
+        "still-good"
+    );
+}
+
 #[test]
 fn the_oauth_token_never_reaches_a_container() {
     // An HTTP server signs in with OAuth: its declaration has no command
