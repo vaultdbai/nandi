@@ -555,10 +555,10 @@ mod tests {
         assert_eq!(tree_runs(&conn, "p1").unwrap(), ["p1", "c1"]);
         assert_eq!(tree_runs(&conn, "p2").unwrap(), ["p2", "c2"]);
         // And each tree counts its own runs once
-        assert_eq!(usage(&conn, "p1").unwrap().tree_used, 110);
-        assert_eq!(usage(&conn, "c1").unwrap().tree_used, 110);
-        assert_eq!(usage(&conn, "p2").unwrap().tree_used, 1020);
-        assert_eq!(usage(&conn, "c2").unwrap().tree_used, 1020);
+        assert_eq!(super::usage(&conn, "p1").unwrap().tree_used, 110);
+        assert_eq!(super::usage(&conn, "c1").unwrap().tree_used, 110);
+        assert_eq!(super::usage(&conn, "p2").unwrap().tree_used, 1020);
+        assert_eq!(super::usage(&conn, "c2").unwrap().tree_used, 1020);
     }
 
     #[test]
@@ -591,11 +591,11 @@ mod tests {
 
         assert_eq!(tree_runs(&conn, "p1").unwrap(), ["p1", "c1"]);
         assert_eq!(tree_runs(&conn, "p2").unwrap(), ["p2", "c2"]);
-        assert_eq!(usage(&conn, "p1").unwrap().tree_used, 110);
-        assert_eq!(usage(&conn, "p2").unwrap().tree_used, 1020);
+        assert_eq!(super::usage(&conn, "p1").unwrap().tree_used, 110);
+        assert_eq!(super::usage(&conn, "p2").unwrap().tree_used, 1020);
         // The person's own run is its own tree, not the older task's
         assert_eq!(tree_root(&conn, "mine").unwrap(), "mine");
-        assert_eq!(usage(&conn, "mine").unwrap().tree_used, 5000);
+        assert_eq!(super::usage(&conn, "mine").unwrap().tree_used, 5000);
     }
 
     #[test]
