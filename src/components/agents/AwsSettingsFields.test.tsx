@@ -138,8 +138,14 @@ describe('AwsSettingsFields', () => {
       screen.getByRole('radio', { name: /Short-lived keys/ })
     )
     await userEvent.type(screen.getByLabelText('Role to assume'), ROLE)
-    await userEvent.type(screen.getByLabelText('Session length (minutes)'), '45')
-    await userEvent.type(screen.getByLabelText('Regions'), 'us-east-1, eu-west-1')
+    await userEvent.type(
+      screen.getByLabelText('Session length (minutes)'),
+      '45'
+    )
+    await userEvent.type(
+      screen.getByLabelText('Regions'),
+      'us-east-1, eu-west-1'
+    )
     await userEvent.click(screen.getByRole('switch', { name: 'Allow changes' }))
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(saved).toMatchObject({
@@ -154,7 +160,10 @@ describe('AwsSettingsFields', () => {
   it('names a bad role, minutes or region', async () => {
     render(<Host start={{ ...initial, awsMode: 'keys' }} />)
     await userEvent.type(screen.getByLabelText('Role to assume'), 'nope')
-    await userEvent.type(screen.getByLabelText('Session length (minutes)'), '90')
+    await userEvent.type(
+      screen.getByLabelText('Session length (minutes)'),
+      '90'
+    )
     await userEvent.type(screen.getByLabelText('Regions'), 'mars')
     expect(screen.getByText(/Use a role ARN like/)).toBeInTheDocument()
     expect(screen.getByText(/A whole number from 30 to 60/)).toBeInTheDocument()
