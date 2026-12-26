@@ -508,9 +508,7 @@ async fn pull_image(image: &str) -> Result<(), String> {
     let args = pull_args(image)?;
     log::info!("Pulling the connector image {image}");
     let mut cmd = tokio::process::Command::new("docker");
-    cmd.args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    cmd.args(args).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         cmd.creation_flags(0x0800_0000);
