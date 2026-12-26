@@ -221,6 +221,7 @@ impl Orchestrator {
                 );
             }
             self.current = Some(run_id.clone());
+            self.refresh_container(&run_id).await;
             self.start_executor(run_id);
             return Ok(false);
         }
@@ -261,11 +262,33 @@ impl Orchestrator {
             Ok(Some(run)) => {
                 log::info!("Starting queued run {} for '{}'", run.id, self.agent_id);
                 self.current = Some(run.id.clone());
+                self.refresh_container(&run.id).await;
                 self.start_executor(run.id);
             }
             Ok(None) => {}
             Err(e) => log::error!("Failed to start the next run of '{}': {e}", self.agent_id),
         }
+    }
+
+    /// A new run begins: its container must have the agent's shared folders
+    /// as they are now (see `AgentRuntimes::refresh_folders`). Left alone
+    /// while another run of the agent is live.
+    async fn refresh_container(&self, run_id: &str) {
+        let Ok(skill) = self.deps.store.skill(&self.agent_id) else {
+            return;
+        };
+        let (agent_id, run) = (self.agent_id.clone(), run_id.to_string());
+        let live = match self
+            .bus
+            .db
+            .call(move |conn| db::has_other_live_run(conn, &agent_id, &run))
+            .await
+        {
+            Ok(live) => live,
+            // Unknown: don't risk a live run's container
+            Err(_) => true,
+        };
+        self.deps.runtimes.refresh_folders(&skill, live).await;
     }
 
     /// `run_id`'s child chats all ended. Its own step may still be

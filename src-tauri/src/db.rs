@@ -392,6 +392,53 @@ pub(crate) mod tests {
         insert_run(conn, &run).unwrap();
     }
 
+    #[test]
+    fn a_container_is_kept_while_another_run_is_live_and_replaced_when_none_is() {
+        use crate::services::connectors::folders::{Access, SharedFolder};
+        use crate::services::runtimes::container_is_stale;
+        let conn = Connection::open_in_memory().unwrap();
+        init_db(&conn).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // The container was made with no folders; the agent has one now
+        let added = [SharedFolder {
+            id: "docs".into(),
+            path: dir.path().display().to_string(),
+            access: Access::Read,
+        }];
+        let stale = |conn: &Connection| {
+            let live = has_other_live_run(conn, "writer", "r-new").unwrap();
+            container_is_stale(&[], &added, live)
+        };
+
+        // The new run is the only one: replace
+        insert_chat_conversation(&conn, "writer", "chat:new").unwrap();
+        chat_run(&conn, "chat:new", "r-new", RunStatus::Running, 20);
+        assert!(stale(&conn));
+
+        // Another run is mid-way (between steps), waiting on an approval or
+        // on its child chats: keep the container
+        for (i, status) in [
+            RunStatus::Running,
+            RunStatus::AwaitingApproval,
+            RunStatus::AwaitingChildren,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let chat = format!("chat:old{i}");
+            insert_chat_conversation(&conn, "writer", &chat).unwrap();
+            chat_run(&conn, &chat, &format!("r-old{i}"), status, 10);
+            assert!(!stale(&conn), "{status:?}");
+            conn.execute("DELETE FROM runs WHERE id = ?1", [format!("r-old{i}")])
+                .unwrap();
+        }
+
+        // Finished or queued runs don't hold it
+        insert_chat_conversation(&conn, "writer", "chat:done").unwrap();
+        chat_run(&conn, "chat:done", "r-done", RunStatus::Completed, 5);
+        assert!(stale(&conn));
+    }
+
     fn pending_approval(conn: &Connection, id: &str, run_id: &str, status: ApprovalStatus) {
         insert_approval(
             conn,

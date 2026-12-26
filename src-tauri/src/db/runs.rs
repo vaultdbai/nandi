@@ -283,6 +283,21 @@ pub fn runs_awaiting_children(conn: &Connection) -> rusqlite::Result<Vec<RunSumm
     rows.collect()
 }
 
+/// Whether the agent has a run other than `run_id` that is still going:
+/// running, waiting on an approval, or waiting on its child chats. Its
+/// container holds that run's processes and files.
+pub fn has_other_live_run(
+    conn: &Connection,
+    agent_id: &str,
+    run_id: &str,
+) -> rusqlite::Result<bool> {
+    conn.prepare(
+        "SELECT 1 FROM runs WHERE agent_id = ?1 AND id != ?2
+           AND status IN ('running', 'awaiting_approval', 'awaiting_children') LIMIT 1",
+    )?
+    .exists([agent_id, run_id])
+}
+
 /// Every run left `running`. At startup these are the runs a previous
 /// process died in the middle of (see `EventBus::fail_interrupted_runs`).
 pub fn running_runs(conn: &Connection) -> rusqlite::Result<Vec<RunSummary>> {
