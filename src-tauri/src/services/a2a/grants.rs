@@ -10,7 +10,8 @@
 //! - **What qualifies**: a pending `delegate_to_agent` approval of a
 //!   non-Studio agent that may delegate, handing work to one of the user's
 //!   own agents (a bare local ID, or the agent of the chat it names), in a
-//!   run someone is in. An unattended run (a trigger or a check) offers
+//!   run the user started ([`grant_usable`]). A run that a trigger or a
+//!   check started, a child of one, or a task another Nandi sent offers
 //!   nothing: its text is untrusted, so its calls always ask.
 //! - **What a grant does** (`tool::grant_covers`): skips the card for that
 //!   caller and target, in attended runs only.
@@ -23,8 +24,8 @@ use super::{settings, tool};
 use crate::db::{self, ApprovalRow};
 use crate::model::{ApprovalStatus, SourceType, STUDIO_AGENT_ID};
 use crate::services::gateway::GATEWAY_AGENT_ID;
+use crate::services::orchestrator::budget;
 use crate::services::repo_store::RepoStore;
-use crate::services::requests;
 use crate::services::AppState;
 
 /// What approval `approvalId` lets the user always allow
@@ -39,19 +40,29 @@ pub struct DelegationGrantOffer {
     pub target_name: String,
 }
 
+/// Whether a grant may be used, or offered, in run `run_id`: the root of
+/// its tree (up the compaction chain, then from each child chat to the run
+/// that started it) was started by the user. A root a trigger, a check, a
+/// schedule or a workflow started, or one that is another Nandi's inbound
+/// task (`SourceType::Agent`), never qualifies, so what such a run hands on
+/// can't use a grant further down the tree. Conservative: only `User`.
+pub fn grant_usable(conn: &rusqlite::Connection, run_id: &str) -> rusqlite::Result<bool> {
+    let root = budget::tree_root(conn, run_id)?;
+    Ok(db::get_run(conn, &root)?.is_some_and(|run| run.source_type == SourceType::User))
+}
+
 /// The grant approval `row` could become, if any. Pure over the gold copy:
-/// `source` is the run's source (`None`: the run is gone) and `chat_agent`
+/// `usable` is [`grant_usable`] for the approval's run and `chat_agent`
 /// the agent of the chat the call names, if it names one.
 pub fn grant_of(
     store: &RepoStore,
     row: &ApprovalRow,
-    source: Option<SourceType>,
+    usable: bool,
     chat_agent: Option<&str>,
 ) -> Option<DelegationGrantOffer> {
-    let attended = source.is_some_and(|source| !requests::tool::unattended(Some(source)));
     if row.tool != tool::NAME
         || row.status != ApprovalStatus::Pending
-        || !attended
+        || !usable
         || row.agent_id == STUDIO_AGENT_ID
         || row.agent_id == GATEWAY_AGENT_ID
     {
@@ -90,18 +101,18 @@ async fn offer_for(
         ChatChoice::Chat(chat) => Some(chat),
         ChatChoice::Latest | ChatChoice::New => None,
     };
-    let (source, chat_agent) = state
+    let (usable, chat_agent) = state
         .db()
         .call(move |conn| {
-            let source = db::get_run(conn, &run_id)?.map(|run| run.source_type);
+            let usable = grant_usable(conn, &run_id)?;
             let chat_agent = match chat {
                 Some(chat) => db::conversation_agent(conn, &chat)?,
                 None => None,
             };
-            Ok((source, chat_agent))
+            Ok((usable, chat_agent))
         })
         .await?;
-    Ok(grant_of(state.store(), &row, source, chat_agent.as_deref()))
+    Ok(grant_of(state.store(), &row, usable, chat_agent.as_deref()))
 }
 
 /// What the card of approval `approval_id` may offer: "Always allow handing
@@ -180,12 +191,10 @@ mod tests {
             hand("papers"),
             ApprovalStatus::Pending,
         );
-        let offer = grant_of(state.store(), &pending, Some(SourceType::User), None).unwrap();
+        let offer = grant_of(state.store(), &pending, true, None).unwrap();
         assert_eq!(offer.agent_id, "writer");
         assert_eq!(offer.target, "papers");
         assert_eq!(offer.target_name, "papers");
-        // A delegated child asks the user through the parent's card too
-        assert!(grant_of(state.store(), &pending, Some(SourceType::Agent), None).is_some());
         // A call that names a chat is covered by that chat's agent
         let chat = row(
             "writer",
@@ -193,7 +202,7 @@ mod tests {
             json!({"capability": "x", "input": {}, "chat": "child:c1"}),
             ApprovalStatus::Pending,
         );
-        let offer = grant_of(state.store(), &chat, Some(SourceType::User), Some("papers")).unwrap();
+        let offer = grant_of(state.store(), &chat, true, Some("papers")).unwrap();
         assert_eq!(offer.target, "papers");
         state.shutdown();
     }
@@ -204,9 +213,9 @@ mod tests {
         save_agent(&state, "writer", "delegation_outbound: true\n");
         save_agent(&state, "plain", "");
         save_agent(&state, "papers", "accepts_delegation: true\n");
-        let user = Some(SourceType::User);
-        let offered = |row: &ApprovalRow, source, chat: Option<&str>| {
-            grant_of(state.store(), row, source, chat)
+        let user = true;
+        let offered = |row: &ApprovalRow, usable: bool, chat: Option<&str>| {
+            grant_of(state.store(), row, usable, chat)
         };
         let pending =
             |agent: &str, tool: &str, args: Value| row(agent, tool, args, ApprovalStatus::Pending);
@@ -224,30 +233,9 @@ mod tests {
             ApprovalStatus::Approved,
         );
         assert_eq!(offered(&decided, user, None), None);
-        // Every kind of unattended run, and a run that is gone
-        for source in [
-            SourceType::Cron,
-            SourceType::Calendar,
-            SourceType::File,
-            SourceType::Webhook,
-            SourceType::Device,
-            SourceType::Event,
-            SourceType::Scheduled,
-            SourceType::Email,
-            SourceType::CalendarCheck,
-        ] {
-            assert_eq!(
-                offered(
-                    &pending("writer", tool::NAME, hand("papers")),
-                    Some(source),
-                    None
-                ),
-                None,
-                "{source:?}"
-            );
-        }
+        // A run whose tree the user didn't start (`grant_usable` is false)
         assert_eq!(
-            offered(&pending("writer", tool::NAME, hand("papers")), None, None),
+            offered(&pending("writer", tool::NAME, hand("papers")), false, None),
             None
         );
         // Studio, an agent that may not delegate, an unknown agent
@@ -296,5 +284,96 @@ mod tests {
         assert_eq!(new_grants(None, &list(&["papers"])), ["papers"]);
         assert!(new_grants(Some(&list(&["papers"])), &list(&["papers"])).is_empty());
         assert!(new_grants(None, &[]).is_empty());
+    }
+
+    fn run_in(
+        id: &str,
+        chat: &str,
+        source: SourceType,
+        started_at: f64,
+    ) -> crate::model::RunSummary {
+        crate::model::RunSummary {
+            id: id.into(),
+            agent_id: "writer".into(),
+            conversation_id: chat.into(),
+            status: crate::model::RunStatus::Completed,
+            input: String::new(),
+            summary: None,
+            started_at,
+            ended_at: None,
+            input_tokens: 0,
+            output_tokens: 0,
+            cost_usd: None,
+            model: None,
+            source_type: source,
+            source_id: None,
+            source_label: None,
+            priority: 100,
+            queued_at: None,
+            parent_run_id: None,
+            compaction_summary: None,
+        }
+    }
+
+    /// `run` of `chat`, started by source `source`
+    fn add_run(conn: &rusqlite::Connection, id: &str, chat: &str, source: SourceType, at: f64) {
+        db::insert_run(conn, &run_in(id, chat, source, at)).unwrap();
+    }
+
+    /// A task of child chat `chat`, started by `parent_run`'s call
+    fn add_task(conn: &rusqlite::Connection, chat: &str, parent_run: &str, at: i64) {
+        conn.execute(
+            "INSERT INTO delegations (id, direction, capability, target_agent, requester_agent,
+                 input, status, started_at, child_conversation_id, parent_run_id, parent_call_id)
+             VALUES (?1, 'outbound', 'summarize', 'papers', 'writer', '{}', 'running', ?2, ?3, ?4, ?5)",
+            rusqlite::params![format!("t-{chat}"), at, chat, parent_run, format!("call-{chat}")],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_grant_is_usable_only_in_a_tree_the_user_started() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        db::init_db(&conn).unwrap();
+        // The user's run -> child A -> B: B's hand-off may use A's grant
+        add_run(&conn, "u0", "agent:writer", SourceType::User, 100.0);
+        add_run(&conn, "ua", "child:ua", SourceType::Agent, 200.0);
+        add_task(&conn, "child:ua", "u0", 200);
+        add_run(&conn, "ub", "child:ub", SourceType::Agent, 300.0);
+        add_task(&conn, "child:ub", "ua", 300);
+        for run in ["u0", "ua", "ub"] {
+            assert!(grant_usable(&conn, run).unwrap(), "{run}");
+        }
+
+        // An email or a trigger started the root: A and B are not attended,
+        // though their own runs are `Agent` runs
+        for (n, source) in [
+            SourceType::Email,
+            SourceType::Cron,
+            SourceType::Webhook,
+            SourceType::CalendarCheck,
+            SourceType::Scheduled,
+            SourceType::Workflow,
+            SourceType::Request,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (root, a, b) = (format!("r{n}"), format!("a{n}"), format!("b{n}"));
+            add_run(&conn, &root, &format!("agent:r{n}"), source, 100.0);
+            add_run(&conn, &a, &format!("child:{a}"), SourceType::Agent, 200.0);
+            add_task(&conn, &format!("child:{a}"), &root, 200);
+            add_run(&conn, &b, &format!("child:{b}"), SourceType::Agent, 300.0);
+            add_task(&conn, &format!("child:{b}"), &a, 300);
+            for run in [&root, &a, &b] {
+                assert!(!grant_usable(&conn, run).unwrap(), "{source:?} {run}");
+            }
+        }
+
+        // Another Nandi's inbound task is an `Agent` run with no parent run
+        add_run(&conn, "inbound", "task:remote", SourceType::Agent, 100.0);
+        assert!(!grant_usable(&conn, "inbound").unwrap());
+        // A run that isn't there
+        assert!(!grant_usable(&conn, "ghost").unwrap());
     }
 }

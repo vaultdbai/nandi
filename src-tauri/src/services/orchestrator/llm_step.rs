@@ -448,8 +448,8 @@ pub(super) async fn llm_step(
     // work on always asks, whatever agent.md says, unless one of the
     // user's automations covers it
     let unattended = requests::tool::unattended(run_source(deps, &ctx.run_id).await);
-    // A hand-off the user always allowed skips its card, in a run someone
-    // is in (an unattended run always asks)
+    // A hand-off the user always allowed skips its card, in a tree the user
+    // started (anything a trigger, a check or another Nandi started asks)
     let mut allowed = Vec::with_capacity(response.tool_calls.len());
     for call in &response.tool_calls {
         allowed.push(
@@ -459,6 +459,7 @@ pub(super) async fn llm_step(
                     &deps.store,
                     &deps.bus.db,
                     &ctx.agent_id,
+                    &ctx.run_id,
                     &call.arguments,
                 )
                 .await,

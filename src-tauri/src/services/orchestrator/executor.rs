@@ -342,8 +342,14 @@ pub(super) async fn drive_run(
                     // A hand-off the user always allowed skips its card
                     let allowed = call.tool == a2a::tool::NAME
                         && !unattended
-                        && a2a::tool::grant_covers(&deps.store, &deps.bus.db, agent_id, &call.args)
-                            .await;
+                        && a2a::tool::grant_covers(
+                            &deps.store,
+                            &deps.bus.db,
+                            agent_id,
+                            run_id,
+                            &call.args,
+                        )
+                        .await;
                     call.requires_approval |=
                         policy.asks(&call.tool, unattended, automated, allowed);
                     planned_calls.push(call);

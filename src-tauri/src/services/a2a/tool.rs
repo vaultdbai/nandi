@@ -175,9 +175,16 @@ pub fn policy(store: &RepoStore, agent_id: &str) -> ToolGate {
 /// Whether the user always allowed this call: `agent_id` may delegate, the
 /// call hands work to a local agent its agent.md lists (by bare ID, or the
 /// agent of the chat it names), and that agent exists. Studio and the
-/// gateway never. A run nobody is in (`requests::tool::unattended`) never
-/// uses a grant: the caller checks that.
-pub async fn grant_covers(store: &RepoStore, db: &Db, agent_id: &str, args: &Value) -> bool {
+/// gateway never. Only in a run the user started (`grants::grant_usable`
+/// looks at the root of `run_id`'s tree): a run nobody is in, a child of
+/// one, or a task another Nandi sent never uses a grant.
+pub async fn grant_covers(
+    store: &RepoStore,
+    db: &Db,
+    agent_id: &str,
+    run_id: &str,
+    args: &Value,
+) -> bool {
     if agent_id == STUDIO_AGENT_ID || agent_id == GATEWAY_AGENT_ID {
         return false;
     }
@@ -196,8 +203,15 @@ pub async fn grant_covers(store: &RepoStore, db: &Db, agent_id: &str, args: &Val
             .flatten(),
         _ => None,
     };
-    settings::covered_target(&allowed, args, chat_agent.as_deref())
-        .is_some_and(|target| store.agent(&target).is_ok())
+    let covered = settings::covered_target(&allowed, args, chat_agent.as_deref())
+        .is_some_and(|target| store.agent(&target).is_ok());
+    if !covered {
+        return false;
+    }
+    let run_id = run_id.to_string();
+    db.call(move |conn| super::grants::grant_usable(conn, &run_id))
+        .await
+        .unwrap_or(false)
 }
 
 pub fn spec() -> ToolSpec {
@@ -536,6 +550,7 @@ pub async fn ask_requester(
 mod tests {
     use super::super::tests::save_agent;
     use super::*;
+    use crate::model::SourceType;
     use crate::services::domain::agent_card::OwnerRef;
     use crate::services::gateway::GatewayCard;
     use crate::services::AppState;
@@ -589,6 +604,36 @@ mod tests {
         assert!(gate.requires_approval_for(NAME));
     }
 
+    /// A run of `writer` that `source` started
+    async fn user_run(state: &AppState, id: &str, source: SourceType) {
+        let run = crate::model::RunSummary {
+            id: id.into(),
+            agent_id: "writer".into(),
+            conversation_id: format!("agent:{id}"),
+            status: crate::model::RunStatus::Running,
+            input: String::new(),
+            summary: None,
+            started_at: 1.0,
+            ended_at: None,
+            input_tokens: 0,
+            output_tokens: 0,
+            cost_usd: None,
+            model: None,
+            source_type: source,
+            source_id: None,
+            source_label: None,
+            priority: 100,
+            queued_at: None,
+            parent_run_id: None,
+            compaction_summary: None,
+        };
+        state
+            .db()
+            .call(move |conn| crate::db::insert_run(conn, &run))
+            .await
+            .unwrap();
+    }
+
     fn hand(target: &str) -> Value {
         json!({"capability": "summarize", "input": {"text": "hi"}, "target": target})
     }
@@ -596,6 +641,7 @@ mod tests {
     #[tokio::test]
     async fn a_listed_target_skips_the_card() {
         let state = AppState::for_tests(vec![]);
+        user_run(&state, "run1", SourceType::User).await;
         save_agent(
             &state,
             "writer",
@@ -620,7 +666,7 @@ delegation_allowed_targets: [papers]
 
         let covered = |args: Value| {
             let state = &state;
-            async move { grant_covers(state.store(), state.db(), "writer", &args).await }
+            async move { grant_covers(state.store(), state.db(), "writer", "run1", &args).await }
         };
         let listed = covered(hand("papers")).await;
         assert!(listed);
@@ -640,6 +686,7 @@ delegation_allowed_targets: [papers]
     #[tokio::test]
     async fn a_named_chat_is_covered_by_its_agent() {
         let state = AppState::for_tests(vec![]);
+        user_run(&state, "run1", SourceType::User).await;
         save_agent(
             &state,
             "writer",
@@ -670,7 +717,7 @@ delegation_allowed_targets: [papers]
             .unwrap();
         let covered = |args: Value| {
             let state = &state;
-            async move { grant_covers(state.store(), state.db(), "writer", &args).await }
+            async move { grant_covers(state.store(), state.db(), "writer", "run1", &args).await }
         };
         let in_chat = |chat: &str, target: Option<&str>| {
             let mut args = json!({"capability": "x", "input": {}, "chat": chat});
@@ -710,6 +757,7 @@ delegation_allowed_targets: [papers]
     #[tokio::test]
     async fn a_remote_or_unknown_target_still_asks() {
         let state = AppState::for_tests(vec![]);
+        user_run(&state, "run1", SourceType::User).await;
         // A hand-edited agent.md may list anything
         save_agent(
             &state,
@@ -726,7 +774,7 @@ delegation_allowed_targets: [\"other/papers\", ghost, gateway, studio, papers]
         );
         let covered = |caller: &'static str, args: Value| {
             let state = &state;
-            async move { grant_covers(state.store(), state.db(), caller, &args).await }
+            async move { grant_covers(state.store(), state.db(), caller, "run1", &args).await }
         };
         // The card of someone else's agent, even listed
         assert!(!covered("writer", hand("other/papers")).await);
@@ -746,8 +794,52 @@ delegation_allowed_targets: [\"other/papers\", ghost, gateway, studio, papers]
     }
 
     #[tokio::test]
+    async fn a_run_a_trigger_started_never_uses_a_grant() {
+        let state = AppState::for_tests(vec![]);
+        save_agent(
+            &state,
+            "writer",
+            "delegation_outbound: true
+delegation_allowed_targets: [papers]
+",
+        );
+        save_agent(
+            &state,
+            "papers",
+            "accepts_delegation: true
+",
+        );
+        for (id, source) in [
+            ("cron1", SourceType::Cron),
+            ("mail1", SourceType::Email),
+            ("remote1", SourceType::Agent),
+        ] {
+            user_run(&state, id, source).await;
+            assert!(
+                !grant_covers(state.store(), state.db(), "writer", id, &hand("papers")).await,
+                "{source:?}"
+            );
+        }
+        user_run(&state, "mine", SourceType::User).await;
+        assert!(grant_covers(state.store(), state.db(), "writer", "mine", &hand("papers")).await);
+        // A run that isn't there
+        assert!(
+            !grant_covers(
+                state.store(),
+                state.db(),
+                "writer",
+                "ghost",
+                &hand("papers")
+            )
+            .await
+        );
+        state.shutdown();
+    }
+
+    #[tokio::test]
     async fn a_grant_needs_outbound_delegation() {
         let state = AppState::for_tests(vec![]);
+        user_run(&state, "run1", SourceType::User).await;
         // Listed targets without the outbound switch (a hand-edited file)
         save_agent(
             &state,
@@ -761,7 +853,7 @@ delegation_allowed_targets: [\"other/papers\", ghost, gateway, studio, papers]
             "accepts_delegation: true
 ",
         );
-        assert!(!grant_covers(state.store(), state.db(), "writer", &hand("papers")).await);
+        assert!(!grant_covers(state.store(), state.db(), "writer", "run1", &hand("papers")).await);
         state.shutdown();
     }
 }
