@@ -7,7 +7,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { ChildChatCard } from '@/components/nandi/ChildChats'
-import { childChatId } from '@/components/nandi/nandi-home-model'
+import { chatForCall } from '@/components/nandi/nandi-home-model'
 import { useAgents } from '@/hooks/useAgents'
 import { useChats } from '@/hooks/useChats'
 import { useAllPendingApprovals } from '@/hooks/useInbox'
@@ -51,13 +51,18 @@ export function DelegationBlock({
   const agents = useAgents().data ?? []
   const { data } = useDelegatedRuns(message.runId)
   const pending = useAllPendingApprovals().data ?? []
-  const chat = chats.find(c => c.id === childChatId(message.id))
+  const chat = chatForCall(chats, message.id)
   if (chat) {
+    // A follow-up continued this chat: an earlier call's task is over
+    // ("Done"), and only the latest call's task has live state and approvals
+    const earlier = (chat.callIds.at(-1) ?? message.id) !== message.id
     return (
       <ChildChatCard
-        chat={chat}
+        chat={earlier ? { ...chat, state: 'done' } : chat}
         agents={agents}
-        approvals={pending.filter(a => a.conversationId === chat.id)}
+        approvals={
+          earlier ? [] : pending.filter(a => a.conversationId === chat.id)
+        }
       />
     )
   }

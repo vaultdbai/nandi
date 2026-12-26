@@ -168,6 +168,7 @@ pub(super) async fn llm_step(
                     tools.push(a2a::tool::spec());
                     system.push_str(&a2a::tool::local_agents_section(&deps.store, &skill.id));
                     system.push_str(&a2a::automations::prompt_section(&deps.store));
+                    system.push_str(&child_chats_section(deps, &ctx.conversation_id).await);
                 }
                 tools
             } else {
@@ -210,6 +211,7 @@ pub(super) async fn llm_step(
                 }
                 // Supervising the child chats it starts (`a2a::supervise`)
                 if delegation.offered {
+                    system.push_str(&child_chats_section(deps, &ctx.conversation_id).await);
                     for spec in a2a::supervise::parent_specs() {
                         if !tools.iter().any(|t| t.name == spec.name) {
                             tools.push(spec);
@@ -556,6 +558,17 @@ pub(super) fn with_system_extras(mut system: String, extras: &[String]) -> Strin
         system.push_str(extra);
     }
     system
+}
+
+/// The child chats a delegating run's chat started, so its model can
+/// continue one by ID (`a2a::children::prompt_section`)
+async fn child_chats_section(deps: &RunDeps, conversation_id: &str) -> String {
+    let chat = conversation_id.to_string();
+    deps.bus
+        .db
+        .call(move |conn| a2a::children::prompt_section(conn, &chat))
+        .await
+        .unwrap_or_default()
 }
 
 /// The runtime tools the skill allows, or why the container couldn't

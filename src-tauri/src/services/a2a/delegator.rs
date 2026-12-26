@@ -599,7 +599,9 @@ impl Delegator {
     /// or a bare agent ID; the caller itself too, as a fresh context), else
     /// the best local provider that admits it. The child chat
     /// (`child:<call id>`) and the linked history row come first, then the
-    /// target's turn there, so its end is never missed.
+    /// target's turn there, so its end is never missed. `chat` says which
+    /// of the target's chats takes it ([`children::claim`]); a named chat
+    /// with no `target` makes its agent the target.
     ///
     /// `Ok(None)` for anything else: a person or another Nandi, the
     /// gateway, a workflow, an assignment, my pin on someone else's agent,
@@ -608,6 +610,7 @@ impl Delegator {
         &self,
         request: DelegationRequest,
         parent: children::ParentCall,
+        chat: children::ChatChoice,
     ) -> Result<Option<children::ChildStart>, String> {
         let capability = request.capability.trim().to_string();
         if capability.is_empty() {
@@ -618,7 +621,18 @@ impl Delegator {
         }
         let requester = self.requester_card(request.requester_agent.as_deref())?;
         let me = self.deps.instance_id.clone();
-        let targets: Vec<String> = match request.target.as_deref() {
+        let named_agent = match &chat {
+            children::ChatChoice::Chat(id) => {
+                let (id, parent_chat) = (id.clone(), parent.conversation_id.clone());
+                self.deps
+                    .db
+                    .call(move |conn| children::child_chat_agent(conn, &parent_chat, &id))
+                    .await?
+            }
+            _ => None,
+        };
+        let target = request.target.as_deref().or(named_agent.as_deref());
+        let targets: Vec<String> = match target {
             Some(target) if !target.contains('/') => vec![AgentCard::card_id(&me, target)],
             Some(target) if instance_of(target) == me => vec![target.to_string()],
             Some(_) => return Ok(None),
@@ -677,7 +691,9 @@ impl Delegator {
                     continue;
                 }
             }
-            return Ok(Some(self.start_child_on(&task, &agent_id, &parent).await));
+            return Ok(Some(
+                self.start_child_on(&task, &agent_id, &parent, &chat).await,
+            ));
         }
         let reason = refusals.join("; ");
         let mut result = history::placeholder(
@@ -698,57 +714,45 @@ impl Delegator {
         task: &Task,
         agent_id: &str,
         parent: &children::ParentCall,
+        choice: &children::ChatChoice,
     ) -> children::ChildStart {
-        let conversation_id = db::child_conversation_id(&parent.call_id);
         let title = children::title(&task.capability, &task.input);
         let mut result =
             history::placeholder(&task.id, &task.capability, &task.input, Some(&task.target));
         result.requester_agent = task.requester.id.clone();
         result.requester_owner = non_empty(&task.requester.owner.github_handle);
         result.provider_owner = non_empty(&self.owner().github_handle);
-        let (chat, agent, parent_chat) = (
-            conversation_id.clone(),
-            agent_id.to_string(),
-            parent.conversation_id.clone(),
-        );
-        let opened = self
+        let (choice, call, agent) = (choice.clone(), parent.clone(), agent_id.to_string());
+        let claimed = self
             .deps
             .db
             .call(move |conn| {
-                db::ensure_child_conversation(conn, &chat, &agent, &parent_chat, &title)
+                let chat = children::claim(conn, &choice, &call, &mut result, &agent, &title);
+                Ok(chat.map(|chat| (chat, result)))
             })
-            .await;
-        if let Err(e) = opened {
-            return children::ChildStart::Refused(e);
-        }
-        self.recorder.started(&result).await;
-        let (task_id, chat, call) = (task.id.clone(), conversation_id.clone(), parent.clone());
-        let linked = self
-            .deps
-            .db
-            .call(move |conn| children::link(conn, &task_id, &chat, &call))
-            .await;
+            .await
+            .and_then(|claimed| claimed);
+        let (conversation_id, mut result) = match claimed {
+            Ok(claimed) => claimed,
+            Err(e) => return children::ChildStart::Refused(e),
+        };
+        self.recorder.announce(&result).await;
         let asker = if task.requester.name.is_empty() {
             task.requester.id.as_str()
         } else {
             task.requester.name.as_str()
         };
         let label = format!("Delegated by {asker} · {}", task.capability);
-        let sent = match linked {
-            Ok(()) => {
-                crate::services::chat::submit(
-                    &self.deps.orchestrators,
-                    agent_id,
-                    conversation_id.clone(),
-                    executor::prompt(task),
-                    vec![],
-                    None,
-                    crate::services::orchestrator::RunSource::delegation(&task.requester.id, label),
-                )
-                .await
-            }
-            Err(e) => Err(e),
-        };
+        let sent = crate::services::chat::submit(
+            &self.deps.orchestrators,
+            agent_id,
+            conversation_id.clone(),
+            executor::prompt(task),
+            vec![],
+            None,
+            crate::services::orchestrator::RunSource::delegation(&task.requester.id, label),
+        )
+        .await;
         match sent {
             Ok(_) => children::ChildStart::Started {
                 task_id: task.id.clone(),
@@ -1314,8 +1318,9 @@ impl A2ADelegator for Delegator {
         &self,
         request: DelegationRequest,
         parent: children::ParentCall,
+        chat: children::ChatChoice,
     ) -> BoxFuture<'_, Result<Option<children::ChildStart>, String>> {
-        Box::pin(Delegator::start_child(self, request, parent))
+        Box::pin(Delegator::start_child(self, request, parent, chat))
     }
 }
 

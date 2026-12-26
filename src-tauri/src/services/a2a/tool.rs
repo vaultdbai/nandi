@@ -170,7 +170,7 @@ pub fn spec() -> ToolSpec {
         name: NAME.to_string(),
         description: "Ask another agent (yours or a teammate's) to do a task for you. \
 Name the capability you need, e.g. `summarize-paper`; Nandi picks an agent that serves it \
-and returns that agent's answer. Work for this Nandi's own agents runs as a child chat with its own context: several calls in one step run in parallel (at most 5), and you get each answer when all of them are done. To split a big task into parts, you may name yourself or another of your agents as `target` by its agent ID. The user may have to approve the call first. `assign-me` assigns work to a person, you included (input `{text, due?: YYYY-MM-DD, links?: [{url, name?}]}`, due in 7 days by default; `links` are http(s) links shown on their card, so share a file as a link to where it lives): it returns `status: assigned` at once and stays on their list until they mark it done or decline it; `my_requests` shows how it stands."
+and returns that agent's answer. Work for this Nandi's own agents runs as a child chat with its own context: several calls in one step run in parallel (at most 5), and you get each answer when all of them are done. A follow-up to an agent continues your latest finished chat with it; pass `chat: new` for unrelated work. To split a big task into parts, you may name yourself or another of your agents as `target` by its agent ID. The user may have to approve the call first. `assign-me` assigns work to a person, you included (input `{text, due?: YYYY-MM-DD, links?: [{url, name?}]}`, due in 7 days by default; `links` are http(s) links shown on their card, so share a file as a link to where it lives): it returns `status: assigned` at once and stays on their list until they mark it done or decline it; `my_requests` shows how it stands."
             .to_string(),
         input_schema: json!({
             "type": "object",
@@ -186,6 +186,10 @@ and returns that agent's answer. Work for this Nandi's own agents runs as a chil
                 "target": {
                     "type": "string",
                     "description": "Optional: a specific agent: a card ID (<instance>/<agent>), or one of this Nandi's agent IDs"
+                },
+                "chat": {
+                    "type": "string",
+                    "description": "Omit to continue your latest finished chat with that agent; `new` for a fresh one; or a chat ID from 'Child chats from this chat'"
                 },
                 "source": {
                     "type": "string",
@@ -318,7 +322,11 @@ pub async fn start(
     let Some(delegator) = delegator else {
         return Step::Done(error("Delegation is unavailable right now"));
     };
-    match delegator.start_child(request.clone(), parent.clone()).await {
+    let chat = children::ChatChoice::of(args);
+    match delegator
+        .start_child(request.clone(), parent.clone(), chat)
+        .await
+    {
         Ok(Some(ChildStart::Started { .. })) => Step::Waiting,
         Ok(Some(ChildStart::Refused(reason))) => {
             Step::Done(error(format!("The delegated task failed: {reason}")))

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentInfo, ChatSummary } from '@/lib/bindings'
 import {
   chatAgentId,
+  chatForCall,
   chatLabel,
   childChatId,
   childChats,
@@ -25,6 +26,7 @@ const chat = (id: string, updatedAt: number, over = {}): ChatSummary => ({
   lastMessage: null,
   state: 'done',
   parentId: null,
+  callIds: [],
   ...over,
 })
 
@@ -167,6 +169,7 @@ describe('child chats', () => {
     lastMessage: null,
     state: 'done',
     parentId,
+    callIds: [],
   })
   const top = child('chat:top', null, 1)
   const b = child('child:b', 'chat:top', 3)
@@ -202,5 +205,19 @@ describe('child chats', () => {
     expect(childChatId('call-1')).toBe('child:call-1')
     expect(isChildChat({ id: 'child:call-1' })).toBe(true)
     expect(isChildChat({ id: 'chat:x' })).toBe(false)
+  })
+
+  it('finds the chat a call gave work to, even a continued one', () => {
+    const first = {
+      ...child('child:call-1', 'chat:top', 2),
+      callIds: ['call-1', 'call-7'],
+    }
+    const other = child('child:call-2', 'chat:top', 3)
+    const all = [top, first, other]
+    // Its own call, a follow-up call that continued it, and one with no chat
+    expect(chatForCall(all, 'call-1')?.id).toBe('child:call-1')
+    expect(chatForCall(all, 'call-7')?.id).toBe('child:call-1')
+    expect(chatForCall(all, 'call-2')?.id).toBe('child:call-2')
+    expect(chatForCall(all, 'call-9')).toBeUndefined()
   })
 })

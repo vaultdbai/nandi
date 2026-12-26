@@ -150,6 +150,7 @@ describe('Sidebar', () => {
           lastMessage: null,
           state: 'done',
           parentId: null,
+          callIds: [],
         },
       ],
     })

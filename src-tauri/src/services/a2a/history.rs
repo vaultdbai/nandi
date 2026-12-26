@@ -59,10 +59,12 @@ pub fn placeholder(
 /// Inserts or replaces the task's row.
 pub async fn insert(db: &Db, result: &TaskResult) -> Result<(), String> {
     let row = result.clone();
-    db.call(move |conn| upsert(conn, &row)).await
+    db.call(move |conn| insert_row(conn, &row)).await
 }
 
-fn upsert(conn: &Connection, r: &TaskResult) -> rusqlite::Result<()> {
+/// [`insert`] on a connection, for a caller that writes it in its own
+/// transaction (`children::claim`)
+pub fn insert_row(conn: &Connection, r: &TaskResult) -> rusqlite::Result<()> {
     conn.execute(
         &format!(
             "INSERT INTO delegations ({COLUMNS})
@@ -139,7 +141,7 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<TaskResult> {
         provider_owner: row.get(5)?,
         requester_owner: row.get(6)?,
         input: db::json_col(row, 7)?,
-        // Deliberate: `upsert` stores "no output yet" as NULL, so NULL reads
+        // Deliberate: `insert_row` stores "no output yet" as NULL, so NULL reads
         // back as `null`. Text that isn't JSON still fails the read.
         output: db::opt_json_col(row, 8)?.unwrap_or(Value::Null),
         status: db::text_enum(row, 9)?,
@@ -264,6 +266,11 @@ impl Recorder {
         if let Err(e) = insert(&self.db, result).await {
             log::error!("Failed to record delegation {}: {e}", result.task_id);
         }
+        self.announce(result).await;
+    }
+
+    /// The started event and audit entry of a row already written
+    pub async fn announce(&self, result: &TaskResult) {
         events::emit(
             &self.bus,
             &DelegationTaskStarted {

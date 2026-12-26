@@ -16,6 +16,7 @@ const chat = (over: Partial<ChatSummary>): ChatSummary => ({
   lastMessage: null,
   state: 'waiting',
   parentId: null,
+  callIds: [],
   ...over,
 })
 
