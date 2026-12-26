@@ -415,7 +415,12 @@ impl CredentialsManager {
                 });
             }
         }
-        let cache_key = profile.unwrap_or("default").to_string();
+        // Not `default`: no profile means the environment's (`AWS_PROFILE`,
+        // else the SDK's chain), which a profile named `default` isn't
+        let cache_key = profile.map_or_else(
+            || "environment".to_string(),
+            |profile| format!("profile:{profile}"),
+        );
         let fresh = |sources: &HashMap<String, SourceEntry>| {
             sources
                 .get(&cache_key)
@@ -1009,6 +1014,51 @@ mod tests {
         manager.clear_sessions();
         manager.source_keys(Some("one")).await.unwrap();
         assert_eq!(runs.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_profile_named_default_is_not_the_environment_default() {
+        let runs = Arc::new(AtomicU32::new(0));
+        let counter = runs.clone();
+        let (manager, _, _) = assuming_manager(Secrets::in_memory());
+        manager.set_sign_in(Arc::new(move |profile: Option<String>| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                Ok(SignInKeys {
+                    access_key: profile.unwrap_or_else(|| "FROM-ENVIRONMENT".into()),
+                    secret_key: "s".into(),
+                    session_token: Some("t".into()),
+                    expires_at: None,
+                    region: "eu-west-1".into(),
+                })
+            })
+        }));
+
+        let environment = manager.source_keys(None).await.unwrap();
+        let named = manager.source_keys(Some("default")).await.unwrap();
+        assert_eq!(environment.access_key, "FROM-ENVIRONMENT");
+        assert_eq!(named.access_key, "default");
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+        // Each is cached under its own key
+        assert_eq!(manager.source_keys(None).await.unwrap(), environment);
+        assert_eq!(manager.source_keys(Some("default")).await.unwrap(), named);
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+        // And a role is assumed with the right one's keys
+        let (manager, asked, _) = assuming_manager(Secrets::in_memory());
+        manager.set_sign_in(sign_in());
+        manager
+            .session("a", &as_role(None), "{}", 3600)
+            .await
+            .unwrap();
+        manager
+            .session("b", &as_role(Some("default")), "{}", 3600)
+            .await
+            .unwrap();
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked[0].source.access_key, "KEY-signed-in");
+        assert_eq!(asked[1].source.access_key, "KEY-default");
     }
 
     #[tokio::test]

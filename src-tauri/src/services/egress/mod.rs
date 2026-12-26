@@ -165,9 +165,9 @@ impl EgressState {
         if aws.mode != AwsMode::Sts {
             return Ok(env);
         }
-        let policy = skill.capabilities.session_policy().ok_or_else(|| {
+        let policy = skill.capabilities.container_session_policy().ok_or_else(|| {
             format!(
-                "Agent '{}' uses AWS sts mode but grants no AWS actions",
+                "Agent '{}' uses AWS sts mode but grants no AWS actions it may use in a container (changing actions need 'allow changes' in its AWS settings)",
                 skill.id
             )
         })?;

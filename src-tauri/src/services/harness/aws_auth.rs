@@ -19,9 +19,8 @@
 //! environment or the egress layer. What the UI gets
 //! (`CredentialStatus`, `AwsProfile`, …) holds no key material.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -241,8 +240,9 @@ pub struct AwsAuthService {
     setups: Mutex<HashMap<String, setup::Setup>>,
     /// IAM Identity Center's sign-in and accounts (a fake in tests)
     sso: Arc<dyn setup::SsoDirectory>,
-    /// Whether `aws://credentials_expired` went out for the current expiry
-    expiry_announced: AtomicBool,
+    /// Profiles (`None`: the sign-in profile) whose current expiry
+    /// `aws://credentials_expired` has gone out for
+    expiry_announced: Mutex<HashSet<Option<String>>>,
 }
 
 fn not_empty(value: Option<&String>) -> Option<String> {
@@ -288,7 +288,7 @@ impl AwsAuthService {
             logins: Mutex::default(),
             setups: Mutex::default(),
             sso: setup::aws_sso(),
-            expiry_announced: AtomicBool::new(false),
+            expiry_announced: Mutex::default(),
         }
     }
 
@@ -725,7 +725,7 @@ impl AwsAuthService {
         let profile = self.profile_name(profile);
         match self.resolve(profile.as_deref(), None).await {
             Ok(resolved) => {
-                self.expiry_announced.store(false, Ordering::SeqCst);
+                self.announced().remove(&profile);
                 Ok(SignInKeys {
                     access_key: resolved.credentials.access_key_id().to_string(),
                     secret_key: resolved.credentials.secret_access_key().to_string(),
@@ -739,7 +739,7 @@ impl AwsAuthService {
                 if !needs_login(kind, &error) {
                     return Err(AwsKeysError::Other(error));
                 }
-                if !self.expiry_announced.swap(true, Ordering::SeqCst) {
+                if self.announced().insert(profile.clone()) {
                     events::emit(
                         &self.bus,
                         &AwsCredentialsExpired {
@@ -751,6 +751,12 @@ impl AwsAuthService {
                 Err(AwsKeysError::Expired)
             }
         }
+    }
+
+    fn announced(&self) -> std::sync::MutexGuard<'_, HashSet<Option<String>>> {
+        self.expiry_announced
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// A resolution error, with how to log in again when that fixes it
@@ -1202,10 +1208,10 @@ mod tests {
         assert!(!err.contains("aws sso login"), "{err}");
         assert_eq!(expired(f.sink.names()), 1, "still once");
 
-        // A working profile re-arms the event for the next expiry
+        // Another profile working doesn't re-arm this one's event
         service.agent_keys(Some("keys".into())).await.unwrap();
         service.agent_keys(Some("sso".into())).await.unwrap_err();
-        assert_eq!(expired(f.sink.names()), 2);
+        assert_eq!(expired(f.sink.names()), 1);
     }
 
     #[tokio::test]

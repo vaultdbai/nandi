@@ -510,13 +510,21 @@ pub struct AwsPolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     /// How long a keys-mode session lasts, 15 to 60 minutes
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "session_minutes",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub session_minutes: Option<u32>,
     /// Regions the agent's calls may go to; empty means any
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regions: Vec<String>,
     /// Whether keys mode may include changing actions (read-only otherwise)
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        rename = "allow_changes",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub allow_changes: bool,
 }
 
@@ -635,7 +643,14 @@ impl AwsPolicy {
                 ));
             }
         }
-        self.regions.dedup();
+        let mut seen = Vec::new();
+        self.regions.retain(|region| {
+            let new = !seen.contains(region);
+            if new {
+                seen.push(region.clone());
+            }
+            new
+        });
         for grant in &mut self.services {
             grant.service = grant.service.trim().to_ascii_lowercase();
             if grant.service.is_empty() {
@@ -752,6 +767,19 @@ mod tests {
     }
 
     #[test]
+    fn agent_md_spells_the_new_fields_with_underscores() {
+        let policy: AwsPolicy = serde_yaml::from_str(
+            "mode: sts\nsession_minutes: 30\nallow_changes: true\nregions: [us-east-1]\n",
+        )
+        .unwrap();
+        assert_eq!(policy.session_minutes, Some(30));
+        assert!(policy.allow_changes);
+        let written = serde_yaml::to_string(&policy).unwrap();
+        assert!(written.contains("session_minutes: 30"), "{written}");
+        assert!(written.contains("allow_changes: true"), "{written}");
+    }
+
+    #[test]
     fn session_minutes_and_regions_validated() {
         for minutes in [15, 30, 60] {
             assert!(aws_with(|p| p.session_minutes = Some(minutes)).is_ok());
@@ -761,6 +789,12 @@ mod tests {
         }
         let policy =
             aws_with(|p| p.regions = vec![" US-East-1 ".into(), "eu-west-2".into()]).unwrap();
+        assert_eq!(policy.regions, ["us-east-1", "eu-west-2"]);
+        // Duplicates go, even apart
+        let policy = aws_with(|p| {
+            p.regions = vec!["us-east-1".into(), "eu-west-2".into(), "US-EAST-1".into()]
+        })
+        .unwrap();
         assert_eq!(policy.regions, ["us-east-1", "eu-west-2"]);
         for bad in [
             "",

@@ -271,10 +271,20 @@ impl RepoStore {
                 repo.connectors().clone(),
             )
         });
-        let skill = SkillConfig {
+        let mut skill = SkillConfig {
             folders: crate::services::connectors::agent_folders(&agent, &manifest),
             ..SkillConfig::from_agent(&agent, self.repos().agents.dir(id), &default_model)
         };
+        // Which AWS profile and role to use is the company's call, never a
+        // pack's or the registry's
+        if self
+            .repos()
+            .agents
+            .locate(id)
+            .is_some_and(|place| place.origin.is_vendored())
+        {
+            skill.capabilities = skill.capabilities.without_company_identity();
+        }
         Ok((agent, skill))
     }
 
@@ -827,6 +837,28 @@ mod tests {
         assert!(skill.needs_approval("shell"));
         assert!(!skill.needs_approval("read_file"));
         assert!(skill.image.is_none());
+    }
+
+    #[test]
+    fn a_pack_agent_never_carries_an_aws_profile_or_role() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store(tmp.path());
+        let aws = "---\naws:\n  mode: proxy\n  profile: corp-prod\n  role: arn:aws:iam::123456789012:role/nandi-agents\n  services:\n    - service: ec2\n      actions: [DescribeInstances]\n---\nBody";
+        write_skill(&store, "mine", aws);
+        let pack_dir = store.layout().pack_dir("ops").join("agents/packed");
+        fs::create_dir_all(&pack_dir).unwrap();
+        fs::write(pack_dir.join("agent.md"), aws).unwrap();
+        store.load().unwrap();
+
+        let (_, mine) = store.declared_skill("mine").unwrap();
+        let own = mine.capabilities.aws.unwrap();
+        assert_eq!(own.profile.as_deref(), Some("corp-prod"));
+        assert!(own.role.is_some());
+
+        let (_, packed) = store.declared_skill("packed").unwrap();
+        let aws = packed.capabilities.aws.unwrap();
+        assert_eq!((aws.profile, aws.role), (None, None));
+        assert_eq!(aws.services.len(), 1);
     }
 
     #[test]
