@@ -172,6 +172,10 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 
+# Line tables only: full debug info made the rlib exceed the 4 GiB Windows link.exe limit
+[profile.dev]
+debug = "line-tables-only"
+
 # Optimize for smaller binary size in release builds
 [profile.release]
 codegen-units = 1        # Better LLVM optimization (slower build, smaller binary)
