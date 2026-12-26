@@ -8163,7 +8163,7 @@ export type KeyAuth =
  */
 "header" | 
 /**
- * A Login's username and password as HTTP basic (not released yet)
+ * A Login's username and password as HTTP basic, in `Authorization`
  */
 "basic"
 /**
@@ -8208,7 +8208,7 @@ unlockMinutes?: number;
  */
 header?: KeyHeader | null; 
 /**
- * How it goes on a request. Only `header` is released for now.
+ * How it goes on a request: in its header, or (a Login only) as HTTP basic
  */
 auth?: KeyAuth }
 /**
@@ -8983,20 +8983,20 @@ image: string | null; auth: AuthSpec; reads: string[]; writes: string[]; hosts: 
  * the egress proxy (`egress::registry_proxy`), which adds the entry; Docker
  * uses the person's own `docker login` on this computer.
  */
-export type PackageRegistries = {
+export type PackageRegistries = { 
 /**
  * The Docker registry images come from: `host[:port][/path]`
  */
-docker?: string | null;
+docker?: string | null; 
 /**
  * The pip index, e.g. `https://artifactory.example.com/api/pypi/pypi/simple`
  */
-pip?: RegistryUpstream | null;
+pip?: RegistryUpstream | null; 
 /**
  * The npm registry, e.g. `https://artifactory.example.com/api/npm/npm/`
  */
 npm?: RegistryUpstream | null }
-export type PackageTool ={ name: string; description: string; access: GrantAccess }
+export type PackageTool = { name: string; description: string; access: GrantAccess }
 /**
  * What the Nandi's pairing QR code holds, for the phone
  */
@@ -9856,11 +9856,11 @@ warning: string | null }
 /**
  * One registry the proxy forwards to, and the Lock box entry it adds
  */
-export type RegistryUpstream = {
+export type RegistryUpstream = { 
 /**
  * `https://` on the default port, no user name, query or fragment
  */
-url: string;
+url: string; 
 /**
  * The Lock box entry (an API key, a token or an HTTP basic login), by name
  */
