@@ -1,11 +1,17 @@
 import { useTranslation } from 'react-i18next'
 import { TriangleAlert } from 'lucide-react'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import type { AwsCall, AwsCallRow } from './aws-call-model'
 
 /**
  * What a changing AWS call will do, on its approval card: the service,
- * action, region and resources, its parameters and headers as tables, and
- * a warning when nobody may be watching the run.
+ * action, region and resources, its parameters and headers as tables, the
+ * whole request behind "Show full request", and a warning when nobody may
+ * be watching the run. Every cut says how much it left out.
  */
 export function AwsCallDetails({ call }: { call: AwsCall }) {
   const { t } = useTranslation()
@@ -65,16 +71,50 @@ export function AwsCallDetails({ call }: { call: AwsCall }) {
               <li key={resource}>{resource}</li>
             ))}
           </ul>
+          {call.moreResources > 0 && (
+            <p className="font-medium text-warning">
+              {t('approval.aws.moreResources', { count: call.moreResources })}
+            </p>
+          )}
         </div>
       )}
 
       <RowsTable
         title={t('approval.aws.params')}
         rows={call.params}
+        more={call.moreParams}
         empty={call.paramsText || t('approval.aws.noParams')}
       />
       {call.headers.length > 0 && (
-        <RowsTable title={t('approval.aws.headers')} rows={call.headers} />
+        <RowsTable
+          title={t('approval.aws.headers')}
+          rows={call.headers}
+          more={0}
+        />
+      )}
+
+      {call.fullRequest && (
+        <Collapsible>
+          <CollapsibleTrigger className="text-muted-foreground underline-offset-2 hover:underline">
+            {t('approval.aws.fullRequest')}
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <pre
+              dir="ltr"
+              data-testid="aws-full-request"
+              className="mt-2 max-h-80 overflow-auto rounded-md border bg-muted/60 px-3 py-2 text-start font-mono whitespace-pre-wrap break-all text-foreground"
+            >
+              {call.fullRequest}
+            </pre>
+            {call.fullRequestCutChars > 0 && (
+              <p className="mt-1 font-medium text-warning">
+                {t('approval.aws.cutChars', {
+                  count: call.fullRequestCutChars,
+                })}
+              </p>
+            )}
+          </CollapsibleContent>
+        </Collapsible>
       )}
 
       <p className="text-muted-foreground">{t('approval.aws.once')}</p>
@@ -85,10 +125,13 @@ export function AwsCallDetails({ call }: { call: AwsCall }) {
 function RowsTable({
   title,
   rows,
+  more,
   empty,
 }: {
   title: string
   rows: AwsCallRow[]
+  /** Rows the card left out */
+  more: number
   empty?: string
 }) {
   const { t } = useTranslation()
@@ -118,12 +161,23 @@ function RowsTable({
                   <td className="px-2 py-1 align-top break-all">{row.name}</td>
                   <td className="px-2 py-1 align-top break-all text-foreground">
                     {row.value}
+                    {row.cutChars > 0 && (
+                      <span className="font-sans font-medium text-warning">
+                        {' '}
+                        {t('approval.aws.cutChars', { count: row.cutChars })}
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+      {more > 0 && (
+        <p className="font-medium text-warning">
+          {t('approval.aws.moreRows', { count: more })}
+        </p>
       )}
     </div>
   )

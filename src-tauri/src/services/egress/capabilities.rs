@@ -194,20 +194,18 @@ impl Capabilities {
     /// allow tunnels; method-limited hosts must go through `/fetch`.
     pub fn allows_tunnel(&self, host: &str, port: u16) -> bool {
         let port = Self::tunnel_port(port);
-        // Keys agents call AWS directly with their scoped credentials
-        let sts_endpoint = port.is_none()
-            && self
-                .aws
-                .as_ref()
-                .is_some_and(|aws| aws.mode == AwsMode::Keys)
-            && host
-                .trim_end_matches('.')
-                .to_ascii_lowercase()
-                .ends_with(".amazonaws.com");
-        sts_endpoint
-            || self
-                .matching_rules(host, port)
-                .any(|rule| rule.methods.is_empty())
+        let aws_host = is_aws_host(host);
+        match self.aws.as_ref().map(|aws| aws.mode) {
+            // Keys agents call AWS directly with their scoped credentials
+            Some(AwsMode::Keys) if aws_host && port.is_none() => return true,
+            // Proxy agents' AWS calls go through Nandi's endpoint only: an
+            // SDK that ignores AWS_ENDPOINT_URL fails here instead of going
+            // to AWS directly, whatever `network.allow` says
+            Some(AwsMode::Proxy) if aws_host => return false,
+            _ => {}
+        }
+        self.matching_rules(host, port)
+            .any(|rule| rule.methods.is_empty())
     }
 
     /// A tunnel's port as rules name it: `None` for 443, which they leave out
@@ -498,8 +496,18 @@ fn iam_action(service: &str, action: &str) -> String {
     match (service, action) {
         ("s3", "ListObjects" | "ListObjectsV2" | "HeadBucket") => "s3:ListBucket".to_string(),
         ("s3", "ListBuckets") => "s3:ListAllMyBuckets".to_string(),
+        // IAM has no s3:HeadObject: GetObject authorizes it
+        ("s3", "HeadObject") => "s3:GetObject".to_string(),
         _ => format!("{service}:{action}"),
     }
+}
+
+/// An AWS endpoint host: `*.amazonaws.com`, `*.amazonaws.com.cn`, `*.api.aws`
+fn is_aws_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    [".amazonaws.com", ".amazonaws.com.cn", ".api.aws"]
+        .iter()
+        .any(|suffix| host.ends_with(suffix))
 }
 
 /// `host[:port]` → `(host, port)`
@@ -609,6 +617,44 @@ network:
         assert!(!caps.allows_tunnel("s3.us-east-1.amazonaws.com", 80));
         let proxy_only = parse("aws:\n  mode: proxy\n");
         assert!(!proxy_only.allows_tunnel("s3.amazonaws.com", 443));
+    }
+
+    #[test]
+    fn proxy_agents_never_tunnel_to_aws_even_when_allowed() {
+        let proxy = parse(
+            "aws:\n  mode: proxy\nnetwork:\n  allow:\n    - host: '*'\n    - host: '*.amazonaws.com'\n",
+        );
+        for host in [
+            "s3.us-east-1.amazonaws.com",
+            "EC2.us-east-1.amazonaws.com.",
+            "s3.cn-north-1.amazonaws.com.cn",
+            "s3.dualstack.us-east-1.api.aws",
+        ] {
+            assert!(!proxy.allows_tunnel(host, 443), "{host}");
+        }
+        // Everything else the rules allow
+        assert!(proxy.allows_tunnel("api.github.com", 443));
+        // An agent without AWS settings follows its rules alone
+        let plain = parse("network:\n  allow:\n    - host: '*.amazonaws.com'\n");
+        assert!(plain.allows_tunnel("s3.us-east-1.amazonaws.com", 443));
+    }
+
+    #[test]
+    fn head_object_is_authorized_by_get_object() {
+        let caps = parse(
+            "aws:\n  mode: keys\n  services:\n    - service: s3\n      actions: [HeadObject, HeadBucket]\n",
+        );
+        let actions: Vec<String> = statements(caps.session_policy())
+            .iter()
+            .flat_map(|s| s["Action"].as_array().cloned().unwrap_or_default())
+            .filter_map(|a| a.as_str().map(str::to_string))
+            .collect();
+        assert!(actions.contains(&"s3:GetObject".to_string()), "{actions:?}");
+        assert!(
+            actions.contains(&"s3:ListBucket".to_string()),
+            "{actions:?}"
+        );
+        assert!(!actions.iter().any(|a| a.contains("Head")), "{actions:?}");
     }
 
     #[test]

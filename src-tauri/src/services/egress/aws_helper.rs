@@ -81,6 +81,9 @@ pub fn proxy_config_text() -> String {
          # agent signed a call. Nandi checks each call against this agent's AWS\n\
          # settings, asks the person before changes, and signs it again with\n\
          # short-lived keys. The region is AWS_REGION.\n\
+         # S3 goes by path (path style): set forcePathStyle (JS v3), UsePathStyle\n\
+         # (Go v2) or forcePathStyle(true) (Java v2) where an SDK doesn't read this\n\
+         # file. One request carries at most 32 MiB: no multipart uploads.\n\
          [default]\n\
          endpoint_url = {endpoint}\n\
          retry_mode = standard\n\
@@ -89,7 +92,7 @@ pub fn proxy_config_text() -> String {
          response_checksum_validation = when_required\n\
          s3 =\n  \
            addressing_style = path\n  \
-           multipart_threshold = 5GB\n"
+           multipart_threshold = 32MB\n"
     )
 }
 
@@ -196,7 +199,7 @@ mod tests {
         assert!(config.contains("[default]\nendpoint_url = http://nandi-egress:11435/aws/sigv4\n"));
         // S3's settings nest under `s3 =`, each line indented
         assert!(
-            config.ends_with("s3 =\n  addressing_style = path\n  multipart_threshold = 5GB\n"),
+            config.ends_with("s3 =\n  addressing_style = path\n  multipart_threshold = 32MB\n"),
             "{config}"
         );
         for setting in [
