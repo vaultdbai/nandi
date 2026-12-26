@@ -20,8 +20,8 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
 
@@ -30,8 +30,12 @@ use crate::services::agents::SkillConfig;
 use crate::services::config::repo_config::HarnessDefaults;
 use crate::services::connectors::folders::{Access, SharedFolder};
 use crate::services::domain::{Agent, AgentId};
+use crate::services::egress::capabilities::{
+    AwsCapabilities, AwsMode, AwsServiceGrant, Capabilities,
+};
+use crate::services::egress::credentials::StsCredentials;
 use crate::services::egress::relay::{self, RelayImage, RELAY_HOST};
-use crate::services::egress::tests::{allow_hosts, serve_on, set_proxy_port};
+use crate::services::egress::tests::{allow_hosts, serve_on_with_aws, set_proxy_port};
 use crate::services::egress::EgressState;
 use crate::services::harness::adapter::{CliProfile, HarnessConfig, HarnessRuntime};
 use crate::services::harness::claude_code::ClaudeCodeAdapter;
@@ -56,6 +60,55 @@ struct Proxy {
     /// entry in every agent's `network.allow`
     allowed: String,
     tokens: ProxyTokens,
+}
+
+/// What the test proxy's `GET /aws/credentials` hands out
+const HOST_SESSION_KEY: &str = "ASIAFROMHOSTSESSION";
+
+/// The host side of keys mode: a long-term key in a keychain of its own and
+/// an issuer that makes up the session (no AWS), shared by the proxy and
+/// the containers' start
+fn aws_egress() -> &'static Arc<EgressState> {
+    static EGRESS: OnceLock<Arc<EgressState>> = OnceLock::new();
+    EGRESS.get_or_init(|| {
+        let secrets = Secrets::in_memory();
+        crate::services::egress::credentials::set_aws_credentials(
+            &secrets,
+            &format!("AKIA{MARK}LONGTERM"),
+            &format!("{MARK}-long-term-secret"),
+        )
+        .unwrap();
+        Arc::new(EgressState::with_issuer(
+            secrets,
+            Arc::new(|_creds, _name, _policy, _duration| {
+                Box::pin(async {
+                    Ok(StsCredentials {
+                        access_key: HOST_SESSION_KEY.into(),
+                        secret_key: "host-session-secret".into(),
+                        session_token: "host-session-token".into(),
+                        expires_at: SystemTime::now() + Duration::from_secs(3600),
+                    })
+                })
+            }),
+        ))
+    })
+}
+
+/// Every agent the proxy serves is in keys mode with one grant, for the
+/// `/aws/credentials` route; the other tests never look at it
+fn proxy_capabilities(allowed: &str) -> Capabilities {
+    Capabilities {
+        aws: Some(AwsCapabilities {
+            mode: AwsMode::Keys,
+            services: vec![AwsServiceGrant {
+                service: "s3".into(),
+                actions: vec!["GetObject".into()],
+                resources: vec![],
+            }],
+            ..AwsCapabilities::default()
+        }),
+        ..allow_hosts(&[allowed])
+    }
 }
 
 /// One proxy for the whole process, on its own runtime so it outlives each
@@ -90,9 +143,14 @@ fn proxy() -> &'static Proxy {
                 ready
                     .send((listener.local_addr().unwrap().port(), allowed.clone()))
                     .unwrap();
-                serve_on(listener, served, allow_hosts(&[&allowed]))
-                    .await
-                    .unwrap();
+                serve_on_with_aws(
+                    listener,
+                    served,
+                    proxy_capabilities(&allowed),
+                    aws_egress().clone(),
+                )
+                .await
+                .unwrap();
             });
         });
         let (port, allowed) = started.recv().unwrap();
@@ -503,6 +561,82 @@ async fn the_native_container_is_locked_down() {
         assert!(found.trim().is_empty(), "host credentials inside: {found}");
 
         only_the_proxy_gets_out(id, proxy).await;
+    })
+    .await;
+}
+
+/// SB-01 for AWS keys mode: the container holds no AWS key, its SDK's
+/// `credential_process` helper gets the host's scoped session through the
+/// relay and the proxy's `GET /aws/credentials`, and the host's own AWS
+/// files and long-term key are nowhere inside
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
+async fn boto3_in_container_gets_keys_via_credential_process() {
+    with_relay(|proxy| async move {
+        let home = tempfile::tempdir().unwrap();
+        plant_credentials(home.path());
+        let agent_dir = home.path().join(".nandi/agents/sandbox-e2e-aws");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        std::fs::write(agent_dir.join("agent.md"), "# sandbox e2e").unwrap();
+        let mut skill = skill("sandbox-e2e-aws", &agent_dir, vec![]);
+        skill.capabilities = proxy_capabilities(&proxy.allowed);
+        workdir_of(&skill.id);
+        // The relay this container gets is the Python one
+        docker(&["rm", "-f", &relay::relay_container()]).await;
+        let token = proxy.tokens.issue(&skill.id);
+        let container = runtime::start_container(&skill, &token, aws_egress())
+            .await
+            .unwrap();
+        let _remove = Remove(vec![container.container_id.clone()]);
+        let id = container.container_id.as_str();
+
+        // The helper folder is the only addition, read-only
+        let info = inspect(id).await.unwrap();
+        assert_eq!(
+            mounts(&info),
+            HashMap::from([
+                ("/agent/skill".to_string(), false),
+                ("/agent/workdir".to_string(), true),
+                ("/agent/aws".to_string(), false),
+            ])
+        );
+        let env = strings(&info["Config"]["Env"]);
+        assert!(env.contains(&"AWS_CONFIG_FILE=/agent/aws/config".to_string()));
+        for var in &env {
+            let name = var.split('=').next().unwrap_or_default();
+            assert!(
+                !["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"]
+                    .contains(&name),
+                "{var}"
+            );
+            assert!(!var.contains(MARK) && !var.contains(HOST_SESSION_KEY), "{var}");
+        }
+        // Neither the planted host files nor the long-term key are inside
+        let found = files_with_the_mark(id).await;
+        assert!(found.trim().is_empty(), "host credentials inside: {found}");
+
+        // The SDK's credential_process, run as the SDK runs it
+        let (code, stdout, stderr) = exec(id, &["/bin/sh", "/agent/aws/nandi-aws-creds"]).await;
+        assert_eq!(code, 0, "{stderr}");
+        let keys: Value = serde_json::from_str(stdout.trim()).unwrap();
+        assert_eq!(keys["Version"], 1);
+        assert_eq!(keys["AccessKeyId"], HOST_SESSION_KEY);
+        assert_eq!(keys["SecretAccessKey"], "host-session-secret");
+        assert!(keys["Expiration"].as_str().is_some_and(|e| e.ends_with('Z')));
+
+        // And boto3 itself, when the image has it, finds the keys the same way
+        let (code, stdout, _) = exec(
+            id,
+            &[
+                "python3",
+                "-c",
+                "import boto3; print(boto3.Session().get_credentials().get_frozen_credentials().access_key)",
+            ],
+        )
+        .await;
+        if code == 0 {
+            assert_eq!(stdout.trim(), HOST_SESSION_KEY);
+        }
     })
     .await;
 }

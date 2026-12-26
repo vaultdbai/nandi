@@ -38,7 +38,7 @@ use crate::audit;
 /// A cached session is handed out only while this much is left on it. The
 /// SDKs refresh at 15 minutes left and fail under 10, so a session with
 /// less would be refreshed at once.
-const MIN_REMAINING: Duration = Duration::from_secs(20 * 60);
+pub(super) const MIN_REMAINING: Duration = Duration::from_secs(20 * 60);
 /// A keys-mode session lasts an hour unless `aws.session_minutes` says
 /// otherwise
 const DEFAULT_SESSION_SECS: u32 = 60 * 60;

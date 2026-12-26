@@ -1,0 +1,11 @@
+#!/bin/sh
+# Starts nandi-aws-creds.py with the Python the image has. Nandi's AWS config
+# runs it as the SDK's credential_process: `/bin/sh /agent/aws/nandi-aws-creds`.
+dir=$(dirname "$0")
+for python in python3 python; do
+  if command -v "$python" >/dev/null 2>&1; then
+    exec "$python" -I "$dir/nandi-aws-creds.py" "$@"
+  fi
+done
+echo "nandi-aws-creds: this image has no Python, so Nandi can't fetch AWS keys" >&2
+exit 1

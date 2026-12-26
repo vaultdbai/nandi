@@ -259,8 +259,11 @@ async fn create_container(
     // Where its pages go (`agent_pages`); `show_page` serves them
     let _ = tokio::fs::create_dir_all(workdir.join(crate::services::agent_pages::FOLDER)).await;
 
-    // Before creating anything: an sts-mode agent without AWS access fails here
+    // Before creating anything: a keys-mode agent without AWS access fails here
     let egress_env = egress.container_env(skill, proxy_token).await?;
+    // A keys-mode agent's AWS config and helper (no keys), bound read-only
+    let aws_dir =
+        crate::services::egress::aws_helper_dir(skill)?.map(|dir| dir.display().to_string());
     // Its network and the relay out of it, or it doesn't start at all. A
     // network pruned under it fails the first try: Nandi's container is
     // removed, the network made again and the container created afresh.
@@ -268,7 +271,13 @@ async fn create_container(
     let mut retried = false;
     let created = loop {
         relay::ensure_ready(RelayImage::Runtime).await?;
-        let config = container_config(skill, image, &workdir, egress_env.clone());
+        let config = container_config_with(
+            skill,
+            image,
+            &workdir,
+            egress_env.clone(),
+            aws_dir.as_deref(),
+        );
         match create_and_start(&docker, &name, config).await {
             Ok(created) => break created,
             Err(e) if relay::should_recreate(&e, retried) => {
@@ -354,11 +363,27 @@ async fn remove(docker: &Docker, name_or_id: &str) {
     }
 }
 
+/// [`container_config_with`] for an agent with no AWS helper folder
+#[cfg(test)]
 fn container_config(
     skill: &SkillConfig,
     image: &str,
     workdir: &str,
     egress_env: Vec<String>,
+) -> ContainerCreateBody {
+    container_config_with(skill, image, workdir, egress_env, None)
+}
+
+/// The container for `skill`. `aws_dir`: the host folder with a keys-mode
+/// agent's AWS config and helper, bound read-only at `/agent/aws`
+/// (`egress::aws_helper`); the config is generated, so a host `~/.aws`
+/// never reaches the container.
+fn container_config_with(
+    skill: &SkillConfig,
+    image: &str,
+    workdir: &str,
+    egress_env: Vec<String>,
+    aws_dir: Option<&str>,
 ) -> ContainerCreateBody {
     let mut spec = SandboxSpec::new(image)
         .label(AGENT_ID_LABEL, &skill.id)
@@ -394,6 +419,13 @@ fn container_config(
                 )
                 .chain(egress_env),
         );
+    if let Some(aws_dir) = aws_dir {
+        spec = spec.bind(
+            aws_dir,
+            crate::services::egress::aws_helper::MOUNT,
+            sandbox::Access::ReadOnly,
+        );
+    }
     // Its shared folders, read-only unless it may write (`agent_folders`)
     for folder in folder_mounts(&skill.folders) {
         spec = spec.bind(
@@ -740,6 +772,63 @@ mod tests {
         docs.path = dir.path().display().to_string();
         assert_eq!(folder_mounts_reporting(agent, &[docs]).len(), 1);
         assert!(problems::list().iter().all(|p| p.source != source));
+    }
+
+    #[test]
+    fn container_spec_holds_no_aws_keys() {
+        use crate::services::egress::{aws_helper, aws_keys_env, proxy_env};
+        let mut env = proxy_env("proxy-t");
+        env.extend(aws_keys_env("eu-west-1"));
+        let config = container_config_with(
+            &skill(),
+            DEFAULT_RUNTIME_IMAGE,
+            "/w",
+            env,
+            Some("/host/aws-helper"),
+        );
+        let host = config.host_config.as_ref().unwrap();
+        let mounts = host.mounts.as_ref().unwrap();
+        // Exactly the agent folder, the workdir and the helper folder, all
+        // but the workdir read-only
+        let mounted: Vec<_> = mounts
+            .iter()
+            .map(|m| (m.target.as_deref().unwrap(), m.read_only.unwrap()))
+            .collect();
+        assert_eq!(
+            mounted,
+            [
+                ("/agent/skill", true),
+                ("/agent/workdir", false),
+                (aws_helper::MOUNT, true),
+            ]
+        );
+        assert_eq!(mounts[2].source.as_deref(), Some("/host/aws-helper"));
+        // Nothing of the host's AWS state is a mount source
+        for mount in mounts {
+            let source = mount.source.as_deref().unwrap_or_default();
+            for host_state in [".aws", "sso/cache", "credentials"] {
+                assert!(!source.contains(host_state), "{source}");
+            }
+        }
+        // The environment points at the config and holds no key
+        let env = config.env.unwrap();
+        assert!(env.contains(&"AWS_CONFIG_FILE=/agent/aws/config".to_string()));
+        assert!(env.contains(&"AWS_SHARED_CREDENTIALS_FILE=/dev/null".to_string()));
+        for var in &env {
+            let name = var.split('=').next().unwrap_or_default();
+            assert!(
+                ![
+                    "AWS_ACCESS_KEY_ID",
+                    "AWS_SECRET_ACCESS_KEY",
+                    "AWS_SESSION_TOKEN"
+                ]
+                .contains(&name),
+                "{var}"
+            );
+            assert!(!var.contains("AKIA") && !var.contains("ASIA"), "{var}");
+        }
+        // The tmpfs home stays empty: the config is not seeded into it
+        assert!(host.tmpfs.as_ref().unwrap().contains_key("/home/agent"));
     }
 
     #[test]

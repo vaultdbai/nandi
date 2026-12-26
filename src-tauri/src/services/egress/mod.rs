@@ -26,6 +26,7 @@
 
 mod address;
 mod aws_credentials;
+pub mod aws_helper;
 mod aws_proxy;
 pub mod capabilities;
 pub mod credentials;
@@ -75,8 +76,6 @@ static BOUND_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::
 pub fn proxy_port() -> u16 {
     BOUND_PORT.load(std::sync::atomic::Ordering::Relaxed)
 }
-/// STS sessions injected into `sts`-mode containers
-const CONTAINER_SESSION_SECS: u32 = 12 * 60 * 60;
 const RECENT_LOG_ENTRIES: usize = 20;
 /// Only the tail of egress.log is read for the status view
 const LOG_TAIL_BYTES: u64 = 64 * 1024;
@@ -155,8 +154,20 @@ impl EgressState {
         &self.credentials
     }
 
+    /// Tests: a fake federation issuer instead of STS
+    #[cfg(test)]
+    pub(crate) fn with_issuer(secrets: Secrets, issue: credentials::IssueFn) -> Self {
+        Self {
+            credentials: CredentialsManager::with_issuer(secrets, issue),
+        }
+    }
+
     /// Environment for an agent's container: proxy endpoints, and for
-    /// `sts`-mode agents, credentials scoped to their AWS grants.
+    /// keys-mode agents the pointer to their AWS config. No AWS keys: the
+    /// container fetches them from `GET /aws/credentials` as the SDK needs
+    /// them ([`aws_helper`]). A session is still issued here, so an agent
+    /// with no usable AWS sign-in fails to start with the reason, and the
+    /// first fetch finds it cached.
     pub async fn container_env(
         &self,
         skill: &SkillConfig,
@@ -171,34 +182,57 @@ impl EgressState {
         }
         let policy = skill.capabilities.container_session_policy().ok_or_else(|| {
             format!(
-                "Agent '{}' uses AWS sts mode but grants no AWS actions it may use in a container (changing actions need 'allow changes' in its AWS settings)",
+                "Agent '{}' uses AWS keys mode but grants no AWS actions it may use in a container (changing actions need 'allow changes' in its AWS settings)",
                 skill.id
             )
         })?;
         let session = self
             .credentials
-            .session(
+            .session_for(
                 &skill.id,
                 &AwsIdentity {
                     profile: aws.profile.clone(),
                     role: aws.role.clone(),
                 },
                 &policy,
-                aws.session_minutes
-                    .map_or(CONTAINER_SESSION_SECS, |minutes| minutes * 60),
+                aws_credentials::session_secs(aws.session_minutes),
+                aws_credentials::MIN_REMAINING,
             )
             .await
             .map_err(|e| format!("Agent '{}' needs AWS credentials: {e}", skill.id))?;
-        let (session, region) = (session.credentials, session.region);
-        env.extend([
-            format!("AWS_ACCESS_KEY_ID={}", session.access_key),
-            format!("AWS_SECRET_ACCESS_KEY={}", session.secret_key),
-            format!("AWS_SESSION_TOKEN={}", session.session_token),
-            format!("AWS_REGION={region}"),
-            format!("AWS_DEFAULT_REGION={region}"),
-        ]);
+        env.extend(aws_keys_env(&session.region));
         Ok(env)
     }
+}
+
+/// What a keys-mode container's environment says about AWS: where its
+/// config is, and nothing that holds a key
+pub fn aws_keys_env(region: &str) -> Vec<String> {
+    vec![
+        format!("AWS_CONFIG_FILE={}", aws_helper::CONFIG_FILE),
+        "AWS_SHARED_CREDENTIALS_FILE=/dev/null".to_string(),
+        "AWS_SDK_LOAD_CONFIG=1".to_string(),
+        "AWS_EC2_METADATA_DISABLED=true".to_string(),
+        format!("AWS_REGION={region}"),
+        format!("AWS_DEFAULT_REGION={region}"),
+    ]
+}
+
+/// The host folder to bind read-only at [`aws_helper::MOUNT`] in `skill`'s
+/// container, with the helper and the generated config in it. `None` unless
+/// the agent is in keys mode.
+pub fn aws_helper_dir(skill: &SkillConfig) -> Result<Option<std::path::PathBuf>, String> {
+    let keys = skill
+        .capabilities
+        .aws
+        .as_ref()
+        .is_some_and(|aws| aws.mode == AwsMode::Keys);
+    if !keys {
+        return Ok(None);
+    }
+    let dir = aws_helper::host_dir()?;
+    aws_helper::install(&dir)?;
+    Ok(Some(dir))
 }
 
 /// The variable that carries a container's proxy token
@@ -793,18 +827,29 @@ pub(crate) mod tests {
         }
     }
 
-    /// The real proxy (its routes and CONNECT tunnels) on `listener`, every
-    /// agent with `capabilities`, registered as this process's proxy the
-    /// way `start_server` does (so it listens on the bridge gateway when
-    /// the relay needs it), and containers' relay pointed at it (the
-    /// sandbox suite)
-    pub async fn serve_on(
+    /// The real proxy (its routes and CONNECT tunnels, and `GET
+    /// /aws/credentials` from `egress`) on `listener`, every agent with
+    /// `capabilities`, registered as this process's proxy the way
+    /// `start_server` does (so it listens on the bridge gateway when the
+    /// relay needs it), and containers' relay pointed at it (the sandbox
+    /// suite)
+    pub async fn serve_on_with_aws(
         listener: tokio::net::TcpListener,
         tokens: ProxyTokens,
         capabilities: Capabilities,
+        egress: Arc<EgressState>,
     ) -> std::io::Result<()> {
         let context = context(tokens, capabilities);
-        let router = http_proxy::router(context.clone());
+        let router = http_proxy::router(context.clone())
+            .merge(aws_credentials::router(context.clone(), egress));
+        serve_router(listener, context, router).await
+    }
+
+    async fn serve_router(
+        listener: tokio::net::TcpListener,
+        context: ProxyContext,
+        router: Router,
+    ) -> std::io::Result<()> {
         let port = listener.local_addr()?.port();
         BOUND_PORT.store(port, std::sync::atomic::Ordering::Relaxed);
         register(Server {
@@ -970,43 +1015,62 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn sts_agents_get_scoped_credentials() {
+    async fn keys_agents_get_config_not_keys() {
         let secrets = Secrets::in_memory();
         credentials::set_aws_credentials(&secrets, "AKIAEXAMPLE12345", "s3cr3t").unwrap();
         let policies = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = policies.clone();
-        let state = EgressState {
-            credentials: CredentialsManager::with_issuer(
-                secrets,
-                Arc::new(move |_creds, _name, policy, _duration| {
-                    seen.lock().unwrap().push(policy);
-                    Box::pin(async {
-                        Ok(credentials::StsCredentials {
-                            access_key: "ASIATEMP".into(),
-                            secret_key: "temp-secret".into(),
-                            session_token: "temp-token".into(),
-                            expires_at: std::time::SystemTime::now()
-                                + std::time::Duration::from_secs(3600),
-                        })
+        let state = EgressState::with_issuer(
+            secrets,
+            Arc::new(move |_creds, _name, policy, _duration| {
+                seen.lock().unwrap().push(policy);
+                Box::pin(async {
+                    Ok(credentials::StsCredentials {
+                        access_key: "ASIATEMP".into(),
+                        secret_key: "temp-secret".into(),
+                        session_token: "temp-token".into(),
+                        expires_at: std::time::SystemTime::now()
+                            + std::time::Duration::from_secs(3600),
                     })
-                }),
-            ),
-        };
+                })
+            }),
+        );
 
-        let sts: Capabilities = serde_yaml::from_str(
+        let keys: Capabilities = serde_yaml::from_str(
             "aws:\n  mode: keys\n  services:\n    - service: s3\n      actions: [GetObject]\n",
         )
         .unwrap();
-        let env = state.container_env(&skill(sts), "tok").await.unwrap();
-        assert!(env.contains(&"AWS_SESSION_TOKEN=temp-token".to_string()));
-        assert!(env.contains(&"AWS_REGION=us-east-1".to_string()));
-        assert!(
-            env.iter().all(|v| !v.contains("s3cr3t")),
-            "the long-term secret never enters the container"
-        );
+        let env = state.container_env(&skill(keys), "tok").await.unwrap();
+        for expected in [
+            "AWS_CONFIG_FILE=/agent/aws/config",
+            "AWS_SHARED_CREDENTIALS_FILE=/dev/null",
+            "AWS_SDK_LOAD_CONFIG=1",
+            "AWS_EC2_METADATA_DISABLED=true",
+            "AWS_REGION=us-east-1",
+            "AWS_DEFAULT_REGION=us-east-1",
+        ] {
+            assert!(env.contains(&expected.to_string()), "{expected}: {env:?}");
+        }
+        for name in [
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+        ] {
+            assert!(
+                env.iter().all(|v| !v.starts_with(&format!("{name}="))),
+                "{name}: {env:?}"
+            );
+        }
+        for secret in ["s3cr3t", "temp-secret", "temp-token", "ASIATEMP", "AKIA"] {
+            assert!(
+                env.iter().all(|v| !v.contains(secret)),
+                "{secret} entered the container env"
+            );
+        }
+        // The session was issued (fail fast, warm cache), scoped to the grants
         assert!(policies.lock().unwrap()[0].contains("s3:GetObject"));
 
-        // Proxy-mode and network-only agents get no AWS credentials
+        // Proxy-mode and network-only agents get no AWS config
         let proxy: Capabilities = serde_yaml::from_str("aws:\n  mode: proxy\n").unwrap();
         for caps in [proxy, allow_hosts(&["example.com"])] {
             let env = state.container_env(&skill(caps), "tok").await.unwrap();
@@ -1016,14 +1080,22 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn sts_agents_fail_to_start_without_credentials() {
+    async fn keys_agents_fail_to_start_without_credentials() {
         let state = EgressState::new(Secrets::in_memory());
-        let sts: Capabilities = serde_yaml::from_str(
+        let keys: Capabilities = serde_yaml::from_str(
             "aws:\n  mode: keys\n  services:\n    - service: s3\n      actions: [GetObject]\n",
         )
         .unwrap();
-        let err = state.container_env(&skill(sts), "tok").await.unwrap_err();
+        let err = state.container_env(&skill(keys), "tok").await.unwrap_err();
         assert!(err.contains("needs AWS credentials"), "{err}");
+    }
+
+    #[test]
+    fn only_keys_mode_agents_get_the_helper_folder() {
+        let proxy: Capabilities = serde_yaml::from_str("aws:\n  mode: proxy\n").unwrap();
+        for caps in [proxy, allow_hosts(&["example.com"])] {
+            assert_eq!(aws_helper_dir(&skill(caps)).unwrap(), None);
+        }
     }
 
     #[test]
