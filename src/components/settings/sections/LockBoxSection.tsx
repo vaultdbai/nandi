@@ -199,11 +199,13 @@ function EntryCard({
     resetReveal()
   }
   // The box locked: no plain value stays on screen or in the mutation
+  const [wasUnlocked, setWasUnlocked] = useState(unlocked)
+  if (wasUnlocked !== unlocked) {
+    setWasUnlocked(unlocked)
+    if (!unlocked) setRevealed(null)
+  }
   useEffect(() => {
-    if (!unlocked) {
-      setRevealed(null)
-      resetReveal()
-    }
+    if (!unlocked) resetReveal()
   }, [unlocked, resetReveal])
   const nameOf = (id: string) => agents.find(a => a.id === id)?.name ?? id
   const label = entryLabel(entry)
