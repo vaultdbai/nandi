@@ -3,7 +3,7 @@
  * domain checks it (`domain::settings::PackageRegistries`), and which Lock
  * box entries can serve a registry.
  */
-import type { EntryView, PackageRegistries } from '@/lib/bindings'
+import type { EntryView, PackageRegistries, RegistryKind } from '@/lib/bindings'
 
 /** The Lock box's allowed-agent value for the registries (`REGISTRIES_AGENT`) */
 export const REGISTRIES_AGENT = 'nandi:registries'
@@ -30,6 +30,37 @@ export function draftFrom(saved: PackageRegistries): RegistriesDraft {
     pipEntry: saved.pip?.entry ?? '',
     npmUrl: saved.npm?.url ?? '',
     npmEntry: saved.npm?.entry ?? '',
+  }
+}
+
+/**
+ * Whether a registry's Test button is on. The test reads what is saved (the
+ * proxy and the Lock box use the saved settings), so it needs that registry
+ * saved and its fields unedited.
+ */
+export function canTest(
+  kind: RegistryKind,
+  draft: RegistriesDraft,
+  saved: PackageRegistries
+): boolean {
+  const before = draftFrom(saved)
+  switch (kind) {
+    case 'docker':
+      return (
+        before.docker !== '' && before.docker.trim() === draft.docker.trim()
+      )
+    case 'pip':
+      return (
+        before.pipUrl !== '' &&
+        before.pipUrl.trim() === draft.pipUrl.trim() &&
+        before.pipEntry.trim() === draft.pipEntry.trim()
+      )
+    case 'npm':
+      return (
+        before.npmUrl !== '' &&
+        before.npmUrl.trim() === draft.npmUrl.trim() &&
+        before.npmEntry.trim() === draft.npmEntry.trim()
+      )
   }
 }
 

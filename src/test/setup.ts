@@ -183,6 +183,7 @@ vi.mock('@/lib/tauri-bindings', async importOriginal => {
       setBudgetSettings: ok(null),
       getPackageRegistries: ok({}),
       setPackageRegistries: ok(null),
+      testRegistry: ok({ ok: true, message: 'ok' }),
       listPendingApprovals: ok([]),
       listWork: ok([]),
       listPendingManualSteps: ok([]),

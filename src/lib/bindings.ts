@@ -950,6 +950,17 @@ async setPackageRegistries(registries: PackageRegistries) : Promise<Result<null,
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Tests one registry: Docker with the person's own sign-in, pip and npm through the egress proxy with the Lock box entry
+ */
+async testRegistry(kind: RegistryKind) : Promise<Result<RegistryTest, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("test_registry", { kind }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getWorkflow(id: string) : Promise<Result<Workflow, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_workflow", { id }) };
@@ -9847,6 +9858,18 @@ fetchedAt: string | null;
  * Why it couldn't be read, or a staleness warning
  */
 warning: string | null }
+/**
+ * Which registry Settings' Test button checks
+ */
+export type RegistryKind = "docker" | "pip" | "npm"
+/**
+ * What a registry test found, in words for the person
+ */
+export type RegistryTest = {
+/**
+ * The registry answered and the sign-in or Lock box entry worked
+ */
+ok: boolean; message: string }
 /**
  * One registry the proxy forwards to, and the Lock box entry it adds
  */

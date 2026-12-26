@@ -386,6 +386,9 @@ async fn forward(
     else {
         return error(StatusCode::UNAUTHORIZED, "missing or invalid proxy token");
     };
+    if super::build_registries::is_build_identity(&identity) {
+        return error(StatusCode::FORBIDDEN, super::build_registries::REFUSED);
+    }
     let path = request
         .uri()
         .path()

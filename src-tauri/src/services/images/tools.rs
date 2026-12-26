@@ -341,8 +341,12 @@ fn marker_args(bundle: ToolBundle) -> Vec<String> {
 /// The one-off install container: Nandi's own script (not agent code), as
 /// the image's `node` user with a read-only root, on Docker's default
 /// network to reach the npm registry. A company proxy passes by name
-/// (`-e NAME`), as for image builds.
-fn install_args(bundle: ToolBundle, proxy_names: &[String]) -> Vec<String> {
+/// (`-e NAME`), as for image builds. With the company's npm registry set
+/// (`network` is the agents' network), the install runs there instead, and
+/// `NPM_CONFIG_REGISTRY` and the proxy (temporary token) pass by name too:
+/// values come from the `docker` process's environment, never its command
+/// line.
+fn install_args(bundle: ToolBundle, proxy_names: &[String], network: Option<&str>) -> Vec<String> {
     SandboxSpec::new(bundle.image().tag())
         .remove_on_exit()
         .name(&format!("nandi-tools-install-{}", bundle.id()))
@@ -353,7 +357,7 @@ fn install_args(bundle: ToolBundle, proxy_names: &[String]) -> Vec<String> {
         .cpus(INSTALL_CPUS)
         .tmpfs(Tmpfs::scratch("/tmp", 2048))
         .tmpfs(Tmpfs::home("/home/node", 64))
-        .network(BRIDGE_NETWORK)
+        .network(network.unwrap_or(BRIDGE_NETWORK))
         .volume(&bundle.volume(), bundle.mount_path(), Access::ReadWrite)
         .env_names(proxy_names)
         .command(["/opt/nandi/install-tools.sh", bundle.id()])
@@ -375,11 +379,17 @@ fn docker_command() -> tokio::process::Command {
     command
 }
 
-/// What a failed install says: what went wrong, and to try again
-fn install_failed(bundle: ToolBundle, detail: &str) -> String {
+/// What a failed install says: what went wrong, and to try again. With the
+/// company's npm registry set it names that (Settings › Package registries),
+/// not registry.npmjs.org.
+fn install_failed(bundle: ToolBundle, detail: &str, registry: Option<&str>) -> String {
+    let reach = match registry {
+        Some(url) => format!("the company's npm registry ({url}), and that its Lock box entry works (Settings › Package registries › Test)"),
+        None => "registry.npmjs.org".to_string(),
+    };
     format!(
         "Couldn't get {} ({detail}). Check that this computer is online and can reach \
-         registry.npmjs.org, then try again.",
+         {reach}, then try again.",
         bundle.display_name()
     )
 }
@@ -411,22 +421,48 @@ async fn install(bundle: ToolBundle, output: &impl Fn(&str)) -> Result<(), Strin
         .stderr(Stdio::null())
         .status()
         .await;
-    let proxies: Vec<String> = super::proxy_env().into_keys().collect();
-    let mut child = docker_command()
-        .args(install_args(bundle, &proxies))
+    // The company's npm registry: the install runs on the agents' network
+    // with a temporary token, revoked when `session` drops (end of install)
+    let session = super::registry_session("tools", super::SandboxImage::Harness).await?;
+    let network = session.as_ref().map(|s| s.network());
+    let registry = session
+        .as_ref()
+        .and_then(|s| s.registries().npm.as_ref())
+        .map(|npm| npm.url.clone());
+    let registry = registry.as_deref();
+    let fail = |detail: &str| install_failed(bundle, detail, registry);
+    let mut names: Vec<String> = super::proxy_env().into_keys().collect();
+    let mut command = docker_command();
+    if let Some(session) = &session {
+        // Instead of the company proxy's values, which the agents' network
+        // can't reach
+        names.clear();
+        for (name, value) in session.install_env() {
+            names.push(name.clone());
+            command.env(name, value);
+        }
+    }
+    let mut child = command
+        .args(install_args(bundle, &names, network.as_deref()))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| install_failed(bundle, &format!("docker: {e}")))?;
+        .map_err(|e| fail(&format!("docker: {e}")))?;
     let last = std::sync::Arc::new(Mutex::new(String::new()));
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let mask = |line: &str| match &session {
+        Some(session) => session.mask(line),
+        None => line.to_string(),
+    };
     let read = |stream: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>>| {
         let last = last.clone();
+        let mask = &mask;
         async move {
             let Some(stream) = stream else { return };
             let mut lines = BufReader::new(stream).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                let line = mask(&line);
                 output(&line);
                 if !line.trim().is_empty() {
                     *last.lock().unwrap_or_else(|e| e.into_inner()) = line;
@@ -443,14 +479,14 @@ async fn install(bundle: ToolBundle, output: &impl Fn(&str)) -> Result<(), Strin
         status
     })
     .await
-    .map_err(|_| install_failed(bundle, "it took too long"))?
-    .map_err(|e| install_failed(bundle, &e.to_string()))?;
+    .map_err(|_| fail("it took too long"))?
+    .map_err(|e| fail(&e.to_string()))?;
     if !status.success() {
         let detail = last.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        return Err(install_failed(bundle, detail.trim()));
+        return Err(fail(detail.trim()));
     }
     if !check_ready(&docker, bundle).await {
-        return Err(install_failed(bundle, "the install didn't finish"));
+        return Err(fail("the install didn't finish"));
     }
     remove_old_volumes(&docker, bundle).await;
     output(&format!("{} is ready.", bundle.display_name()));
@@ -545,7 +581,7 @@ mod tests {
 
     #[test]
     fn the_install_runs_hardened_with_the_volume_writable() {
-        let args = install_args(ToolBundle::ClaudeCode, &["HTTPS_PROXY".to_string()]);
+        let args = install_args(ToolBundle::ClaudeCode, &["HTTPS_PROXY".to_string()], None);
         let joined = args.join(" ");
         assert!(joined.contains("--user=1000:1000 --read-only"), "{joined}");
         assert!(joined.contains("--cap-drop=ALL"));
@@ -577,8 +613,30 @@ mod tests {
 
     #[test]
     fn a_failed_install_says_to_try_again() {
-        let message = install_failed(ToolBundle::ClaudeCode, "ENOTFOUND");
+        let message = install_failed(ToolBundle::ClaudeCode, "ENOTFOUND", None);
         assert!(message.starts_with("Couldn't get Claude Code (ENOTFOUND)"));
         assert!(message.contains("try again"));
+        assert!(message.contains("registry.npmjs.org"));
+    }
+
+    #[test]
+    fn install_uses_the_registry_when_set() {
+        let names = ["HTTP_PROXY".to_string(), "NPM_CONFIG_REGISTRY".to_string()];
+        let joined = install_args(ToolBundle::ClaudeCode, &names, Some("nandi-agents")).join(" ");
+        assert!(joined.contains("--network=nandi-agents"), "{joined}");
+        assert!(!joined.contains("--network=bridge"), "{joined}");
+        assert!(joined.contains("-e HTTP_PROXY"));
+        assert!(joined.contains("-e NPM_CONFIG_REGISTRY"));
+        // Names only: the temporary token is never on the command line
+        assert!(!joined.contains("HTTP_PROXY="), "{joined}");
+        assert!(!joined.contains("nandi.internal"), "{joined}");
+
+        let named = install_failed(
+            ToolBundle::ClaudeCode,
+            "E401",
+            Some("https://art.example.com/api/npm/npm/"),
+        );
+        assert!(named.contains("art.example.com"), "{named}");
+        assert!(!named.contains("registry.npmjs.org"), "{named}");
     }
 }

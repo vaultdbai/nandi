@@ -603,6 +603,29 @@ fn pull_line(id: Option<&str>, status: Option<&str>) -> Option<String> {
     })
 }
 
+/// The company's pip and npm registries for a build or install, when they
+/// are set: a temporary proxy token (revoked when the returned session is
+/// dropped) and the agents' network ready, so the build reaches the
+/// registries only through Nandi's proxy. `None` when none is set: build
+/// as before. `image` is the sandbox image that runs the relay.
+pub(crate) async fn registry_session(
+    purpose: &str,
+    image: SandboxImage,
+) -> Result<Option<crate::services::egress::build_registries::BuildRegistries>, String> {
+    use crate::services::egress::relay::{self, RelayImage};
+    let Some(session) = crate::services::egress::build_registries::start(purpose)? else {
+        return Ok(None);
+    };
+    ensure(image).await?;
+    relay::ensure_ready(match image {
+        SandboxImage::Harness => RelayImage::Harness,
+        SandboxImage::Runtime => RelayImage::Runtime,
+        SandboxImage::Connectors => RelayImage::Connectors,
+    })
+    .await?;
+    Ok(Some(session))
+}
+
 /// Proxy settings downloads (apt, npm, pip) need behind a company proxy,
 /// from this process's environment
 pub(crate) fn proxy_env() -> HashMap<String, String> {

@@ -1,6 +1,7 @@
 //! Egress commands: proxy status, AWS credentials and package registries.
 
 use crate::services::domain::settings::PackageRegistries;
+use crate::services::egress::registry_settings::{RegistryKind, RegistryTest};
 use crate::services::egress::{self, registry_settings, EgressStatus};
 
 super::commands! {
@@ -19,4 +20,7 @@ super::commands! {
 
     /// Saves the package registries, after checking each named Lock box entry can serve its registry
     fn set_package_registries(state, registries: PackageRegistries) -> () => registry_settings::save_settings(&state, registries).await;
+
+    /// Tests one registry: Docker with the person's own sign-in, pip and npm through the egress proxy with the Lock box entry
+    fn test_registry(state, kind: RegistryKind) -> RegistryTest => registry_settings::test_registry(&state, kind).await;
 }

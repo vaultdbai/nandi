@@ -29,6 +29,7 @@ mod aws_credentials;
 pub mod aws_helper;
 mod aws_proxy;
 mod aws_sigv4_proxy;
+pub mod build_registries;
 pub mod capabilities;
 pub mod credentials;
 pub mod door;
@@ -618,6 +619,9 @@ impl ProxyContext {
         let agent_id = llm_proxy::bearer_token(headers)
             .and_then(|token| self.tokens.agent_for(token))
             .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "missing or invalid proxy token"))?;
+        if build_registries::is_build_identity(&agent_id) {
+            return Err(error(StatusCode::FORBIDDEN, build_registries::REFUSED));
+        }
         match claimed {
             Some(claimed) if !claimed.is_empty() && claimed != agent_id => Err(error(
                 StatusCode::FORBIDDEN,
@@ -644,6 +648,9 @@ struct Server {
 }
 
 static SERVER: std::sync::OnceLock<Server> = std::sync::OnceLock::new();
+/// Reads the package registries set in Settings, kept even when the proxy
+/// can't bind, so a build can refuse to go around a registry that is set
+static REGISTRIES: std::sync::OnceLock<RegistriesFn> = std::sync::OnceLock::new();
 /// The bridge gateway addresses the proxy listens on besides loopback
 static GATEWAYS: std::sync::Mutex<Vec<std::net::IpAddr>> = std::sync::Mutex::new(Vec::new());
 
@@ -719,6 +726,10 @@ fn capabilities_of(
     store: &crate::services::repo_store::RepoStore,
     identity: &str,
 ) -> Result<Capabilities, String> {
+    // An image build or tool install on the registries (`build_registries`)
+    if let Some(capabilities) = build_registries::capabilities(identity) {
+        return Ok(capabilities);
+    }
     // A stdio connector's container (`connectors::mcp`)
     if let Some(id) = crate::services::connectors::connector_of_identity(identity) {
         return connector_capabilities(store, id);
@@ -764,6 +775,7 @@ pub fn start_server(state: &AppState) {
             Arc::new(move || store.read(|repo| repo.settings().package_registries().clone()))
         },
     };
+    let _ = REGISTRIES.set(context.registries.clone());
     let router = llm_proxy::router(llm_proxy::ProxyState::new(state))
         .merge(model_proxy::router(model_proxy::ModelProxyState::new(
             state.proxy_tokens().clone(),

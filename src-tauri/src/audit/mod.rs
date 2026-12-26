@@ -325,6 +325,12 @@ fn secret_patterns() -> &'static [(Regex, &'static str)] {
                 r#"(?i)\b(password|passwd|secret|token|api[_-]?key|access[_-]?key)(\s*[=:]\s*"?)[^\s"&,;]+"#,
                 "$1$2[redacted]",
             ),
+            // `scheme://user:password@host`: a proxy or registry URL's login
+            // (needs both parts and the `@`, so a plain URL is left alone)
+            (
+                r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@",
+                "$1[redacted]@",
+            ),
             (r"\bsk-[A-Za-z0-9_-]{16,}", REDACTED),
             (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", REDACTED),
             (r"\bgh[pousr]_[A-Za-z0-9]{20,}", REDACTED),
@@ -651,6 +657,22 @@ mod tests {
             r#"  "auth": "[redacted]","#
         );
         assert_eq!(redact_text("author: me"), "author: me");
+    }
+
+    #[test]
+    fn redacts_a_url_login_and_leaves_plain_urls_alone() {
+        assert_eq!(
+            redact_text("HTTP_PROXY=http://nandi:tok123@nandi-egress:11435"),
+            "HTTP_PROXY=http://[redacted]@nandi-egress:11435"
+        );
+        for plain in [
+            "https://example.com/a/b@c",
+            "http://localhost:8080/path",
+            "http://host:8080/x:y@z",
+            "mail me at a@b.com: now",
+        ] {
+            assert_eq!(redact_text(plain), plain);
+        }
     }
 
     #[test]

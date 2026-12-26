@@ -216,6 +216,9 @@ const DOCKERFILE: &str = r#"# Nandi's layer on top of your image. Written by Nan
 ARG BASE
 FROM ${BASE}
 USER root
+# Set only when the company's pip registry is (no credentials: the virtual host)
+ARG PIP_INDEX_URL
+ARG PIP_TRUSTED_HOST
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 COPY requirements.txt app.py image.yaml /opt/nandi/
@@ -503,7 +506,7 @@ impl DockerImages {
     }
 }
 
-fn docker_command() -> tokio::process::Command {
+pub(crate) fn docker_command() -> tokio::process::Command {
     let mut command = tokio::process::Command::new("docker");
     #[cfg(windows)]
     {
@@ -592,27 +595,49 @@ impl ImageService for DockerImages {
     ) -> Result<(), String> {
         self.line(&format!("Adding Nandi's layer to {}…", self.reference));
         let base_id = labels.get(BASE_ID_LABEL).cloned().unwrap_or_default();
-        let mut args = super::proxy_env();
+        // With the company's registries set, the build runs on the agents'
+        // network, whose only way out is Nandi's proxy, with a temporary
+        // token. It is in `HTTP_PROXY` only: Docker leaves its predefined
+        // proxy arguments (HTTP_PROXY, HTTPS_PROXY, NO_PROXY, ...) out of the
+        // image's history and metadata, and the Dockerfile never redeclares
+        // them. The token is revoked when `registries` drops, at the end of
+        // this function. apt and other open-internet steps are refused on
+        // that network; the layer's apt step already carries on without.
+        let registries = super::registry_session("layer", super::SandboxImage::Runtime).await?;
+        let mut args = match &registries {
+            Some(session) => session.build_args(),
+            None => super::proxy_env(),
+        };
         args.insert("BASE".to_string(), base_id);
-        let options = BuildImageOptionsBuilder::default()
+        let mut options = BuildImageOptionsBuilder::default()
             .dockerfile("Dockerfile")
             .t(tag)
             .rm(true)
             .forcerm(true)
             .labels(&labels)
-            .buildargs(&args)
-            .build();
+            .buildargs(&args);
+        let network = registries.as_ref().map(|session| session.network());
+        if let Some(network) = &network {
+            options = options.networkmode(network);
+        }
+        let options = options.build();
         let mut stream =
             self.docker
                 .build_image(options, None, Some(bollard::body_full(context.into())));
         let mut last = String::new();
         while let Some(item) = stream.next().await {
-            let info = item.map_err(|e| format!("{last} {e}").trim().to_string())?;
+            let mask = |text: &str| match &registries {
+                Some(session) => session.mask(text),
+                None => text.to_string(),
+            };
+            let info = item.map_err(|e| mask(&format!("{last} {e}").trim().to_string()))?;
             if let Some(detail) = info.error_detail {
                 let message = detail.message.unwrap_or_default();
-                return Err(format!("{last} {message}").trim().to_string());
+                return Err(mask(&format!("{last} {message}").trim().to_string()));
             }
             if let Some(text) = info.stream.as_deref().or(info.status.as_deref()) {
+                let text = mask(text);
+                let text = text.as_str();
                 self.line(text);
                 if let Some(line) = text.lines().rev().find(|l| !l.trim().is_empty()) {
                     last = line.trim().to_string();

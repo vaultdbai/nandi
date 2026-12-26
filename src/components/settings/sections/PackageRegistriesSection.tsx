@@ -9,11 +9,17 @@ import { useLockBox } from '@/hooks/useLockBox'
 import {
   usePackageRegistries,
   useSavePackageRegistries,
+  useTestRegistry,
 } from '@/hooks/usePackageRegistries'
-import type { PackageRegistries } from '@/lib/bindings'
+import type {
+  PackageRegistries,
+  RegistryKind,
+  RegistryTest,
+} from '@/lib/bindings'
 import { openSettings } from '@/lib/settings-nav'
 import { SettingsGroup, SettingsSectionFrame } from '../SettingsFrame'
 import {
+  canTest,
   changed,
   draftFrom,
   entryChoices,
@@ -55,6 +61,27 @@ function RegistriesForm({ saved }: { saved: PackageRegistries }) {
   const set = (patch: Partial<RegistriesDraft>) =>
     setDraft(current => ({ ...current, ...patch }))
 
+  const test = useTestRegistry()
+  const [results, setResults] = useState<
+    Partial<Record<RegistryKind, RegistryTest>>
+  >({})
+  const runTest = (kind: RegistryKind) =>
+    test.mutate(kind, {
+      onSuccess: result =>
+        setResults(current => ({ ...current, [kind]: result })),
+      onError: e =>
+        setResults(current => ({
+          ...current,
+          [kind]: { ok: false, message: e.message },
+        })),
+    })
+  const tester = (kind: RegistryKind) => ({
+    canTest: canTest(kind, draft, saved),
+    testing: test.isPending && test.variables === kind,
+    result: results[kind] ?? null,
+    onTest: () => runTest(kind),
+  })
+
   const submit = () => {
     if (!ready) return
     save.mutate(ready, {
@@ -82,6 +109,7 @@ function RegistriesForm({ saved }: { saved: PackageRegistries }) {
             <span className="text-xs text-destructive">{t(found.docker)}</span>
           )}
         </label>
+        <TestRow {...tester('docker')} />
       </SettingsGroup>
 
       <UpstreamGroup
@@ -94,6 +122,7 @@ function RegistriesForm({ saved }: { saved: PackageRegistries }) {
         choices={choices}
         onUrl={pipUrl => set({ pipUrl })}
         onEntry={pipEntry => set({ pipEntry })}
+        {...tester('pip')}
       />
       <UpstreamGroup
         title={t('registries.npm.title')}
@@ -105,6 +134,7 @@ function RegistriesForm({ saved }: { saved: PackageRegistries }) {
         choices={choices}
         onUrl={npmUrl => set({ npmUrl })}
         onEntry={npmEntry => set({ npmEntry })}
+        {...tester('npm')}
       />
 
       <p className="text-xs text-muted-foreground">
@@ -144,6 +174,10 @@ function UpstreamGroup({
   choices,
   onUrl,
   onEntry,
+  canTest,
+  testing,
+  result,
+  onTest,
 }: {
   title: string
   urlLabel: string
@@ -154,7 +188,7 @@ function UpstreamGroup({
   choices: { name: string; forRegistries: boolean }[]
   onUrl: (url: string) => void
   onEntry: (entry: string) => void
-}) {
+} & TestRowProps) {
   const { t } = useTranslation()
   const listed = choices.some(choice => choice.name === entry)
   return (
@@ -192,6 +226,55 @@ function UpstreamGroup({
         </label>
       </div>
       {problem && <p className="text-xs text-destructive">{t(problem)}</p>}
+      <TestRow
+        canTest={canTest}
+        testing={testing}
+        result={result}
+        onTest={onTest}
+      />
     </SettingsGroup>
+  )
+}
+
+interface TestRowProps {
+  canTest: boolean
+  testing: boolean
+  result: RegistryTest | null
+  onTest: () => void
+}
+
+/** The Test button and what the last test said */
+function TestRow({ canTest, testing, result, onTest }: TestRowProps) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!canTest || testing}
+          onClick={onTest}
+        >
+          {testing ? t('registries.testing') : t('registries.test')}
+        </Button>
+        {!canTest && (
+          <span className="text-xs text-muted-foreground">
+            {t('registries.testNeedsSave')}
+          </span>
+        )}
+      </div>
+      {result && (
+        <p
+          role="status"
+          className={
+            result.ok
+              ? 'text-xs text-muted-foreground'
+              : 'text-xs text-destructive'
+          }
+        >
+          {result.message}
+        </p>
+      )}
+    </div>
   )
 }

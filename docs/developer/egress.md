@@ -193,6 +193,12 @@ Settings › Package registries (`package_registries:` in settings.yaml) names t
 - An entry must list "Package registries" (`nandi:registries`) among its agents and be Open or Locked: a download has no run to ask in. Settings checks this on save (`lock_box::check_registry_entry`).
 - Docker uses the person's own `docker login` on the host.
 
+### Build tokens
+
+A build or tool install gets a temporary proxy token (`build:<purpose>:<id>`, revoked when it ends). It reaches only the pip and npm virtual hosts: every other route (`/llm`, model passthrough, `/aws/*` and SigV4, `/fetch`, CONNECT) answers 403 for it. If a registry is set and the proxy isn't running, builds fail instead of using the public registries. Output of a build or install hides the token.
+
+The token is in the `HTTP_PROXY` build argument. bollard sends build arguments in the request's query string, so a Docker daemon with debug logging may log the short-lived token. It is dead once the build ends.
+
 ## Testing
 
 Handlers take injectable dependencies (capability loader, AWS executor, STS issuer), so `cargo test` covers authentication, allow/deny decisions, STS caching and expiry, redaction, and a real `CONNECT` tunnel through the server, all without AWS or Docker.
