@@ -19,6 +19,10 @@ panic = "abort"       # No panic unwinding code
 strip = true          # Remove debug symbols
 ```
 
+### Dev Build Debug Info
+
+`[profile.dev]` sets `debug = "line-tables-only"` in `src-tauri/Cargo.toml`. With full debug info, `libnandi_lib.rlib` grew to 4.34 GB, over the 4 GiB that the Windows `link.exe` can read, and the dev build failed to link. Backtraces and line numbers still work. A debugger can't show local variables. For full debug info on your machine, set `CARGO_PROFILE_DEV_DEBUG=full`.
+
 ### Tauri Build
 
 **File**: `src-tauri/tauri.conf.json`
