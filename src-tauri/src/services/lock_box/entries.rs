@@ -547,6 +547,7 @@ pub async fn add_entry(state: &AppState, new: NewEntry) -> Result<String, String
         return Err("Type the username".to_string());
     }
     basic_username(&fields.rules, username.as_deref().map(String::as_str))?;
+    basic_password(&fields.rules, Some(value.as_str()))?;
     let notes = clean_notes(new.kind, new.notes.as_deref())?;
     if let Some(name) = &fields.name {
         if name_taken(state, name, None).await? {
@@ -576,6 +577,15 @@ pub async fn add_entry(state: &AppState, new: NewEntry) -> Result<String, String
 fn basic_username(rules: &KeyRules, username: Option<&str>) -> Result<(), String> {
     if rules.auth == KeyAuth::Basic && username.is_some_and(|u| u.contains(':')) {
         return Err("A username used for HTTP basic can't hold a colon".to_string());
+    }
+    Ok(())
+}
+
+/// HTTP basic's password is long enough to be hidden in a reply
+fn basic_password(rules: &KeyRules, password: Option<&str>) -> Result<(), String> {
+    let short = password.is_some_and(|p| p.chars().count() < rules::MIN_BASIC_PASSWORD_CHARS);
+    if rules.auth == KeyAuth::Basic && short {
+        return Err(rules::basic_password_problem());
     }
     Ok(())
 }
@@ -625,6 +635,7 @@ pub async fn update_entry(state: &AppState, change: EntryChange) -> Result<(), S
         return Err("Type the username".to_string());
     }
     basic_username(&fields.rules, username.as_deref().map(String::as_str))?;
+    basic_password(&fields.rules, value.as_deref().map(String::as_str))?;
     // `None` leaves the notes as they are; a blank removes them
     let notes = match (kind, change.notes.as_deref()) {
         (EntryKind::Note, _) | (_, None) => None,

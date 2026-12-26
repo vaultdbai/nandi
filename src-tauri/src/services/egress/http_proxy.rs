@@ -920,6 +920,68 @@ mod tests {
         state.shutdown();
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn basic_credentials_are_masked_when_the_site_encodes_them() {
+        let state = lock_box::state_with_agent();
+        lock_box::open_the_box(&state).await;
+        let password = "p\"w/ord:9&x y";
+        let mut new = lock_box::basic_login(
+            "internal",
+            "api.github.com",
+            crate::services::domain::lock_box::LockLevel::Open,
+        );
+        new.value = password.to_string();
+        crate::services::lock_box::entries::add_entry(&state, new)
+            .await
+            .unwrap();
+        // A site that echoes them JSON-escaped and percent-encoded
+        let upstream = Router::new().route(
+            "/leak",
+            any(move || async move {
+                let json = serde_json::to_string(password).unwrap();
+                format!(
+                    "{{\"v\":{json},\"slash\":\"p\\\"w\\/ord\",\"url\":\"https://x.example/?p=p%22w%2Ford%3A9%26x%20y&q=ada%3Ap%22w%2Ford%3A9%26x%20y&r=p%22w%2ford%3a9%26x+y\"}}"
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, upstream).await });
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue(lock_box::AGENT);
+        let app = router(super::super::tests::context_with_keys(
+            tokens,
+            allow_hosts(&[&format!("127.0.0.1:{port}")]),
+            Arc::new(AsIfGitHub(state.clone())),
+        ));
+        let response = app
+            .oneshot(post_fetch(
+                Some(&token),
+                serde_json::json!({ "url": format!("http://127.0.0.1:{port}/leak"), "key": "internal" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let json = json_body(response).await;
+        let body = json["body"].as_str().unwrap().to_string();
+        for leaked in [
+            password,
+            "p\\\"w/ord",
+            "p\\\"w\\/ord",
+            "p%22w%2Ford",
+            "p%22w%2ford",
+            "p%22w%2Ford%3A9%26x%20y",
+            "ada%3Ap%22",
+            "9%26x+y",
+        ] {
+            assert!(!body.contains(leaked), "{leaked} in {body}");
+        }
+        assert!(body.contains("[key hidden]"), "{body}");
+        state.shutdown();
+    }
+
     /// Every text cell of every table of `state.db`
     async fn database_text(state: &crate::services::AppState) -> String {
         state

@@ -1655,3 +1655,81 @@ async fn widening_a_login_to_basic_needs_the_box_unlocked() {
     assert_eq!(refused.unwrap_err(), vault::LOCKED);
     state.shutdown();
 }
+
+#[tokio::test]
+async fn basic_needs_a_password_of_eight_characters_or_more() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let mut short = basic_login("internal", "api.github.com", LockLevel::Open);
+    short.value = "1234567".into();
+    let refused = add_entry(&state, short).await.unwrap_err();
+    assert!(refused.contains("at least 8"), "{refused}");
+    assert!(entries::list(&state).await.unwrap().is_empty());
+
+    add_basic_login(&state, "internal", "api.github.com", LockLevel::Open).await;
+    let id = id_of(&state, "internal").await;
+    let mut change = change_for_login(&id);
+    change.name = Some("internal".into());
+    change.url = Some("https://api.github.com".into());
+    change.value = Some("short".into());
+    change.rules = KeyRules {
+        agents: vec![AGENT.into()],
+        lock: LockLevel::Open,
+        auth: KeyAuth::Basic,
+        ..KeyRules::plain(EntryKind::Login)
+    };
+    let refused = update_entry(&state, change).await.unwrap_err();
+    assert!(refused.contains("at least 8"), "{refused}");
+    // The saved password is untouched
+    let released = release(&state, AGENT, "internal", &url("https://api.github.com/"))
+        .await
+        .unwrap();
+    assert_eq!(released.secrets[0], BASIC_PASSWORD);
+
+    // A short password set before basic was turned on is never released
+    let box_key = state.lock_box().box_key().unwrap();
+    let sealed = vault::seal(&box_key, "login.short", SealedKind::Password, "short").unwrap();
+    state
+        .secrets()
+        .set(&keychain_entry("login.short"), &sealed)
+        .unwrap();
+    let mut row = migrated_row(
+        "login.short",
+        Some("shortpw"),
+        SealedKind::Password,
+        KeyRules {
+            kind: EntryKind::Login,
+            header: None,
+            auth: KeyAuth::Basic,
+            ..rules(&["api.github.com"], LockLevel::Open)
+        },
+    );
+    row.username = Some(vault::seal(&box_key, "login.short", SealedKind::Username, "ada").unwrap());
+    state
+        .db()
+        .call(move |conn| store::insert(conn, &row))
+        .await
+        .unwrap();
+    let refused = release(&state, AGENT, "shortpw", &url("https://api.github.com/"))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("at least 8"), "{refused}");
+    assert!(!refused.contains("short\""));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn switching_basic_back_to_header_needs_the_unlocked_box() {
+    let state = state_with_agent();
+    add_basic_login(&state, "internal", "api.github.com", LockLevel::Open).await;
+    let id = id_of(&state, "internal").await;
+    vault::lock(&state);
+    let mut off = change_for_login(&id);
+    off.name = Some("internal".into());
+    let refused = update_entry(&state, off).await;
+    assert_eq!(refused.unwrap_err(), vault::LOCKED);
+    // Nothing changed: it is still a basic login
+    let kept = entries::list(&state).await.unwrap().remove(0);
+    assert_eq!(kept.rules.auth, KeyAuth::Basic);
+    state.shutdown();
+}
