@@ -8,9 +8,12 @@
 //!
 //! The plan, in order:
 //! 1. The command resolves on `PATH` to an `.exe`: start it directly.
-//! 2. It resolves to a `.cmd`/`.bat` shim that launches a script or an
-//!    `.exe` (npm's shims): start that target directly, `node <script>` for
-//!    a script. No shell sees the arguments.
+//! 2. It resolves to a `.cmd`/`.bat` shim whose launching line is exactly
+//!    `"<program>" %*` or `"<node>" "<script.js>" %*` (npm's shims): start
+//!    that program, or `node <script>`, directly. No shell sees the
+//!    arguments. A shim that adds arguments of its own (`powershell -File`,
+//!    `python script.py`) is never seen through: dropping them would hand
+//!    the connector's arguments to an interpreter.
 //! 3. A batch file we can't see through: refuse any argument with a
 //!    character `cmd.exe` acts on, then let the standard library start it
 //!    (it quotes arguments for batch files itself).
@@ -29,6 +32,37 @@ const PATH_EXTENSIONS: &[&str] = &["exe", "cmd", "bat"];
 /// once expanded, plus line breaks that end its command
 const CMD_META: &[char] = &['&', '|', '<', '>', '^', '%', '!', '"', '\r', '\n', '\0'];
 
+/// Programs a shim is never resolved to on its own: given the connector's
+/// arguments directly, their first argument can be code (`-c`, `-e`,
+/// `-Command`, a script)
+const INTERPRETERS: &[&str] = &[
+    "powershell",
+    "pwsh",
+    "cscript",
+    "wscript",
+    "mshta",
+    "python",
+    "python3",
+    "pythonw",
+    "py",
+    "pyw",
+    "rundll32",
+    "regsvr32",
+    "cmd",
+    "bash",
+    "sh",
+    "wsl",
+    "node",
+    "deno",
+    "bun",
+    "ruby",
+    "perl",
+    "php",
+    "java",
+    "javaw",
+    "msiexec",
+];
+
 /// A program and its argv, started without a shell
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Launch {
@@ -42,42 +76,28 @@ pub(crate) fn plan(
     args: &[String],
     path_var: Option<&OsStr>,
 ) -> Result<Launch, String> {
+    let launch = |program: PathBuf, args: Vec<String>| Launch { program, args };
     let Some(resolved) = resolve(command, path_var) else {
         if is_batch(Path::new(command)) {
             refuse_cmd_meta(command, args)?;
         }
-        return Ok(Launch {
-            program: PathBuf::from(command),
-            args: args.to_vec(),
-        });
+        return Ok(launch(PathBuf::from(command), args.to_vec()));
     };
     if !is_batch(&resolved) {
-        return Ok(Launch {
-            program: resolved,
-            args: args.to_vec(),
-        });
+        return Ok(launch(resolved, args.to_vec()));
     }
-    let target = shim_target(&resolved);
-    if is_batch(&target) {
-        refuse_cmd_meta(command, args)?;
-        return Ok(Launch {
-            program: target,
-            args: args.to_vec(),
-        });
+    match see_through(&resolved) {
+        Some(Step::Program(program)) => Ok(launch(program, args.to_vec())),
+        Some(Step::Node { dir, script }) => {
+            let mut argv = vec![script.display().to_string()];
+            argv.extend(args.iter().cloned());
+            Ok(launch(node_for(&dir, path_var), argv))
+        }
+        None => {
+            refuse_cmd_meta(command, args)?;
+            Ok(launch(resolved, args.to_vec()))
+        }
     }
-    if is_script(&target) {
-        let node = node_for(&resolved, path_var);
-        let mut argv = vec![target.display().to_string()];
-        argv.extend(args.iter().cloned());
-        return Ok(Launch {
-            program: node,
-            args: argv,
-        });
-    }
-    Ok(Launch {
-        program: target,
-        args: args.to_vec(),
-    })
 }
 
 /// `Err` naming the first argument `cmd.exe` would act on
@@ -140,67 +160,206 @@ fn is_script(path: &Path) -> bool {
     has_extension_in(path, &["js", "cjs", "mjs"])
 }
 
-/// What a shim finally launches, following shims that call shims. A shim
-/// we can't see through is returned as it is
-fn shim_target(path: &Path) -> PathBuf {
-    let mut current = path.to_path_buf();
-    for _ in 0..SHIM_HOPS {
-        match shim_step(&current) {
-            Some(next) => current = next,
-            None => break,
-        }
-    }
-    current
+/// An interpreter or shell, by file stem (`python3.exe` is `python3`)
+fn is_interpreter(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(OsStr::to_str)
+        .is_some_and(|stem| INTERPRETERS.iter().any(|i| stem.eq_ignore_ascii_case(i)))
 }
 
-/// The last script, `.exe` or shim a batch file names in quotes, relative
-/// to its own folder (`%~dp0`, `%dp0%`) or absolute, that exists. npm's
-/// shims launch their script last (`"%NODE_EXE%" "%NPX_CLI_JS%" %*`, or
-/// `"%_prog%" "%dp0%\node_modules\...\cli.js" %*`); earlier ones are
-/// helpers such as `npm-prefix.js`
-fn shim_step(path: &Path) -> Option<PathBuf> {
+/// What a shim hands its arguments to, unchanged
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    /// `"<program>" %*`: an `.exe` (never an interpreter) or another shim
+    Program(PathBuf),
+    /// `"<node>" "<script>" %*`, from the shim in `dir`
+    Node { dir: PathBuf, script: PathBuf },
+}
+
+/// The program or Node script a shim finally launches, following shims
+/// that call shims. `None` for a shim we can't see through
+fn see_through(shim: &Path) -> Option<Step> {
+    let mut current = shim.to_path_buf();
+    for _ in 0..SHIM_HOPS {
+        match shim_step(&current)? {
+            Step::Program(next) if is_batch(&next) => current = next,
+            step => return Some(step),
+        }
+    }
+    None
+}
+
+// TODO: harness/claude_sdk.rs `shim_target` reads npm shims for Claude
+// Code with its own looser rules; move it onto `see_through` when that
+// file is next touched.
+
+/// One shim's launch, if its launching line passes `%*` on unchanged to
+/// exactly one program, or to node and one script. Anything else (extra
+/// arguments, redirections, several `%*` lines) is `None`
+fn shim_step(path: &Path) -> Option<Step> {
     if !is_batch(path) {
         return None;
     }
     let dir = path.parent()?;
-    let script = std::fs::read_to_string(path).ok()?;
-    script
-        .split('"')
-        .filter_map(|quoted| {
-            // `SET "NAME=%~dp0\..."` names the file after `=`
-            let value = quoted.rsplit_once('=').map_or(quoted, |(_, value)| value);
-            let launched =
-                has_extension_in(Path::new(value), &["exe", "js", "cjs", "mjs", "cmd", "bat"]);
-            let name = Path::new(value)
-                .file_name()
-                .and_then(OsStr::to_str)
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
-            // Not the interpreter or the shell itself
-            if !launched || name == "node.exe" || name == "cmd.exe" {
+    let text = std::fs::read_to_string(path).ok()?;
+    let tokens = launch_tokens(&text)?;
+    let sets = set_values(&text);
+    let existing = |token: &str| {
+        values_of(token, &sets)
+            .into_iter()
+            .filter_map(|value| shim_path(dir, &value))
+            .find(|target| target.is_file())
+    };
+    match tokens.as_slice() {
+        [program] => {
+            let program = existing(program.as_str()).filter(|p| p != path)?;
+            let direct = has_extension_in(&program, &["exe"]) && !is_interpreter(&program);
+            (direct || is_batch(&program)).then_some(Step::Program(program))
+        }
+        [node, script] if is_node(node, &sets) => {
+            let script = existing(script.as_str()).filter(|s| is_script(s))?;
+            Some(Step::Node {
+                dir: dir.to_path_buf(),
+                script,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The tokens before `%*` on the shim's one launching line, after its last
+/// unquoted `&` or `|` (cmd-shim's `... & "%_prog%" "<script>" %*`).
+/// `None` when no line or several pass `%*`, or anything follows it
+fn launch_tokens(text: &str) -> Option<Vec<String>> {
+    let mut launching = text.lines().filter(|line| line.contains("%*"));
+    let line = launching.next()?;
+    if launching.next().is_some() {
+        return None;
+    }
+    let (before, after) = line.split_once("%*")?;
+    if !after.trim().is_empty() {
+        return None;
+    }
+    let mut start = 0;
+    let mut quoted = false;
+    for (i, c) in before.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '&' | '|' if !quoted => start = i + 1,
+            _ => {}
+        }
+    }
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    quoted = false;
+    for c in before[start..].chars() {
+        match c {
+            '"' => quoted = !quoted,
+            c if c.is_whitespace() && !quoted => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            // Characters cmd acts on outside quotes: not a plain launch
+            '<' | '>' | '^' | '(' | ')' if !quoted => return None,
+            c => current.push(c),
+        }
+    }
+    if quoted {
+        return None;
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    if let Some(rest) = tokens
+        .first()
+        .and_then(|first| first.strip_prefix('@'))
+        .map(str::to_string)
+    {
+        tokens[0] = rest;
+    }
+    if tokens
+        .first()
+        .is_some_and(|t| t.eq_ignore_ascii_case("call"))
+    {
+        tokens.remove(0);
+    }
+    Some(tokens)
+}
+
+/// `SET NAME=value` and `SET "NAME=value"` lines, names lowercased
+fn set_values(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim_start().trim_start_matches('@').trim_start();
+            let keyword = line.get(..4)?;
+            if !keyword.eq_ignore_ascii_case("set ") {
                 return None;
             }
-            match value
-                .strip_prefix("%dp0%")
-                .or_else(|| value.strip_prefix("%~dp0"))
-            {
-                Some(rest) => Some(
-                    rest.split(['\\', '/'])
-                        .filter(|part| !part.is_empty())
-                        .fold(dir.to_path_buf(), |path, part| path.join(part)),
-                ),
-                None => Some(PathBuf::from(value)).filter(|target| target.is_absolute()),
-            }
+            let rest = line[4..].trim();
+            let rest = rest
+                .strip_prefix('"')
+                .and_then(|r| r.strip_suffix('"'))
+                .unwrap_or(rest);
+            let (name, value) = rest.split_once('=')?;
+            Some((name.trim().to_ascii_lowercase(), value.to_string()))
         })
-        .filter(|target| target.is_file() && target != path)
-        .next_back()
+        .collect()
+}
+
+/// A token's possible values: every value set for `%NAME%`, else itself
+fn values_of(token: &str, sets: &[(String, String)]) -> Vec<String> {
+    let name = token
+        .strip_prefix('%')
+        .and_then(|t| t.strip_suffix('%'))
+        .filter(|name| !name.is_empty() && !name.contains('%'));
+    match name {
+        Some(name) => sets
+            .iter()
+            .filter(|(set, _)| set.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.clone())
+            .collect(),
+        None => vec![token.to_string()],
+    }
+}
+
+/// Whether `token` names node (`node`, `...\node.exe`, or a variable set
+/// to one)
+fn is_node(token: &str, sets: &[(String, String)]) -> bool {
+    let values = values_of(token, sets);
+    !values.is_empty()
+        && values.iter().all(|value| {
+            let name = value
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            name == "node" || name == "node.exe"
+        })
+}
+
+/// A path a shim names: relative to its folder (`%~dp0`, `%dp0%`) or
+/// absolute. `None` for anything still holding a variable
+fn shim_path(dir: &Path, value: &str) -> Option<PathBuf> {
+    let relative = value
+        .strip_prefix("%dp0%")
+        .or_else(|| value.strip_prefix("%~dp0"));
+    match relative {
+        Some(rest) if !rest.contains('%') => Some(
+            rest.split(['\\', '/'])
+                .filter(|part| !part.is_empty())
+                .fold(dir.to_path_buf(), |path, part| path.join(part)),
+        ),
+        Some(_) => None,
+        None if value.contains('%') => None,
+        None => Some(PathBuf::from(value)).filter(|target| target.is_absolute()),
+    }
 }
 
 /// The `node.exe` beside the shim (npm's own layout), else `node` on
 /// `PATH`, else the bare name for the spawn to report
-fn node_for(shim: &Path, path_var: Option<&OsStr>) -> PathBuf {
-    shim.parent()
-        .map(|dir| dir.join("node.exe"))
+fn node_for(shim_dir: &Path, path_var: Option<&OsStr>) -> PathBuf {
+    Some(shim_dir.join("node.exe"))
         .filter(|node| node.is_file())
         .or_else(|| resolve("node", path_var).filter(|node| has_extension_in(node, &["exe"])))
         .unwrap_or_else(|| PathBuf::from("node"))
@@ -240,11 +399,25 @@ mod tests {
         std::env::join_paths(dirs).unwrap()
     }
 
-    /// Node's own `npx.cmd`: helper script first, the launched one last
+    /// A shim `name.cmd` holding `body` in a fresh folder on `PATH`
+    fn shim(name: &str, body: &str) -> (tempfile::TempDir, PathBuf, OsString) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("{name}.cmd"));
+        std::fs::write(&path, body).unwrap();
+        let path_var = path_of(&[dir.path()]);
+        (dir, path, path_var)
+    }
+
+    /// Node's own `npx.cmd`: a helper script set first, the launched one
+    /// passed on the last line
     const NODE_NPX: &str = "@ECHO OFF\r\nSETLOCAL\r\n\
         SET \"NODE_EXE=%~dp0\\node.exe\"\r\n\
+        IF NOT EXIST \"%NODE_EXE%\" (\r\n  SET \"NODE_EXE=node\"\r\n)\r\n\
         SET \"NPM_PREFIX_JS=%~dp0\\node_modules\\npm\\bin\\npm-prefix.js\"\r\n\
         SET \"NPX_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npx-cli.js\"\r\n\
+        FOR /F \"delims=\" %%F IN ('CALL \"%NODE_EXE%\" \"%NPM_PREFIX_JS%\"') DO (\r\n\
+          SET \"NPM_PREFIX_NPX_CLI_JS=%%F\\node_modules\\npm\\bin\\npx-cli.js\"\r\n)\r\n\
+        IF EXIST \"%NPM_PREFIX_NPX_CLI_JS%\" (\r\n  SET \"NPX_CLI_JS=%NPM_PREFIX_NPX_CLI_JS%\"\r\n)\r\n\
         \"%NODE_EXE%\" \"%NPX_CLI_JS%\" %*\r\n";
 
     /// A global package's shim written by npm's cmd-shim
@@ -312,19 +485,66 @@ mod tests {
     }
 
     #[test]
-    fn an_opaque_batch_file_refuses_every_shell_metacharacter() {
-        let dir = tempfile::tempdir().unwrap();
-        let shim = dir.path().join("tool.cmd");
-        std::fs::write(&shim, "@echo off\r\nsomething-else %*\r\n").unwrap();
-        let path = path_of(&[dir.path()]);
+    fn an_exact_program_shim_resolves_to_the_program() {
+        let (dir, _, path) = shim("tool", "@ECHO OFF\r\n\"%~dp0\\real\\tool.exe\" %*\r\n");
+        let exe = dir.path().join("real").join("tool.exe");
+        touch(&exe);
+        let args = strings(&["& calc", "@scope/pkg@1.2.3"]);
+        let launch = plan("tool", &args, Some(&path)).unwrap();
+        assert_eq!(launch, Launch { program: exe, args });
+    }
 
+    #[test]
+    fn a_powershell_shim_never_drops_its_own_arguments() {
+        let (dir, shim_path, path) = shim(
+            "tool",
+            "@ECHO OFF\r\n\"%~dp0\\powershell.exe\" -NoProfile -File \"%~dp0\\x.ps1\" %*\r\n",
+        );
+        touch(&dir.path().join("powershell.exe"));
+        touch(&dir.path().join("x.ps1"));
+        // Never `powershell.exe & calc`: the shim stays opaque
+        assert!(plan("tool", &strings(&["& calc"]), Some(&path)).is_err());
+        let launch = plan("tool", &strings(&["ok"]), Some(&path)).unwrap();
+        assert_eq!(launch.program, shim_path);
+        assert_eq!(launch.args, strings(&["ok"]));
+    }
+
+    #[test]
+    fn a_python_shim_never_drops_its_own_arguments() {
+        let (dir, shim_path, path) = shim("tool", "@\"%~dp0\\python.exe\" \"%~dp0\\t.py\" %*\r\n");
+        touch(&dir.path().join("python.exe"));
+        touch(&dir.path().join("t.py"));
+        assert!(plan("tool", &strings(&["-c", "%PATH%"]), Some(&path)).is_err());
+        let launch = plan("tool", &strings(&["-c", "print(1)"]), Some(&path)).unwrap();
+        // Still the shim, so python gets its script first: never `python -c`
+        assert_eq!(launch.program, shim_path);
+    }
+
+    #[test]
+    fn a_shim_launching_an_interpreter_alone_is_not_seen_through() {
+        for interpreter in ["python.exe", "pwsh.exe", "node.exe", "cmd.exe", "wsl.exe"] {
+            let body = format!("@\"%~dp0\\{interpreter}\" %*\r\n");
+            let (dir, shim_path, path) = shim("tool", &body);
+            touch(&dir.path().join(interpreter));
+            assert!(
+                plan("tool", &strings(&["& calc"]), Some(&path)).is_err(),
+                "{interpreter}"
+            );
+            let launch = plan("tool", &strings(&["-e"]), Some(&path)).unwrap();
+            assert_eq!(launch.program, shim_path, "{interpreter}");
+        }
+    }
+
+    #[test]
+    fn an_opaque_batch_file_refuses_every_shell_metacharacter() {
+        let (_dir, shim_path, path) = shim("tool", "@echo off\r\nsomething-else %*\r\n");
         for evil in EVIL {
             let error = plan("tool", &strings(&["ok", evil]), Some(&path)).unwrap_err();
             assert!(error.contains("batch file"), "{evil}: {error}");
         }
         // Ordinary arguments, a path with spaces among them, still start it
         let launch = plan("tool", &strings(NORMAL), Some(&path)).unwrap();
-        assert_eq!(launch.program, shim);
+        assert_eq!(launch.program, shim_path);
         assert_eq!(launch.args, strings(NORMAL));
     }
 
@@ -366,11 +586,11 @@ mod tests {
     }
 
     #[test]
-    fn a_shim_never_resolves_to_the_shell_itself() {
+    fn a_shim_wrapping_the_shell_is_opaque() {
         let dir = tempfile::tempdir().unwrap();
-        let shim = dir.path().join("wrap.cmd");
         let cmd_exe = dir.path().join("cmd.exe");
         touch(&cmd_exe);
+        let shim = dir.path().join("wrap.cmd");
         std::fs::write(
             &shim,
             format!("@\"{}\" /c something %*\r\n", cmd_exe.display()),
