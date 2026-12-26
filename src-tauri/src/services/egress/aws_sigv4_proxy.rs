@@ -2351,10 +2351,10 @@ fn rest_json_call(
             return Err(unsupported());
         }
         let params = form_pairs(request.query.unwrap_or_default());
-        let action = match request.method {
-            &Method::GET if no_query => "ListTagsForResource",
-            &Method::POST if no_query => "TagResource",
-            &Method::DELETE if params.iter().all(|(name, _)| name == "tagKeys") => "UntagResource",
+        let action = match *request.method {
+            Method::GET if no_query => "ListTagsForResource",
+            Method::POST if no_query => "TagResource",
+            Method::DELETE if params.iter().all(|(name, _)| name == "tagKeys") => "UntagResource",
             _ => return Err(unsupported()),
         };
         let arn = percent_decode(arn).ok_or("The resource ARN isn't valid")?;
@@ -4060,8 +4060,8 @@ aws:
                 r#"{"jobQueue":"etl-a","computeEnvironmentOrder":[{"order":1,"computeEnvironment":"ce-a"}],"schedulingPolicyArn":"arn:aws:batch:us-east-1:123456789012:scheduling-policy/p"}"#
             ),
             [
-                "arn:aws:batch:us-east-1:123456789012:job-queue/etl-a",
                 "arn:aws:batch:us-east-1:123456789012:compute-environment/ce-a",
+                "arn:aws:batch:us-east-1:123456789012:job-queue/etl-a",
                 "arn:aws:batch:us-east-1:123456789012:scheduling-policy/p",
             ]
         );
@@ -4441,8 +4441,8 @@ aws:
         assert!(call(&Method::POST, "/reports/big.bin", Some("uploads")).is_err());
         // The partition follows the region
         let china = ArnScope::new(None, "cn-north-1");
-        let get = s3_call(&Method::GET, "/r/k", None, &none, &china).unwrap();
-        assert_eq!(get.resources, ["arn:aws-cn:s3:::r/k"]);
+        let get = s3_call(&Method::GET, "/rpt/k", None, &none, &china).unwrap();
+        assert_eq!(get.resources, ["arn:aws-cn:s3:::rpt/k"]);
         for path in [
             "/reports/public/../secret",
             "/reports/public/%2e%2e/secret",
@@ -4467,5 +4467,32 @@ aws:
             "AWS4-HMAC-SHA256 Credential=k/20261226/us-east-1/ec2/other, SignedHeaders=host, Signature=00"
         )
         .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_build_token_is_refused_with_403() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let tokens = ProxyTokens::default();
+        let guard = tokens.issue_temporary("build:layer:x");
+        let (ask, _person) = person();
+        let app = gated(
+            tokens,
+            port,
+            Arc::default(),
+            (capabilities(), ask, Duration::from_secs(10)),
+        );
+
+        let (status, body) = send(
+            &app,
+            ec2(guard.token(), "Action=DescribeInstances&Version=2016-11-15"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("AccessDenied"), "{body}");
+        assert!(
+            body.contains(super::super::build_registries::REFUSED),
+            "{body}"
+        );
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
     }
 }
