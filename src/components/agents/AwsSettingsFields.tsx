@@ -47,8 +47,8 @@ export function AwsSettingsFields({
   const signIn = (profiles.data ?? []).find(profile =>
     value.awsProfile ? profile.name === value.awsProfile : profile.isDefault
   )
+  // Both modes: the backend asks for a role whenever the sign-in is temporary
   const needsRole =
-    keys &&
     value.awsRole.trim() === '' &&
     signIn !== undefined &&
     givesTemporaryKeys(signIn.kind)
@@ -59,7 +59,7 @@ export function AwsSettingsFields({
 
   return (
     <div className="flex flex-col gap-4">
-      <AwsSignInBanner />
+      <AwsSignInBanner profile={value.awsProfile} />
 
       <div className="space-y-1.5">
         <Label id="agent-aws-mode-label">

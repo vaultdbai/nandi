@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { act, render, screen } from '@/test/test-utils'
 import { emitMockEvent } from '@/test/mock-events'
 import { commands } from '@/lib/tauri-bindings'
-import type { AwsProfile } from '@/lib/bindings'
+import type { AwsProfile, CredentialStatus } from '@/lib/bindings'
 import { openSettings } from '@/lib/settings-nav'
 import { toDefinitionInput, type EditorDraft } from '@/hooks/useAgentEditor'
 import { AwsSettingsFields, type AwsSettings } from './AwsSettingsFields'
@@ -27,6 +27,19 @@ const profile = (name: string, kind: AwsProfile['kind']): AwsProfile => ({
   sourceProfile: null,
   hasStaticKeys: false,
   isDefault: false,
+})
+
+const status = (expired: boolean): CredentialStatus => ({
+  source: 'sso',
+  valid: !expired,
+  profile: 'work',
+  region: null,
+  accountId: null,
+  arn: null,
+  expiresAt: null,
+  expired,
+  error: null,
+  checkedAt: 0,
 })
 
 const initial: AwsSettings = {
@@ -87,6 +100,10 @@ describe('AwsSettingsFields', () => {
         status: 'ok',
         data: [{ ...profile('work', 'sso'), isDefault: true }],
       }),
+      checkAwsCredentials: vi.fn().mockResolvedValue({
+        status: 'ok',
+        data: status(false),
+      }),
     })
   })
 
@@ -144,21 +161,48 @@ describe('AwsSettingsFields', () => {
     expect(screen.getByText(/Use region names like/)).toBeInTheDocument()
   })
 
-  it('asks for a role when a temporary sign-in has none', async () => {
-    render(<Host start={{ ...initial, awsMode: 'keys' }} />)
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Pick a role agents can assume'
-    )
+  it.each(['proxy', 'keys'] as const)(
+    'asks for a role in %s mode when a temporary sign-in has none',
+    async awsMode => {
+      render(<Host start={{ ...initial, awsMode }} />)
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Pick a role agents can assume'
+      )
+    }
+  )
+
+  it('stops asking once a role is typed', async () => {
+    render(<Host />)
+    await screen.findByRole('status')
     await userEvent.type(screen.getByLabelText('Role to assume'), ROLE)
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 })
 
 describe('AwsSignInBanner', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    Object.assign(commands, {
+      checkAwsCredentials: vi.fn().mockResolvedValue({
+        status: 'ok',
+        data: status(false),
+      }),
+    })
+  })
+
+  it('shows an expiry that happened before it mounted', async () => {
+    Object.assign(commands, {
+      checkAwsCredentials: vi.fn().mockResolvedValue({
+        status: 'ok',
+        data: status(true),
+      }),
+    })
+    render(<AwsSignInBanner profile="work" />)
+    expect(await screen.findByTestId('aws-signin-expired')).toBeInTheDocument()
+  })
 
   it('appears when the sign-in expires and links to Cloud credentials', async () => {
-    render(<AwsSignInBanner />)
+    render(<AwsSignInBanner profile="work" />)
     expect(screen.queryByTestId('aws-signin-expired')).not.toBeInTheDocument()
     act(() =>
       emitMockEvent('aws://credentials_expired', {

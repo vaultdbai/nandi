@@ -1583,6 +1583,36 @@ mod tests {
     }
 
     #[test]
+    fn saving_without_aws_settings_keeps_the_grants_and_drops_an_empty_section() {
+        let existing = "---
+name: Ops
+aws:
+  services:
+    - service: s3
+      actions: [GetObject]
+---
+
+Body
+";
+        let agent = definition_agent(&id("ops"), Some(existing), &input("Ops")).unwrap();
+        let aws = agent.capabilities().aws().unwrap();
+        assert_eq!(aws.services.len(), 1);
+        assert_eq!(aws.services[0].actions, ["GetObject"]);
+
+        let empty = "---
+name: Ops
+aws:
+  services: []
+---
+
+Body
+";
+        let agent = definition_agent(&id("ops"), Some(empty), &input("Ops")).unwrap();
+        assert!(agent.capabilities().aws().is_none());
+        assert!(!agent.to_agent_md().contains("aws"));
+    }
+
+    #[test]
     fn invalid_definitions_are_rejected_before_any_write() {
         for (edit, expected) in [
             (input("  "), "name"),

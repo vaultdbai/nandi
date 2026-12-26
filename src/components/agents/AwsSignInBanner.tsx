@@ -3,22 +3,26 @@ import { useTranslation } from 'react-i18next'
 import { Info } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useAwsCredentials } from '@/hooks/useAwsAuth'
 import { client } from '@/lib/client'
 import { openSettings } from '@/lib/settings-nav'
 
 /**
  * A calm note when the AWS sign-in expired (`aws://credentials_expired`),
- * pointing to Settings → Cloud credentials. It goes when the profile
- * changes (`aws://profile_changed`), as a new login does.
+ * pointing to Settings → Cloud credentials. The event fires once, so the
+ * banner also reads the sign-in's state when it mounts. A new login
+ * (`aws://profile_changed`) clears the event's part.
  */
-export function AwsSignInBanner() {
+export function AwsSignInBanner({ profile }: { profile: string }) {
   const { t } = useTranslation()
-  const [expired, setExpired] = useState(false)
+  const [announced, setAnnounced] = useState(false)
+  const status = useAwsCredentials(profile || null)
+  const expired = announced || status.data?.expired === true
 
   useEffect(() => {
     const subscription = client.subscribe(event => {
-      if (event.event === 'aws://credentials_expired') setExpired(true)
-      else if (event.event === 'aws://profile_changed') setExpired(false)
+      if (event.event === 'aws://credentials_expired') setAnnounced(true)
+      else if (event.event === 'aws://profile_changed') setAnnounced(false)
     })
     return subscription.unsubscribe
   }, [])
