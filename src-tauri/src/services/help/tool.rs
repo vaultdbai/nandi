@@ -2,7 +2,8 @@
 //! model-backed Nandi answers "how do I add a folder?" from the same topics
 //! the app shows when no model can answer. Read-only, on the host, offered
 //! only to Nandi when its `agent.md` lists it in `allowed-tools`. A tool,
-//! not prompt text: the topics cost no tokens until Nandi asks.
+//! not prompt text: only this short description is sent each turn, and the
+//! topics' words arrive only when Nandi asks.
 //!
 //! The answers come in English (as `problems_list` does); Nandi replies in
 //! the user's language. The question is matched against the guide's keywords
@@ -42,13 +43,7 @@ pub fn offered(store: &RepoStore, agent_id: &str) -> Vec<ToolSpec> {
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: HELP_TOPICS.to_string(),
-        description: "Read Nandi's built-in help guide: short, accurate answers about how Nandi \
-itself works and where things are (installing Docker, connecting a model, agent images, shared \
-folders, MCP servers and connectors, AWS, the Lock box, delegation, pilots and the browser, \
-playbooks, automations, joining a relay). Call it when the user asks how to do something in Nandi \
-or where a setting is, with their question as `question` (any language). With no question it \
-lists every topic id and title. Answer from the topic in the user's language, and name where in \
-the app to go. Never invent a setting the topic doesn't mention."
+        description: "How Nandi works and where settings are (Docker, models, images, folders, connectors, AWS, Lock box, delegation, pilots, playbooks, automations, relay). Pass the user's question in any language; answer from the topic, in their language. No question lists the topics."
             .to_string(),
         input_schema: json!({
             "type": "object",

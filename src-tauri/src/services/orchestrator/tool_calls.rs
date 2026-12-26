@@ -205,9 +205,11 @@ pub(super) async fn run_call(
                 }
             }
         }
-        // Nandi reads the built-in help guide: on the host, read-only
+        // Nandi reads the built-in help guide: on the host, read-only, and
+        // only when its agent.md lists the tool
         _ if ctx.agent_id == DEFAULT_AGENT
-            && crate::services::help::tool::is_help_tool(&call.tool) =>
+            && crate::services::help::tool::is_help_tool(&call.tool)
+            && !crate::services::help::tool::offered(&deps.store, &ctx.agent_id).is_empty() =>
         {
             crate::services::help::tool::call(&call.args)
         }
