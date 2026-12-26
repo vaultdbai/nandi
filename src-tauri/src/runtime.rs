@@ -465,6 +465,17 @@ pub fn folder_mounts(
     plan_folders(folders).0
 }
 
+/// Whether two mount sets differ (order doesn't matter): a container made
+/// with one lacks what the other adds
+pub fn mounts_differ(a: &[FolderMount], b: &[FolderMount]) -> bool {
+    let sorted = |mounts: &[FolderMount]| {
+        let mut mounts = mounts.to_vec();
+        mounts.sort_by(|x, y| x.target.cmp(&y.target));
+        mounts
+    };
+    sorted(a) != sorted(b)
+}
+
 /// [`folder_mounts`] for a run, putting each folder that can't be mounted on
 /// Home with the fix, and clearing the ones that mount again
 pub fn folder_mounts_reporting(
@@ -634,6 +645,25 @@ mod tests {
 
     fn chr_b() -> char {
         '\\'
+    }
+
+    fn mount(id: &str, read_only: bool) -> FolderMount {
+        FolderMount {
+            source: format!("/host/{id}"),
+            target: format!("{FOLDERS_MOUNT}/{id}"),
+            read_only,
+        }
+    }
+
+    #[test]
+    fn mounts_differ_only_when_the_set_changes() {
+        let (docs, notes) = (mount("docs", true), mount("notes", false));
+        let both = [docs.clone(), notes.clone()];
+        assert!(!mounts_differ(&both, &[notes.clone(), docs.clone()]));
+        assert!(!mounts_differ(&[], &[]));
+        assert!(mounts_differ(&[docs.clone()], &both));
+        assert!(mounts_differ(&both, &[docs.clone()]));
+        assert!(mounts_differ(&[docs], &[mount("docs", false)]));
     }
 
     #[test]

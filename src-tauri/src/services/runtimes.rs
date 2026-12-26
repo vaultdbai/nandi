@@ -57,6 +57,8 @@ pub struct ToolRuntime {
     pub mcp: McpSession,
     /// Tools the container's MCP server offers
     pub tools: Vec<ToolSpec>,
+    /// The shared folders the container was created with
+    pub mounts: Vec<runtime::FolderMount>,
 }
 
 /// Per-agent slot: an async lock so one agent's slow container start
@@ -175,17 +177,33 @@ impl AgentRuntimes {
         let slot = self.slot(&skill.id);
         let mut current = slot.lock().await;
         if let Some(runtime) = current.as_ref() {
-            return Ok(runtime.clone());
+            // Mounts are fixed when the container is created. A folder added
+            // since needs a new container, but never under a step still using
+            // this one: that step finishes, the next call restarts.
+            let in_use = Arc::strong_count(runtime) > 1;
+            if !container_is_stale(&runtime.mounts, &skill.folders, in_use) {
+                return Ok(runtime.clone());
+            }
+            log::info!(
+                "Agent '{}' shared folders changed; restarting its container",
+                skill.id
+            );
         }
-        let runtime = self.launch(skill).await?;
-        *current = Some(runtime.clone());
-        Ok(runtime)
+        self.replace(&mut current, skill).await
     }
 
     /// Replaces any running runtime with a fresh one.
     pub async fn restart(&self, skill: &SkillConfig) -> Result<Arc<ToolRuntime>, String> {
         let slot = self.slot(&skill.id);
         let mut current = slot.lock().await;
+        self.replace(&mut current, skill).await
+    }
+
+    async fn replace(
+        &self,
+        current: &mut Option<Arc<ToolRuntime>>,
+        skill: &SkillConfig,
+    ) -> Result<Arc<ToolRuntime>, String> {
         if let Some(old) = current.take() {
             runtime::stop_container(&old.container.container_id).await;
         }
@@ -294,6 +312,16 @@ impl AgentRuntimes {
     }
 }
 
+/// Whether a container made with `created_with` must be replaced for the
+/// agent's current shared folders. Never while a step uses it.
+fn container_is_stale(
+    created_with: &[runtime::FolderMount],
+    folders: &[crate::services::connectors::folders::SharedFolder],
+    in_use: bool,
+) -> bool {
+    !in_use && runtime::mounts_differ(created_with, &runtime::folder_mounts(folders))
+}
+
 async fn start(
     skill: &SkillConfig,
     proxy_tokens: &ProxyTokens,
@@ -325,6 +353,7 @@ async fn start(
                 container,
                 mcp,
                 tools,
+                mounts: runtime::folder_mounts(&skill.folders),
             })
         }
         Err(e) => {
@@ -338,6 +367,38 @@ async fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::connectors::folders::{Access, SharedFolder};
+
+    fn shared(id: &str, dir: &std::path::Path, access: Access) -> SharedFolder {
+        SharedFolder {
+            id: id.to_string(),
+            path: dir.display().to_string(),
+            access,
+        }
+    }
+
+    #[test]
+    fn a_container_is_stale_when_the_shared_folders_changed_and_idle() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let docs = shared("docs", a.path(), Access::Read);
+        let notes = shared("notes", b.path(), Access::Read);
+        let made_with = runtime::folder_mounts(&[docs.clone()]);
+
+        // Same folders, any order: keep it
+        assert!(!container_is_stale(&made_with, &[docs.clone()], false));
+        // A folder added after it was created: replace it
+        let both = [docs.clone(), notes.clone()];
+        assert!(container_is_stale(&made_with, &both, false));
+        // ...but not under a step that is using it
+        assert!(!container_is_stale(&made_with, &both, true));
+        // A folder removed, or its access changed
+        let both_made = runtime::folder_mounts(&both);
+        assert!(container_is_stale(&both_made, &[docs.clone()], false));
+        let writable = shared("docs", a.path(), Access::Write);
+        assert!(container_is_stale(&made_with, &[writable], false));
+        // Order does not matter
+        assert!(!container_is_stale(&both_made, &[notes, docs], false));
+    }
 
     async fn wait_for(condition: impl Fn() -> bool) {
         for _ in 0..200 {
