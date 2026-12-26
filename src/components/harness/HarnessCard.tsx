@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   CircleCheck,
@@ -77,6 +78,7 @@ export function HarnessCard({
   onMakeDefault,
   onDetails,
   onAddKey,
+  installSlot,
 }: {
   harness: HarnessInfo
   test?: HarnessTestResult | null
@@ -89,6 +91,8 @@ export function HarnessCard({
   onDetails?: () => void
   /** Opens Models on the provider whose key would sign the sandbox in */
   onAddKey?: () => void
+  /** The Install / Update row (a `HarnessInstall`) */
+  installSlot?: ReactNode
 }) {
   const { t } = useTranslation()
   const { health } = harness
@@ -150,6 +154,7 @@ export function HarnessCard({
             })}
           </p>
         )}
+        {installSlot}
         {ssoExpired && (
           <p
             role="alert"

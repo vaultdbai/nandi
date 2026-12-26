@@ -4504,6 +4504,18 @@ async testHarness(harnessId: string) : Promise<Result<HarnessTestResult, string>
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The card's Install / Update: fetches the harness's tools into the
+ * sandbox volume in the background (output on `images://tools`)
+ */
+async installHarness(harnessId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("install_harness", { harnessId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async setHarnessDefault(harnessId: string, model: string | null) : Promise<Result<HarnessDefault, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_harness_default", { harnessId, model }) };

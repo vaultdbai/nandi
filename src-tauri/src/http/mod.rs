@@ -218,6 +218,7 @@ mod tests {
                 r#"{"harnessId":"nope"}"#,
             ),
             ("POST", "/api/rpc/test_harness", r#"{"harnessId":"nope"}"#),
+            ("POST", "/api/rpc/install_harness", r#"{"harnessId":"nope"}"#),
             ("POST", "/api/rpc/get_aws_bedrock_api_key_status", "{}"),
             ("POST", "/api/rpc/poll_aws_sso_login", r#"{"loginId":"l1"}"#),
             ("POST", "/api/rpc/get_litellm_gateway_status", "{}"),

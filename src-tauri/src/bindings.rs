@@ -496,6 +496,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             harnesses::detect_harnesses,
             harnesses::get_harness_health,
             harnesses::test_harness,
+            harnesses::install_harness,
             harnesses::set_harness_default,
             harnesses::clear_harness_default,
             harnesses::get_harness_default,
