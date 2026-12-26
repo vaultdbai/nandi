@@ -224,6 +224,7 @@ pub fn insert_chat_conversation(
         last_message: None,
         state: ChatState::Done,
         parent_id: None,
+        call_ids: Vec::new(),
     })
 }
 
@@ -260,7 +261,11 @@ pub fn list_chats(conn: &Connection) -> rusqlite::Result<Vec<ChatSummary>> {
                      WHEN live.conversation_id IS NOT NULL THEN 'working'
                      WHEN latest.status = 'failed' THEN 'failed'
                      ELSE 'done' END,
-                c.parent_id
+                c.parent_id,
+                (SELECT group_concat(call_id, ',') FROM (
+                    SELECT d.parent_call_id AS call_id FROM delegations d
+                     WHERE d.child_conversation_id = c.id AND d.parent_call_id IS NOT NULL
+                     ORDER BY d.started_at, d.rowid))
            FROM conversations c
            LEFT JOIN latest ON latest.conversation_id = c.id
            LEFT JOIN live ON live.conversation_id = c.id
@@ -280,6 +285,10 @@ pub fn list_chats(conn: &Connection) -> rusqlite::Result<Vec<ChatSummary>> {
             last_message: row.get(5)?,
             state: text_enum(row, 6)?,
             parent_id: row.get(7)?,
+            call_ids: row
+                .get::<_, Option<String>>(8)?
+                .map(|ids| ids.split(',').map(str::to_string).collect())
+                .unwrap_or_default(),
         })
     })?;
     rows.collect()

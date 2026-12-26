@@ -120,20 +120,23 @@ pub fn tree_root(conn: &Connection, run_id: &str) -> rusqlite::Result<String> {
         let top = chain_up(conn, &current)?
             .pop()
             .unwrap_or_else(|| current.clone());
-        let conversation: Option<String> = conn
+        let started: Option<(String, i64)> = conn
             .query_row(
-                "SELECT conversation_id FROM runs WHERE id = ?1",
+                "SELECT conversation_id, started_at FROM runs WHERE id = ?1",
                 [&top],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let parent: Option<String> = match conversation {
-            Some(chat) if db::is_child_chat(&chat) => conn
+        // A reused chat has a row per task: the run belongs to the newest
+        // task that started no later than it
+        let parent: Option<String> = match started {
+            Some((chat, started_at)) if db::is_child_chat(&chat) => conn
                 .query_row(
                     "SELECT parent_run_id FROM delegations
                       WHERE child_conversation_id = ?1 AND parent_run_id IS NOT NULL
-                      LIMIT 1",
-                    [&chat],
+                        AND started_at <= ?2
+                      ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                    params![chat, started_at],
                     |row| row.get(0),
                 )
                 .optional()?,
@@ -148,7 +151,8 @@ pub fn tree_root(conn: &Connection, run_id: &str) -> rusqlite::Result<String> {
 }
 
 /// `root` and every run under it: its compacted continuations and the runs
-/// of the child chats any of them started, all the way down
+/// of the child chats any of them started (each task of a reused chat
+/// counts its own runs, once), all the way down
 pub fn tree_runs(conn: &Connection, root: &str) -> rusqlite::Result<Vec<String>> {
     let mut seen = HashSet::from([root.to_string()]);
     let mut order = vec![root.to_string()];
@@ -157,7 +161,12 @@ pub fn tree_runs(conn: &Connection, root: &str) -> rusqlite::Result<Vec<String>>
     let mut children = conn.prepare(
         "SELECT r.id FROM runs r
            JOIN delegations d ON r.conversation_id = d.child_conversation_id
-          WHERE d.parent_run_id = ?1",
+          WHERE d.parent_run_id = ?1 AND r.started_at >= d.started_at
+            AND r.started_at < COALESCE(
+                  (SELECT MIN(n.started_at) FROM delegations n
+                    WHERE n.child_conversation_id = d.child_conversation_id
+                      AND n.started_at > d.started_at),
+                  9223372036854775807)",
     )?;
     while next < order.len() && order.len() < MAX_TREE_RUNS {
         let id = order[next].clone();

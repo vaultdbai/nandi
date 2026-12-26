@@ -10,10 +10,13 @@
 //! | `interrupt()` + the checkpointer  | the run's `awaiting_children` status + its rows    |
 //! | resume with the sub-agent's answer | the child's final reply as the call's tool result |
 //!
-//! - **Start** (`Delegator::start_child`): the child chat
-//!   (`child:<call id>`, `parent_id` the caller's chat), an outbound
-//!   `delegations` row linked to the call (`child_conversation_id`,
-//!   `parent_run_id`, `parent_call_id`), then the target's turn there.
+//! - **Start** (`Delegator::start_child`): [`claim`] picks the chat (the
+//!   target's latest finished child chat of the caller's chat, else a new
+//!   `child:<call id>`; the call's `chat` says otherwise) and writes an
+//!   outbound `delegations` row linked to the call (`child_conversation_id`,
+//!   `parent_run_id`, `parent_call_id`) in one transaction, then the
+//!   target's turn goes there. A chat reused for a follow-up gets one row
+//!   per task: a task's runs are the chat's runs since its row started.
 //! - **Wait**: once a step's calls ran, a run with an open child moves to
 //!   `awaiting_children` (`EventBus::await_children`) and frees its agent.
 //!   Several calls in one step fan out at once, at most [`MAX_FAN_OUT`].
@@ -24,7 +27,8 @@
 //! - **Restart** ([`reconcile`]): runs once at start, and whenever the
 //!   events lag. A child's run left `running` was failed by
 //!   `fail_interrupted_runs`, so its row ends with that failure; a waiting
-//!   run with nothing open resumes.
+//!   run with nothing open resumes. A run ends only the row that started
+//!   before it, so an old run's late end never closes a newer task.
 //!
 //! Trust: a child runs on its target's orchestrator with the target's own
 //! agent.md and grants, never the caller's. Its approvals are its own.
@@ -38,7 +42,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use super::delegator::Delegator;
 use super::history;
-use super::TaskStatus;
+use super::{TaskResult, TaskStatus};
 use crate::db::{self, PlannedCall};
 use crate::engine::ToolOutcome;
 use crate::model::{RunStatus, RunSummary};
@@ -112,8 +116,40 @@ pub fn title(capability: &str, input: &Value) -> String {
 // Rows
 // ---------------------------------------------------------------------------
 
+/// Which chat a `delegate_to_agent` call goes to (its `chat` argument)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ChatChoice {
+    /// Left out: the target's latest finished chat from this chat, if any
+    #[default]
+    Latest,
+    /// `new`: always a fresh chat
+    New,
+    /// A chat ID from "Child chats from this chat"
+    Chat(String),
+}
+
+impl ChatChoice {
+    /// What the call's `chat` argument asks for
+    pub fn of(args: &Value) -> Self {
+        match args
+            .get("chat")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|chat| !chat.is_empty())
+        {
+            None => Self::Latest,
+            Some("new") => Self::New,
+            Some(chat) => Self::Chat(chat.to_string()),
+        }
+    }
+}
+
+pub const CHAT_BUSY: &str = "That chat is still working on another task";
+pub const CHAT_NOT_YOURS: &str = "That isn't one of your child chats";
+pub const CHAT_OF_ANOTHER_AGENT: &str = "That chat belongs to another agent than the target";
+
 /// Links delegation `task_id` to its child chat and the call waiting for it
-pub fn link(
+fn link(
     conn: &Connection,
     task_id: &str,
     child_conversation_id: &str,
@@ -133,39 +169,142 @@ pub fn link(
     Ok(())
 }
 
-/// The child chat delegation of `call_id` in `run_id`, if it started one
+/// Picks the child chat for `row`'s task on `agent_id` and writes the row,
+/// linked to `parent`'s call, in one immediate transaction: two calls made
+/// at once claim in turn, so the second sees the first's `running` row and
+/// never takes its chat. A reused chat keeps its ID; the row's `started_at`
+/// is stamped after the chat's newest run, so that run is not the new
+/// task's. Returns the chat.
+pub fn claim(
+    conn: &mut Connection,
+    choice: &ChatChoice,
+    parent: &ParentCall,
+    row: &mut TaskResult,
+    agent_id: &str,
+    title: &str,
+) -> Result<String, String> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let reused = match choice {
+        ChatChoice::New => None,
+        ChatChoice::Latest => {
+            let latest: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM conversations
+                      WHERE parent_id = ?1 AND agent_id = ?2 AND id LIKE 'child:%'
+                      ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                    params![parent.conversation_id, agent_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            match latest {
+                Some(chat) if is_idle(&tx, &chat).map_err(|e| e.to_string())? => Some(chat),
+                _ => None,
+            }
+        }
+        ChatChoice::Chat(chat) => {
+            let found: Option<(String, Option<String>)> = tx
+                .query_row(
+                    "SELECT agent_id, parent_id FROM conversations WHERE id = ?1",
+                    [chat],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            match found {
+                Some((chat_agent, owner))
+                    if owner.as_deref() == Some(parent.conversation_id.as_str()) =>
+                {
+                    if chat_agent != agent_id {
+                        return Err(CHAT_OF_ANOTHER_AGENT.to_string());
+                    }
+                }
+                _ => return Err(CHAT_NOT_YOURS.to_string()),
+            }
+            if !is_idle(&tx, chat).map_err(|e| e.to_string())? {
+                return Err(CHAT_BUSY.to_string());
+            }
+            Some(chat.clone())
+        }
+    };
+    let chat = match reused {
+        Some(chat) => {
+            let newest = db::newest_conversation_run(&tx, &chat).map_err(|e| e.to_string())?;
+            if let Some(newest) = newest {
+                row.started_at = row.started_at.max(newest.started_at + 1.0);
+            }
+            chat
+        }
+        None => {
+            let chat = db::child_conversation_id(&parent.call_id);
+            db::ensure_child_conversation(&tx, &chat, agent_id, &parent.conversation_id, title)
+                .map_err(|e| e.to_string())?;
+            chat
+        }
+    };
+    history::insert_row(&tx, row).map_err(|e| e.to_string())?;
+    link(&tx, &row.task_id, &chat, parent).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(chat)
+}
+
+/// Whether child chat `chat` can take a task: no open row, and its newest
+/// run (if any) finished
+fn is_idle(conn: &Connection, chat: &str) -> rusqlite::Result<bool> {
+    let open: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM delegations
+                         WHERE child_conversation_id = ?1 AND status = 'running')",
+        [chat],
+        |row| row.get(0),
+    )?;
+    if open {
+        return Ok(false);
+    }
+    Ok(db::newest_conversation_run(conn, chat)?
+        .is_none_or(|run| run.status.is_finished() && run.status != RunStatus::Compacted))
+}
+
+/// The child chat delegation of `call_id` in `run_id`, if it started one:
+/// (task ID, chat)
 pub fn task_for_call(
     conn: &Connection,
     run_id: &str,
     call_id: &str,
-) -> rusqlite::Result<Option<String>> {
+) -> rusqlite::Result<Option<(String, String)>> {
     conn.query_row(
-        "SELECT id FROM delegations
+        "SELECT id, child_conversation_id FROM delegations
           WHERE parent_run_id = ?1 AND parent_call_id = ?2 AND child_conversation_id IS NOT NULL",
         params![run_id, call_id],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )
     .optional()
 }
 
-/// `run_id`'s child chats still open: (task ID, child chat)
-pub fn open_children(conn: &Connection, run_id: &str) -> rusqlite::Result<Vec<(String, String)>> {
+/// A child chat's open task: (task ID, chat, when the task started)
+pub type OpenChild = (String, String, i64);
+
+/// `run_id`'s child chats still open
+pub fn open_children(conn: &Connection, run_id: &str) -> rusqlite::Result<Vec<OpenChild>> {
     let mut stmt = conn.prepare(
-        "SELECT id, child_conversation_id FROM delegations
+        "SELECT id, child_conversation_id, started_at FROM delegations
           WHERE parent_run_id = ?1 AND child_conversation_id IS NOT NULL AND status = 'running'
           ORDER BY started_at, rowid",
     )?;
-    let rows = stmt.query_map([run_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let rows = stmt.query_map([run_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
     rows.collect()
 }
 
-/// Every open child chat: (task ID, child chat, parent run)
-fn every_open_child(conn: &Connection) -> rusqlite::Result<Vec<(String, String, String)>> {
+/// Every open child chat: (its open task, the parent run)
+fn every_open_child(conn: &Connection) -> rusqlite::Result<Vec<(OpenChild, String)>> {
     let mut stmt = conn.prepare(
-        "SELECT id, child_conversation_id, parent_run_id FROM delegations
+        "SELECT id, child_conversation_id, started_at, parent_run_id FROM delegations
           WHERE child_conversation_id IS NOT NULL AND status = 'running'",
     )?;
-    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    let rows = stmt.query_map([], |row| {
+        Ok(((row.get(0)?, row.get(1)?, row.get(2)?), row.get(3)?))
+    })?;
     rows.collect()
 }
 
@@ -175,18 +314,21 @@ type Ready = Option<(String, String)>;
 /// Ends the open row of child chat `conversation_id` as `ended` and says
 /// which run may go on: one immediate transaction, so a run deciding to
 /// wait (`EventBus::await_children`) sees either the row open or ended,
-/// never half of it. `None` when it has no open row.
+/// never half of it. `None` when it has no open row. `by_run_started`: the
+/// ending run's start; a row that started after it belongs to a newer task
+/// of the reused chat, so that run's late end leaves it open.
 fn end_child(
     conn: &mut Connection,
     conversation_id: &str,
+    by_run_started: Option<i64>,
     ended: &Ended,
 ) -> rusqlite::Result<Option<(String, Ready)>> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let open: Option<(String, String)> = tx
         .query_row(
             "SELECT id, parent_run_id FROM delegations
-              WHERE child_conversation_id = ?1 AND status = 'running'",
-            [conversation_id],
+              WHERE child_conversation_id = ?1 AND status = 'running' AND started_at <= ?2",
+            params![conversation_id, by_run_started.unwrap_or(i64::MAX)],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -289,7 +431,7 @@ pub async fn outcome_for_call(
     call_id: &str,
 ) -> Result<Option<Option<ToolOutcome>>, String> {
     let (run, call) = (run_id.to_string(), call_id.to_string());
-    let Some(task_id) = db
+    let Some((task_id, chat)) = db
         .call(move |conn| task_for_call(conn, &run, &call))
         .await?
     else {
@@ -304,11 +446,46 @@ pub async fn outcome_for_call(
     let mut outcome = super::tool::outcome_of(Ok(row));
     if let Ok(mut result) = serde_json::from_str::<Value>(&outcome.result) {
         if let Some(object) = result.as_object_mut() {
-            object.insert("chat".into(), json!(db::child_conversation_id(call_id)));
+            object.insert("chat".into(), json!(chat));
             outcome.result = result.to_string();
         }
     }
     Ok(Some(Some(outcome)))
+}
+
+/// The 10 newest child chats of `conversation_id`, for the system prompt of
+/// a run that may hand on work: the chat IDs its `chat` argument names.
+/// Empty when it has none.
+pub fn prompt_section(conn: &Connection, conversation_id: &str) -> rusqlite::Result<String> {
+    let mut stmt = conn.prepare(
+        "SELECT c.id, c.agent_id, COALESCE(c.title, ''),
+                CASE WHEN EXISTS (SELECT 1 FROM delegations d
+                                   WHERE d.child_conversation_id = c.id AND d.status = 'running')
+                     THEN 'working'
+                     ELSE COALESCE((SELECT d.status FROM delegations d
+                                     WHERE d.child_conversation_id = c.id
+                                     ORDER BY d.started_at DESC, d.rowid DESC LIMIT 1), 'finished')
+                END
+           FROM conversations c
+          WHERE c.parent_id = ?1 AND c.id LIKE 'child:%'
+          ORDER BY c.created_at DESC, c.rowid DESC LIMIT 10",
+    )?;
+    let lines: Vec<String> = stmt
+        .query_map([conversation_id], |row| {
+            let (id, agent, title, state): (String, String, String, String) =
+                (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+            Ok(format!("- `{id}` ({agent}, {state}): {title}"))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if lines.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "\n\n## Child chats from this chat\n\nA `delegate_to_agent` call continues the target's latest finished chat \
+         from here, so it remembers the earlier work. Pass `chat` as one of these IDs to pick another, or \
+         `new` for unrelated work.\n\n{}",
+        lines.join("\n")
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -350,17 +527,29 @@ async fn end_child_of(delegator: &Delegator, run: &RunSummary) {
         .call(move |conn| run_waiter::final_reply(conn, &id))
         .await
         .unwrap_or_default();
-    end(delegator, &run.conversation_id, Ended::of(run, &reply)).await;
+    let started = run.started_at as i64;
+    end(
+        delegator,
+        &run.conversation_id,
+        Some(started),
+        Ended::of(run, &reply),
+    )
+    .await;
 }
 
 /// Ends child chat `conversation_id`'s open row as `ended`, and resumes
 /// its parent when that was its last open child; whether a row ended
-async fn end(delegator: &Delegator, conversation_id: &str, ended: Ended) -> bool {
+async fn end(
+    delegator: &Delegator,
+    conversation_id: &str,
+    by_run_started: Option<i64>,
+    ended: Ended,
+) -> bool {
     let deps = delegator.deps();
     let chat = conversation_id.to_string();
     let closed = deps
         .db
-        .call(move |conn| end_child(conn, &chat, &ended))
+        .call(move |conn| end_child(conn, &chat, by_run_started, &ended))
         .await;
     let (task_id, ready) = match closed {
         Ok(Some(closed)) => closed,
@@ -394,7 +583,7 @@ pub(crate) async fn end_stopped(
         tokens_in: run.map_or(0, |r| r.input_tokens),
         tokens_out: run.map_or(0, |r| r.output_tokens),
     };
-    end(delegator, conversation_id, ended).await
+    end(delegator, conversation_id, None, ended).await
 }
 
 async fn resume(delegator: &Delegator, ready: Ready) {
@@ -421,11 +610,11 @@ async fn stop_children(delegator: &Delegator, run_id: &str) {
         .call(move |conn| open_children(conn, &id))
         .await
         .unwrap_or_default();
-    for (_, chat) in open {
+    for (_, chat, since) in open {
         let conversation = chat.clone();
         let child = deps
             .db
-            .call(move |conn| db::newest_conversation_run(conn, &conversation))
+            .call(move |conn| db::newest_conversation_run_since(conn, &conversation, since))
             .await
             .ok()
             .flatten();
@@ -440,7 +629,7 @@ async fn stop_children(delegator: &Delegator, run_id: &str) {
                     status: TaskStatus::Cancelled,
                     ..Ended::never_started()
                 };
-                end(delegator, &chat, ended).await;
+                end(delegator, &chat, None, ended).await;
             }
         }
     }
@@ -560,12 +749,12 @@ pub async fn reconcile(delegator: &Delegator, at_start: bool) {
         .call(|conn| every_open_child(conn))
         .await
         .unwrap_or_default();
-    for (_, chat, parent_run_id) in open {
+    for ((_, chat, since), parent_run_id) in open {
         let (conversation, parent) = (chat.clone(), parent_run_id.clone());
         let found = db
             .call(move |conn| {
                 Ok((
-                    db::newest_conversation_run(conn, &conversation)?,
+                    db::newest_conversation_run_since(conn, &conversation, since)?,
                     db::get_run(conn, &parent)?,
                 ))
             })
@@ -579,7 +768,7 @@ pub async fn reconcile(delegator: &Delegator, at_start: bool) {
             }
             Some(_) => {}
             None if at_start => {
-                end(delegator, &chat, Ended::never_started()).await;
+                end(delegator, &chat, None, Ended::never_started()).await;
             }
             None => {}
         }

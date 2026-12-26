@@ -128,14 +128,15 @@ pub trait A2ADelegator: Send + Sync {
 
     /// Starts `request` as a child chat of `parent` when one of this
     /// Nandi's own agents takes it (`children`); `Ok(None)` when it isn't
-    /// such work and the caller delegates as before. The default starts
-    /// none.
+    /// such work and the caller delegates as before. `chat` says which of
+    /// the target's chats takes it. The default starts none.
     fn start_child(
         &self,
         request: DelegationRequest,
         parent: children::ParentCall,
+        chat: children::ChatChoice,
     ) -> BoxFuture<'_, Result<Option<children::ChildStart>, String>> {
-        let _ = (request, parent);
+        let _ = (request, parent, chat);
         Box::pin(async { Ok(None) })
     }
 

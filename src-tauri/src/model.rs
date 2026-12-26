@@ -359,6 +359,10 @@ pub struct ChatSummary {
     /// A child chat's parent: the chat whose `delegate_to_agent` call
     /// started it (`a2a::children`). `None` for the person's own chats
     pub parent_id: Option<String>,
+    /// The `delegate_to_agent` calls that gave a child chat work, oldest
+    /// first: a chat continued by follow-ups has one per task. Empty for
+    /// the person's own chats
+    pub call_ids: Vec<String>,
 }
 
 /// What a chat is doing, derived from its runs and pending approvals

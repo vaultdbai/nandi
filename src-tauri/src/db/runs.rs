@@ -274,6 +274,24 @@ pub fn newest_conversation_run(
     .optional()
 }
 
+/// The newest run in `conversation_id` that started at or after `since_ms`:
+/// the run of the task a reused child chat took on at that time
+pub fn newest_conversation_run_since(
+    conn: &Connection,
+    conversation_id: &str,
+    since_ms: i64,
+) -> rusqlite::Result<Option<RunSummary>> {
+    conn.query_row(
+        &format!(
+            "SELECT {RUN_COLUMNS} FROM runs WHERE conversation_id = ?1 AND started_at >= ?2
+              ORDER BY started_at DESC, rowid DESC LIMIT 1"
+        ),
+        params![conversation_id, since_ms],
+        run_row,
+    )
+    .optional()
+}
+
 /// Every run waiting on its child chats
 pub fn runs_awaiting_children(conn: &Connection) -> rusqlite::Result<Vec<RunSummary>> {
     let mut stmt = conn.prepare(&format!(

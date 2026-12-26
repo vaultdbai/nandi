@@ -91,19 +91,28 @@ fn is_live(run: &RunSummary) -> bool {
     )
 }
 
-/// The parent run of child chat `conversation_id`, while its row is open
-fn open_parent(
+/// The parent run of child chat `conversation_id` and the child's newest
+/// run since its open row started, while the row is open
+fn open_task(
     conn: &rusqlite::Connection,
     conversation_id: &str,
-) -> rusqlite::Result<Option<String>> {
+) -> rusqlite::Result<Option<(String, Option<RunSummary>)>> {
     use rusqlite::OptionalExtension;
-    conn.query_row(
-        "SELECT parent_run_id FROM delegations
-          WHERE child_conversation_id = ?1 AND status = 'running'",
-        [conversation_id],
-        |row| row.get(0),
-    )
-    .optional()
+    let open: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT parent_run_id, started_at FROM delegations
+              WHERE child_conversation_id = ?1 AND status = 'running'",
+            [conversation_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    open.map(|(parent, since)| {
+        Ok((
+            parent,
+            db::newest_conversation_run_since(conn, conversation_id, since)?,
+        ))
+    })
+    .transpose()
 }
 
 /// Ends child chat `conversation_id`'s open row as stopped by `by`, and
@@ -120,15 +129,11 @@ pub async fn mark_stopped(
         return Ok(false);
     };
     let chat = conversation_id.to_string();
-    let (parent, child) = state
-        .db()
-        .call(move |conn| {
-            Ok((
-                open_parent(conn, &chat)?,
-                db::newest_conversation_run(conn, &chat)?,
-            ))
-        })
-        .await?;
+    let open = state.db().call(move |conn| open_task(conn, &chat)).await?;
+    let (parent, child) = match open {
+        Some((parent, child)) => (Some(parent), child),
+        None => (None, None),
+    };
     let Some(parent_run_id) = parent else {
         return Ok(false);
     };
@@ -184,15 +189,11 @@ pub async fn message_child(
         ));
     }
     let chat = conversation_id.clone();
-    let (parent, child) = state
-        .db()
-        .call(move |conn| {
-            Ok((
-                open_parent(conn, &chat)?,
-                db::newest_conversation_run(conn, &chat)?,
-            ))
-        })
-        .await?;
+    let open = state.db().call(move |conn| open_task(conn, &chat)).await?;
+    let (parent, child) = match open {
+        Some((parent, child)) => (Some(parent), child),
+        None => (None, None),
+    };
     let (Some(parent_run_id), Some(child)) = (parent, child.filter(is_live)) else {
         return Err("This child chat has finished, so nothing would read the message".to_string());
     };
@@ -278,7 +279,7 @@ pub async fn stop_child_chats(
         return Err("This run has no child chat working".to_string());
     }
     let mut outcome = crate::services::stop::StopOutcome::default();
-    for (_, chat) in open {
+    for (_, chat, _) in open {
         match stop_child_chat(state, chat.clone(), by.clone()).await {
             Ok(one) => {
                 outcome.stopped.extend(one.stopped);

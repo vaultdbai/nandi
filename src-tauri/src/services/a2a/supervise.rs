@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 use super::child_control::{self, MessageFrom};
@@ -178,7 +178,20 @@ fn last_step(conn: &Connection, run_id: &str) -> rusqlite::Result<String> {
 pub fn children_status(conn: &Connection, conversation_id: &str) -> rusqlite::Result<Value> {
     let mut out = Vec::new();
     for chat in descendant_chats(conn, conversation_id)? {
-        let Some(run) = db::newest_conversation_run(conn, &chat)? else {
+        // A reused chat has one row per task: report the newest task
+        let since: Option<i64> = conn
+            .query_row(
+                "SELECT started_at FROM delegations WHERE child_conversation_id = ?1
+                  ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                [&chat],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let run = match since {
+            Some(since) => db::newest_conversation_run_since(conn, &chat, since)?,
+            None => None,
+        };
+        let Some(run) = run else {
             out.push(json!({ "chat": chat, "state": "starting" }));
             continue;
         };
@@ -186,7 +199,8 @@ pub fn children_status(conn: &Connection, conversation_id: &str) -> rusqlite::Re
         let parent: Option<String> = conn
             .query_row(
                 "SELECT r.conversation_id FROM delegations d JOIN runs r ON r.id = d.parent_run_id
-                  WHERE d.child_conversation_id = ?1",
+                  WHERE d.child_conversation_id = ?1
+                  ORDER BY d.started_at DESC, d.rowid DESC LIMIT 1",
                 [&chat],
                 |row| row.get(0),
             )
