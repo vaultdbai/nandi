@@ -1,9 +1,9 @@
 //! Passwords in the Lock box: a site, a username and a password, imported
 //! from a browser's or a password manager's CSV export.
 //!
-//! The site is kept as it is (`lock_box_passwords.site`), so the list
-//! shows it while the box is locked. The username is sealed in the same
-//! row, and the password is sealed in the keychain entry
+//! The site is kept as it is (the login's bound host in
+//! `lock_box_entries`), so the list shows it while the box is locked. The
+//! username is sealed in the same row, and the password is sealed in the keychain entry
 //! `nandi.lockbox.<id>`. The CSV is read on the host into memory, never
 //! copied or logged, and Nandi offers to delete the file after.
 //!
@@ -16,9 +16,12 @@ use serde::Serialize;
 use specta::Type;
 use zeroize::Zeroizing;
 
-use super::store::{self, PasswordRow};
+use super::store::{self, EntryRow};
 use super::{keychain_entry, vault, RECORD_KIND};
 use crate::db;
+use crate::services::domain::lock_box::{
+    EntryKind, KeyAuth, KeyRules, LockLevel, DEFAULT_UNLOCK_MINUTES,
+};
 use crate::services::domain::lock_box_vault::{self as crypto, BoxKey, SealedKind};
 use crate::services::domain::password_csv::{self, CsvLogin, ParsedCsv, Skipped};
 use crate::services::inbox::audit::{self, Decided};
@@ -76,12 +79,12 @@ pub struct ImportDone {
 
 /// A saved password's row, with its username opened
 struct Saved {
-    row: PasswordRow,
+    row: EntryRow,
     username: Option<Zeroizing<String>>,
 }
 
-async fn rows(state: &AppState) -> Result<Vec<PasswordRow>, String> {
-    state.db().call(|conn| store::passwords(conn)).await
+async fn rows(state: &AppState) -> Result<Vec<EntryRow>, String> {
+    state.db().call(|conn| store::logins(conn)).await
 }
 
 /// Every saved password, with its username opened when `key` is given
@@ -91,7 +94,8 @@ async fn saved(state: &AppState, key: Option<&BoxKey>) -> Result<Vec<Saved>, Str
         .into_iter()
         .map(|row| Saved {
             username: key.and_then(|key| {
-                crypto::open(key, &row.id, SealedKind::Username, &row.username).ok()
+                let sealed = row.username.as_deref()?;
+                crypto::open(key, &row.id, SealedKind::Username, sealed).ok()
             }),
             row,
         })
@@ -105,8 +109,8 @@ pub async fn list(state: &AppState) -> Result<Vec<PasswordView>, String> {
         .await?
         .into_iter()
         .map(|saved| PasswordView {
+            site: saved.row.site().unwrap_or_default().to_string(),
             id: saved.row.id,
-            site: saved.row.site,
             title: saved.row.title,
             username: saved.username.map(|u| u.to_string()),
             updated_at: saved.row.updated_at,
@@ -138,7 +142,7 @@ async fn read_csv(path: String) -> Result<ParsedCsv, String> {
 /// The saved password for `login`'s site and username
 fn saved_for<'a>(saved: &'a [Saved], login: &CsvLogin) -> Option<&'a Saved> {
     saved.iter().find(|s| {
-        s.row.site == login.site
+        s.row.site() == Some(login.site.as_str())
             && s.username.as_deref().map(String::as_str) == Some(login.username.as_str())
     })
 }
@@ -196,7 +200,7 @@ pub async fn import(
                 let now = db::now_ms();
                 state
                     .db()
-                    .call(move |conn| store::password_changed(conn, &id, now))
+                    .call(move |conn| store::touched(conn, &id, now))
                     .await?;
                 done.updated += 1;
             }
@@ -233,24 +237,38 @@ async fn add(state: &AppState, key: &BoxKey, login: &CsvLogin) -> Result<(), Str
     let username = vault::seal(key, &id, SealedKind::Username, &login.username)?;
     state.secrets().set(&entry, &password)?;
     let now = db::now_ms();
-    let row = PasswordRow {
+    let row = EntryRow {
         id,
-        site: login.site.clone(),
+        name: None,
+        sealed_as: SealedKind::Password,
         title: login.title.clone(),
-        username,
+        username: Some(username),
+        url: Some(format!("https://{}", login.site)),
+        notes: None,
+        rules: KeyRules {
+            kind: EntryKind::Login,
+            hosts: vec![login.site.clone()],
+            agents: Vec::new(),
+            lock: LockLevel::Ask,
+            unlock_minutes: DEFAULT_UNLOCK_MINUTES,
+            header: None,
+            auth: KeyAuth::Header,
+        },
         created_at: now,
         updated_at: now,
+        last_used_at: None,
+        last_used_by: None,
+        last_used_host: None,
     };
-    if let Err(e) = state
-        .db()
-        .call(move |conn| store::insert_password(conn, &row))
-        .await
-    {
-        // No row, so no value either
-        let _ = state.secrets().delete(&entry);
-        return Err(e);
-    }
-    Ok(())
+    let added = state.db().call(move |conn| store::insert(conn, &row)).await;
+    let problem = match added {
+        Ok(true) => return Ok(()),
+        Ok(false) => "That password is in the Lock box already".to_string(),
+        Err(e) => e,
+    };
+    // No row, so no value either
+    let _ = state.secrets().delete(&entry);
+    Err(problem)
 }
 
 /// Removes a password: its keychain entry, then its row
@@ -266,12 +284,12 @@ pub async fn delete(state: &AppState, id: String) -> Result<(), String> {
     let gone = id.clone();
     state
         .db()
-        .call(move |conn| store::delete_password(conn, &gone))
+        .call(move |conn| store::delete(conn, &gone))
         .await?;
     audit::record(
         state,
         Decided::new(RECORD_KIND, "passwords", "deleted")
-            .subject(format!("a password for {}", row.site)),
+            .subject(format!("a password for {}", row.site().unwrap_or_default())),
     );
     Ok(())
 }

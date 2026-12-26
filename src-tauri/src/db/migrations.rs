@@ -59,6 +59,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(17, "017_tracker_grants.sql"),
     migration!(18, "018_child_chats.sql"),
     migration!(19, "019_run_replays.sql"),
+    migration!(20, "020_lock_box_entries.sql"),
 ];
 
 /// The schema version this build writes: the last migration's number.

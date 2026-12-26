@@ -5,8 +5,8 @@
  * it will refuse.
  */
 import type {
+  EntryKind,
   KeyHeader,
-  KeyKind,
   KeyRules,
   KeyView,
   LockLevel,
@@ -14,7 +14,7 @@ import type {
   SkipReason,
 } from '@/lib/bindings'
 
-export const KEY_KINDS: KeyKind[] = ['apiKey', 'token', 'password']
+export const KEY_KINDS: EntryKind[] = ['apiKey', 'token']
 export const LOCK_LEVELS: LockLevel[] = ['open', 'ask', 'locked']
 export const UNLOCK_MINUTES = [5, 15, 60, 240] as const
 export const DEFAULT_UNLOCK_MINUTES = 15
@@ -32,7 +32,7 @@ export const HEADER_PRESETS: HeaderPreset[] = [
 /** What the form edits */
 export interface KeyForm {
   name: string
-  kind: KeyKind
+  kind: EntryKind
   /** One site per line or comma */
   hosts: string
   agents: string[]
@@ -125,6 +125,7 @@ export function rulesOf(form: KeyForm): KeyRules {
     lock: form.lock,
     unlockMinutes: form.unlockMinutes,
     header: headerOf(form),
+    auth: 'header',
   }
 }
 

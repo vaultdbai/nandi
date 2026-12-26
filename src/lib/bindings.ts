@@ -7988,6 +7988,18 @@ export type JoinOutcome =
 { kind: "refused"; message: string }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 /**
+ * How the egress proxy puts an entry on a request
+ */
+export type KeyAuth = 
+/**
+ * The value goes in the rule's header (the default)
+ */
+"header" | 
+/**
+ * A Login's username and password as HTTP basic (not released yet)
+ */
+"basic"
+/**
  * The request header a key goes in: `name: <prefix><key>`
  */
 export type KeyHeader = { 
@@ -8000,9 +8012,9 @@ name: string;
  */
 prefix?: string }
 /**
- * What a key is, for the person reading the list
+ * What an entry is, for the person reading the list
  */
-export type KeyKind = "apiKey" | "password" | "token"
+export type EntryKind = "login" | "apiKey" | "token" | "sshKey" | "note"
 /**
  * A new access-key profile, or new keys for an existing one. No `Debug`:
  * it holds the secret.
@@ -8015,7 +8027,7 @@ region?: string | null }
 /**
  * What a person set for one key. Never its value.
  */
-export type KeyRules = { kind: KeyKind; 
+export type KeyRules = { kind: EntryKind; 
 /**
  * The sites it may go to: `api.github.com`, `*.example.com`
  */
@@ -8031,7 +8043,11 @@ unlockMinutes?: number;
 /**
  * Where the egress proxy puts it; `None`: the proxy never adds it
  */
-header?: KeyHeader | null }
+header?: KeyHeader | null; 
+/**
+ * How it goes on a request. Only `header` is released for now.
+ */
+auth?: KeyAuth }
 /**
  * Why a key check failed, in terms the UI can explain and fix
  */

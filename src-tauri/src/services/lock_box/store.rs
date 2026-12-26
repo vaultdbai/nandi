@@ -1,19 +1,30 @@
-//! The Lock box's rows in `state.db`: each key's rules and its last use
-//! (`lock_box_keys`, migration 012), the box's header and each password's
-//! site and sealed username, and the sign-ins always allowed
-//! (`lock_box_vault`, `lock_box_passwords`, `lock_box_sign_ins`, migration
-//! 016). Never a value or a key in plain form: values are in the
-//! OS keychain, sealed.
+//! The Lock box's rows in `state.db`: every entry's rules and its last use
+//! (`lock_box_entries`, migration 020: keys and logins in one table), the
+//! box's header (`lock_box_vault`) and the sign-ins always allowed
+//! (`lock_box_sign_ins`, migration 016). Never a value or a key in plain
+//! form: values are in the OS keychain, sealed.
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::services::domain::lock_box::{KeyHeader, KeyKind, KeyRules, LockLevel};
-use crate::services::domain::lock_box_vault::{KdfParams, VaultHeader, WrappedKey};
+use crate::services::domain::lock_box::{EntryKind, KeyAuth, KeyHeader, KeyRules, LockLevel};
+use crate::services::domain::lock_box_vault::{KdfParams, SealedKind, VaultHeader, WrappedKey};
 
-/// One key's row
+/// One entry's row: a key (it has a `name`) or a login. Never its value,
+/// which is in the keychain under `nandi.lockbox.<id>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyRow {
-    pub name: String,
+pub struct EntryRow {
+    /// The keychain entry and the seal's associated data. Never changes.
+    pub id: String,
+    /// The handle an agent passes as `key:"<name>"`; none for a login
+    pub name: Option<String>,
+    /// How the value in the keychain is sealed
+    pub sealed_as: SealedKind,
+    pub title: Option<String>,
+    /// Sealed with the box key
+    pub username: Option<String>,
+    pub url: Option<String>,
+    /// Sealed with the box key
+    pub notes: Option<String>,
     pub rules: KeyRules,
     pub created_at: i64,
     pub updated_at: i64,
@@ -22,34 +33,64 @@ pub struct KeyRow {
     pub last_used_host: Option<String>,
 }
 
-const COLUMNS: &str = "name, kind, hosts, agents, lock, unlock_minutes, header_name, \
-     header_prefix, created_at, updated_at, last_used_at, last_used_by, last_used_host";
+impl EntryRow {
+    /// A login's site: the one host it is bound to. A login bound to
+    /// none is never filled.
+    pub fn site(&self) -> Option<&str> {
+        self.rules.hosts.first().map(String::as_str)
+    }
 
-fn bad(column: usize, what: String) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, what.into())
+    /// A key's name (its id for an entry without one)
+    pub fn key_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
 }
 
-fn read(row: &Row) -> rusqlite::Result<KeyRow> {
+const COLUMNS: &str = "id, name, kind, sealed_as, title, username, url, notes, hosts, agents, \
+     lock, unlock_minutes, header_name, header_prefix, auth, created_at, updated_at, \
+     last_used_at, last_used_by, last_used_host";
+
+fn bad(column: &str, what: String) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        0,
+        rusqlite::types::Type::Text,
+        format!("{column}: {what}").into(),
+    )
+}
+
+fn read(row: &Row) -> rusqlite::Result<EntryRow> {
     let kind: String = row.get("kind")?;
+    let sealed_as: String = row.get("sealed_as")?;
     let lock: String = row.get("lock")?;
     let hosts: String = row.get("hosts")?;
     let agents: String = row.get("agents")?;
+    let auth: String = row.get("auth")?;
     let minutes: i64 = row.get("unlock_minutes")?;
     let header_name: Option<String> = row.get("header_name")?;
     let header_prefix: String = row.get("header_prefix")?;
-    Ok(KeyRow {
+    Ok(EntryRow {
+        id: row.get("id")?,
         name: row.get("name")?,
+        sealed_as: SealedKind::parse_stored(&sealed_as)
+            .ok_or_else(|| bad("sealed_as", format!("unknown seal {sealed_as}")))?,
+        title: row.get("title")?,
+        username: row.get("username")?,
+        url: row.get("url")?,
+        notes: row.get("notes")?,
         rules: KeyRules {
-            kind: KeyKind::parse(&kind)
-                .ok_or_else(|| bad(1, format!("unknown key kind {kind}")))?,
-            hosts: serde_json::from_str(&hosts).map_err(|e| bad(2, e.to_string()))?,
-            agents: serde_json::from_str(&agents).map_err(|e| bad(3, e.to_string()))?,
-            lock: LockLevel::parse(&lock).ok_or_else(|| bad(4, format!("unknown lock {lock}")))?,
+            kind: EntryKind::parse(&kind)
+                .ok_or_else(|| bad("kind", format!("unknown entry kind {kind}")))?,
+            hosts: serde_json::from_str(&hosts).map_err(|e| bad("hosts", e.to_string()))?,
+            agents: serde_json::from_str(&agents).map_err(|e| bad("agents", e.to_string()))?,
+            lock: LockLevel::parse(&lock)
+                .ok_or_else(|| bad("lock", format!("unknown lock {lock}")))?,
             unlock_minutes: u32::try_from(minutes).unwrap_or(1),
             header: header_name.map(|name| KeyHeader {
                 name,
                 prefix: header_prefix,
             }),
+            auth: KeyAuth::parse(&auth)
+                .ok_or_else(|| bad("auth", format!("unknown auth {auth}")))?,
         },
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
@@ -59,58 +100,92 @@ fn read(row: &Row) -> rusqlite::Result<KeyRow> {
     })
 }
 
-/// Every key, by name
-pub fn list(conn: &Connection) -> rusqlite::Result<Vec<KeyRow>> {
+fn json(list: &[String]) -> String {
+    serde_json::to_string(list).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Every key (an entry with a name), by name
+pub fn keys(conn: &Connection) -> rusqlite::Result<Vec<EntryRow>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM lock_box_keys ORDER BY name"
+        "SELECT {COLUMNS} FROM lock_box_entries WHERE name IS NOT NULL ORDER BY name"
     ))?;
     let rows = stmt.query_map([], read)?;
     rows.collect()
 }
 
-pub fn get(conn: &Connection, name: &str) -> rusqlite::Result<Option<KeyRow>> {
+/// The key named `name`
+pub fn key_named(conn: &Connection, name: &str) -> rusqlite::Result<Option<EntryRow>> {
     conn.query_row(
-        &format!("SELECT {COLUMNS} FROM lock_box_keys WHERE name = ?1"),
+        &format!("SELECT {COLUMNS} FROM lock_box_entries WHERE name = ?1"),
         [name],
         read,
     )
     .optional()
 }
 
-fn json(list: &[String]) -> String {
-    serde_json::to_string(list).unwrap_or_else(|_| "[]".to_string())
+/// Every login, by site
+pub fn logins(conn: &Connection) -> rusqlite::Result<Vec<EntryRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM lock_box_entries WHERE kind = 'login'
+          ORDER BY json_extract(hosts, '$[0]'), created_at"
+    ))?;
+    let rows = stmt.query_map([], read)?;
+    rows.collect()
 }
 
-/// A new key's rules; `false` when a key of that name exists
-pub fn insert(conn: &Connection, name: &str, rules: &KeyRules, now: i64) -> rusqlite::Result<bool> {
+/// Every entry, keys and logins: to take each value out of the keychain
+pub fn all(conn: &Connection) -> rusqlite::Result<Vec<EntryRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM lock_box_entries ORDER BY created_at, id"
+    ))?;
+    let rows = stmt.query_map([], read)?;
+    rows.collect()
+}
+
+/// A new entry; `false` when its id or its name is taken
+pub fn insert(conn: &Connection, row: &EntryRow) -> rusqlite::Result<bool> {
+    let rules = &row.rules;
     let header = rules.header.as_ref();
     let added = conn.execute(
-        "INSERT OR IGNORE INTO lock_box_keys
-             (name, kind, hosts, agents, lock, unlock_minutes, header_name, header_prefix,
-              created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        "INSERT OR IGNORE INTO lock_box_entries
+             (id, name, kind, sealed_as, title, username, url, notes, hosts, agents, lock,
+              unlock_minutes, header_name, header_prefix, auth, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
-            name,
+            row.id,
+            row.name,
             rules.kind.as_str(),
+            row.sealed_as.as_str(),
+            row.title,
+            row.username,
+            row.url,
+            row.notes,
             json(&rules.hosts),
             json(&rules.agents),
             rules.lock.as_str(),
             rules.unlock_minutes,
             header.map(|h| h.name.as_str()),
             header.map(|h| h.prefix.as_str()).unwrap_or_default(),
-            now,
+            rules.auth.as_str(),
+            row.created_at,
+            row.updated_at,
         ],
     )?;
     Ok(added == 1)
 }
 
-/// New rules for a key; `false` when there is no such key
-pub fn update(conn: &Connection, name: &str, rules: &KeyRules, now: i64) -> rusqlite::Result<bool> {
+/// New rules for the key named `name`; `false` when there is no such key
+pub fn update_rules(
+    conn: &Connection,
+    name: &str,
+    rules: &KeyRules,
+    now: i64,
+) -> rusqlite::Result<bool> {
     let header = rules.header.as_ref();
     let changed = conn.execute(
-        "UPDATE lock_box_keys
+        "UPDATE lock_box_entries
             SET kind = ?2, hosts = ?3, agents = ?4, lock = ?5, unlock_minutes = ?6,
-                header_name = ?7, header_prefix = ?8, updated_at = ?9
+                header_name = ?7, header_prefix = ?8, auth = ?9, updated_at = ?10
           WHERE name = ?1",
         params![
             name,
@@ -121,35 +196,39 @@ pub fn update(conn: &Connection, name: &str, rules: &KeyRules, now: i64) -> rusq
             rules.unlock_minutes,
             header.map(|h| h.name.as_str()),
             header.map(|h| h.prefix.as_str()).unwrap_or_default(),
+            rules.auth.as_str(),
             now,
         ],
     )?;
     Ok(changed == 1)
 }
 
-pub fn delete(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
-    Ok(conn.execute("DELETE FROM lock_box_keys WHERE name = ?1", [name])? == 1)
+/// An entry's value changed (its new value is in the keychain)
+pub fn touched(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE lock_box_entries SET updated_at = ?2 WHERE id = ?1",
+        params![id, now],
+    )?;
+    Ok(changed == 1)
+}
+
+pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute("DELETE FROM lock_box_entries WHERE id = ?1", [id])? == 1)
 }
 
 /// A release: who used it last, where and when
-pub fn used(
-    conn: &Connection,
-    name: &str,
-    agent: &str,
-    host: &str,
-    at: i64,
-) -> rusqlite::Result<()> {
+pub fn used(conn: &Connection, id: &str, agent: &str, host: &str, at: i64) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE lock_box_keys SET last_used_at = ?2, last_used_by = ?3, last_used_host = ?4
-          WHERE name = ?1",
-        params![name, at, agent, host],
+        "UPDATE lock_box_entries SET last_used_at = ?2, last_used_by = ?3, last_used_host = ?4
+          WHERE id = ?1",
+        params![id, at, agent, host],
     )?;
     Ok(())
 }
 
-/// Every key's rows go: Reset
+/// Every entry's row goes: Reset
 pub fn delete_all(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM lock_box_keys", [])?;
+    conn.execute("DELETE FROM lock_box_entries", [])?;
     Ok(())
 }
 
@@ -240,76 +319,6 @@ pub fn set_unlock_minutes(conn: &Connection, minutes: u32, now: i64) -> rusqlite
 
 pub fn delete_header(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM lock_box_vault", [])?;
-    Ok(())
-}
-
-// --- Passwords --------------------------------------------------------------
-
-/// One password's row: its site and its sealed username. Never the
-/// password, which is in the keychain.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PasswordRow {
-    pub id: String,
-    pub site: String,
-    pub title: Option<String>,
-    /// Sealed with the box key
-    pub username: String,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-fn read_password(row: &Row) -> rusqlite::Result<PasswordRow> {
-    Ok(PasswordRow {
-        id: row.get("id")?,
-        site: row.get("site")?,
-        title: row.get("title")?,
-        username: row.get("username")?,
-        created_at: row.get("created_at")?,
-        updated_at: row.get("updated_at")?,
-    })
-}
-
-/// Every password, by site
-pub fn passwords(conn: &Connection) -> rusqlite::Result<Vec<PasswordRow>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, site, title, username, created_at, updated_at
-           FROM lock_box_passwords ORDER BY site, created_at",
-    )?;
-    let rows = stmt.query_map([], read_password)?;
-    rows.collect()
-}
-
-pub fn insert_password(conn: &Connection, row: &PasswordRow) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO lock_box_passwords (id, site, title, username, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            row.id,
-            row.site,
-            row.title,
-            row.username,
-            row.created_at,
-            row.updated_at
-        ],
-    )?;
-    Ok(())
-}
-
-/// A password changed (its new value is in the keychain)
-pub fn password_changed(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<bool> {
-    let changed = conn.execute(
-        "UPDATE lock_box_passwords SET updated_at = ?2 WHERE id = ?1",
-        params![id, now],
-    )?;
-    Ok(changed == 1)
-}
-
-pub fn delete_password(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
-    Ok(conn.execute("DELETE FROM lock_box_passwords WHERE id = ?1", [id])? == 1)
-}
-
-pub fn delete_all_passwords(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM lock_box_passwords", [])?;
     Ok(())
 }
 

@@ -39,7 +39,7 @@ import {
   useUnlockKey,
   useUpdateKey,
 } from '@/hooks/useLockBox'
-import type { KeyKind, KeyView, LockLevel } from '@/lib/bindings'
+import type { EntryKind, KeyView, LockLevel } from '@/lib/bindings'
 import { SettingsSectionFrame } from '../SettingsFrame'
 import { LockBoxPasswords } from './LockBoxPasswords'
 import { LockBoxVault } from './LockBoxVault'
@@ -373,7 +373,7 @@ function KeyDialog({
             <NativeSelect
               id="lock-box-kind"
               value={form.kind}
-              onChange={event => set({ kind: event.target.value as KeyKind })}
+              onChange={event => set({ kind: event.target.value as EntryKind })}
             >
               {KEY_KINDS.map(kind => (
                 <NativeSelectOption key={kind} value={kind}>

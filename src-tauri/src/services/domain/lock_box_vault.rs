@@ -336,12 +336,14 @@ impl VaultHeader {
 /// What a sealed value is, in its associated data
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SealedKind {
-    /// A key's value (`lock_box_keys`)
+    /// A key's value (`lock_box_entries`, `sealed_as = key`)
     Key,
-    /// A password's username (`lock_box_passwords.username`)
+    /// A Login's username (`lock_box_entries.username`)
     Username,
-    /// A password itself
+    /// A Login's password (`sealed_as = password`)
     Password,
+    /// An entry's notes (`lock_box_entries.notes`)
+    Notes,
 }
 
 impl SealedKind {
@@ -350,6 +352,16 @@ impl SealedKind {
             Self::Key => "key",
             Self::Username => "username",
             Self::Password => "password",
+            Self::Notes => "notes",
+        }
+    }
+
+    /// The seal kind of an entry's stored value: `key` or `password`
+    pub fn parse_stored(text: &str) -> Option<Self> {
+        match text {
+            "key" => Some(Self::Key),
+            "password" => Some(Self::Password),
+            _ => None,
         }
     }
 }

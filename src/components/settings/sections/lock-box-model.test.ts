@@ -24,6 +24,7 @@ const key = (patch: Partial<KeyView> = {}): KeyView => ({
     lock: 'ask',
     unlockMinutes: 15,
     header: { name: 'authorization', prefix: 'Bearer ' },
+    auth: 'header',
   },
   stored: true,
   createdAt: 1,
