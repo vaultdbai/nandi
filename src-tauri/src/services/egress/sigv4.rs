@@ -96,7 +96,9 @@ impl AwsSigner {
                 return Ok(keys);
             }
         }
-        let keys = (self.resolve)(self.profile.clone()).await?;
+        let keys = (self.resolve)(self.profile.clone())
+            .await
+            .map_err(|e| e.to_string())?;
         let until = match keys.expires_at {
             Some(expires) => expires.checked_sub(REFRESH_MARGIN).unwrap_or(now),
             None => now + REUSE_WITHOUT_EXPIRY,
@@ -247,7 +249,13 @@ mod tests {
             "bedrock",
             "us-east-1",
             Some("work".into()),
-            Arc::new(|_| Box::pin(async { Err("unused".to_string()) })),
+            Arc::new(|_| {
+                Box::pin(async {
+                    Err(super::super::credentials::AwsKeysError::Other(
+                        "unused".to_string(),
+                    ))
+                })
+            }),
         );
         let printed = format!("{signer:?}");
         assert!(printed.contains("work") && !printed.contains("AKID"));

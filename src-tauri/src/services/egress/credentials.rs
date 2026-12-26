@@ -34,6 +34,8 @@ const SIGN_IN_REUSE: Duration = Duration::from_secs(15 * 60);
 /// GetFederationToken's allowed range
 const MIN_DURATION_SECS: u32 = 900;
 const MAX_DURATION_SECS: u32 = 129_600;
+/// AssumeRole with chained credentials (SSO, assume-role): one hour
+const MAX_ASSUME_ROLE_SECS: u32 = 3600;
 
 #[derive(Clone, PartialEq)]
 pub struct AwsCredentials {
@@ -106,19 +108,100 @@ impl fmt::Debug for SignInKeys {
     }
 }
 
-/// Resolves a profile's keys; `None`: the sign-in profile in Settings.
-pub type SignInFn =
-    Arc<dyn Fn(Option<String>) -> BoxFuture<'static, Result<SignInKeys, String>> + Send + Sync>;
-
-/// Where a session is used: only keys narrowed to the agent's grants may
-/// leave the host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionUse {
-    /// Calls made by the host's `/aws` proxy, which checks the grants
-    Proxy,
-    /// Injected into an `sts`-mode agent's container
-    Container,
+/// Why an agent's AWS keys couldn't be resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AwsKeysError {
+    /// The sign-in needs a new login. Shown as [`EXPIRED_MESSAGE`], never
+    /// as AWS's own text.
+    Expired,
+    Other(String),
 }
+
+/// The one message for an expired AWS sign-in
+pub const EXPIRED_MESSAGE: &str =
+    "Your AWS sign-in expired. Log in again in Nandi (Settings → Cloud credentials)";
+
+/// What to do when a sign-in gives temporary keys and no role is named
+pub const NEEDS_ROLE_MESSAGE: &str = "This sign-in gives temporary keys. Pick a role agents can assume (your AWS admin can create one that trusts your sign-in role).";
+
+impl fmt::Display for AwsKeysError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Expired => f.write_str(EXPIRED_MESSAGE),
+            Self::Other(message) => f.write_str(message),
+        }
+    }
+}
+
+impl From<String> for AwsKeysError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+/// Resolves a profile's keys; `None`: the sign-in profile in Settings.
+pub type SignInFn = Arc<
+    dyn Fn(Option<String>) -> BoxFuture<'static, Result<SignInKeys, AwsKeysError>> + Send + Sync,
+>;
+
+/// Whose keys an agent's AWS calls start from, and the role they assume.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AwsIdentity {
+    /// `None`: the keychain key, else the sign-in profile
+    pub profile: Option<String>,
+    /// A role ARN to assume with the sign-in's keys (`aws.role`)
+    pub role: Option<String>,
+}
+
+impl AwsIdentity {
+    fn cache_source(&self) -> String {
+        let profile = self
+            .profile
+            .as_deref()
+            .map_or_else(|| "default".to_string(), |p| format!("profile:{p}"));
+        match &self.role {
+            Some(role) => format!("{profile}|role:{role}"),
+            None => profile,
+        }
+    }
+}
+
+/// How the source keys become a session scoped to the agent's grants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Issue {
+    /// Long-term keys: STS GetFederationToken
+    Federate,
+    /// Temporary keys: STS AssumeRole with a session policy
+    AssumeRole { role: String },
+}
+
+/// What an AssumeRole issuer gets.
+#[derive(Clone)]
+pub struct AssumeRoleRequest {
+    pub source: SignInKeys,
+    pub role: String,
+    pub session_name: String,
+    /// The session policy: the session gets role permissions intersected
+    /// with it
+    pub policy: String,
+    pub duration_secs: u32,
+}
+
+impl fmt::Debug for AssumeRoleRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AssumeRoleRequest")
+            .field("source", &self.source)
+            .field("role", &self.role)
+            .field("session_name", &self.session_name)
+            .field("duration_secs", &self.duration_secs)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Assumes a role with the sign-in's keys.
+pub type AssumeRoleFn = Arc<
+    dyn Fn(AssumeRoleRequest) -> BoxFuture<'static, Result<StsCredentials, String>> + Send + Sync,
+>;
 
 /// An agent's AWS session and the region its calls go to.
 #[derive(Debug, Clone, PartialEq)]
@@ -207,37 +290,59 @@ pub type IssueFn = Arc<
 >;
 
 /// `(agent_id, policy_hash, source)`: a session never outlives a change
-/// of the agent's grants or profile
+/// of the agent's grants, profile or role
 type SessionKey = (String, String, String);
 
-/// A cached session, and whether it's narrowed to the agent's grants
-/// (only those may enter a container)
-type Cached = (AgentSession, bool);
+/// Source keys and when to resolve them again
+type SourceEntry = (SignInKeys, SystemTime);
 
 /// Issues and caches agents' AWS sessions.
+///
+/// Two steps: [`source_keys`](Self::source_keys) resolves the host's keys
+/// (the company's sign-in tool, cached so a browser login runs once, not
+/// once per agent), and [`issue`](Self::issue) turns them into a session
+/// scoped to the agent's grants.
 pub struct CredentialsManager {
     secrets: Secrets,
-    cache: Mutex<HashMap<SessionKey, Cached>>,
+    cache: Mutex<HashMap<SessionKey, AgentSession>>,
+    sources: Mutex<HashMap<String, SourceEntry>>,
+    /// Held while the sign-in runs, so concurrent callers share one run
+    resolving: tokio::sync::Mutex<()>,
     issue: IssueFn,
+    assume: AssumeRoleFn,
     /// Set once AWS sign-in is available (after start-up)
     sign_in: OnceLock<SignInFn>,
 }
 
 impl CredentialsManager {
     pub fn new(secrets: Secrets) -> Self {
-        Self::with_issuer(
+        Self::with_issuers(
             secrets,
             Arc::new(|creds, name, policy, duration| {
                 Box::pin(get_federation_token(creds, name, policy, duration))
             }),
+            Arc::new(|request| Box::pin(assume_role(request))),
         )
     }
 
+    /// Tests: a fake federation issuer; assuming a role is refused, so no
+    /// test reaches AWS by accident.
     pub fn with_issuer(secrets: Secrets, issue: IssueFn) -> Self {
+        Self::with_issuers(
+            secrets,
+            issue,
+            Arc::new(|_| Box::pin(async { Err("No AssumeRole issuer in this test".to_string()) })),
+        )
+    }
+
+    pub fn with_issuers(secrets: Secrets, issue: IssueFn, assume: AssumeRoleFn) -> Self {
         Self {
             secrets,
             cache: Mutex::default(),
+            sources: Mutex::default(),
+            resolving: tokio::sync::Mutex::new(()),
             issue,
+            assume,
             sign_in: OnceLock::new(),
         }
     }
@@ -251,101 +356,129 @@ impl CredentialsManager {
         &self.secrets
     }
 
-    /// A session for `agent_id`'s AWS calls, as `profile` (`None`: the
-    /// keychain key, else the sign-in profile), limited to `session_policy`
-    /// where AWS allows it. Reused until 60s before it expires.
+    /// A session for `agent_id`'s AWS calls as `identity`, limited to
+    /// `session_policy`. Reused until 60s before it expires.
     ///
     /// Long-term keys go through STS GetFederationToken, which needs no
-    /// role to assume: the session gets the intersection of the key's
-    /// permissions and the policy. Temporary keys are refused for a
-    /// container, since nothing would narrow them there.
+    /// role to assume. Temporary keys (SSO, assume-role, credential_process)
+    /// can only be narrowed by assuming a role with the policy, so without
+    /// `identity.role` they are refused: nothing would limit them.
     pub async fn session(
         &self,
         agent_id: &str,
-        profile: Option<&str>,
+        identity: &AwsIdentity,
         session_policy: &str,
         duration_secs: u32,
-        usage: SessionUse,
     ) -> Result<AgentSession, String> {
-        let source = profile.map_or_else(|| "default".to_string(), |p| format!("profile:{p}"));
-        let key = (agent_id.to_string(), policy_hash(session_policy), source);
-        if let Some((cached, _)) = self.lock().get(&key).filter(|(s, narrowed)| {
-            s.credentials.is_fresh(SystemTime::now()) && (*narrowed || usage == SessionUse::Proxy)
-        }) {
+        let key = (
+            agent_id.to_string(),
+            policy_hash(session_policy),
+            identity.cache_source(),
+        );
+        if let Some(cached) = self
+            .lock()
+            .get(&key)
+            .filter(|s| s.credentials.is_fresh(SystemTime::now()))
+        {
             return Ok(cached.clone());
         }
 
-        let keychain = match profile {
-            Some(_) => None,
-            None => get_aws_credentials(&self.secrets)?,
+        let source = self
+            .source_keys(identity.profile.as_deref())
+            .await
+            .map_err(|e| e.to_string())?;
+        let how = match (&identity.role, &source.session_token) {
+            (Some(role), _) => Issue::AssumeRole { role: role.clone() },
+            (None, None) => Issue::Federate,
+            (None, Some(_)) => return Err(NEEDS_ROLE_MESSAGE.to_string()),
         };
-        let (session, narrowed) = match keychain {
-            Some(long_term) => (
-                self.federate(agent_id, long_term, session_policy, duration_secs)
-                    .await?,
-                true,
-            ),
-            None => {
-                let keys = self.sign_in(profile).await?;
-                match keys.session_token {
-                    None => {
-                        let long_term = AwsCredentials {
-                            access_key: keys.access_key,
-                            secret_key: keys.secret_key,
-                            region: keys.region,
-                        };
-                        (
-                            self.federate(agent_id, long_term, session_policy, duration_secs)
-                                .await?,
-                            true,
-                        )
-                    }
-                    Some(_) if usage == SessionUse::Container => {
-                        let who = profile.map_or_else(
-                            || "The sign-in profile".to_string(),
-                            |p| format!("AWS profile '{p}'"),
-                        );
-                        return Err(format!(
-                            "{who} gives temporary sign-in keys, which can't be limited to this agent's AWS grants, so they don't go into its container. Use proxy mode (aws.mode: proxy), or add an access key in Settings → Cloud credentials"
-                        ));
-                    }
-                    Some(session_token) => (
-                        AgentSession {
-                            credentials: StsCredentials {
-                                access_key: keys.access_key,
-                                secret_key: keys.secret_key,
-                                session_token,
-                                expires_at: keys
-                                    .expires_at
-                                    .unwrap_or_else(|| SystemTime::now() + SIGN_IN_REUSE),
-                            },
-                            region: keys.region,
-                        },
-                        false,
-                    ),
-                }
-            }
-        };
-        self.lock().insert(key, (session.clone(), narrowed));
+        let session = self
+            .issue(agent_id, source, &how, session_policy, duration_secs)
+            .await?;
+        self.lock().insert(key, session.clone());
         Ok(session)
     }
 
-    async fn federate(
+    /// The host's own keys for `profile` (`None`: the keychain key, else the
+    /// sign-in profile). Sign-in results are reused until 60s before they
+    /// expire (15 minutes when they carry no expiry), so the company's
+    /// tool runs once per host session, not once per agent.
+    pub async fn source_keys(&self, profile: Option<&str>) -> Result<SignInKeys, AwsKeysError> {
+        if profile.is_none() {
+            if let Some(long_term) = get_aws_credentials(&self.secrets)? {
+                return Ok(SignInKeys {
+                    access_key: long_term.access_key,
+                    secret_key: long_term.secret_key,
+                    session_token: None,
+                    expires_at: None,
+                    region: long_term.region,
+                });
+            }
+        }
+        let cache_key = profile.unwrap_or("default").to_string();
+        let fresh = |sources: &HashMap<String, SourceEntry>| {
+            sources
+                .get(&cache_key)
+                .filter(|(_, until)| SystemTime::now() < *until)
+                .map(|(keys, _)| keys.clone())
+        };
+        if let Some(keys) = fresh(&self.lock_sources()) {
+            return Ok(keys);
+        }
+        let _one_at_a_time = self.resolving.lock().await;
+        if let Some(keys) = fresh(&self.lock_sources()) {
+            return Ok(keys);
+        }
+        let keys = self.sign_in(profile).await?;
+        let now = SystemTime::now();
+        let until = match keys.expires_at {
+            Some(expires) => expires.checked_sub(REFRESH_MARGIN).unwrap_or(now),
+            None => now + SIGN_IN_REUSE,
+        };
+        self.lock_sources().insert(cache_key, (keys.clone(), until));
+        Ok(keys)
+    }
+
+    /// Turns `source` into a session scoped to `session_policy`.
+    pub async fn issue(
         &self,
         agent_id: &str,
-        long_term: AwsCredentials,
+        source: SignInKeys,
+        how: &Issue,
         session_policy: &str,
         duration_secs: u32,
     ) -> Result<AgentSession, String> {
-        let region = long_term.region.clone();
-        let duration = duration_secs.clamp(MIN_DURATION_SECS, MAX_DURATION_SECS);
-        let credentials = (self.issue)(
-            long_term,
-            session_name(agent_id),
-            session_policy.to_string(),
-            duration,
-        )
-        .await?;
+        let region = source.region.clone();
+        let issued = match how {
+            Issue::Federate => {
+                let long_term = AwsCredentials {
+                    access_key: source.access_key,
+                    secret_key: source.secret_key,
+                    region: source.region,
+                };
+                let duration = duration_secs.clamp(MIN_DURATION_SECS, MAX_DURATION_SECS);
+                (self.issue)(
+                    long_term,
+                    session_name(agent_id),
+                    session_policy.to_string(),
+                    duration,
+                )
+                .await
+            }
+            Issue::AssumeRole { role } => {
+                // Role chaining caps a session at an hour
+                let duration = duration_secs.clamp(MIN_DURATION_SECS, MAX_ASSUME_ROLE_SECS);
+                (self.assume)(AssumeRoleRequest {
+                    source,
+                    role: role.clone(),
+                    session_name: session_name(agent_id),
+                    policy: session_policy.to_string(),
+                    duration_secs: duration,
+                })
+                .await
+            }
+        };
+        let credentials = issued.map_err(|e| self.explain_issue_error(e))?;
         log::info!(
             "Issued AWS session {} for agent '{agent_id}'",
             redact(&credentials.access_key)
@@ -356,14 +489,29 @@ impl CredentialsManager {
         })
     }
 
-    async fn sign_in(&self, profile: Option<&str>) -> Result<SignInKeys, String> {
+    /// AWS's own words for an expired sign-in never reach the person.
+    fn explain_issue_error(&self, error: String) -> String {
+        if error.contains("ExpiredToken") {
+            // The cached source is what expired: resolve it again
+            self.lock_sources().clear();
+            return EXPIRED_MESSAGE.to_string();
+        }
+        error
+    }
+
+    async fn sign_in(&self, profile: Option<&str>) -> Result<SignInKeys, AwsKeysError> {
         const NOT_CONFIGURED: &str = "AWS credentials are not configured. Add an access key or sign in under Settings → Cloud credentials";
-        let sign_in = self.sign_in.get().ok_or(NOT_CONFIGURED)?;
+        let sign_in = self
+            .sign_in
+            .get()
+            .ok_or_else(|| AwsKeysError::Other(NOT_CONFIGURED.to_string()))?;
         sign_in(profile.map(str::to_string))
             .await
-            .map_err(|e| match profile {
-                Some(_) => e,
-                None => format!("{NOT_CONFIGURED} ({e})"),
+            .map_err(|e| match (profile, e) {
+                (None, AwsKeysError::Other(e)) => {
+                    AwsKeysError::Other(format!("{NOT_CONFIGURED} ({e})"))
+                }
+                (_, e) => e,
             })
     }
 
@@ -372,17 +520,23 @@ impl CredentialsManager {
         let now = SystemTime::now();
         self.lock()
             .values()
-            .filter(|(s, _)| s.credentials.is_fresh(now))
+            .filter(|s| s.credentials.is_fresh(now))
             .count()
     }
 
-    /// Drops every cached session (e.g. after the key changes).
+    /// Drops every cached session and source key (e.g. after the key
+    /// changes or a new login).
     pub fn clear_sessions(&self) {
         self.lock().clear();
+        self.lock_sources().clear();
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<SessionKey, Cached>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<SessionKey, AgentSession>> {
         self.cache.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn lock_sources(&self) -> std::sync::MutexGuard<'_, HashMap<String, SourceEntry>> {
+        self.sources.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -434,6 +588,44 @@ async fn get_federation_token(
         .name(name)
         .policy(policy)
         .duration_seconds(duration_secs as i32)
+        .send()
+        .await
+        .map_err(|e| format!("AWS STS request failed: {}", DisplayErrorContext(&e)))?;
+    let session = output
+        .credentials
+        .ok_or("AWS STS returned no credentials")?;
+    let expires_at = UNIX_EPOCH
+        + Duration::from_secs(u64::try_from(session.expiration.secs()).unwrap_or_default());
+    Ok(StsCredentials {
+        access_key: session.access_key_id,
+        secret_key: session.secret_access_key,
+        session_token: session.session_token,
+        expires_at,
+    })
+}
+
+async fn assume_role(request: AssumeRoleRequest) -> Result<StsCredentials, String> {
+    use aws_sdk_sts::config::{BehaviorVersion, Credentials, Region};
+    use aws_sdk_sts::error::DisplayErrorContext;
+
+    let source = request.source;
+    let config = aws_sdk_sts::Config::builder()
+        .behavior_version(BehaviorVersion::latest())
+        .region(Region::new(source.region))
+        .credentials_provider(Credentials::new(
+            source.access_key,
+            source.secret_key,
+            source.session_token,
+            source.expires_at,
+            "nandi-sign-in",
+        ))
+        .build();
+    let output = aws_sdk_sts::Client::from_conf(config)
+        .assume_role()
+        .role_arn(request.role)
+        .role_session_name(request.session_name)
+        .policy(request.policy)
+        .duration_seconds(request.duration_secs as i32)
         .send()
         .await
         .map_err(|e| format!("AWS STS request failed: {}", DisplayErrorContext(&e)))?;
@@ -531,25 +723,40 @@ mod tests {
         assert!(!format!("{creds:?}").contains("s3cr3t"));
     }
 
-    /// A session for the proxy, as the keychain key or sign-in profile
+    /// A session as the keychain key or the sign-in profile
     async fn proxy_session(
         manager: &CredentialsManager,
         agent_id: &str,
         policy: &str,
     ) -> Result<AgentSession, String> {
         manager
-            .session(agent_id, None, policy, 3600, SessionUse::Proxy)
+            .session(agent_id, &AwsIdentity::default(), policy, 3600)
             .await
     }
 
+    const ROLE: &str = "arn:aws:iam::123456789012:role/nandi-agents";
+
+    fn as_role(profile: Option<&str>) -> AwsIdentity {
+        AwsIdentity {
+            profile: profile.map(str::to_string),
+            role: Some(ROLE.into()),
+        }
+    }
+
     /// Sign-in that resolves `profile` (`None` → `"signed-in"`) to
-    /// temporary keys, or to long-term ones for `"static"`
+    /// temporary keys, or to long-term ones for `"static"`; `"expired"`
+    /// needs a new login
     fn sign_in() -> SignInFn {
         Arc::new(|profile: Option<String>| {
             Box::pin(async move {
                 let name = profile.unwrap_or_else(|| "signed-in".into());
                 if name == "missing" {
-                    return Err(format!("AWS profile '{name}': not found"));
+                    return Err(AwsKeysError::Other(format!(
+                        "AWS profile '{name}': not found"
+                    )));
+                }
+                if name == "expired" {
+                    return Err(AwsKeysError::Expired);
                 }
                 Ok(SignInKeys {
                     access_key: format!("KEY-{name}"),
@@ -560,6 +767,61 @@ mod tests {
                 })
             })
         })
+    }
+
+    /// Sign-in that counts its runs; its keys last `lifetime`
+    fn counting_sign_in(lifetime: Duration) -> (SignInFn, Arc<AtomicU32>) {
+        let runs = Arc::new(AtomicU32::new(0));
+        let counter = runs.clone();
+        let sign_in: SignInFn = Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                Ok(SignInKeys {
+                    access_key: "ASIASOURCE".into(),
+                    secret_key: "source-secret".into(),
+                    session_token: Some("source-token".into()),
+                    expires_at: Some(SystemTime::now() + lifetime),
+                    region: "eu-west-1".into(),
+                })
+            })
+        });
+        (sign_in, runs)
+    }
+
+    /// Records what the AssumeRole issuer was asked
+    type Asked = Arc<Mutex<Vec<AssumeRoleRequest>>>;
+
+    fn assuming_manager(secrets: Secrets) -> (CredentialsManager, Asked, Arc<AtomicU32>) {
+        let asked = Asked::default();
+        let recorder = asked.clone();
+        let federated = Arc::new(AtomicU32::new(0));
+        let federations = federated.clone();
+        let manager = CredentialsManager::with_issuers(
+            secrets,
+            Arc::new(move |creds, _name, _policy, _duration| {
+                federations.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    Ok(StsCredentials {
+                        access_key: "ASIAFEDERATED".into(),
+                        secret_key: format!("from-{}", creds.access_key),
+                        session_token: "token".into(),
+                        expires_at: SystemTime::now() + Duration::from_secs(3600),
+                    })
+                })
+            }),
+            Arc::new(move |request| {
+                recorder.lock().unwrap().push(request);
+                Box::pin(async {
+                    Ok(StsCredentials {
+                        access_key: "ASIAASSUMED".into(),
+                        secret_key: "assumed-secret".into(),
+                        session_token: "assumed-token".into(),
+                        expires_at: SystemTime::now() + Duration::from_secs(3600),
+                    })
+                })
+            }),
+        );
+        (manager, asked, federated)
     }
 
     #[tokio::test]
@@ -604,47 +866,229 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_a_key_agents_use_the_sign_in() {
-        let (manager, count) = counting_manager(Secrets::in_memory(), Duration::from_secs(3600));
+    async fn long_term_keys_still_federate() {
+        let (manager, asked, federated) = assuming_manager(Secrets::in_memory());
         manager.set_sign_in(sign_in());
 
-        // Temporary keys: as they are, for the proxy only
-        let session = proxy_session(&manager, "writer", "{}").await.unwrap();
-        assert_eq!(session.credentials.session_token, "token-signed-in");
+        let session = manager
+            .session(
+                "writer",
+                &AwsIdentity {
+                    profile: Some("static".into()),
+                    role: None,
+                },
+                "{}",
+                3600,
+            )
+            .await
+            .unwrap();
+        assert_eq!(session.credentials.secret_key, "from-KEY-static");
         assert_eq!(session.region, "eu-west-1");
-        assert_eq!(count.load(Ordering::SeqCst), 0, "nothing to federate");
-        // Not even from the proxy's cache
+        assert_eq!(federated.load(Ordering::SeqCst), 1);
+        assert!(asked.lock().unwrap().is_empty());
+
+        // The keychain key too
+        let (manager, asked, federated) = assuming_manager(configured());
+        let session = proxy_session(&manager, "writer", "{}").await.unwrap();
+        assert!(session.credentials.secret_key.ends_with("AKIAEXAMPLE12345"));
+        assert_eq!(federated.load(Ordering::SeqCst), 1);
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn temporary_keys_are_scoped_with_assume_role() {
+        let (manager, asked, federated) = assuming_manager(Secrets::in_memory());
+        manager.set_sign_in(sign_in());
+        let policy = r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["ec2:Describe*"],"Resource":["*"]}]}"#;
+
+        let session = manager
+            .session("writer", &as_role(None), policy, 3600)
+            .await
+            .unwrap();
+        assert_eq!(session.credentials.access_key, "ASIAASSUMED");
+        assert_eq!(session.region, "eu-west-1");
+        assert_eq!(federated.load(Ordering::SeqCst), 0);
+
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        let request = &asked[0];
+        assert_eq!(request.role, ROLE);
+        assert_eq!(request.policy, policy, "the exact session policy");
+        assert_eq!(request.session_name, "nandi-writer");
+        assert_eq!(request.duration_secs, 3600);
+        // Assumed with the sign-in's own temporary keys
+        assert_eq!(request.source.access_key, "KEY-signed-in");
+        assert_eq!(
+            request.source.session_token.as_deref(),
+            Some("token-signed-in")
+        );
+        assert!(!format!("{request:?}").contains("token-signed-in"));
+    }
+
+    #[tokio::test]
+    async fn keys_mode_without_role_and_temporary_source_explains_the_role() {
+        let (manager, asked, _) = assuming_manager(Secrets::in_memory());
+        manager.set_sign_in(sign_in());
         let err = manager
-            .session("writer", None, "{}", 3600, SessionUse::Container)
+            .session("writer", &AwsIdentity::default(), "{}", 3600)
             .await
             .unwrap_err();
-        assert!(
-            err.contains("sign-in profile") && err.contains("proxy"),
-            "{err}"
+        assert_eq!(err, NEEDS_ROLE_MESSAGE);
+        assert!(err.contains("Pick a role"), "{err}");
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn proxy_mode_without_role_and_temporary_source_is_refused() {
+        // The same refusal for every caller: the host's `/aws` proxy would
+        // otherwise sign with the person's full rights
+        let (manager, asked, federated) = assuming_manager(Secrets::in_memory());
+        manager.set_sign_in(sign_in());
+        let err = manager
+            .session(
+                "writer",
+                &AwsIdentity {
+                    profile: Some("work".into()),
+                    role: None,
+                },
+                "{}",
+                3600,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err, NEEDS_ROLE_MESSAGE);
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(federated.load(Ordering::SeqCst), 0);
+        assert_eq!(manager.active_sessions(), 0, "nothing cached");
+
+        // With a role the same sign-in works
+        manager
+            .session("writer", &as_role(Some("work")), "{}", 3600)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn source_keys_cached_until_60s_before_expiry() {
+        let (manager, _, _) = assuming_manager(Secrets::in_memory());
+        let (sign_in, runs) = counting_sign_in(Duration::from_secs(3600));
+        manager.set_sign_in(sign_in);
+
+        // Many agents and policies, one run of the company's tool
+        for agent in ["a", "b", "c"] {
+            manager
+                .session(
+                    agent,
+                    &as_role(None),
+                    &format!("{{\"for\":\"{agent}\"}}"),
+                    3600,
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        manager.source_keys(None).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+        // Within 60s of expiry the keys are resolved again every time
+        let (manager, _, _) = assuming_manager(Secrets::in_memory());
+        let (sign_in, runs) = counting_sign_in(Duration::from_secs(30));
+        manager.set_sign_in(sign_in);
+        manager.source_keys(None).await.unwrap();
+        manager.source_keys(None).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+
+        // A different profile is a different source
+        let (manager, _, _) = assuming_manager(Secrets::in_memory());
+        let (sign_in, runs) = counting_sign_in(Duration::from_secs(3600));
+        manager.set_sign_in(sign_in);
+        manager.source_keys(Some("one")).await.unwrap();
+        manager.source_keys(Some("two")).await.unwrap();
+        manager.source_keys(Some("one")).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        manager.clear_sessions();
+        manager.source_keys(Some("one")).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn an_expired_source_reaches_the_caller_as_the_fixed_message() {
+        let (manager, asked, _) = assuming_manager(Secrets::in_memory());
+        manager.set_sign_in(sign_in());
+        let err = manager
+            .session("writer", &as_role(Some("expired")), "{}", 3600)
+            .await
+            .unwrap_err();
+        assert_eq!(err, EXPIRED_MESSAGE);
+        assert!(asked.lock().unwrap().is_empty());
+
+        // AWS's own ExpiredToken text is replaced the same way
+        let manager = CredentialsManager::with_issuers(
+            Secrets::in_memory(),
+            Arc::new(|_, _, _, _| Box::pin(async { Err("unused".to_string()) })),
+            Arc::new(|_| {
+                Box::pin(async {
+                    Err("AWS STS request failed: ExpiredToken: The security token included in the request is expired (request id 1234)".to_string())
+                })
+            }),
         );
+        manager.set_sign_in(sign_in());
+        let err = manager
+            .session("writer", &as_role(None), "{}", 3600)
+            .await
+            .unwrap_err();
+        assert_eq!(err, EXPIRED_MESSAGE);
+        assert!(!err.contains("1234"));
+    }
+
+    #[tokio::test]
+    async fn assume_role_duration_clamped_15_to_60_min() {
+        let (manager, asked, _) = assuming_manager(Secrets::in_memory());
+        manager.set_sign_in(sign_in());
+        for (seconds, expected) in [(60, 900), (1800, 1800), (12 * 3600, 3600)] {
+            manager
+                .session(
+                    "writer",
+                    &as_role(None),
+                    &format!("{{\"d\":{seconds}}}"),
+                    seconds,
+                )
+                .await
+                .unwrap();
+            let last = asked.lock().unwrap().last().unwrap().duration_secs;
+            assert_eq!(last, expected, "{seconds}s");
+        }
     }
 
     #[tokio::test]
     async fn an_agent_s_own_profile_wins_over_the_key() {
-        let (manager, count) = counting_manager(configured(), Duration::from_secs(3600));
+        let (manager, asked, federated) = assuming_manager(configured());
         manager.set_sign_in(sign_in());
 
         let own = manager
-            .session("writer", Some("work"), "{}", 3600, SessionUse::Proxy)
+            .session("writer", &as_role(Some("work")), "{}", 3600)
             .await
             .unwrap();
-        assert_eq!(own.credentials.access_key, "KEY-work");
-        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert_eq!(own.credentials.access_key, "ASIAASSUMED");
+        assert_eq!(asked.lock().unwrap()[0].source.access_key, "KEY-work");
+        assert_eq!(federated.load(Ordering::SeqCst), 0);
 
-        // Long-term profile keys are narrowed like the keychain key, so
-        // they may enter a container
+        // Long-term profile keys are narrowed like the keychain key
         let narrowed = manager
-            .session("writer", Some("static"), "{}", 3600, SessionUse::Container)
+            .session(
+                "writer",
+                &AwsIdentity {
+                    profile: Some("static".into()),
+                    role: None,
+                },
+                "{}",
+                3600,
+            )
             .await
             .unwrap();
         assert_eq!(narrowed.credentials.secret_key, "from-KEY-static");
         assert_eq!(narrowed.region, "eu-west-1");
-        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert_eq!(federated.load(Ordering::SeqCst), 1);
 
         // Cached per profile: the keychain key's session is separate
         let keychain = proxy_session(&manager, "writer", "{}").await.unwrap();
@@ -652,11 +1096,11 @@ mod tests {
             .credentials
             .secret_key
             .ends_with("AKIAEXAMPLE12345"));
-        assert_eq!(count.load(Ordering::SeqCst), 2);
+        assert_eq!(federated.load(Ordering::SeqCst), 2);
         assert_eq!(manager.active_sessions(), 3);
 
         let err = manager
-            .session("writer", Some("missing"), "{}", 3600, SessionUse::Proxy)
+            .session("writer", &as_role(Some("missing")), "{}", 3600)
             .await
             .unwrap_err();
         assert!(err.contains("'missing'"), "{err}");

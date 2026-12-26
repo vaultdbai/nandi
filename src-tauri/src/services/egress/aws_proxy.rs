@@ -21,7 +21,7 @@ use futures_util::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::credentials::{SessionUse, StsCredentials};
+use super::credentials::{AwsIdentity, StsCredentials};
 use super::{error, record, EgressKind, EgressLogEntry, EgressState, ProxyContext};
 use crate::audit;
 
@@ -135,9 +135,9 @@ impl S3Request {
     }
 }
 
-/// Runs an allowed call: `(agent_id, AWS profile, session policy, request)`.
+/// Runs an allowed call: `(agent_id, AWS identity, session policy, request)`.
 pub(super) type AwsCallFn = Arc<
-    dyn Fn(String, Option<String>, String, S3Request) -> BoxFuture<'static, Result<Value, String>>
+    dyn Fn(String, AwsIdentity, String, S3Request) -> BoxFuture<'static, Result<Value, String>>
         + Send
         + Sync,
 >;
@@ -157,11 +157,9 @@ struct AwsBody {
 }
 
 pub(super) fn router(context: ProxyContext, egress: Arc<EgressState>) -> Router {
-    let call: AwsCallFn = Arc::new(move |agent_id, profile, policy, request| {
+    let call: AwsCallFn = Arc::new(move |agent_id, identity, policy, request| {
         let egress = egress.clone();
-        Box::pin(
-            async move { call_s3(&egress, &agent_id, profile.as_deref(), &policy, request).await },
-        )
+        Box::pin(async move { call_s3(&egress, &agent_id, &identity, &policy, request).await })
     });
     router_with(context, call)
 }
@@ -237,11 +235,15 @@ async fn handle_aws(
         return error(StatusCode::FORBIDDEN, &message);
     };
 
-    let profile = capabilities
+    let identity = capabilities
         .aws
         .as_ref()
-        .and_then(|aws| aws.profile.clone());
-    match (state.call)(agent_id.clone(), profile, policy, request).await {
+        .map(|aws| AwsIdentity {
+            profile: aws.profile.clone(),
+            role: aws.role.clone(),
+        })
+        .unwrap_or_default();
+    match (state.call)(agent_id.clone(), identity, policy, request).await {
         Ok(result) => {
             record(entry(true, 200, None)).await;
             Json(result).into_response()
@@ -256,19 +258,13 @@ async fn handle_aws(
 async fn call_s3(
     egress: &EgressState,
     agent_id: &str,
-    profile: Option<&str>,
+    identity: &AwsIdentity,
     policy: &str,
     request: S3Request,
 ) -> Result<Value, String> {
     let session = egress
         .credentials()
-        .session(
-            agent_id,
-            profile,
-            policy,
-            PROXY_SESSION_SECS,
-            SessionUse::Proxy,
-        )
+        .session(agent_id, identity, policy, PROXY_SESSION_SECS)
         .await?;
     let client = s3_client(session.credentials, session.region);
     run_s3(&client, request).await

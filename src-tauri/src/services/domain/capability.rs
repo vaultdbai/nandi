@@ -503,6 +503,21 @@ pub struct AwsPolicy {
     /// Settings, else the sign-in profile there
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// A role (`arn:aws:iam::<account>:role/<name>`) to assume with the
+    /// profile's keys, so temporary sign-in keys (SSO, `credential_process`)
+    /// can be narrowed to the grants. A company fact the agent's Settings
+    /// sets; marketplace agents never do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// How long a keys-mode session lasts, 15 to 60 minutes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_minutes: Option<u32>,
+    /// Regions the agent's calls may go to; empty means any
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<String>,
+    /// Whether keys mode may include changing actions (read-only otherwise)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_changes: bool,
 }
 
 /// How an agent reaches AWS.
@@ -526,6 +541,50 @@ pub struct AwsGrant {
     pub resources: Vec<String>,
 }
 
+/// A keys-mode session lasts this many minutes at least and at most
+pub const MIN_SESSION_MINUTES: u32 = 15;
+pub const MAX_SESSION_MINUTES: u32 = 60;
+
+/// `arn:aws[-partition]:iam::<12 digits>:role/<path and name>`
+fn is_role_arn(arn: &str) -> bool {
+    let mut parts = arn.splitn(6, ':');
+    let (Some("arn"), Some(partition), Some("iam"), Some(""), Some(account), Some(resource)) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    let name = resource.strip_prefix("role/").unwrap_or_default();
+    partition.starts_with("aws")
+        && partition
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c == '-')
+        && account.len() == 12
+        && account.chars().all(|c| c.is_ascii_digit())
+        && !name.is_empty()
+        && !name.ends_with('/')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+=,.@_-/".contains(c))
+}
+
+/// `us-east-1`, `eu-central-2`, `us-gov-west-1`
+fn is_region(region: &str) -> bool {
+    let parts: Vec<&str> = region.split('-').collect();
+    parts.len() >= 3
+        && parts.len() <= 4
+        && parts
+            .last()
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        && parts[..parts.len() - 1]
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase()))
+}
+
 impl AwsPolicy {
     pub fn normalized(mut self) -> DomainResult<Self> {
         self.profile = self
@@ -543,6 +602,40 @@ impl AwsPolicy {
                 "must be a profile name without spaces",
             ));
         }
+        self.role = self
+            .role
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty());
+        if let Some(role) = &self.role {
+            if !is_role_arn(role) {
+                return Err(DomainError::invalid(
+                    "capabilities",
+                    "aws.role",
+                    "must be a role ARN like arn:aws:iam::123456789012:role/name",
+                ));
+            }
+        }
+        if self
+            .session_minutes
+            .is_some_and(|m| !(MIN_SESSION_MINUTES..=MAX_SESSION_MINUTES).contains(&m))
+        {
+            return Err(DomainError::invalid(
+                "capabilities",
+                "aws.session_minutes",
+                "must be between 15 and 60",
+            ));
+        }
+        for region in &mut self.regions {
+            *region = region.trim().to_ascii_lowercase();
+            if !is_region(region) {
+                return Err(DomainError::invalid(
+                    "capabilities",
+                    "aws.regions",
+                    format!("has an invalid region '{region}'"),
+                ));
+            }
+        }
+        self.regions.dedup();
         for grant in &mut self.services {
             grant.service = grant.service.trim().to_ascii_lowercase();
             if grant.service.is_empty() {
@@ -613,7 +706,7 @@ mod tests {
                 actions: vec![],
                 resources: vec![],
             }],
-            profile: None,
+            ..AwsPolicy::default()
         };
         assert!(CapabilitySet::new(
             ToolPolicy::default(),
@@ -622,6 +715,64 @@ mod tests {
             Some(aws)
         )
         .is_err());
+    }
+
+    fn aws_with(edit: impl FnOnce(&mut AwsPolicy)) -> DomainResult<AwsPolicy> {
+        let mut policy = AwsPolicy::default();
+        edit(&mut policy);
+        policy.normalized()
+    }
+
+    #[test]
+    fn role_arn_validated() {
+        let ok = "arn:aws:iam::123456789012:role/nandi-agents";
+        let policy = aws_with(|p| p.role = Some(format!(" {ok} "))).unwrap();
+        assert_eq!(policy.role.as_deref(), Some(ok));
+        for good in [
+            "arn:aws-us-gov:iam::123456789012:role/path/to/Name_1",
+            "arn:aws-cn:iam::123456789012:role/a+b=c,d.e@f-g",
+        ] {
+            assert!(aws_with(|p| p.role = Some(good.into())).is_ok(), "{good}");
+        }
+        for bad in [
+            "nandi-agents",
+            "arn:aws:iam::12345:role/x",
+            "arn:aws:iam::123456789012:user/x",
+            "arn:aws:iam::123456789012:role/",
+            "arn:aws:iam::123456789012:role/has space",
+            "arn:aws:s3:::123456789012:role/x",
+            "arn:other:iam::123456789012:role/x",
+            "arn:aws:iam:us-east-1:123456789012:role/x",
+        ] {
+            assert!(aws_with(|p| p.role = Some(bad.into())).is_err(), "{bad}");
+        }
+        // Blank means none
+        let blank = aws_with(|p| p.role = Some("  ".into())).unwrap();
+        assert_eq!(blank.role, None);
+    }
+
+    #[test]
+    fn session_minutes_and_regions_validated() {
+        for minutes in [15, 30, 60] {
+            assert!(aws_with(|p| p.session_minutes = Some(minutes)).is_ok());
+        }
+        for minutes in [0, 14, 61, 720] {
+            assert!(aws_with(|p| p.session_minutes = Some(minutes)).is_err());
+        }
+        let policy =
+            aws_with(|p| p.regions = vec![" US-East-1 ".into(), "eu-west-2".into()]).unwrap();
+        assert_eq!(policy.regions, ["us-east-1", "eu-west-2"]);
+        for bad in [
+            "",
+            "us",
+            "useast1",
+            "us-east",
+            "us-east-x",
+            "US EAST 1",
+            "*",
+        ] {
+            assert!(aws_with(|p| p.regions = vec![bad.into()]).is_err(), "{bad}");
+        }
     }
 
     fn serves(name: &str) -> ServesCapability {

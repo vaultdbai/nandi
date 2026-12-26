@@ -56,7 +56,7 @@ use crate::services::secrets::Secrets;
 use crate::services::AppState;
 
 use capabilities::{AwsMode, Capabilities};
-use credentials::{CredentialsManager, SessionUse};
+use credentials::{AwsIdentity, CredentialsManager};
 use llm_proxy::error;
 
 /// The port the proxy tries first. Another process (e.g. a second Nandi
@@ -175,10 +175,13 @@ impl EgressState {
             .credentials
             .session(
                 &skill.id,
-                aws.profile.as_deref(),
+                &AwsIdentity {
+                    profile: aws.profile.clone(),
+                    role: aws.role.clone(),
+                },
                 &policy,
-                CONTAINER_SESSION_SECS,
-                SessionUse::Container,
+                aws.session_minutes
+                    .map_or(CONTAINER_SESSION_SECS, |minutes| minutes * 60),
             )
             .await
             .map_err(|e| format!("Agent '{}' needs AWS credentials: {e}", skill.id))?;

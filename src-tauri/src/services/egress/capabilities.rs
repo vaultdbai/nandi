@@ -42,6 +42,18 @@ pub struct AwsCapabilities {
     /// else the sign-in profile
     #[serde(default)]
     pub profile: Option<String>,
+    /// A role to assume with the profile's keys (`arn:aws:iam::…:role/…`)
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Keys-mode session length, 15 to 60 minutes
+    #[serde(default)]
+    pub session_minutes: Option<u32>,
+    /// Regions its calls may go to; empty means any
+    #[serde(default)]
+    pub regions: Vec<String>,
+    /// Whether keys mode may include changing actions
+    #[serde(default)]
+    pub allow_changes: bool,
 }
 
 /// How an agent reaches AWS.
@@ -107,6 +119,10 @@ impl From<&crate::services::domain::CapabilitySet> for Capabilities {
                     })
                     .collect(),
                 profile: aws.profile.clone(),
+                role: aws.role.clone(),
+                session_minutes: aws.session_minutes,
+                regions: aws.regions.clone(),
+                allow_changes: aws.allow_changes,
             }),
             network: NetworkCapabilities {
                 allow: set
@@ -155,6 +171,10 @@ impl Capabilities {
                 })
                 .collect(),
             profile: aws.profile,
+            role: aws.role,
+            session_minutes: aws.session_minutes,
+            regions: aws.regions,
+            allow_changes: aws.allow_changes,
         });
         let set = domain::CapabilitySet::new(domain::ToolPolicy::default(), vec![], network, aws)?;
         Ok(Self::from(&set))
@@ -257,7 +277,13 @@ impl Capabilities {
                 } else {
                     grant.resources.clone()
                 };
-                json!({ "Effect": "Allow", "Action": actions, "Resource": resources })
+                let mut statement =
+                    json!({ "Effect": "Allow", "Action": actions, "Resource": resources });
+                if !aws.regions.is_empty() {
+                    statement["Condition"] =
+                        json!({ "StringEquals": { "aws:RequestedRegion": aws.regions } });
+                }
+                statement
             })
             .collect();
         (!statements.is_empty())
@@ -418,6 +444,55 @@ network:
             json!(["s3:GetObject", "s3:ListBucket"])
         );
         assert_eq!(statement["Resource"][1], "arn:aws:s3:::reports/*");
+    }
+
+    #[test]
+    fn role_minutes_and_regions_come_through_validated() {
+        let caps = parse(
+            r#"
+aws:
+  mode: proxy
+  role: " arn:aws:iam::123456789012:role/nandi-agents "
+  session_minutes: 30
+  regions: [US-East-1]
+  services:
+    - service: ec2
+      actions: ["Describe*"]
+"#,
+        );
+        let aws = caps.aws.as_ref().unwrap();
+        assert_eq!(
+            aws.role.as_deref(),
+            Some("arn:aws:iam::123456789012:role/nandi-agents")
+        );
+        assert_eq!(aws.session_minutes, Some(30));
+        assert_eq!(aws.regions, ["us-east-1"]);
+        assert!(!aws.allow_changes);
+
+        // The regions limit the session policy too
+        let policy: Value = serde_json::from_str(&caps.session_policy().unwrap()).unwrap();
+        assert_eq!(
+            policy["Statement"][0]["Condition"],
+            json!({ "StringEquals": { "aws:RequestedRegion": ["us-east-1"] } })
+        );
+        // Without regions there is no condition
+        let plain: Value = serde_json::from_str(&parse(SAMPLE).session_policy().unwrap()).unwrap();
+        assert!(plain["Statement"][0].get("Condition").is_none());
+
+        for bad in [
+            "role: not-an-arn",
+            "session_minutes: 90",
+            "regions: [nowhere]",
+        ] {
+            let yaml = format!(
+                "aws:
+  {bad}
+  services: []
+"
+            );
+            let parsed = serde_yaml::from_str::<Capabilities>(&yaml).unwrap();
+            assert!(parsed.validate().is_err(), "{bad}");
+        }
     }
 
     #[test]
