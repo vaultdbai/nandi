@@ -85,19 +85,58 @@ describe('AgentSettingsTab drafts', () => {
   const refetch = () =>
     client.invalidateQueries({ queryKey: ['agent-definition', 'writer'] })
 
-  it('keeps an unsaved edit when a mount changes agent.md', async () => {
+  it('keeps an unsaved edit and follows what changed in the files', async () => {
     const user = userEvent.setup()
     renderTab()
     const field = await screen.findByLabelText('Description')
     await user.type(field, 'Drafts posts')
 
-    // A shared folder saved on its own rewrites agent.md
-    stored = definition({ renderedAgentMd: 'with a mount' })
+    // Saved on its own meanwhile (a mount): agent.md and a field the person
+    // hasn't touched change
+    stored = definition({ name: 'Writer 2', renderedAgentMd: 'with a mount' })
     await refetch()
 
-    await waitFor(() => expect(mocked.repoLoadEntity).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(screen.getByLabelText('Name')).toHaveValue('Writer 2')
+    )
     expect(screen.getByLabelText('Description')).toHaveValue('Drafts posts')
     expect(screen.getByRole('button', { name: 'Revert' })).toBeInTheDocument()
+  })
+
+  it('keeps the edits when the save fails after a mount landed', async () => {
+    const user = userEvent.setup()
+    mocked.repoSaveAgent = vi.fn(async () => ({
+      status: 'error' as const,
+      error: 'Disk full',
+    }))
+    renderTab()
+    const field = await screen.findByLabelText('Description')
+    await user.type(field, 'Drafts posts')
+    await user.click(await screen.findByRole('button', { name: 'Save' }))
+    stored = definition({ name: 'Writer 2', renderedAgentMd: 'with a mount' })
+    await refetch()
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Name')).toHaveValue('Writer 2')
+    )
+    expect(screen.getByLabelText('Description')).toHaveValue('Drafts posts')
+  })
+
+  it('is not unsaved after a whitespace-only edit is saved', async () => {
+    const user = userEvent.setup()
+    stored = definition({ description: 'Drafts posts' })
+    mocked.repoSaveAgent = vi.fn(async () => ok(agent))
+    renderTab()
+    const field = await screen.findByLabelText('Description')
+    await user.type(field, '  ')
+    await user.click(await screen.findByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Revert' })
+      ).not.toBeInTheDocument()
+    )
+    expect(screen.getByLabelText('Description')).toHaveValue('Drafts posts')
   })
 
   it('is not unsaved after Save when the files come back normalized', async () => {

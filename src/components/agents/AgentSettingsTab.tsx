@@ -171,24 +171,27 @@ function SettingsForm({
   const [imageIncomplete, setImageIncomplete] =
     useState<ImageChoiceKind | null>(null)
   const [lastSaved, setLastSaved] = useState(saved)
-  // What Save sent: the files come back normalized (trimmed, numbers
-  // formatted), so the draft adopts them instead of staying "unsaved"
+  // What Save sent. Once the save succeeded and was read back, the draft
+  // adopts the saved files (they come back trimmed, numbers formatted, or
+  // unchanged) instead of staying "unsaved"
   const [submitted, setSubmitted] = useState<EditorDraft | null>(null)
+  const [saveDone, setSaveDone] = useState(false)
   // The saved definition moved (e.g. a mount was saved): keep the edits
   if (!sameDraft(lastSaved, saved)) {
     setLastSaved(saved)
-    if (submitted && sameDraft(draft, submitted)) {
-      setDraft(saved)
-      setSubmitted(null)
-    } else {
-      setDraft(current => rebaseDraft(current, lastSaved, saved))
-    }
+    setDraft(current => rebaseDraft(current, lastSaved, saved))
     if (
       lastSaved.image !== saved.image ||
       lastSaved.baseImage !== saved.baseImage
     ) {
       setImageIncomplete(null)
     }
+  }
+  if (saveDone) {
+    setSaveDone(false)
+    setSubmitted(null)
+    // Only when nothing was typed since Save
+    if (submitted && sameDraft(draft, submitted)) setDraft(saved)
   }
   const dirty = !sameDraft(draft, saved)
   const errors = validateDraft(draft)
@@ -215,6 +218,7 @@ function SettingsForm({
       onSuccess: () => {
         toast.success(t('agentPage.settings.saved'))
         onDirtyChange(false)
+        setSaveDone(true)
       },
       onError: error => {
         const message = error instanceof Error ? error.message : String(error)
