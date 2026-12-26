@@ -94,9 +94,9 @@ describe('environment variables', () => {
       draft({ env: rows(['DEVELOPMENT', 'true'], ['', ''], [' LOG ', 'x']) })
     )
     expect(input.env).toEqual({ DEVELOPMENT: 'true' })
-    expect(validateDraft(draft({ env: rows(['DEVELOPMENT', 'true']) }))).toEqual(
-      {}
-    )
+    expect(
+      validateDraft(draft({ env: rows(['DEVELOPMENT', 'true']) }))
+    ).toEqual({})
   })
 
   it('report the first row error', () => {
