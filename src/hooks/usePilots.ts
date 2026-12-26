@@ -1,5 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { client } from '@/lib/client'
 import type { BrowserKind, PilotDefinition, PilotStatus } from '@/lib/bindings'
 import { queryClient as appQueryClient } from '@/lib/query-client'
@@ -75,11 +76,28 @@ export function usePilots() {
 
 type PilotAction = 'install' | 'start' | 'stop'
 
-/** Install / start / stop. Status arrives as `pilot://changed` too. */
-export function usePilotAction() {
+type PilotActionVars = { pilotId: string; action: PilotAction }
+
+/**
+ * A failed pilot action as a toast: the first line is the headline, the
+ * rest (the install command's last output) is the description
+ */
+export function toastPilotActionError(error: Error): void {
+  const [headline, ...rest] = error.message.split('\n')
+  const details = rest.join('\n').trim()
+  toast.error(headline, details ? { description: details } : undefined)
+}
+
+/**
+ * Install / start / stop. Status arrives as `pilot://changed` too. A
+ * failure toasts by default; pass `onError` to say it differently.
+ */
+export function usePilotAction(
+  onError: (error: Error, vars: PilotActionVars) => void = toastPilotActionError
+) {
   const queryClient = useQueryClient()
   return useClientMutation(
-    ({ pilotId, action }: { pilotId: string; action: PilotAction }) => {
+    ({ pilotId, action }: PilotActionVars) => {
       switch (action) {
         case 'install':
           return client.installPilot(pilotId)
@@ -90,12 +108,33 @@ export function usePilotAction() {
       }
     },
     {
+      onError,
       onSettled: (_data, _error, { pilotId }) =>
         queryClient.invalidateQueries({
           queryKey: pilotQueryKeys.status(pilotId),
         }),
     }
   )
+}
+
+const INSTALL_LOG_LINES = 200
+
+/** The live output of `pilotId`'s install (`pilot://install_output`) */
+export function usePilotInstallOutput(pilotId: string): string[] {
+  const [lines, setLines] = useState<string[]>([])
+  useEffect(() => {
+    const subscription = client.subscribe(event => {
+      if (
+        event.event === 'pilot://install_output' &&
+        event.payload.pilotId === pilotId
+      ) {
+        const { line } = event.payload
+        setLines(previous => [...previous, line].slice(-INSTALL_LOG_LINES))
+      }
+    })
+    return () => subscription.unsubscribe()
+  }, [pilotId])
+  return lines
 }
 
 /** Grants an agent each listed capability of a pilot, in order. */

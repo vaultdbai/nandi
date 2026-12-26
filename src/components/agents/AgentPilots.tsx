@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { PilotInstallLog } from './PilotInstallLog'
 import {
   pilotQueryKeys,
   useAgentPilotChoices,
@@ -54,7 +55,6 @@ export function AgentPilots({
     action.mutate(
       { pilotId, action: 'install' },
       {
-        onError: error => toast.error(error.message),
         onSettled: () =>
           queryClient.invalidateQueries({
             queryKey: pilotQueryKeys.choices(agentId),
@@ -81,7 +81,7 @@ export function AgentPilots({
         {choices.data.map(choice => (
           <li
             key={choice.pilotId}
-            className="flex items-start justify-between gap-3 p-3"
+            className="flex flex-wrap items-start justify-between gap-3 p-3"
           >
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -116,6 +116,16 @@ export function AgentPilots({
                 onCheckedChange={listed => toggle(choice.pilotId, listed)}
               />
             </div>
+            {(action.isPending || action.isError) &&
+              action.variables?.pilotId === choice.pilotId &&
+              action.variables.action === 'install' && (
+                <div className="basis-full">
+                  <PilotInstallLog
+                    key={action.submittedAt}
+                    pilotId={choice.pilotId}
+                  />
+                </div>
+              )}
           </li>
         ))}
       </ul>

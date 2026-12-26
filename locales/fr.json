@@ -1573,6 +1573,8 @@
   "pilots.error.install": "Impossible d'installer {{name}}",
   "pilots.error.start": "Impossible de démarrer {{name}}",
   "pilots.error.stop": "Impossible d'arrêter {{name}}",
+  "pilots.log.toggle": "Afficher la sortie de l'installation",
+  "pilots.log.label": "Sortie de l'installation",
   "pilots.grant.pickAgent": "Choisir un agent",
   "pilots.grant.agent": "Agent autorisé à utiliser {{name}}",
   "pilots.grant.allow": "Autoriser…",

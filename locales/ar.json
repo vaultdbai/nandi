@@ -1573,6 +1573,8 @@
   "pilots.error.install": "تعذّر تثبيت {{name}}",
   "pilots.error.start": "تعذّر تشغيل {{name}}",
   "pilots.error.stop": "تعذّر إيقاف {{name}}",
+  "pilots.log.toggle": "إظهار مخرجات التثبيت",
+  "pilots.log.label": "مخرجات التثبيت",
   "pilots.grant.pickAgent": "اختر وكيلًا",
   "pilots.grant.agent": "الوكيل المسموح له باستخدام {{name}}",
   "pilots.grant.allow": "سماح…",

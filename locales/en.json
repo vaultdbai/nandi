@@ -1573,6 +1573,8 @@
   "pilots.error.install": "Couldn't install {{name}}",
   "pilots.error.start": "Couldn't start {{name}}",
   "pilots.error.stop": "Couldn't stop {{name}}",
+  "pilots.log.toggle": "Show install output",
+  "pilots.log.label": "Install output",
   "pilots.grant.pickAgent": "Choose an agent",
   "pilots.grant.agent": "Agent to allow {{name}} for",
   "pilots.grant.allow": "Allow…",

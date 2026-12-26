@@ -10276,7 +10276,11 @@ export type RetryAction = { kind: "pullImage"; image: SandboxImage } | { kind: "
 /**
  * The network the model gateway runs on
  */
-{ kind: "harnessNetwork" }
+{ kind: "harnessNetwork" } | 
+/**
+ * The headless browser pilot's image download
+ */
+{ kind: "installHeadlessBrowser" }
 /**
  * How a request came back
  */

@@ -68,6 +68,7 @@ use tokio::task::AbortHandle;
 
 use crate::services::agents::validate_agent_id;
 use crate::services::events::{self, EventBus, NandiEvent};
+use crate::services::problems::{self, ProblemCode, Report, RetryAction};
 use crate::services::AppState;
 
 /// A pilot the user can install, as listed in the pilot catalog.
@@ -261,7 +262,19 @@ pub(crate) async fn install_definition(
     bus: &EventBus,
     pilot: &PilotDefinition,
 ) -> Result<(), String> {
-    install::run(bus, &pilot.id, &pilot.install_command).await?;
+    let source = format!("pilot:{}", pilot.id);
+    if let Err(error) = install::run(bus, &pilot.id, &pilot.install_command).await {
+        // The headless browser's install is a `docker pull`: record it with
+        // a Try again, like any image download
+        if pilot.id == browser::HEADLESS {
+            problems::report(
+                Report::new(source, ProblemCode::ImagePullFailed, &error)
+                    .retry(RetryAction::InstallHeadlessBrowser),
+            );
+        }
+        return Err(error);
+    }
+    problems::clear_source(&source);
     let id = pilot.id.clone();
     bus.db
         .call(move |conn| store::save_installed(conn, &id, true))
