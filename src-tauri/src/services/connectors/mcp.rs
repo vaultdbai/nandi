@@ -107,13 +107,36 @@ where
 }
 
 /// Where a stdio MCP server runs
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Placement {
     /// Its own container; `proxy_token` is its egress identity
     /// (`connector:<id>`)
     Container { proxy_token: String },
     /// On the host, as the user (`connectors.run_on_host`)
     Host,
+}
+
+impl Placement {
+    /// `container` or `host`, safe to log
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Container { .. } => "container",
+            Self::Host => "host",
+        }
+    }
+}
+
+/// The proxy token is a live credential: it never reaches a log
+impl std::fmt::Debug for Placement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Container { .. } => f
+                .debug_struct("Container")
+                .field("proxy_token", &"[redacted]")
+                .finish(),
+            Self::Host => f.write_str("Host"),
+        }
+    }
 }
 
 /// The egress proxy's name for a connector's container
@@ -602,6 +625,19 @@ impl Connector for McpConnector {
 pub(crate) mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn placement_debug_never_shows_the_proxy_token() {
+        let placement = Placement::Container {
+            proxy_token: "tok-live-1234".into(),
+        };
+        let shown = format!("{placement:?}");
+        assert!(!shown.contains("tok-live-1234"), "{shown}");
+        assert!(shown.contains("[redacted]"));
+        assert_eq!(format!("{:?}", Placement::Host), "Host");
+        assert_eq!(placement.label(), "container");
+        assert_eq!(Placement::Host.label(), "host");
+    }
 
     /// A minimal MCP server on the other end of an in-memory pipe: an
     /// `echo` tool (safe) and a `delete` tool (fails).

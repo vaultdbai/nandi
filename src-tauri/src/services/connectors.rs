@@ -525,7 +525,7 @@ impl ConnectorRegistry {
             return Ok(key);
         }
         self.insert(&key, connector, &definition);
-        log::info!("Started connector '{id}' ({placement:?})");
+        log::info!("Started connector '{id}' ({})", placement.label());
         Ok(key)
     }
 
