@@ -227,6 +227,17 @@ pub fn update(conn: &Connection, row: &EntryRow) -> rusqlite::Result<bool> {
     Ok(changed == 1)
 }
 
+/// How many entries use the keychain entry `keychain_id`: more than one
+/// only for the rows migration 020 keeps apart by name (a key named like a
+/// login's ID)
+pub fn keychain_users(conn: &Connection, keychain_id: &str) -> rusqlite::Result<u32> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM lock_box_entries WHERE keychain_id = ?1",
+        [keychain_id],
+        |row| row.get(0),
+    )
+}
+
 /// An entry's value changed (its new value is in the keychain)
 pub fn touched(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<bool> {
     let changed = conn.execute(

@@ -98,6 +98,13 @@ describe('the entry form', () => {
     ).toBeInTheDocument()
   })
 
+  it('says that a blank secret or notes keep what is saved', () => {
+    render(<Form adding={false} initial={emptyDraft('login')} />)
+    expect(
+      screen.getAllByText('Leave blank to keep the saved value.')
+    ).toHaveLength(2)
+  })
+
   it('shows a custom header only when asked for', async () => {
     const user = userEvent.setup()
     render(<Form initial={emptyDraft('token')} />)

@@ -1144,3 +1144,211 @@ async fn an_ssh_key_and_a_note_keep_their_text_and_are_never_released() {
     assert!(add_entry(&state, nameless).await.is_err());
     state.shutdown();
 }
+
+/// Two rows that share a keychain entry, as migration 020 leaves a key named
+/// like a login's ID: the key's ID is `key.<name>`, the login's its own
+async fn clash_rows(state: &AppState) -> (String, String) {
+    let hex = "login.0123456789abcdef0123456789abcdef";
+    let key_id = format!("key.{hex}");
+    let box_key = state.lock_box().box_key().unwrap();
+    let password = vault::seal(&box_key, hex, SealedKind::Password, "pw-shared").unwrap();
+    state
+        .secrets()
+        .set(&keychain_entry(hex), &password)
+        .unwrap();
+    let key_row = store::EntryRow {
+        keychain_id: hex.into(),
+        ..migrated_row(
+            &key_id,
+            Some(hex),
+            SealedKind::Key,
+            rules(&["api.github.com"], LockLevel::Open),
+        )
+    };
+    let login_row = migrated_row(
+        hex,
+        None,
+        SealedKind::Password,
+        KeyRules::plain(EntryKind::Login),
+    );
+    state
+        .db()
+        .call(move |conn| {
+            store::insert(conn, &key_row)?;
+            store::insert(conn, &login_row)
+        })
+        .await
+        .unwrap();
+    (key_id, hex.to_string())
+}
+
+#[tokio::test]
+async fn an_entry_sharing_a_keychain_entry_never_wipes_or_overwrites_the_other() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let (key_id, login_id) = clash_rows(&state).await;
+
+    // A value can't be written to a slot two entries use
+    let mut change = change(
+        &key_id,
+        "login.0123456789abcdef0123456789abcdef",
+        rules(&["api.github.com"], LockLevel::Open),
+    );
+    change.value = Some("new-key-value".into());
+    let refused = update_entry(&state, change).await.unwrap_err();
+    assert!(refused.contains("shares"), "{refused}");
+    let revealed = entries::reveal_entry(&state, login_id.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(revealed.value, "pw-shared");
+
+    // Deleting one leaves the value the other uses
+    delete_entry(&state, key_id).await.unwrap();
+    let revealed = entries::reveal_entry(&state, login_id.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(revealed.value, "pw-shared");
+
+    // Alone in the slot, the login's value can change, and delete wipes it
+    let mut change = change_for_login(&login_id);
+    change.value = Some("pw-new".into());
+    update_entry(&state, change).await.unwrap();
+    let revealed = entries::reveal_entry(&state, login_id.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(revealed.value, "pw-new");
+    delete_entry(&state, login_id.clone()).await.unwrap();
+    assert_eq!(
+        state.secrets().get(&keychain_entry(&login_id)).unwrap(),
+        None
+    );
+    state.shutdown();
+}
+
+fn change_for_login(id: &str) -> EntryChange {
+    EntryChange {
+        id: id.into(),
+        name: None,
+        title: None,
+        username: None,
+        value: None,
+        url: None,
+        notes: None,
+        rules: KeyRules::plain(EntryKind::Login),
+    }
+}
+
+#[tokio::test]
+async fn a_login_row_with_a_name_is_never_released_to_an_agent() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let box_key = state.lock_box().box_key().unwrap();
+    let sealed = vault::seal(&box_key, "login.named", SealedKind::Password, VALUE).unwrap();
+    state
+        .secrets()
+        .set(&keychain_entry("login.named"), &sealed)
+        .unwrap();
+    let named_login = migrated_row(
+        "login.named",
+        Some("bankname"),
+        SealedKind::Password,
+        KeyRules {
+            kind: EntryKind::Login,
+            ..rules(&["api.github.com"], LockLevel::Open)
+        },
+    );
+    state
+        .db()
+        .call(move |conn| store::insert(conn, &named_login))
+        .await
+        .unwrap();
+    for asked in ["bankname", "login.named"] {
+        let refused = release(&state, AGENT, asked, &url("https://api.github.com/")).await;
+        let message = refused.unwrap_err();
+        assert!(message.contains("no key of that name"), "{message}");
+        assert!(!message.contains(VALUE));
+    }
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_blank_secret_keeps_it_and_notes_change_only_when_sent() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let mut new = plain_login(Some("bank.example"));
+    new.notes = Some("first notes".into());
+    let id = add_entry(&state, new).await.unwrap();
+    sign_in::allow(&state, AGENT.into(), "bank.example".into())
+        .await
+        .unwrap();
+
+    // Blank username and password: both kept. Notes left out: kept.
+    let mut blank = change_for_login(&id);
+    blank.title = Some("Bank".into());
+    blank.url = Some("bank.example".into());
+    blank.username = Some("  ".into());
+    blank.value = Some("  ".into());
+    update_entry(&state, blank).await.unwrap();
+    let page = url("https://bank.example/login");
+    let login = sign_in::login(&state, AGENT, "bank.example", &page)
+        .await
+        .unwrap();
+    assert_eq!(
+        sign_in::plain(&login),
+        ("ada".to_string(), "pw-bank".to_string())
+    );
+    let revealed = entries::reveal_entry(&state, id.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(revealed.notes.as_deref(), Some("first notes"));
+
+    // New notes replace them; a blank string removes them
+    let mut notes = change_for_login(&id);
+    notes.url = Some("bank.example".into());
+    notes.notes = Some("second".into());
+    update_entry(&state, notes.clone()).await.unwrap();
+    let revealed = entries::reveal_entry(&state, id.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(revealed.notes.as_deref(), Some("second"));
+    notes.notes = Some(String::new());
+    update_entry(&state, notes).await.unwrap();
+    let revealed = entries::reveal_entry(&state, id, None).await.unwrap();
+    assert_eq!(revealed.notes, None);
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn an_update_never_changes_an_entry_s_kind_and_needs_the_box_to_widen_its_reach() {
+    let state = state_with_agent();
+    add_key(
+        &state,
+        "github",
+        rules(&["api.github.com"], LockLevel::Open),
+    )
+    .await;
+    // Asking for another kind in the rules changes nothing
+    let mut other_kind = rules(&["api.github.com"], LockLevel::Open);
+    other_kind.kind = EntryKind::Login;
+    change_rules(&state, "github", other_kind).await.unwrap();
+    let kind = overview(&state).await.unwrap().entries[0].kind;
+    assert_eq!(kind, EntryKind::Token);
+
+    // With the box locked: a rename is fine, a wider reach is refused
+    vault::lock(&state);
+    let id = id_of(&state, "github").await;
+    let same = rules(&["api.github.com"], LockLevel::Open);
+    update_entry(&state, change(&id, "gh", same)).await.unwrap();
+    for wider in [
+        rules(&["api.github.com", "uploads.github.com"], LockLevel::Open),
+        rules(&["api.github.com"], LockLevel::Ask),
+        KeyRules {
+            agents: vec![AGENT.into(), "reviewer".into()],
+            ..rules(&["api.github.com"], LockLevel::Open)
+        },
+    ] {
+        let refused = update_entry(&state, change(&id, "gh", wider)).await;
+        assert_eq!(refused.unwrap_err(), vault::LOCKED);
+    }
+    state.shutdown();
+}

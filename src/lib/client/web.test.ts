@@ -79,6 +79,7 @@ describe('webClient', () => {
     expect((await webClient.openRunFile('r1', 'a.txt', false)).status).toBe(
       'error'
     )
+    expect((await webClient.revealLockBoxEntry('token.1')).status).toBe('error')
     expect(webClient.supports.attachments).toBe(false)
     expect(await webClient.getComputerReady(['installDocker'])).toEqual({
       status: 'error',

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Eye,
@@ -193,6 +193,18 @@ function EntryCard({
   const lock = useLockKey()
   const reveal = useRevealEntry()
   const [revealed, setRevealed] = useState<RevealedEntry | null>(null)
+  const { reset: resetReveal } = reveal
+  const closeReveal = () => {
+    setRevealed(null)
+    resetReveal()
+  }
+  // The box locked: no plain value stays on screen or in the mutation
+  useEffect(() => {
+    if (!unlocked) {
+      setRevealed(null)
+      resetReveal()
+    }
+  }, [unlocked, resetReveal])
   const nameOf = (id: string) => agents.find(a => a.id === id)?.name ?? id
   const label = entryLabel(entry)
   const warning = entryWarning(entry)
@@ -320,11 +332,7 @@ function EntryCard({
       )}
       {warning && <p className="text-xs text-warning">{t(warning)}</p>}
       {revealed && (
-        <RevealDialog
-          label={label}
-          revealed={revealed}
-          onClose={() => setRevealed(null)}
-        />
+        <RevealDialog label={label} revealed={revealed} onClose={closeReveal} />
       )}
     </section>
   )

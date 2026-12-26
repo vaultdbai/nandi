@@ -278,6 +278,7 @@ describe('Settings › Lock box', () => {
     await waitFor(() =>
       expect(screen.queryByText(VALUE)).not.toBeInTheDocument()
     )
+    expect(document.body.textContent).not.toContain(VALUE)
   })
 
   it('deletes an entry after a confirm', async () => {

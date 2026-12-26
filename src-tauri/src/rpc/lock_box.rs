@@ -1,11 +1,9 @@
 //! Lock box commands (`services::lock_box`): Settings › Lock box. An
 //! entry's value comes in once, with `add_lock_box_entry` (or from a CSV of
-//! passwords), and never goes back out except `reveal_lock_box_entry`, which
-//! is the person's, with the box unlocked.
+//! passwords), and never goes back out. `reveal_lock_box_entry` is
+//! desktop-only (`desktop/lock_box.rs`), so no plain value crosses HTTP.
 
-use crate::services::lock_box::entries::{
-    self, EntryChange, ImportDone, ImportPreview, NewEntry, RevealedEntry,
-};
+use crate::services::lock_box::entries::{self, EntryChange, ImportDone, ImportPreview, NewEntry};
 use crate::services::lock_box::vault::{self, SetupPhrase, VaultStatus};
 use crate::services::lock_box::{self, LockBoxOverview};
 
@@ -18,9 +16,6 @@ super::commands! {
 
     /// Changes an entry's fields and rules; a secret left out stays as it is
     fn update_lock_box_entry(state, change: EntryChange) -> () => entries::update_entry(&state, change).await;
-
-    /// Shows an entry's value and notes to the person, with the box unlocked; on the record
-    fn reveal_lock_box_entry(state, id: String) -> RevealedEntry => entries::reveal_entry(&state, id, None).await;
 
     /// Removes an entry and its keychain entry
     fn delete_lock_box_entry(state, id: String) -> () => entries::delete_entry(&state, id).await;

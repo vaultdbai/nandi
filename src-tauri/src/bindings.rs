@@ -421,7 +421,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             lock_box::get_lock_box,
             lock_box::add_lock_box_entry,
             lock_box::update_lock_box_entry,
-            lock_box::reveal_lock_box_entry,
+            desktop::lock_box::reveal_lock_box_entry,
             lock_box::delete_lock_box_entry,
             lock_box::unlock_lock_box_key,
             lock_box::lock_lock_box_key,

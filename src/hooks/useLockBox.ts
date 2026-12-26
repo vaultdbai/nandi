@@ -40,7 +40,10 @@ export function useDeleteEntry() {
 
 /** Shows an entry's value and notes to the person; on the record */
 export function useRevealEntry() {
-  return useClientMutation((id: string) => client.revealLockBoxEntry(id))
+  // gcTime 0: the plain value isn't kept in the mutation cache
+  return useClientMutation((id: string) => client.revealLockBoxEntry(id), {
+    gcTime: 0,
+  })
 }
 
 export function useUnlockKey() {

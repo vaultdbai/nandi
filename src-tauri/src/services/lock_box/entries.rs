@@ -401,6 +401,20 @@ struct Prepared {
     notes: Option<Zeroizing<String>>,
 }
 
+/// Why a value can't be written to a keychain entry two entries share
+const SHARED_SLOT: &str =
+    "Another entry shares this one's keychain entry: delete this entry and add it again to change its value";
+
+/// Whether another entry uses `row`'s keychain entry
+async fn slot_is_shared(state: &AppState, row: &EntryRow) -> Result<bool, String> {
+    let slot = row.keychain_id.clone();
+    Ok(state
+        .db()
+        .call(move |conn| store::keychain_users(conn, &slot))
+        .await?
+        > 1)
+}
+
 async fn load(state: &AppState, id: &str) -> Result<EntryRow, String> {
     let id = id.to_string();
     state
@@ -567,6 +581,9 @@ pub async fn update_entry(state: &AppState, change: EntryChange) -> Result<(), S
         Some(value) => Some(clean_value(kind, value)?),
         None => None,
     };
+    if value.is_some() && slot_is_shared(state, &row).await? {
+        return Err(SHARED_SLOT.to_string());
+    }
     let username = if kind == EntryKind::Login {
         clean_username(change.username.as_deref())?
     } else {
@@ -577,7 +594,13 @@ pub async fn update_entry(state: &AppState, change: EntryChange) -> Result<(), S
         (EntryKind::Note, _) | (_, None) => None,
         (_, Some(text)) => Some(clean_notes(kind, Some(text))?),
     };
-    let needs_box = value.is_some() || username.is_some() || matches!(notes, Some(Some(_)));
+    // Widening what a key reaches (its sites, agents or lock level) needs the
+    // box unlocked, like a new secret
+    let reach_changed = fields.rules.hosts != row.rules.hosts
+        || fields.rules.agents != row.rules.agents
+        || fields.rules.lock != row.rules.lock;
+    let needs_box =
+        value.is_some() || username.is_some() || matches!(notes, Some(Some(_))) || reach_changed;
     let box_key = if needs_box {
         Some(vault::require_open(state).await?)
     } else {
@@ -693,7 +716,10 @@ pub async fn reveal_entry(
 /// Removes an entry: its keychain entry first, then its row
 pub async fn delete_entry(state: &AppState, id: String) -> Result<(), String> {
     let row = load(state, &id).await?;
-    state.secrets().delete(&keychain_entry(&row.keychain_id))?;
+    // A keychain entry another entry uses stays
+    if !slot_is_shared(state, &row).await? {
+        state.secrets().delete(&keychain_entry(&row.keychain_id))?;
+    }
     let gone = row.id.clone();
     state
         .db()
@@ -851,6 +877,9 @@ pub async fn import(
     for login in &parsed.logins {
         match saved_for(&saved, login) {
             Some(existing) if update_saved => {
+                if slot_is_shared(state, &existing.row).await? {
+                    return Err(SHARED_SLOT.to_string());
+                }
                 let id = existing.row.id.clone();
                 let slot = &existing.row.keychain_id;
                 let sealed = vault::seal(&key, slot, SealedKind::Password, &login.password)?;

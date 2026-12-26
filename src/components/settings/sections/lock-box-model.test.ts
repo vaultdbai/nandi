@@ -150,6 +150,8 @@ describe('what each kind asks for', () => {
     expect(changeOf('login.1', { ...draft, value: 'new-pw' }).value).toBe(
       'new-pw'
     )
+    // Blank notes are sent as null: the core keeps the saved notes
+    expect(changeOf('login.1', draft).notes).toBeNull()
     expect(changeOf('login.1', draft)).toMatchObject({
       id: 'login.1',
       title: 'GitHub',
