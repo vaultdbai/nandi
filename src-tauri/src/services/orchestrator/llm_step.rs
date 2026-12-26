@@ -36,7 +36,7 @@ const SITUATION_LIST_MAX: usize = 4;
 fn clean(value: &str, max: usize) -> String {
     value
         .chars()
-        .filter(|c| !c.is_control() && *c != '`' && *c != '"')
+        .filter(|c| !c.is_control() && !matches!(*c, '\u{2028}' | '\u{2029}' | '`' | '"'))
         .take(max)
         .collect::<String>()
         .trim()
@@ -75,7 +75,6 @@ struct Situation {
     agent_name: String,
     conversation_id: String,
     parent_chat: Option<String>,
-    run_id: String,
     task_id: Option<String>,
     source: Option<SourceType>,
     model: String,
@@ -100,7 +99,6 @@ impl Situation {
             agent_name: ctx.agent_name.clone(),
             conversation_id: ctx.conversation_id.clone(),
             parent_chat: parent_chat.map(str::to_string),
-            run_id: ctx.run_id.clone(),
             task_id: ctx
                 .conversation_id
                 .strip_prefix("task:")
@@ -154,6 +152,9 @@ impl Situation {
 /// The "Your situation" block: a short, stable account of who the agent is,
 /// where it runs and what it may do. Sorted and capped, with no times or
 /// counts that change between steps, so the prompt prefix stays cacheable.
+/// It holds no run id: every message starts a new run, and an id here would
+/// change the system prefix each turn and miss the provider's prefix cache.
+/// Only "Started by" may change between runs of one chat.
 fn situation_block(s: &Situation) -> String {
     let child = s
         .parent_chat
@@ -163,7 +164,7 @@ fn situation_block(s: &Situation) -> String {
     let task = s
         .task_id
         .as_deref()
-        .map(|task| format!(", task `{}`", clean(task, SITUATION_VALUE_MAX)))
+        .map(|task| format!(". Task `{}`", clean(task, SITUATION_VALUE_MAX)))
         .unwrap_or_default();
     let image = s
         .image
@@ -193,14 +194,13 @@ fn situation_block(s: &Situation) -> String {
     };
     format!(
         "\n\n## Your situation\n\
-         You are agent `{id}` (name: {name}). Chat `{conversation}`{child}. Run `{run}`{task}.\n\
+         You are agent `{id}` (name: {name}). Chat `{conversation}`{child}{task}.\n\
          Started by: {started}\n\
          Model {model}; sandbox image {image}. Pilots: {pilots}. Connectors: {connectors}.\n\
          {network} Needs approval: {approval}.{denied}",
         id = clean(&s.agent_id, SITUATION_VALUE_MAX),
         name = quote(&s.agent_name),
         conversation = clean(&s.conversation_id, SITUATION_VALUE_MAX),
-        run = clean(&s.run_id, SITUATION_VALUE_MAX),
         started = s.started_by(),
         model = clean(&s.model, SITUATION_VALUE_MAX),
         pilots = short_list(&s.pilots, "none"),
@@ -1067,7 +1067,7 @@ mod tests {
         assert!(text.contains("## Your situation"));
         assert!(text.contains("Started by: a person; a person is watching."));
         assert!(text.contains("You are agent `chatty-bot` (name: \"Chatty\")"));
-        assert!(text.contains(&format!("Run `{RUN}`.")));
+        assert!(!text.contains(RUN), "the run id changes every turn");
     }
 
     #[test]
@@ -1108,8 +1108,8 @@ mod tests {
         let mut task = ctx();
         task.conversation_id = "task:t-9".into();
         let text = block(&skill(), &task, SourceType::User, None);
-        assert!(text.contains(", task `t-9`."));
-        assert!(!plain.contains("task `"));
+        assert!(text.contains(". Task `t-9`."));
+        assert!(!plain.contains("Task `"));
     }
 
     #[test]
@@ -1173,6 +1173,19 @@ mod tests {
             .unwrap();
         assert!(name.starts_with('"') && name.ends_with('"'));
         assert!(name.chars().count() <= SITUATION_NAME_MAX + 2);
+    }
+
+    #[test]
+    fn two_runs_of_one_chat_give_identical_blocks() {
+        let mut second = ctx();
+        second.run_id = "ffffffff-0000-4000-8000-000000000000".into();
+        let first = block(&skill(), &ctx(), SourceType::User, None);
+        assert_eq!(first, block(&skill(), &second, SourceType::User, None));
+    }
+
+    #[test]
+    fn line_separators_are_stripped() {
+        assert_eq!(clean("a\u{2028}b\u{2029}c", 10), "abc");
     }
 
     #[test]
