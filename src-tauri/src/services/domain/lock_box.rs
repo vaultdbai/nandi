@@ -50,29 +50,63 @@ const RESERVED_HEADERS: &[&str] = &[
     "x-forwarded-host",
 ];
 
-/// What a key is, for the person reading the list
+/// What an entry is, for the person reading the list
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub enum KeyKind {
+pub enum EntryKind {
+    Login,
     ApiKey,
-    Password,
     Token,
+    SshKey,
+    Note,
 }
 
-impl KeyKind {
+impl EntryKind {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Login => "login",
             Self::ApiKey => "apiKey",
-            Self::Password => "password",
             Self::Token => "token",
+            Self::SshKey => "sshKey",
+            Self::Note => "note",
         }
     }
 
     pub fn parse(text: &str) -> Option<Self> {
         match text {
+            "login" => Some(Self::Login),
             "apiKey" => Some(Self::ApiKey),
-            "password" => Some(Self::Password),
             "token" => Some(Self::Token),
+            "sshKey" => Some(Self::SshKey),
+            "note" => Some(Self::Note),
+            _ => None,
+        }
+    }
+}
+
+/// How the egress proxy puts an entry on a request
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyAuth {
+    /// The value goes in the rule's header (the default)
+    #[default]
+    Header,
+    /// A Login's username and password as HTTP basic (not released yet)
+    Basic,
+}
+
+impl KeyAuth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Header => "header",
+            Self::Basic => "basic",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "header" => Some(Self::Header),
+            "basic" => Some(Self::Basic),
             _ => None,
         }
     }
@@ -163,7 +197,7 @@ impl KeyHeader {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyRules {
-    pub kind: KeyKind,
+    pub kind: EntryKind,
     /// The sites it may go to: `api.github.com`, `*.example.com`
     pub hosts: Vec<String>,
     /// The agents that may use it, by ID
@@ -176,6 +210,9 @@ pub struct KeyRules {
     /// Where the egress proxy puts it; `None`: the proxy never adds it
     #[serde(default)]
     pub header: Option<KeyHeader>,
+    /// How it goes on a request. Only `header` is released for now.
+    #[serde(default)]
+    pub auth: KeyAuth,
 }
 
 fn default_unlock_minutes() -> u32 {
@@ -210,6 +247,9 @@ impl KeyRules {
             return Err(format!(
                 "An unlock lasts from 1 to {MAX_UNLOCK_MINUTES} minutes"
             ));
+        }
+        if self.auth != KeyAuth::Header {
+            return Err("HTTP basic isn't available yet: a key goes in a header".to_string());
         }
         let header = self.header.map(KeyHeader::validated).transpose()?;
         Ok(Self {
@@ -250,7 +290,18 @@ pub fn validate_name(name: &str) -> Result<String, String> {
             "A key's name is 1 to {MAX_NAME_CHARS} lowercase letters, digits, dots, dashes or underscores"
         ));
     }
+    if is_login_id(&name) {
+        return Err("That name is for a saved password: pick another name for the key".to_string());
+    }
     Ok(name)
+}
+
+/// Whether `id` looks like a saved password's ID: `login.` and 32 hex
+/// digits. A key of that name would share a keychain entry with it.
+fn is_login_id(id: &str) -> bool {
+    id.strip_prefix("login.").is_some_and(|hex| {
+        hex.len() == 32 && hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+    })
 }
 
 /// One DNS label: letters, digits and inner dashes, up to 63 characters
@@ -392,7 +443,7 @@ mod tests {
 
     fn rules(hosts: &[&str]) -> KeyRules {
         KeyRules {
-            kind: KeyKind::ApiKey,
+            kind: EntryKind::ApiKey,
             hosts: hosts.iter().map(|h| h.to_string()).collect(),
             agents: vec!["writer".into()],
             lock: LockLevel::Open,
@@ -401,9 +452,22 @@ mod tests {
                 name: "Authorization".into(),
                 prefix: "Bearer ".into(),
             }),
+            auth: KeyAuth::Header,
         }
         .validated()
         .unwrap()
+    }
+
+    #[test]
+    fn rules_default_to_header_auth_and_refuse_basic_for_now() {
+        let json = r#"{"kind":"token","hosts":[],"agents":[]}"#;
+        let parsed: KeyRules = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.auth, KeyAuth::Header);
+        let basic = KeyRules {
+            auth: KeyAuth::Basic,
+            ..rules(&["api.github.com"])
+        };
+        assert!(basic.validated().is_err());
     }
 
     /// A URL the parser refuses never reaches a key

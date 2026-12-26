@@ -182,12 +182,12 @@ pub async fn login(
         );
         return Err(refused(&site, super::BOX_LOCKED));
     }
-    let saved: Vec<store::PasswordRow> = state
+    let saved: Vec<store::EntryRow> = state
         .db()
-        .call(|conn| store::passwords(conn))
+        .call(|conn| store::logins(conn))
         .await?
         .into_iter()
-        .filter(|row| row.site == site)
+        .filter(|row| row.site() == Some(site.as_str()))
         .collect();
     let row = match saved.as_slice() {
         [row] => row.clone(),
@@ -227,12 +227,17 @@ pub async fn login(
             "its saved login doesn't open with this Lock box: import it again",
         )
     };
-    let username = crypto::open(&key, &row.id, SealedKind::Username, &row.username)
-        .map_err(|_| unreadable())?;
-    let password = match state.secrets().read(&keychain_entry(&row.id)) {
-        Ok(Some(sealed)) => {
-            crypto::open(&key, &row.id, SealedKind::Password, &sealed).map_err(|_| unreadable())?
-        }
+    let sealed_username = row.username.as_deref().ok_or_else(unreadable)?;
+    let username = crypto::open(
+        &key,
+        &row.keychain_id,
+        SealedKind::Username,
+        sealed_username,
+    )
+    .map_err(|_| unreadable())?;
+    let password = match state.secrets().read(&keychain_entry(&row.keychain_id)) {
+        Ok(Some(sealed)) => crypto::open(&key, &row.keychain_id, SealedKind::Password, &sealed)
+            .map_err(|_| unreadable())?,
         _ => {
             return Err(refused(
                 &site,

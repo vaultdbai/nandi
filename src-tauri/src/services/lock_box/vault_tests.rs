@@ -17,14 +17,26 @@ fn github() -> Url {
 /// A key as Nandi 0.3.3 kept it: its rules in state.db, its plain value in
 /// the keychain
 async fn key_from_before(state: &AppState, name: &str) {
-    let (n, r, now) = (
-        name.to_string(),
-        rules(&["api.github.com"], LockLevel::Open),
-        db::now_ms(),
-    );
+    let now = db::now_ms();
+    let row = store::EntryRow {
+        id: name.to_string(),
+        keychain_id: name.to_string(),
+        name: Some(name.to_string()),
+        sealed_as: SealedKind::Key,
+        title: None,
+        username: None,
+        url: None,
+        notes: None,
+        rules: rules(&["api.github.com"], LockLevel::Open),
+        created_at: now,
+        updated_at: now,
+        last_used_at: None,
+        last_used_by: None,
+        last_used_host: None,
+    };
     state
         .db()
-        .call(move |conn| store::insert(conn, &n, &r, now))
+        .call(move |conn| store::insert(conn, &row))
         .await
         .unwrap();
     state.secrets().set(&keychain_entry(name), VALUE).unwrap();
@@ -303,8 +315,9 @@ async fn passwords_import_from_a_csv_and_never_come_back_out() {
         .db()
         .call(|conn| {
             conn.query_row(
-                "SELECT group_concat(site || ' ' || username || ' ' || coalesce(title, ''), '\n')
-                   FROM lock_box_passwords",
+                "SELECT group_concat(json_extract(hosts, '$[0]') || ' ' || username || ' '
+                                     || coalesce(title, ''), '\n')
+                   FROM lock_box_entries WHERE kind = 'login'",
                 [],
                 |row| row.get::<_, String>(0),
             )

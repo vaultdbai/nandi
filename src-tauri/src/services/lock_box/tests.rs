@@ -12,7 +12,7 @@ use super::unlock::{SystemUnlock, UnlockOutcome};
 use super::*;
 use crate::db::ApprovalRow;
 use crate::model::{ApprovalDecision, ApprovalStatus};
-use crate::services::domain::lock_box::{KeyHeader, KeyKind};
+use crate::services::domain::lock_box::{EntryKind, KeyAuth, KeyHeader};
 use crate::services::domain::{Agent, AgentId, EntityKind};
 use crate::services::events::RunContext;
 use crate::services::repos::Repository;
@@ -46,7 +46,7 @@ pub(crate) fn state_with_agent() -> AppState {
 
 pub(crate) fn rules(hosts: &[&str], lock: LockLevel) -> KeyRules {
     KeyRules {
-        kind: KeyKind::Token,
+        kind: EntryKind::Token,
         hosts: hosts.iter().map(|h| h.to_string()).collect(),
         agents: vec![AGENT.to_string()],
         lock,
@@ -55,6 +55,7 @@ pub(crate) fn rules(hosts: &[&str], lock: LockLevel) -> KeyRules {
             name: "authorization".into(),
             prefix: "Bearer ".into(),
         }),
+        auth: KeyAuth::Header,
     }
 }
 
@@ -789,4 +790,120 @@ async fn a_key_that_asks_first_is_never_unlocked_for_an_ask_from_a_phone() {
             .await
             .is_ok()
     );
+}
+
+/// An entry row as migration 020 leaves one
+fn migrated_row(
+    id: &str,
+    name: Option<&str>,
+    sealed_as: SealedKind,
+    rules: KeyRules,
+) -> store::EntryRow {
+    store::EntryRow {
+        id: id.into(),
+        keychain_id: id.into(),
+        name: name.map(str::to_string),
+        sealed_as,
+        title: None,
+        username: None,
+        url: None,
+        notes: None,
+        rules,
+        created_at: 1,
+        updated_at: 1,
+        last_used_at: None,
+        last_used_by: None,
+        last_used_host: None,
+    }
+}
+
+#[tokio::test]
+async fn a_migrated_key_and_password_still_open_with_the_box_key() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let box_key = state.lock_box().box_key().unwrap();
+    // Migration 020 keeps every keychain entry and every seal: a key's id is
+    // its old name, a password keeps its `login.<hex>` id
+    let login_id = "login.0123456789abcdef0123456789abcdef";
+    let key = vault::seal(&box_key, "github", SealedKind::Key, VALUE).unwrap();
+    let password = vault::seal(&box_key, login_id, SealedKind::Password, "pw-migrated").unwrap();
+    let username = vault::seal(&box_key, login_id, SealedKind::Username, "ada").unwrap();
+    state
+        .secrets()
+        .set(&keychain_entry("github"), &key)
+        .unwrap();
+    state
+        .secrets()
+        .set(&keychain_entry(login_id), &password)
+        .unwrap();
+    let key_row = migrated_row(
+        "github",
+        Some("github"),
+        SealedKind::Key,
+        rules(&["api.github.com"], LockLevel::Open),
+    );
+    let login_row = store::EntryRow {
+        username: Some(username),
+        title: Some("GitHub".into()),
+        url: Some("https://github.com".into()),
+        ..migrated_row(
+            login_id,
+            None,
+            SealedKind::Password,
+            KeyRules {
+                kind: EntryKind::Login,
+                hosts: vec!["github.com".into()],
+                agents: Vec::new(),
+                lock: LockLevel::Ask,
+                unlock_minutes: 15,
+                header: None,
+                auth: KeyAuth::Header,
+            },
+        )
+    };
+    state
+        .db()
+        .call(move |conn| {
+            store::insert(conn, &key_row)?;
+            store::insert(conn, &login_row)
+        })
+        .await
+        .unwrap();
+
+    let released = release(&state, AGENT, "github", &url("https://api.github.com/"))
+        .await
+        .unwrap();
+    assert_eq!(released.header, "authorization");
+    assert_eq!(released.header_value, format!("Bearer {VALUE}"));
+    assert_eq!(released.secret, VALUE);
+    // The password fills a login on its own site, as before
+    sign_in::allow(&state, AGENT.into(), "github.com".into())
+        .await
+        .unwrap();
+    let page = url("https://github.com/login");
+    let login = sign_in::login(&state, AGENT, "github.com", &page)
+        .await
+        .unwrap();
+    assert_eq!(
+        sign_in::plain(&login),
+        ("ada".to_string(), "pw-migrated".to_string())
+    );
+    let shown = passwords::list(&state).await.unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].site, "github.com");
+    assert_eq!(shown[0].username.as_deref(), Some("ada"));
+    let sealed = state
+        .secrets()
+        .get(&keychain_entry(login_id))
+        .unwrap()
+        .unwrap();
+    let opened = crypto::open(&box_key, login_id, SealedKind::Password, &sealed).unwrap();
+    assert_eq!(opened.as_str(), "pw-migrated");
+    state.shutdown();
+}
+
+#[test]
+fn a_key_can_never_be_named_like_a_password() {
+    assert!(rules::validate_name("login.0123456789abcdef0123456789abcdef").is_err());
+    assert!(rules::validate_name("login.github").is_ok());
 }

@@ -200,7 +200,7 @@ async fn seal_keys_and_save(state: &AppState, made: &NewBox) -> Result<(), Strin
         }
     };
     for row in super::rows(state).await? {
-        let entry = keychain_entry(&row.name);
+        let entry = keychain_entry(&row.keychain_id);
         let plain = match secrets.read(&entry) {
             Ok(Some(plain)) => Zeroizing::new(plain),
             Ok(None) => continue,
@@ -209,8 +209,14 @@ async fn seal_keys_and_save(state: &AppState, made: &NewBox) -> Result<(), Strin
                 return Err(e);
             }
         };
-        let done = crypto::seal(&made.key, &row.name, SealedKind::Key, &plain, &mut OsRng)
-            .and_then(|value| secrets.set(&entry, &value));
+        let done = crypto::seal(
+            &made.key,
+            &row.keychain_id,
+            row.sealed_as,
+            &plain,
+            &mut OsRng,
+        )
+        .and_then(|value| secrets.set(&entry, &value));
         if let Err(e) = done {
             undo(&sealed);
             return Err(e);
@@ -340,18 +346,16 @@ pub async fn reset(state: &AppState, confirm: String) -> Result<(), String> {
     lock_box.close_box();
     lock_box.set_pending(None);
     let secrets = state.secrets().clone();
-    for row in super::rows(state).await? {
-        secrets.delete(&keychain_entry(&row.name))?;
-        lock_box.lock(&row.name);
-    }
-    for row in state.db().call(|conn| store::passwords(conn)).await? {
-        secrets.delete(&keychain_entry(&row.id))?;
+    for row in state.db().call(|conn| store::all(conn)).await? {
+        secrets.delete(&keychain_entry(&row.keychain_id))?;
+        if let Some(name) = &row.name {
+            lock_box.lock(name);
+        }
     }
     state
         .db()
         .call(|conn| {
             store::delete_all(conn)?;
-            store::delete_all_passwords(conn)?;
             store::delete_all_sign_ins(conn)?;
             store::delete_header(conn)
         })

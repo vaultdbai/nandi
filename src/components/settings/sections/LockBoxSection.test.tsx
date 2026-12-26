@@ -44,6 +44,7 @@ const overview = (patch: Partial<LockBoxOverview> = {}): LockBoxOverview => ({
         lock: 'locked',
         unlockMinutes: 15,
         header: { name: 'authorization', prefix: 'Bearer ' },
+        auth: 'header',
       },
       stored: true,
       createdAt: 1,
@@ -142,6 +143,7 @@ describe('Settings › Lock box', () => {
         lock: 'ask',
         unlockMinutes: 15,
         header: { name: 'authorization', prefix: 'Bearer ' },
+        auth: 'header',
       },
     })
     await waitFor(() =>

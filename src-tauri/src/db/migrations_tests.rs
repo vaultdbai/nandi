@@ -69,6 +69,10 @@ const SHIPPED: &[(&str, &str)] = &[
         "019_run_replays.sql",
         "d3954f35c4978d92bc098d746424e12aa3c8fc945b6acab3588807786d0abc08",
     ),
+    (
+        "020_lock_box_entries.sql",
+        "e1167c8469950c20a3ce64a605b92b6cea617a992c2ccc780974254233ac1ce8",
+    ),
 ];
 
 /// A person's rows as Nandi 0.1.0 wrote them
@@ -148,13 +152,13 @@ const AGENT_ID_COLUMNS: &[(&str, &str)] = &[
 
 /// Test-only steps after the shipped chain, the way a real one would look
 const ADD_A_COLUMN: Migration = Migration {
-    version: 20,
-    file: "020_runs_label.sql",
+    version: 21,
+    file: "021_runs_label.sql",
     sql: "ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT '';",
 };
 const REBUILD_CONVERSATIONS: Migration = Migration {
-    version: 21,
-    file: "021_rebuild_conversations.sql",
+    version: 22,
+    file: "022_rebuild_conversations.sql",
     sql: "CREATE TABLE conversations_new (
               id         TEXT PRIMARY KEY,
               agent_id   TEXT NOT NULL,
@@ -361,8 +365,9 @@ fn each_version_has_its_standing() {
         (16, Standing::Behind),
         (17, Standing::Behind),
         (18, Standing::Behind),
-        (19, Standing::Current),
-        (20, Standing::Newer),
+        (19, Standing::Behind),
+        (20, Standing::Current),
+        (21, Standing::Newer),
     ];
     for (version, expected) in cases {
         assert_eq!(standing(version, MIGRATIONS), expected, "version {version}");
@@ -527,18 +532,18 @@ fn a_new_database_gets_the_whole_schema_and_no_copy() {
 #[test]
 fn a_failed_migration_rolls_every_step_back() {
     let broken_sql = Migration {
-        version: 21,
-        file: "021_broken.sql",
+        version: 22,
+        file: "022_broken.sql",
         sql: "ALTER TABLE no_such_table ADD COLUMN x TEXT;",
     };
     // Deletes a conversation its messages and runs still point to
     let breaks_a_key = Migration {
-        version: 21,
-        file: "021_breaks_a_key.sql",
+        version: 22,
+        file: "022_breaks_a_key.sql",
         sql: "DELETE FROM conversations WHERE id = 'conv-cos';",
     };
     let cases = [
-        (broken_sql, "migration 021_broken.sql failed"),
+        (broken_sql, "migration 022_broken.sql failed"),
         (breaks_a_key, "lost the row they refer to"),
     ];
     for (failing, reason) in cases {
@@ -548,7 +553,7 @@ fn a_failed_migration_rolls_every_step_back() {
         let schema_before = schema(&conn);
 
         let error = upgrade(&conn, &chain(&[ADD_A_COLUMN, failing]), Some(&path)).unwrap_err();
-        assert!(error.contains("from version 2 to 21"), "{error}");
+        assert!(error.contains("from version 2 to 22"), "{error}");
         assert!(error.contains(reason), "{error}");
         assert!(error.contains("Nothing was changed"), "{error}");
         assert!(error.contains("state.db.bak-v2"), "{error}");
@@ -790,15 +795,15 @@ fn a_0_3_database_gains_the_lock_box_and_keeps_every_row() {
     assert!(dir.path().join("state.db.bak-v11").exists());
     assert_rows_survived(&before, &rows(&conn));
     conn.execute(
-        "INSERT INTO lock_box_keys (name, kind, created_at, updated_at)
-         VALUES ('github', 'apiKey', 1, 1)",
+        "INSERT INTO lock_box_entries (id, name, kind, sealed_as, created_at, updated_at)
+         VALUES ('github', 'github', 'apiKey', 'key', 1, 1)",
         [],
     )
     .unwrap();
     // A new key is bound nowhere, allowed to nobody, and asks each time
     let (hosts, agents, lock, minutes): (String, String, String, i64) = conn
         .query_row(
-            "SELECT hosts, agents, lock, unlock_minutes FROM lock_box_keys",
+            "SELECT hosts, agents, lock, unlock_minutes FROM lock_box_entries",
             [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
@@ -926,7 +931,9 @@ fn a_0_3_4_database_keeps_its_keys_and_waits_for_the_lock_box_to_be_set_up() {
         [],
     )
     .unwrap();
-    let before = rows(&conn);
+    // Migration 020 moves the key into `lock_box_entries`
+    let mut before = rows(&conn);
+    before.remove("lock_box_keys");
 
     let done = upgrade(&conn, MIGRATIONS, Some(&path)).unwrap();
     assert!(matches!(
@@ -939,6 +946,21 @@ fn a_0_3_4_database_keeps_its_keys_and_waits_for_the_lock_box_to_be_set_up() {
     ));
     assert!(dir.path().join("state.db.bak-v15").exists());
     assert_rows_survived(&before, &rows(&conn));
+    let kept: (String, String, String) = conn
+        .query_row(
+            "SELECT id, kind, hosts FROM lock_box_entries WHERE name = 'github'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        kept,
+        (
+            "github".into(),
+            "token".into(),
+            "[\"api.github.com\"]".into()
+        )
+    );
     // Not set up yet: no header, so nothing is released until it is
     let vault: i64 = conn
         .query_row("SELECT COUNT(*) FROM lock_box_vault", [], |row| row.get(0))
@@ -969,8 +991,8 @@ fn a_0_3_4_database_keeps_its_keys_and_waits_for_the_lock_box_to_be_set_up() {
         )
         .is_err());
     conn.execute(
-        "INSERT INTO lock_box_passwords (id, site, username, created_at, updated_at)
-         VALUES ('login.1', 'github.com', 'v1.a.b', 1, 1)",
+        "INSERT INTO lock_box_entries (id, kind, sealed_as, username, hosts, created_at, updated_at)
+         VALUES ('login.1', 'login', 'password', 'v1.a.b', '[\"github.com\"]', 1, 1)",
         [],
     )
     .unwrap();
@@ -1115,4 +1137,254 @@ fn a_0_3_5_database_has_no_replays_yet_and_keeps_every_run() {
     let links = crate::services::run_replay::store::links(&conn, "r1").unwrap();
     assert_eq!(links.replayed_from, None);
     assert!(links.replays.is_empty());
+}
+
+/// A database at v19 with two keys and two passwords, as 0.3.6 wrote them
+fn v19_lock_box(dir: &Path, extra_key: Option<&str>) -> (Connection, PathBuf) {
+    let (conn, path) = v0_1_0_file(dir);
+    let at_019 = MIGRATIONS.iter().position(|m| m.version == 19).unwrap();
+    upgrade(&conn, &MIGRATIONS[..=at_019], Some(&path)).unwrap();
+    conn.execute_batch(
+        "INSERT INTO lock_box_keys
+             (name, kind, hosts, agents, lock, unlock_minutes, header_name, header_prefix,
+              created_at, updated_at, last_used_at, last_used_by, last_used_host)
+         VALUES ('github', 'apiKey', '[\"api.github.com\",\"*.example.com\"]', '[\"writer\"]',
+                 'locked', 30, 'authorization', 'Bearer ', 10, 11, 12, 'writer', 'api.github.com'),
+                ('registry', 'password', '[\"npm.example.com\"]', '[]', 'open', 15,
+                 'x-api-key', '', 20, 21, NULL, NULL, NULL);
+         INSERT INTO lock_box_passwords (id, site, title, username, created_at, updated_at)
+         VALUES ('login.0123456789abcdef0123456789abcdef', 'github.com', 'GitHub', 'v1.n1.c1', 30, 31),
+                ('login.fedcba9876543210fedcba9876543210', 'bank.example', NULL, 'v1.n2.c2', 40, 41);",
+    )
+    .unwrap();
+    if let Some(name) = extra_key {
+        conn.execute(
+            "INSERT INTO lock_box_keys (name, kind, created_at, updated_at)
+             VALUES (?1, 'token', 50, 50)",
+            [name],
+        )
+        .unwrap();
+    }
+    (conn, path)
+}
+
+type Entry = (
+    (
+        String,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+    ),
+    (String, String, i64, Option<String>, String, String),
+    (i64, i64, Option<i64>, Option<String>, Option<String>),
+);
+
+fn entry(conn: &Connection, id: &str) -> Entry {
+    conn.query_row(
+        "SELECT id, name, kind, sealed_as, title, username, url, hosts, agents, lock,
+                unlock_minutes, header_name, header_prefix, auth,
+                created_at, updated_at, last_used_at, last_used_by, last_used_host
+           FROM lock_box_entries WHERE id = ?1",
+        [id],
+        |row| {
+            Ok((
+                (
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                ),
+                (
+                    row.get(8)?,
+                    row.get(9)?,
+                    row.get(10)?,
+                    row.get(11)?,
+                    row.get(12)?,
+                    row.get(13)?,
+                ),
+                (
+                    row.get(14)?,
+                    row.get(15)?,
+                    row.get(16)?,
+                    row.get(17)?,
+                    row.get(18)?,
+                ),
+            ))
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_0_3_4_lock_box_upgrades_keys_and_passwords_into_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let (conn, path) = v19_lock_box(dir.path(), None);
+    let mut before = rows(&conn);
+    before.remove("lock_box_keys");
+    before.remove("lock_box_passwords");
+
+    let done = upgrade(&conn, MIGRATIONS, Some(&path)).unwrap();
+    assert!(matches!(
+        done,
+        Upgrade::Upgraded {
+            from: 19,
+            to: SCHEMA_VERSION,
+            ..
+        }
+    ));
+    assert!(dir.path().join("state.db.bak-v19").exists());
+    assert_rows_survived(&before, &rows(&conn));
+
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE name LIKE 'lock_box%' ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        tables,
+        ["lock_box_entries", "lock_box_sign_ins", "lock_box_vault"]
+    );
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM lock_box_entries", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 4);
+
+    // A key keeps its name as its id, its seal kind and every rule
+    assert_eq!(
+        entry(&conn, "github"),
+        (
+            (
+                "github".into(),
+                Some("github".into()),
+                "apiKey".into(),
+                "key".into(),
+                None,
+                None,
+                None,
+                "[\"api.github.com\",\"*.example.com\"]".into(),
+            ),
+            (
+                "[\"writer\"]".into(),
+                "locked".into(),
+                30,
+                Some("authorization".into()),
+                "Bearer ".into(),
+                "header".into(),
+            ),
+            (
+                10,
+                11,
+                Some(12),
+                Some("writer".into()),
+                Some("api.github.com".into()),
+            ),
+        )
+    );
+    // The old kind `password` is a token now
+    assert_eq!(
+        entry(&conn, "registry"),
+        (
+            (
+                "registry".into(),
+                Some("registry".into()),
+                "token".into(),
+                "key".into(),
+                None,
+                None,
+                None,
+                "[\"npm.example.com\"]".into(),
+            ),
+            (
+                "[]".into(),
+                "open".into(),
+                15,
+                Some("x-api-key".into()),
+                "".into(),
+                "header".into(),
+            ),
+            (20, 21, None, None, None),
+        )
+    );
+    // A password keeps its id, its site as the bound host and its sealed username
+    assert_eq!(
+        entry(&conn, "login.0123456789abcdef0123456789abcdef"),
+        (
+            (
+                "login.0123456789abcdef0123456789abcdef".into(),
+                None,
+                "login".into(),
+                "password".into(),
+                Some("GitHub".into()),
+                Some("v1.n1.c1".into()),
+                Some("https://github.com".into()),
+                "[\"github.com\"]".into(),
+            ),
+            (
+                "[]".into(),
+                "ask".into(),
+                15,
+                None,
+                "".into(),
+                "header".into(),
+            ),
+            (30, 31, None, None, None),
+        )
+    );
+    assert_eq!(
+        entry(&conn, "login.fedcba9876543210fedcba9876543210").0 .5,
+        Some("v1.n2.c2".into())
+    );
+    // Each keychain entry and seal is the old one: nothing is renamed
+    let slots: Vec<(String, String)> = conn
+        .prepare("SELECT id, keychain_id FROM lock_box_entries ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(slots.len(), 4);
+    assert!(slots.iter().all(|(id, slot)| id == slot), "{slots:?}");
+}
+
+#[test]
+fn a_key_named_like_a_password_still_upgrades_and_both_keep_their_keychain_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let clash = "login.0123456789abcdef0123456789abcdef";
+    let (conn, path) = v19_lock_box(dir.path(), Some(clash));
+
+    upgrade(&conn, MIGRATIONS, Some(&path)).unwrap();
+    assert_eq!(user_version(&conn), SCHEMA_VERSION);
+    let slot = |id: &str| -> (Option<String>, String) {
+        conn.query_row(
+            "SELECT name, keychain_id FROM lock_box_entries WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    };
+    // The key's row has its own id, and still points at the name's slot
+    assert_eq!(
+        slot(&format!("key.{clash}")),
+        (Some(clash.into()), clash.into())
+    );
+    // The password keeps its id and its slot
+    assert_eq!(slot(clash), (None, clash.into()));
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM lock_box_entries", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 5);
 }

@@ -54,7 +54,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::db;
-use crate::services::domain::lock_box::{self as rules, Destination, KeyRules, LockLevel};
+use crate::services::domain::lock_box::{
+    self as rules, Destination, EntryKind, KeyRules, LockLevel,
+};
 use crate::services::domain::lock_box_vault::{self as crypto, BoxKey, SealedKind};
 use crate::services::inbox::audit::{self, Decided};
 use crate::services::AppState;
@@ -389,13 +391,16 @@ impl std::fmt::Debug for ReleasedKey {
     }
 }
 
-async fn rows(state: &AppState) -> Result<Vec<store::KeyRow>, String> {
-    state.db().call(|conn| store::list(conn)).await
+async fn rows(state: &AppState) -> Result<Vec<store::EntryRow>, String> {
+    state.db().call(|conn| store::keys(conn)).await
 }
 
-async fn row(state: &AppState, name: &str) -> Result<Option<store::KeyRow>, String> {
+async fn row(state: &AppState, name: &str) -> Result<Option<store::EntryRow>, String> {
     let name = name.to_string();
-    state.db().call(move |conn| store::get(conn, &name)).await
+    state
+        .db()
+        .call(move |conn| store::key_named(conn, &name))
+        .await
 }
 
 /// Every key, by name, and the OS prompt Locked keys use here
@@ -407,10 +412,10 @@ pub async fn overview(state: &AppState) -> Result<LockBoxOverview, String> {
         .into_iter()
         .map(|row| KeyView {
             stored: secrets
-                .get(&keychain_entry(&row.name))
+                .get(&keychain_entry(&row.keychain_id))
                 .is_ok_and(|v| v.is_some()),
-            unlocked_until: lock_box.unlocked(&row.name).map(|u| u.until),
-            name: row.name,
+            unlocked_until: lock_box.unlocked(row.key_name()).map(|u| u.until),
+            name: row.key_name().to_string(),
             rules: row.rules,
             created_at: row.created_at,
             last_used_at: row.last_used_at,
@@ -449,16 +454,36 @@ pub async fn add(state: &AppState, key: NewKey) -> Result<(), String> {
     if value.contains(['\r', '\n']) {
         return Err("A key's value is one line".to_string());
     }
+    if !matches!(rules.kind, EntryKind::ApiKey | EntryKind::Token) {
+        return Err("A key is an API key or a token".to_string());
+    }
     if row(state, &name).await?.is_some() {
         return Err(format!("There is already a key named '{name}'"));
     }
     let box_key = vault::require_open(state).await?;
     let sealed = vault::seal(&box_key, &name, SealedKind::Key, value)?;
     state.secrets().set(&keychain_entry(&name), &sealed)?;
-    let (n, r, now) = (name.clone(), rules.clone(), db::now_ms());
+    let now = db::now_ms();
+    let entry = store::EntryRow {
+        // A key's name is its keychain entry until entries get their own IDs
+        id: name.clone(),
+        keychain_id: name.clone(),
+        name: Some(name.clone()),
+        sealed_as: SealedKind::Key,
+        title: None,
+        username: None,
+        url: None,
+        notes: None,
+        rules: rules.clone(),
+        created_at: now,
+        updated_at: now,
+        last_used_at: None,
+        last_used_by: None,
+        last_used_host: None,
+    };
     let added = state
         .db()
-        .call(move |conn| store::insert(conn, &n, &r, now))
+        .call(move |conn| store::insert(conn, &entry))
         .await;
     match added {
         Ok(true) => {}
@@ -504,7 +529,7 @@ pub async fn update(state: &AppState, name: String, rules: KeyRules) -> Result<(
     let (n, r, now) = (name.clone(), rules.clone(), db::now_ms());
     let changed = state
         .db()
-        .call(move |conn| store::update(conn, &n, &r, now))
+        .call(move |conn| store::update_rules(conn, &n, &r, now))
         .await?;
     if !changed {
         return Err(format!("There is no key named '{name}'"));
@@ -521,12 +546,15 @@ pub async fn update(state: &AppState, name: String, rules: KeyRules) -> Result<(
 /// Removes a key: its keychain entry first, then its rules
 pub async fn delete(state: &AppState, name: String) -> Result<(), String> {
     let name = rules::validate_name(&name)?;
-    if row(state, &name).await?.is_none() {
+    let Some(gone) = row(state, &name).await? else {
         return Err(format!("There is no key named '{name}'"));
-    }
-    state.secrets().delete(&keychain_entry(&name))?;
-    let n = name.clone();
-    state.db().call(move |conn| store::delete(conn, &n)).await?;
+    };
+    state.secrets().delete(&keychain_entry(&gone.keychain_id))?;
+    let id = gone.id;
+    state
+        .db()
+        .call(move |conn| store::delete(conn, &id))
+        .await?;
     state.lock_box().lock(&name);
     log::info!("Lock box: key '{name}' deleted");
     audit::record(state, Decided::new(RECORD_KIND, &name, "deleted"));
@@ -594,7 +622,7 @@ pub async fn prompt(state: &AppState, agent: &str) -> String {
         .iter()
         .filter(|row| row.rules.allows_agent(agent) && row.rules.header.is_some())
         .filter(|row| !row.rules.hosts.is_empty())
-        .map(|row| format!("- `{}`: {}", row.name, row.rules.hosts.join(", ")))
+        .map(|row| format!("- `{}`: {}", row.key_name(), row.rules.hosts.join(", ")))
         .collect();
     if usable.is_empty() {
         return String::new();
@@ -831,16 +859,18 @@ pub async fn release(
     let Some(box_key) = state.lock_box().box_key() else {
         return Err(refused(&name, BOX_LOCKED));
     };
-    let value = match state.secrets().read(&keychain_entry(&name)) {
-        Ok(Some(sealed)) => match crypto::open(&box_key, &name, SealedKind::Key, &sealed) {
-            Ok(value) => value,
-            Err(_) => {
-                return Err(refused(
-                    &name,
-                    "its value doesn't open with this Lock box: add it again",
-                ))
+    let value = match state.secrets().read(&keychain_entry(&row.keychain_id)) {
+        Ok(Some(sealed)) => {
+            match crypto::open(&box_key, &row.keychain_id, row.sealed_as, &sealed) {
+                Ok(value) => value,
+                Err(_) => {
+                    return Err(refused(
+                        &name,
+                        "its value doesn't open with this Lock box: add it again",
+                    ))
+                }
             }
-        },
+        }
         Ok(None) => return Err(refused(&name, "its value isn't in the keychain any more")),
         Err(_) => {
             return Err(refused(
@@ -857,10 +887,10 @@ pub async fn release(
         return Err(refused(&name, "its value can't go in a request header"));
     }
     release.record(state, "released", Some(decided_by), note);
-    let (n, a, h, now) = (name.clone(), agent.to_string(), host, db::now_ms());
+    let (id, a, h, now) = (row.id.clone(), agent.to_string(), host, db::now_ms());
     if let Err(e) = state
         .db()
-        .call(move |conn| store::used(conn, &n, &a, &h, now))
+        .call(move |conn| store::used(conn, &id, &a, &h, now))
         .await
     {
         log::warn!("Lock box: couldn't note the use of '{name}': {e}");
