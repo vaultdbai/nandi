@@ -14,6 +14,7 @@
 //     { kind: "messageDelta", text }…, ending with
 //     { kind: "turnFinished", stopReason, usage } or { kind: "error", message }
 
+import { delimiter, dirname } from 'node:path'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
 import { query } from '@anthropic-ai/claude-agent-sdk'
@@ -37,7 +38,23 @@ const usageOf = result => {
   }
 }
 
+// Node refuses to spawn a .cmd/.bat without a shell (EINVAL,
+// CVE-2024-27980). Nandi resolves npm's shim to its target first; say so
+// plainly if one still gets here.
+const isBatchScript = path => /\.(cmd|bat)$/i.test(path ?? '')
+
+// The SDK runs a `cli.js` with `node` from PATH: make that this Node
+const withThisNode = env => {
+  const key = Object.keys(env).find(k => k.toUpperCase() === 'PATH') ?? 'PATH'
+  const dir = dirname(process.execPath)
+  return { ...env, [key]: env[key] ? `${dir}${delimiter}${env[key]}` : dir }
+}
+
 async function complete(config) {
+  if (isBatchScript(config.claudePath))
+    throw new Error(
+      `Claude Code at ${config.claudePath} is a script Node can't start directly`
+    )
   const q = query({
     prompt: config.prompt ?? '',
     options: {
@@ -52,7 +69,10 @@ async function complete(config) {
       maxTurns: 1,
       persistSession: false,
       includePartialMessages: true,
-      env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'nandi' },
+      env: {
+        ...withThisNode(process.env),
+        CLAUDE_AGENT_SDK_CLIENT_APP: 'nandi',
+      },
       stderr: line => process.stderr.write(line),
     },
   })
