@@ -517,6 +517,15 @@ mod tests {
         }
     }
 
+    /// Inserts `run`, with its chat first (runs belong to a conversation)
+    fn insert_run(conn: &Connection, run: &crate::model::RunSummary) -> rusqlite::Result<()> {
+        conn.execute(
+            "INSERT OR IGNORE INTO conversations (id, agent_id, created_at) VALUES (?1, 'lead', 0)",
+            [&run.conversation_id],
+        )?;
+        db::insert_run(conn, run)
+    }
+
     /// A task of child chat `chat`, started at `started_at` by `parent_run`'s call
     fn task_row(conn: &Connection, id: &str, chat: &str, parent_run: &str, started_at: i64) {
         conn.execute(
@@ -535,10 +544,10 @@ mod tests {
         // Two runs of the lead's chat each hand a task to the same child
         // chat: the second one continues it
         for (id, started, tokens) in [("p1", 100.0, 10), ("p2", 500.0, 20)] {
-            db::insert_run(&conn, &run_in(id, "agent:lead", started, tokens)).unwrap();
+            insert_run(&conn, &run_in(id, "agent:lead", started, tokens)).unwrap();
         }
-        db::insert_run(&conn, &run_in("c1", "child:call-t1", 200.0, 100)).unwrap();
-        db::insert_run(&conn, &run_in("c2", "child:call-t1", 600.0, 1000)).unwrap();
+        insert_run(&conn, &run_in("c1", "child:call-t1", 200.0, 100)).unwrap();
+        insert_run(&conn, &run_in("c2", "child:call-t1", 600.0, 1000)).unwrap();
         for (id, tokens) in [("p1", 10), ("p2", 20), ("c1", 100), ("c2", 1000)] {
             conn.execute(
                 "UPDATE runs SET input_tokens = ?2 WHERE id = ?1",
@@ -565,12 +574,12 @@ mod tests {
     fn a_persons_run_in_a_reused_chat_between_tasks_is_billed_to_no_task() {
         let conn = Connection::open_in_memory().unwrap();
         db::init_db(&conn).unwrap();
-        db::insert_run(&conn, &run_in("p1", "agent:lead", 100.0, 10)).unwrap();
-        db::insert_run(&conn, &run_in("p2", "agent:lead", 700.0, 20)).unwrap();
-        db::insert_run(&conn, &run_in("c1", "child:call-t1", 200.0, 100)).unwrap();
+        insert_run(&conn, &run_in("p1", "agent:lead", 100.0, 10)).unwrap();
+        insert_run(&conn, &run_in("p2", "agent:lead", 700.0, 20)).unwrap();
+        insert_run(&conn, &run_in("c1", "child:call-t1", 200.0, 100)).unwrap();
         // The person posted in the chat after the first task ended
-        db::insert_run(&conn, &run_in("mine", "child:call-t1", 400.0, 5000)).unwrap();
-        db::insert_run(&conn, &run_in("c2", "child:call-t1", 800.0, 1000)).unwrap();
+        insert_run(&conn, &run_in("mine", "child:call-t1", 400.0, 5000)).unwrap();
+        insert_run(&conn, &run_in("c2", "child:call-t1", 800.0, 1000)).unwrap();
         for (id, tokens) in [
             ("p1", 10),
             ("p2", 20),
