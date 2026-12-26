@@ -38,7 +38,9 @@ const MAX_COST_GROUPS: usize = 30;
 /// Cost Explorer only answers in this region
 const COST_REGION: &str = "us-east-1";
 const DEFAULT_COST_DAYS: i64 = 30;
-const MAX_COST_MONTHS: u32 = 12;
+/// The longest range Cost Explorer is asked for, by granularity
+const MAX_MONTHLY_RANGE_MONTHS: u32 = 12;
+const MAX_DAILY_RANGE_MONTHS: u32 = 3;
 const MAX_REASON_CHARS: usize = 500;
 
 /// Runs `aws <args> --output json` and returns the parsed JSON (tests fake it)
@@ -67,7 +69,7 @@ impl AwsRunner for CliRunner {
                 command.args(["--profile", profile]);
             }
             // A tool that needs a fixed region (Cost Explorer) passes its own
-            let region_set = args.iter().any(|a| a == "--region");
+            let region_set = has_flag(&args, "--region");
             if let (Some(region), false) = (&self.region, region_set) {
                 command.args(["--region", region]);
             }
@@ -203,10 +205,24 @@ fn str_list(args: &Value, key: &str, max: usize) -> Vec<String> {
         .collect()
 }
 
-/// Characters that never belong in an argument we build (shell and control)
+/// Whether `flag` is in flag position in a call built here: a flag takes the
+/// next argument as its value, so a value that spells `--region` isn't one
+fn has_flag(args: &[String], flag: &str) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == flag {
+            return true;
+        }
+        i += if args[i].starts_with("--") { 2 } else { 1 };
+    }
+    false
+}
+
+/// Characters that never belong in an argument we build (control and shell
+/// ones, even though no shell runs). An apostrophe is fine
 fn has_unsafe_chars(text: &str) -> bool {
     text.chars()
-        .any(|c| c.is_control() || ";|&`$\\\"'<>".contains(c))
+        .any(|c| c.is_control() || ";|&`$\\\"<>".contains(c))
 }
 
 /// An S3 bucket name: 3 to 63 of a-z, 0-9, `.` and `-`, edges alphanumeric
@@ -277,10 +293,11 @@ fn date_arg(args: &Value, key: &str) -> Result<Option<chrono::NaiveDate>, String
 }
 
 /// The Cost Explorer window: `start` (default 30 days before the end) up to
-/// `end` (exclusive, default today), at most 12 months
+/// `end` (exclusive, default today), at most `max_months` long
 fn cost_window(
     args: &Value,
     today: chrono::NaiveDate,
+    max_months: u32,
 ) -> Result<(chrono::NaiveDate, chrono::NaiveDate), String> {
     let end = date_arg(args, "end")?.unwrap_or(today);
     let start =
@@ -289,14 +306,28 @@ fn cost_window(
         return Err("'start' must be before 'end'".into());
     }
     let limit = start
-        .checked_add_months(chrono::Months::new(MAX_COST_MONTHS))
+        .checked_add_months(chrono::Months::new(max_months))
         .ok_or("The date range is out of bounds")?;
     if end > limit {
         return Err(format!(
-            "The range is longer than {MAX_COST_MONTHS} months: ask for a shorter one"
+            "The range is longer than {max_months} months for this granularity: ask for a shorter one (DAILY allows {MAX_DAILY_RANGE_MONTHS}, MONTHLY {MAX_MONTHLY_RANGE_MONTHS})"
         ));
     }
     Ok((start, end))
+}
+
+/// The currency Cost Explorer answered in (from the first amount it returned)
+fn cost_unit(out: &Value) -> Value {
+    out["ResultsByTime"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|p| {
+            let total = &p["Total"]["UnblendedCost"]["Unit"];
+            let group = &p["Groups"][0]["Metrics"]["UnblendedCost"]["Unit"];
+            total.as_str().or(group.as_str()).map(Value::from)
+        })
+        .unwrap_or(Value::Null)
 }
 
 /// The last N minutes as the CLI's ISO 8601 start and end times
@@ -1022,15 +1053,16 @@ impl AwsConnector {
     }
 
     async fn cost_summary(&self, args: &Value) -> Result<Value, String> {
-        let (start, end) = cost_window(args, chrono::Utc::now().date_naive())?;
-        let granularity = match opt_str(args, "granularity").unwrap_or("MONTHLY") {
-            g @ ("DAILY" | "MONTHLY") => g,
+        let (granularity, max_months) = match opt_str(args, "granularity").unwrap_or("MONTHLY") {
+            "DAILY" => ("DAILY", MAX_DAILY_RANGE_MONTHS),
+            "MONTHLY" => ("MONTHLY", MAX_MONTHLY_RANGE_MONTHS),
             other => {
                 return Err(format!(
                     "granularity must be DAILY or MONTHLY, not '{other}'"
                 ))
             }
         };
+        let (start, end) = cost_window(args, chrono::Utc::now().date_naive(), max_months)?;
         let by_service = args["group_by_service"].as_bool().unwrap_or(false);
         let mut call = owned(&[
             "ce",
@@ -1093,7 +1125,8 @@ impl AwsConnector {
             "start": start.to_string(),
             "end": end.to_string(),
             "granularity": granularity,
-            "unit": "USD",
+            "unit": cost_unit(&out),
+            "truncated": out["NextPageToken"].is_string(),
             "periods": periods,
         }))
     }
@@ -1657,9 +1690,93 @@ mod tests {
         let day = |s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
         // Exactly 12 months is allowed, a day more is not
         let twelve = json!({"start": "2025-02-01", "end": "2026-02-01"});
-        assert!(cost_window(&twelve, day("2026-03-01")).is_ok());
+        assert!(cost_window(&twelve, day("2026-03-01"), 12).is_ok());
         let more = json!({"start": "2025-02-01", "end": "2026-02-02"});
-        assert!(cost_window(&more, day("2026-03-01")).is_err());
+        assert!(cost_window(&more, day("2026-03-01"), 12).is_err());
+    }
+
+    #[tokio::test]
+    async fn daily_cost_is_capped_at_three_months_and_monthly_at_twelve() {
+        let fake = Fake::with(&[("ce get-cost-and-usage", json!({"ResultsByTime": []}))]);
+        let aws = AwsConnector::new(fake.clone());
+        let range = |granularity: &str, end: &str| {
+            json!({"start": "2026-01-01", "end": end, "granularity": granularity})
+        };
+        // Exactly 3 months of DAILY is fine, a day more is refused
+        assert!(aws
+            .call_tool("cost_summary", &range("DAILY", "2026-04-01"))
+            .await
+            .is_ok());
+        let error = aws
+            .call_tool("cost_summary", &range("DAILY", "2026-04-02"))
+            .await
+            .unwrap_err();
+        assert!(error.contains("DAILY allows 3"), "{error}");
+        // The same range is fine as MONTHLY
+        assert!(aws
+            .call_tool("cost_summary", &range("MONTHLY", "2026-04-02"))
+            .await
+            .is_ok());
+        assert_eq!(fake.calls().len(), 2, "the refused call never ran");
+    }
+
+    #[tokio::test]
+    async fn cost_summary_reports_the_currency_and_when_there_is_more() {
+        let fake = Fake::with(&[(
+            "ce get-cost-and-usage",
+            json!({"NextPageToken": "t", "ResultsByTime": [{
+                "TimePeriod": {"Start": "2026-10-01", "End": "2026-11-01"},
+                "Total": {"UnblendedCost": {"Amount": "3", "Unit": "EUR"}},
+            }]}),
+        )]);
+        let aws = AwsConnector::new(fake);
+        let out = aws.call_tool("cost_summary", &json!({})).await.unwrap();
+        assert_eq!(out["unit"], "EUR");
+        assert_eq!(out["truncated"], true);
+        let fake = Fake::with(&[(
+            "ce get-cost-and-usage",
+            json!({"ResultsByTime": [{
+                "TimePeriod": {"Start": "2026-10-01", "End": "2026-10-02"},
+                "Groups": [{"Keys": ["EC2"], "Metrics": {"UnblendedCost": {"Amount": "1", "Unit": "JPY"}}}],
+            }]}),
+        )]);
+        let aws = AwsConnector::new(fake);
+        let out = aws
+            .call_tool("cost_summary", &json!({"group_by_service": true}))
+            .await
+            .unwrap();
+        assert_eq!(out["unit"], "JPY");
+        assert_eq!(out["truncated"], false);
+    }
+
+    #[test]
+    fn the_region_flag_is_found_by_position_not_by_text() {
+        let args = |list: &[&str]| owned(list);
+        assert!(has_flag(
+            &args(&["ce", "get-cost-and-usage", "--granularity", "DAILY", "--region", "us-east-1"]),
+            "--region"
+        ));
+        // A value that spells the flag is not the flag
+        assert!(!has_flag(
+            &args(&["batch", "terminate-job", "--job-id", "x", "--reason", "--region"]),
+            "--region"
+        ));
+        assert!(!has_flag(&args(&["s3api", "list-buckets"]), "--region"));
+    }
+
+    #[tokio::test]
+    async fn a_reason_may_have_an_apostrophe() {
+        let fake = Fake::with(&[("batch terminate-job", Value::Null)]);
+        let aws = AwsConnector::new(fake.clone());
+        let reason = "the job won't finish: it's stuck";
+        let args = json!({"job_id": "abc-1", "reason": reason});
+        aws.call_tool("batch_terminate", &args).await.unwrap();
+        assert_eq!(fake.calls()[0].last().unwrap(), reason);
+        // Control characters and a leading dash are still refused
+        for bad in ["it's\nbad", "-it's"] {
+            let args = json!({"job_id": "abc-1", "reason": bad});
+            assert!(aws.call_tool("batch_terminate", &args).await.is_err());
+        }
     }
 
     #[tokio::test]
