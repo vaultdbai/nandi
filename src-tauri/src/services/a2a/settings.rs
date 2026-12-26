@@ -399,7 +399,7 @@ mod tests {
         let base = agent("");
         for bad in [
             "other-instance/papers",
-            "studio",
+            "@studio",
             "gateway",
             "Not An Id",
             "",
@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn an_unlisted_remote_or_missing_target_is_not_covered() {
-        let list = allowed(&["papers", "other/papers", "gateway", "studio"]);
+        let list = allowed(&["papers", "other/papers", "gateway", "@studio"]);
         let call = |args: Value| covered_target(&list, &args, None);
         // Not listed
         assert_eq!(call(json!({"target": "writer"})), None);
@@ -441,7 +441,7 @@ mod tests {
         // A card, even when a hand-edited file lists it
         assert_eq!(call(json!({"target": "other/papers"})), None);
         assert_eq!(call(json!({"target": "gateway"})), None);
-        assert_eq!(call(json!({"target": "studio"})), None);
+        assert_eq!(call(json!({"target": "@studio"})), None);
     }
 
     #[test]

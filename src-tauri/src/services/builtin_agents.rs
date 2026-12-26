@@ -428,9 +428,10 @@ mod tests {
     /// Files where `"nandi"` names the app or the brand, never the agent:
     /// the log file, branch prefixes, the colour palette, the harness
     /// provider, the egress signer, a network label and a browser login
-    /// fixture
+    /// fixture, a mounted folder named `nandi`
     const BRAND_FILES: &[&str] = &[
         "lib.rs",
+        "runtime.rs",
         "types.rs",
         "services/auth/mod.rs",
         "services/domain/settings.rs",

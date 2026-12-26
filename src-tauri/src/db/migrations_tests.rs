@@ -795,8 +795,8 @@ fn a_0_3_database_gains_the_lock_box_and_keeps_every_row() {
     assert!(dir.path().join("state.db.bak-v11").exists());
     assert_rows_survived(&before, &rows(&conn));
     conn.execute(
-        "INSERT INTO lock_box_entries (id, name, kind, sealed_as, created_at, updated_at)
-         VALUES ('github', 'github', 'apiKey', 'key', 1, 1)",
+        "INSERT INTO lock_box_entries (id, keychain_id, name, kind, sealed_as, created_at, updated_at)
+         VALUES ('github', 'github', 'github', 'apiKey', 'key', 1, 1)",
         [],
     )
     .unwrap();
@@ -991,8 +991,8 @@ fn a_0_3_4_database_keeps_its_keys_and_waits_for_the_lock_box_to_be_set_up() {
         )
         .is_err());
     conn.execute(
-        "INSERT INTO lock_box_entries (id, kind, sealed_as, username, hosts, created_at, updated_at)
-         VALUES ('login.1', 'login', 'password', 'v1.a.b', '[\"github.com\"]', 1, 1)",
+        "INSERT INTO lock_box_entries (id, keychain_id, kind, sealed_as, username, hosts, created_at, updated_at)
+         VALUES ('login.1', 'login.1', 'login', 'password', 'v1.a.b', '[\"github.com\"]', 1, 1)",
         [],
     )
     .unwrap();

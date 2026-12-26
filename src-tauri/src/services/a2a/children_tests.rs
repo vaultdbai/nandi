@@ -1422,8 +1422,12 @@ async fn naming_a_chat_that_is_not_yours_never_picks_its_agent() {
     save_agent(&state, "lead", LEAD);
     save_agent(&state, "papers", &provider("summarize"));
     // An agent that takes no delegation: naming it would be refused by name
-    save_agent(&state, "private", "middlewares: []
-");
+    save_agent(
+        &state,
+        "private",
+        "middlewares: []
+",
+    );
     let parent = lead_parent(&state).await;
 
     // One of the person's own chats, and a child chat of another parent

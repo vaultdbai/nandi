@@ -629,7 +629,14 @@ mod tests {
         };
         state
             .db()
-            .call(move |conn| crate::db::insert_run(conn, &run))
+            .call(move |conn| {
+                conn.execute(
+                    "INSERT OR IGNORE INTO conversations (id, agent_id, created_at)
+                     VALUES (?1, 'writer', 0)",
+                    [&run.conversation_id],
+                )?;
+                crate::db::insert_run(conn, &run)
+            })
             .await
             .unwrap();
     }
