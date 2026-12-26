@@ -1,7 +1,11 @@
 //! Runs a pilot's install command through the platform shell, streaming
 //! each output line to the UI as `pilot://install_output`.
 //!
-//! Commands come only from the built-in catalog, never from user input.
+//! Commands come only from the built-in catalog (`catalog::all`, fixed
+//! lines in Nandi's own code), never from a pack, a registry or user input.
+//! That is why a whole line may go to `cmd /C` or `sh -c`: it is trusted.
+//! A pilot defined by a pack must never reach `run`; give it an argv
+//! started without a shell instead (see `connectors::host_command`).
 
 use std::collections::VecDeque;
 use std::process::Stdio;
