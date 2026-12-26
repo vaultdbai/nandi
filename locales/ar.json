@@ -2548,7 +2548,7 @@
   "agentPage.ports.errors.duplicate": "اكتب كل منفذ مرة واحدة فقط.",
   "agentPage.ports.errors.tooMany": "5 منافذ على الأكثر.",
   "agentPage.env.label": "متغيرات البيئة",
-  "agentPage.env.hint": "اختياري. إعدادات عادية تصل إلى حاوية هذا الوكيل، مثل DEVELOPMENT = true. يستطيع كل من لديه الوكيل قراءتها ويعرضها Docker. المفاتيح وكلمات المرور تُحفظ في خزنة المفاتيح، لا هنا. جلسات وكلاء البرمجة (Claude Code وCodex وGemini CLI) لا تحصل عليها بعد.",
+  "agentPage.env.hint": "اختياري. إعدادات عادية تصل إلى حاوية هذا الوكيل، مثل DEVELOPMENT = true. يستطيع كل من لديه الوكيل قراءتها ويعرضها Docker. المفاتيح وكلمات المرور تُحفظ في خزنة المفاتيح، لا هنا.",
   "agentPage.env.name": "الاسم",
   "agentPage.env.value": "القيمة",
   "agentPage.env.add": "إضافة متغير",

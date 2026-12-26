@@ -209,6 +209,25 @@ fn situation_block(s: &Situation) -> String {
     )
 }
 
+/// Adds the situation block to a harness run's system prompt (follow-up
+/// 3.1b). The model line names the harness the run goes through; the block
+/// has no run id, like the native one.
+pub(super) fn add_harness_situation(
+    plan: &mut super::runtime_router::HarnessPlan,
+    skill: &SkillConfig,
+    ctx: &RunContext,
+    source: Option<SourceType>,
+) {
+    let model = format!(
+        "{} via {}",
+        plan.model.as_deref().unwrap_or("its default"),
+        plan.harness_id
+    );
+    let block = situation_block(&Situation::new(skill, ctx, source, None, &model));
+    let prompt = plan.config.system_prompt.take().unwrap_or_default();
+    plan.config.system_prompt = Some(format!("{prompt}{block}").trim_start().to_string());
+}
+
 /// The start of an agent's system prompt: its instructions, the base
 /// prompt, the situation block, then its shared folders
 fn agent_head(
@@ -1238,6 +1257,28 @@ mod tests {
         let situation = head.find("## Your situation").unwrap();
         let folders = head.find("The user shared these folders with you").unwrap();
         assert!(instructions < base && base < situation && situation < folders);
+    }
+
+    #[test]
+    fn a_harness_prompt_has_the_block_once_with_the_harness_and_model() {
+        use crate::services::harness::adapter::{HarnessConfig, Placement};
+        let mut plan = super::super::runtime_router::HarnessPlan {
+            harness_id: "claude-code".into(),
+            config: HarnessConfig {
+                system_prompt: Some("You write.".into()),
+                ..HarnessConfig::new("/w".into(), Placement::for_tests())
+            },
+            provider: None,
+            model: Some("sonnet".into()),
+            egress_hosts: Vec::new(),
+            upstream: None,
+        };
+        add_harness_situation(&mut plan, &skill(), &ctx(), Some(SourceType::User));
+        let prompt = plan.config.system_prompt.unwrap();
+        assert!(prompt.starts_with("You write."));
+        assert_eq!(prompt.matches("## Your situation").count(), 1);
+        assert!(prompt.contains("Model sonnet via claude-code;"), "{prompt}");
+        assert!(!prompt.contains(RUN));
     }
 
     #[test]

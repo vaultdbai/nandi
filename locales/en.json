@@ -2548,7 +2548,7 @@
   "agentPage.ports.errors.duplicate": "List each port only once.",
   "agentPage.ports.errors.tooMany": "At most 5 ports.",
   "agentPage.env.label": "Environment variables",
-  "agentPage.env.hint": "Optional. Plain settings this agent's container gets, for example DEVELOPMENT = true. Anyone with the agent can read them, and Docker shows them. Keys and passwords go in the Lock box, not here. Coding-agent sessions (Claude Code, Codex, Gemini CLI) don't get these yet.",
+  "agentPage.env.hint": "Optional. Plain settings this agent's container gets, for example DEVELOPMENT = true. Anyone with the agent can read them, and Docker shows them. Keys and passwords go in the Lock box, not here.",
   "agentPage.env.name": "Name",
   "agentPage.env.value": "Value",
   "agentPage.env.add": "Add a variable",

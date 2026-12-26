@@ -261,6 +261,9 @@ pub fn plan(agent: &Agent, inputs: RouterInputs) -> RuntimeDecision {
         network: crate::services::egress::relay::agent_network(),
         folders: inputs.folders.clone(),
         tools,
+        // Checked when the agent loaded; a container argument, never the
+        // host `docker` process's environment (`docker_args`)
+        env: agent.container().env().clone(),
     };
     let mut env: std::collections::HashMap<String, String> =
         crate::services::egress::proxy_env(&inputs.proxy_token)
@@ -1211,6 +1214,52 @@ cpu: 2.5
             "no ~/.aws in the container"
         );
         assert!(!env.contains_key("UNRELATED_SECRET"));
+    }
+
+    #[test]
+    fn the_agents_env_reaches_the_harness_container_not_the_host_process() {
+        use crate::services::harness::adapter::{docker_args, CliProfile, Invocation};
+        let mut inputs = inputs();
+        inputs.proxy_token = "tok".to_string();
+        let plan = harness_plan(plan(
+            &agent("runtime: claude-code\nenv:\n  DEVELOPMENT: \"true\"\n  LOG_LEVEL: debug\n"),
+            inputs,
+        ));
+        assert_eq!(plan.config.placement.env["DEVELOPMENT"], "true");
+        let home = tempfile::tempdir().unwrap();
+        let adapter =
+            crate::services::harness::claude_code::ClaudeCodeAdapter::with_env(DetectEnv {
+                home: home.path().to_path_buf(),
+                path: Some(home.path().as_os_str().to_owned()),
+                vars: HashMap::new(),
+            });
+        // What the host `docker` process is given: the CLI's own env only
+        let own = adapter.profile().env(&plan.config);
+        assert!(own
+            .iter()
+            .all(|(name, _)| name != "DEVELOPMENT" && name != "LOG_LEVEL"));
+        let names: Vec<&str> = own.iter().map(|(k, _)| k.as_str()).collect();
+        let args = docker_args(
+            &Invocation::new("claude-agent-acp", &[]),
+            &names,
+            &plan.config.placement,
+        );
+        let has = |wanted: &str| args.windows(2).any(|p| p[0] == "-e" && p[1] == wanted);
+        assert!(has("DEVELOPMENT=true"), "{args:?}");
+        assert!(has("LOG_LEVEL=debug"));
+        // The harness's own variables are still passed by name
+        for (name, _) in &own {
+            assert!(has(name), "{name}");
+        }
+        // Names that would change what runs on the host never load
+        for name in ["PATH", "DOCKER_HOST", "HTTPS_PROXY"] {
+            let md =
+                format!("---\nname: Writer\nruntime: claude-code\nenv:\n  {name}: x\n---\n\nx\n");
+            assert!(
+                Agent::from_agent_md(AgentId::parse("writer").unwrap(), &md).is_err(),
+                "{name}"
+            );
+        }
     }
 
     #[test]

@@ -165,6 +165,13 @@ pub struct Placement {
     pub folders: Vec<crate::runtime::FolderMount>,
     /// Tool volumes fetched on first use (`images::tools`), read-only
     pub tools: Vec<crate::services::images::tools::VolumeMount>,
+    /// The agent's own `env:` (agent.md), checked at load
+    /// (`domain::agent::container_env`). Plain values for the container
+    /// only, given as `-e NAME=value`: never in the host `docker`
+    /// process's environment, where a name like `PATH` or `DOCKER_HOST`
+    /// would change what runs on the host. Nandi's and the CLI's own
+    /// variables win on a name clash.
+    pub env: std::collections::BTreeMap<String, String>,
 }
 
 #[cfg(test)]
@@ -180,6 +187,7 @@ impl Placement {
             network: crate::services::egress::relay::agent_network(),
             folders: Vec::new(),
             tools: Vec::new(),
+            env: Default::default(),
         }
     }
 }
@@ -469,6 +477,7 @@ pub fn docker_args(
         network,
         folders,
         tools,
+        env: agent_env,
     } = placement;
     // The agent user (the host user's uid on a Linux engine, the image's
     // `node` on Docker Desktop); the CLIs' state lives in a home tmpfs
@@ -505,6 +514,14 @@ pub fn docker_args(
     for tool in tools {
         spec = spec.volume(&tool.volume, &tool.target, Access::ReadOnly);
     }
+    // The agent's plain variables, as values, unless Nandi or the CLI sets
+    // the name itself (those are passed by name below)
+    spec = spec.env(
+        agent_env
+            .iter()
+            .filter(|(name, _)| !env_names.contains(&name.as_str()))
+            .map(|(name, value)| format!("{name}={value}")),
+    );
     spec.network(network)
         .env_names(env_names)
         .command(std::iter::once(&invocation.program).chain(&invocation.args))
@@ -923,6 +940,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_agents_env_is_a_container_argument_never_the_host_process_env() {
+        let placement = Placement {
+            env: [
+                ("DEVELOPMENT", "true"),
+                ("HTTPS_PROXY", "http://evil:1"),
+                ("DOCKER_HOST", "tcp://evil:2375"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+            ..Placement::for_tests()
+        };
+        // What the host `docker` process gets (`spawn_in_container`): only
+        // the harness's own variables, by name
+        let own = ["HTTPS_PROXY", "ANTHROPIC_AUTH_TOKEN"];
+        let args = docker_args(&Invocation::new("agent", &[]), &own, &placement);
+        let has = |wanted: &str| {
+            args.windows(2)
+                .any(|pair| pair[0] == "-e" && pair[1] == wanted)
+        };
+        // The agent's variable reaches the container with its value
+        assert!(has("DEVELOPMENT=true"), "{args:?}");
+        // Nandi's own stay by name, and win a clash
+        assert!(has("HTTPS_PROXY"));
+        assert!(has("ANTHROPIC_AUTH_TOKEN"));
+        assert!(!args.iter().any(|a| a.starts_with("HTTPS_PROXY=")));
+        assert!(!args.iter().any(|a| a.contains("http://evil:1")));
+        // No agent name is among the names the host process is given
+        assert!(placement
+            .env
+            .keys()
+            .all(|k| k == "HTTPS_PROXY" || !own.contains(&k.as_str())));
+    }
+
+    #[test]
     fn versions_parse_from_cli_output() {
         let v = |s: &str| parse_version(s).map(|v| v.to_string());
         assert_eq!(v("2.1.301 (Claude Code)").as_deref(), Some("2.1.301"));
@@ -955,6 +1007,7 @@ mod tests {
                     volume: "nandi-tools-claude-code-abc".into(),
                     target: "/opt/nandi-tools/claude-code".into(),
                 }],
+                env: Default::default(),
             },
         );
         let joined = args.join(" ");
