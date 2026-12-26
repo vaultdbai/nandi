@@ -33,7 +33,7 @@ const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Never forwarded in either direction
-const HOP_BY_HOP: &[&str] = &[
+pub(super) const HOP_BY_HOP: &[&str] = &[
     "connection",
     "content-length",
     "host",
@@ -73,10 +73,10 @@ struct FetchRequest {
 }
 
 /// What stands in a reply where a released key was
-const KEY_HIDDEN: &str = "[key hidden]";
+pub(super) const KEY_HIDDEN: &str = "[key hidden]";
 
 /// `bytes` with every copy of `secret` replaced by [`KEY_HIDDEN`]
-fn hide_key(bytes: Vec<u8>, secret: &str) -> Vec<u8> {
+pub(super) fn hide_key(bytes: Vec<u8>, secret: &str) -> Vec<u8> {
     let needle = secret.as_bytes();
     if needle.is_empty() || bytes.len() < needle.len() {
         return bytes;
@@ -108,7 +108,7 @@ struct FetchResponse {
 }
 
 /// How the proxy's requests go out
-fn client_builder() -> reqwest::ClientBuilder {
+pub(super) fn client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         // The host's own proxy settings must not apply (or loop back here)
@@ -289,17 +289,24 @@ async fn handle_fetch(
         }
     };
     let status = response.status().as_u16();
-    let secret = released.as_ref().map(|k| k.secret.as_str());
+    // The longest first, so `user:pass` goes whole before its password does
+    let mut secrets: Vec<&str> = released
+        .as_ref()
+        .map(|k| k.secrets.iter().map(String::as_str))
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     let headers: BTreeMap<String, String> = response
         .headers()
         .iter()
         .filter(|(name, _)| !HOP_BY_HOP.contains(&name.as_str()))
         .filter_map(|(name, value)| {
             let value = value.to_str().ok()?.to_string();
-            let value = match secret {
-                Some(secret) if !secret.is_empty() => value.replace(secret, KEY_HIDDEN),
-                _ => value,
-            };
+            let value = secrets
+                .iter()
+                .fold(value, |value, secret| value.replace(secret, KEY_HIDDEN));
             Some((name.to_string(), value))
         })
         .collect();
@@ -311,10 +318,9 @@ async fn handle_fetch(
         }
     };
     record(entry(true, Some(status), None)).await;
-    let bytes = match secret {
-        Some(secret) => hide_key(bytes, secret),
-        None => bytes,
-    };
+    let bytes = secrets
+        .iter()
+        .fold(bytes, |bytes, secret| hide_key(bytes, secret));
 
     let (body, body_base64) = match String::from_utf8(bytes) {
         Ok(text) => (Some(text), None),
@@ -351,7 +357,7 @@ async fn read_limited(mut response: reqwest::Response) -> Result<Vec<u8>, String
 }
 
 /// `https://host:port/path`: no credentials, query, or fragment.
-fn redact_url(url: &Url) -> String {
+pub(super) fn redact_url(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default();
     match url.port() {
         Some(port) => format!("{}://{host}:{port}{}", url.scheme(), url.path()),
@@ -547,7 +553,7 @@ mod tests {
             Ok(ReleasedKey {
                 header: "x-api-key".into(),
                 header_value: format!("Key {KEY}"),
-                secret: KEY.into(),
+                secrets: vec![KEY.into()],
             })
         }
     }
@@ -726,6 +732,194 @@ mod tests {
         );
     }
 
+    // --- HTTP basic -----------------------------------------------------------
+
+    /// The real Lock box, judging each request as if it went to
+    /// `https://<host>` (a test upstream is plain HTTP on loopback)
+    struct AsIfHost(crate::services::AppState, &'static str);
+
+    #[async_trait::async_trait]
+    impl KeyRelease for AsIfHost {
+        async fn release(&self, agent: &str, key: &str, url: &Url) -> Result<ReleasedKey, String> {
+            let as_if = Url::parse(&format!("https://{}{}", self.1, url.path())).unwrap();
+            crate::services::lock_box::release(&self.0, agent, key, &as_if).await
+        }
+    }
+
+    #[tokio::test]
+    async fn basic_auth_for_another_host_sends_nothing() {
+        let state = lock_box::state_with_agent();
+        lock_box::add_basic_login(
+            &state,
+            "internal",
+            "api.github.com",
+            crate::services::domain::lock_box::LockLevel::Open,
+        )
+        .await;
+        let (port, got) = start_key_upstream(1).await;
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue(lock_box::AGENT);
+        let app = router(super::super::tests::context_with_keys(
+            tokens,
+            allow_hosts(&[&format!("127.0.0.1:{port}")]),
+            Arc::new(AsIfHost(state.clone(), "evil.example")),
+        ));
+        let response = app
+            .oneshot(post_fetch(
+                Some(&token),
+                serde_json::json!({ "url": format!("http://127.0.0.1:{port}/echo"), "key": "internal" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let text = json_body(response).await.to_string();
+        assert!(!text.contains(lock_box::BASIC_PASSWORD), "{text}");
+        assert!(got.lock().unwrap().is_empty(), "nothing was sent");
+        state.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn basic_auth_replaces_the_agent_s_own_authorization_header() {
+        let state = lock_box::state_with_agent();
+        lock_box::add_basic_login(
+            &state,
+            "internal",
+            "api.github.com",
+            crate::services::domain::lock_box::LockLevel::Open,
+        )
+        .await;
+        let (port, got) = start_key_upstream(1).await;
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue(lock_box::AGENT);
+        let app = router(super::super::tests::context_with_keys(
+            tokens,
+            allow_hosts(&[&format!("127.0.0.1:{port}")]),
+            Arc::new(AsIfGitHub(state.clone())),
+        ));
+        let response = app
+            .oneshot(post_fetch(
+                Some(&token),
+                serde_json::json!({
+                    "url": format!("http://127.0.0.1:{port}/echo"),
+                    "headers": { "Authorization": "Bearer mine", "authorization": "Basic YWdlbnQ6bWluZQ==" },
+                    "key": "internal",
+                }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            got.lock().unwrap().as_slice(),
+            [format!("Basic {}", lock_box::basic_base64())],
+            "the site got the login's credentials and none of the agent's own"
+        );
+        state.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn basic_auth_never_follows_a_redirect() {
+        let state = lock_box::state_with_agent();
+        lock_box::add_basic_login(
+            &state,
+            "internal",
+            "api.github.com",
+            crate::services::domain::lock_box::LockLevel::Open,
+        )
+        .await;
+        let (elsewhere, hits) = start_counter().await;
+        let (port, got) = start_key_upstream(elsewhere).await;
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue(lock_box::AGENT);
+        let app = router(super::super::tests::context_with_keys(
+            tokens,
+            allow_hosts(&[
+                &format!("127.0.0.1:{port}"),
+                &format!("127.0.0.1:{elsewhere}"),
+            ]),
+            Arc::new(AsIfGitHub(state.clone())),
+        ));
+        let response = app
+            .oneshot(post_fetch(
+                Some(&token),
+                serde_json::json!({ "url": format!("http://127.0.0.1:{port}/redirect"), "key": "internal" }),
+            ))
+            .await
+            .unwrap();
+        let json = json_body(response).await;
+        assert_eq!(
+            json["status"], 302,
+            "the redirect is returned, not followed"
+        );
+        assert_eq!(*hits.lock().unwrap(), 0, "the other host got nothing");
+        assert!(got.lock().unwrap().is_empty());
+        state.shutdown();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn basic_credentials_are_masked_in_the_reply() {
+        let state = lock_box::state_with_agent();
+        lock_box::add_basic_login(
+            &state,
+            "internal",
+            "api.github.com",
+            crate::services::domain::lock_box::LockLevel::Open,
+        )
+        .await;
+        let password = lock_box::BASIC_PASSWORD;
+        let encoded = lock_box::basic_base64();
+        let pair = format!("{}:{password}", lock_box::BASIC_USER);
+        // A site that echoes the password, the base64 and `user:pass`, in
+        // its headers and its body
+        let (echoed_encoded, echoed_pair) = (encoded.clone(), pair.clone());
+        let upstream = Router::new().route(
+            "/leak",
+            any(move || {
+                let (encoded, pair) = (echoed_encoded.clone(), echoed_pair.clone());
+                async move {
+                    (
+                        [
+                            ("x-password", format!("pw={password}")),
+                            ("x-basic", format!("Basic {encoded}")),
+                            ("x-pair", pair.clone()),
+                        ],
+                        format!("password {password}; base64 {encoded}; pair {pair}"),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, upstream).await });
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue(lock_box::AGENT);
+        let app = router(super::super::tests::context_with_keys(
+            tokens,
+            allow_hosts(&[&format!("127.0.0.1:{port}")]),
+            Arc::new(AsIfGitHub(state.clone())),
+        ));
+        let response = app
+            .oneshot(post_fetch(
+                Some(&token),
+                serde_json::json!({ "url": format!("http://127.0.0.1:{port}/leak"), "key": "internal" }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let text = json_body(response).await.to_string();
+        for secret in [password, encoded.as_str(), pair.as_str()] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+        assert!(text.contains("[key hidden]"), "{text}");
+        // `user:pass` went whole, not as a hidden password after a user name
+        assert!(
+            !text.contains(&format!("{}:[key hidden]", lock_box::BASIC_USER)),
+            "{text}"
+        );
+        state.shutdown();
+    }
+
     /// Every text cell of every table of `state.db`
     async fn database_text(state: &crate::services::AppState) -> String {
         state
@@ -801,17 +995,62 @@ mod tests {
             "the site got the key"
         );
 
-        let value = lock_box::VALUE;
-        assert!(!reply.contains(value), "the reply: {reply}");
+        // The same through a login used as HTTP basic: its password, the
+        // base64 and `user:pass` count as values too
+        lock_box::add_basic_login(
+            &state,
+            "internal",
+            "api.github.com",
+            crate::services::domain::lock_box::LockLevel::Open,
+        )
+        .await;
+        let tokens = ProxyTokens::default();
+        let basic_token = tokens.issue(lock_box::AGENT);
+        let basic_app = router(super::super::tests::context_with_keys(
+            tokens,
+            allow_hosts(&[&format!("127.0.0.1:{port}")]),
+            Arc::new(AsIfGitHub(state.clone())),
+        ));
+        let basic_reply = json_body(
+            basic_app
+                .oneshot(post_fetch(
+                    Some(&basic_token),
+                    serde_json::json!({ "url": format!("http://127.0.0.1:{port}/echo"), "key": "internal" }),
+                ))
+                .await
+                .unwrap(),
+        )
+        .await
+        .to_string();
+        assert_eq!(
+            got.lock().unwrap().last().map(String::as_str),
+            Some(format!("Basic {}", lock_box::basic_base64()).as_str()),
+            "the site got the login's credentials"
+        );
+        let values = [
+            lock_box::VALUE.to_string(),
+            lock_box::BASIC_PASSWORD.to_string(),
+            lock_box::basic_base64(),
+            format!("{}:{}", lock_box::BASIC_USER, lock_box::BASIC_PASSWORD),
+        ];
+        for value in &values {
+            assert!(!reply.contains(value), "the reply: {reply}");
+            assert!(
+                !basic_reply.contains(value),
+                "the basic reply: {basic_reply}"
+            );
+        }
         let db = database_text(&state).await;
         assert!(db.contains("github"), "the search reads the run record");
-        assert!(!db.contains(value), "state.db holds the value");
         let record = lock_box::decisions(&state);
         assert!(record.contains("- **Decision:** released"), "{record}");
-        assert!(
-            !record.contains(value),
-            "the decision record holds the value"
-        );
+        for value in &values {
+            assert!(!db.contains(value), "state.db holds the value");
+            assert!(
+                !record.contains(value),
+                "the decision record holds the value"
+            );
+        }
         let mut files = Vec::new();
         let root = state.store().layout().root.clone();
         let mut dirs = vec![root];
@@ -826,13 +1065,17 @@ mod tests {
             }
         }
         for (path, text) in &files {
-            assert!(!text.contains(value), "{} holds the value", path.display());
+            for value in &values {
+                assert!(!text.contains(value), "{} holds the value", path.display());
+            }
         }
         if watching {
-            assert!(
-                !crate::test_log::contains(value),
-                "a log line held the value"
-            );
+            for value in &values {
+                assert!(
+                    !crate::test_log::contains(value),
+                    "a log line held the value"
+                );
+            }
         }
         state.shutdown();
     }

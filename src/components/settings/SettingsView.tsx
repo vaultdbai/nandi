@@ -31,6 +31,7 @@ import { EmailSection } from './sections/EmailSection'
 import { InternetAccessSection } from './sections/InternetAccessSection'
 import { LockBoxSection } from './sections/LockBoxSection'
 import { ModelsSection } from './sections/ModelsSection'
+import { PackageRegistriesSection } from './sections/PackageRegistriesSection'
 import { ProfilesSection } from './sections/ProfilesSection'
 import { SourcesSection } from './sections/SourcesSection'
 import { ThisComputerSection } from './sections/ThisComputerSection'
@@ -122,6 +123,7 @@ export function SettingsView({
           {section === 'autoApprove' && <AutoApproveSection />}
           {section === 'cloud' && <CloudCredentialsSection />}
           {section === 'lockBox' && <LockBoxSection />}
+          {section === 'packages' && <PackageRegistriesSection />}
           {section === 'trust' && <TrustSection />}
           {section === 'internet' && (
             <InternetAccessSection agentId={view.agentId} />

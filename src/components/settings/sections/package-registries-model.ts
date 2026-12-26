@@ -1,0 +1,137 @@
+/**
+ * Settings › Package registries: what the form holds, checked as Rust's
+ * domain checks it (`domain::settings::PackageRegistries`), and which Lock
+ * box entries can serve a registry.
+ */
+import type { EntryView, PackageRegistries } from '@/lib/bindings'
+
+/** The Lock box's allowed-agent value for the registries (`REGISTRIES_AGENT`) */
+export const REGISTRIES_AGENT = 'nandi:registries'
+
+/** The form: blank text is "not set" */
+export interface RegistriesDraft {
+  docker: string
+  pipUrl: string
+  pipEntry: string
+  npmUrl: string
+  npmEntry: string
+}
+
+export type DraftProblem =
+  | 'registries.problem.dockerHost'
+  | 'registries.problem.httpsOnly'
+  | 'registries.problem.needsEntry'
+  | 'registries.problem.needsUrl'
+
+export function draftFrom(saved: PackageRegistries): RegistriesDraft {
+  return {
+    docker: saved.docker ?? '',
+    pipUrl: saved.pip?.url ?? '',
+    pipEntry: saved.pip?.entry ?? '',
+    npmUrl: saved.npm?.url ?? '',
+    npmEntry: saved.npm?.entry ?? '',
+  }
+}
+
+/** A registry URL a Lock box entry may go to: https on 443, nothing else */
+export function isHttpsUrl(text: string): boolean {
+  try {
+    const url = new URL(text.trim())
+    return (
+      url.protocol === 'https:' &&
+      url.port === '' &&
+      url.username === '' &&
+      url.password === '' &&
+      url.search === '' &&
+      url.hash === '' &&
+      /[a-z]/i.test(url.hostname) &&
+      !url.hostname.includes(':')
+    )
+  } catch {
+    return false
+  }
+}
+
+/** A Docker registry as `docker login` names it: `host[:port][/path]` */
+export function isDockerHost(text: string): boolean {
+  const value = text.trim().replace(/\/+$/, '')
+  return (
+    value.length > 0 &&
+    value.length <= 255 &&
+    !value.includes('://') &&
+    /^[a-z0-9][a-z0-9._-]*(:[1-9][0-9]{0,4})?(\/[a-z0-9._/-]*)?$/i.test(value)
+  )
+}
+
+function upstreamProblem(url: string, entry: string): DraftProblem | null {
+  const [u, e] = [url.trim(), entry.trim()]
+  if (!u && !e) return null
+  if (!u) return 'registries.problem.needsUrl'
+  if (!isHttpsUrl(u)) return 'registries.problem.httpsOnly'
+  if (!e) return 'registries.problem.needsEntry'
+  return null
+}
+
+/** What is wrong with each field, if anything */
+export function problems(draft: RegistriesDraft) {
+  return {
+    docker:
+      draft.docker.trim() && !isDockerHost(draft.docker)
+        ? ('registries.problem.dockerHost' as const)
+        : null,
+    pip: upstreamProblem(draft.pipUrl, draft.pipEntry),
+    npm: upstreamProblem(draft.npmUrl, draft.npmEntry),
+  }
+}
+
+/** The draft as it is saved, or null while a field is wrong */
+export function registriesFrom(
+  draft: RegistriesDraft
+): PackageRegistries | null {
+  const found = problems(draft)
+  if (found.docker || found.pip || found.npm) return null
+  const upstream = (url: string, entry: string) =>
+    url.trim() ? { url: url.trim(), entry: entry.trim() } : null
+  return {
+    docker: draft.docker.trim() || null,
+    pip: upstream(draft.pipUrl, draft.pipEntry),
+    npm: upstream(draft.npmUrl, draft.npmEntry),
+  }
+}
+
+/** Whether the draft differs from what is saved */
+export function changed(
+  draft: RegistriesDraft,
+  saved: PackageRegistries
+): boolean {
+  const before = draftFrom(saved)
+  return (Object.keys(before) as (keyof RegistriesDraft)[]).some(
+    key => before[key].trim() !== draft[key].trim()
+  )
+}
+
+/**
+ * The entries a registry may name: API keys, tokens and logins set up for
+ * HTTP basic (an Artifactory user and token), with a name. Those that list
+ * `nandi:registries` come first; the server checks the rest (sites, header,
+ * lock level) when the form is saved.
+ */
+export function entryChoices(entries: EntryView[]) {
+  return entries
+    .filter(
+      (e): e is EntryView & { name: string } =>
+        (e.kind === 'apiKey' ||
+          e.kind === 'token' ||
+          (e.kind === 'login' && e.rules.auth === 'basic')) &&
+        e.name !== null
+    )
+    .map(e => ({
+      name: e.name,
+      forRegistries: e.rules.agents.includes(REGISTRIES_AGENT),
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.forRegistries) - Number(a.forRegistries) ||
+        a.name.localeCompare(b.name)
+    )
+}

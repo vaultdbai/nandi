@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest'
+import type { EntryView } from '@/lib/bindings'
+import {
+  changed,
+  draftFrom,
+  entryChoices,
+  isDockerHost,
+  isHttpsUrl,
+  problems,
+  registriesFrom,
+  REGISTRIES_AGENT,
+} from './package-registries-model'
+
+const empty = draftFrom({})
+
+describe('package registries form', () => {
+  it('takes https on the default port only', () => {
+    expect(isHttpsUrl('https://artifactory.example.com/api/npm/npm/')).toBe(
+      true
+    )
+    for (const url of [
+      'http://artifactory.example.com/simple',
+      'https://artifactory.example.com:8443/simple',
+      'https://user:pw@artifactory.example.com/simple',
+      'https://artifactory.example.com/simple?token=x',
+      'https://10.0.0.5/simple',
+      'artifactory.example.com',
+    ]) {
+      expect(isHttpsUrl(url), url).toBe(false)
+    }
+  })
+
+  it('takes a Docker host the way docker login names it', () => {
+    for (const host of [
+      'registry.example.com',
+      'registry.example.com:5000/team',
+    ]) {
+      expect(isDockerHost(host), host).toBe(true)
+    }
+    for (const host of ['https://registry.example.com', 'a b', '', 'x:0']) {
+      expect(isDockerHost(host), host).toBe(false)
+    }
+  })
+
+  it('saves blank fields as not set and refuses half a registry', () => {
+    expect(registriesFrom(empty)).toEqual({
+      docker: null,
+      pip: null,
+      npm: null,
+    })
+    const pip = {
+      ...empty,
+      pipUrl: ' https://reg.example.com/simple ',
+      pipEntry: 'artifactory',
+    }
+    expect(registriesFrom(pip)?.pip).toEqual({
+      url: 'https://reg.example.com/simple',
+      entry: 'artifactory',
+    })
+    expect(problems({ ...pip, pipEntry: '' }).pip).toBe(
+      'registries.problem.needsEntry'
+    )
+    expect(problems({ ...empty, npmEntry: 'artifactory' }).npm).toBe(
+      'registries.problem.needsUrl'
+    )
+    expect(registriesFrom({ ...pip, pipEntry: '' })).toBeNull()
+    expect(changed(pip, {})).toBe(true)
+    expect(changed(empty, {})).toBe(false)
+  })
+
+  it('offers keys and tokens, those allowed for registries first', () => {
+    const entry = (
+      name: string | null,
+      kind: EntryView['kind'],
+      agents: string[],
+      auth = 'header'
+    ) =>
+      ({
+        name,
+        kind,
+        rules: { kind, hosts: [], agents, auth },
+      }) as unknown as EntryView
+    const choices = entryChoices([
+      entry('zeta', 'token', [REGISTRIES_AGENT]),
+      entry('alpha', 'apiKey', ['writer']),
+      entry('login', 'login', [REGISTRIES_AGENT]),
+      entry('basic', 'login', [REGISTRIES_AGENT], 'basic'),
+      entry(null, 'token', [REGISTRIES_AGENT]),
+    ])
+    expect(choices).toEqual([
+      { name: 'basic', forRegistries: true },
+      { name: 'zeta', forRegistries: true },
+      { name: 'alpha', forRegistries: false },
+    ])
+  })
+})

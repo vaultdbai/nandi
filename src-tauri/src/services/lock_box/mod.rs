@@ -56,9 +56,9 @@ use specta::Type;
 
 use crate::db;
 use crate::services::domain::lock_box::{
-    self as rules, Destination, EntryKind, KeyRules, LockLevel,
+    self as rules, Destination, EntryKind, KeyAuth, KeyHeader, KeyRules, LockLevel,
 };
-use crate::services::domain::lock_box_vault::{self as crypto, BoxKey};
+use crate::services::domain::lock_box_vault::{self as crypto, BoxKey, SealedKind};
 use crate::services::inbox::audit::{self, Decided};
 use crate::services::AppState;
 
@@ -331,15 +331,19 @@ pub struct LockBoxOverview {
 }
 
 /// A key released for one request: the header and its value. Only the
-/// egress proxy holds it, and only while it sends that request.
+/// egress proxy holds it, and only while it sends that request (for a
+/// package registry, in memory for one install: `registry_proxy::RELEASE_TTL`,
+/// dropped when the box locks).
 #[derive(Clone)]
 pub struct ReleasedKey {
     /// Lowercase header name
     pub header: String,
-    /// `<prefix><key>`
+    /// `<prefix><key>`, or `Basic <base64>`
     pub header_value: String,
-    /// The key alone, so the proxy can take it out of what comes back
-    pub secret: String,
+    /// Every form the value takes on the wire (the key; or a login's
+    /// password, the base64 and `user:pass`), so the proxy can take each out
+    /// of what comes back
+    pub secrets: Vec<String>,
 }
 
 impl std::fmt::Debug for ReleasedKey {
@@ -439,7 +443,9 @@ pub async fn prompt(state: &AppState, agent: &str) -> String {
     let usable: Vec<String> = rows
         .iter()
         .filter(|row| {
-            is_agent_key(row) && row.rules.allows_agent(agent) && row.rules.header.is_some()
+            is_agent_key(row)
+                && row.rules.allows_agent(agent)
+                && (row.rules.header.is_some() || is_basic_login(row))
         })
         .filter(|row| !row.rules.hosts.is_empty())
         .map(|row| format!("- `{}`: {}", row.key_name(), row.rules.hosts.join(", ")))
@@ -458,9 +464,15 @@ pub async fn prompt(state: &AppState, agent: &str) -> String {
     )
 }
 
-/// Whether an entry is a key an agent may use: an API key or a token
+/// Whether an entry is a key an agent may use: an API key or a token, or a
+/// named login set up for HTTP basic. Any other login stays unreleasable.
 fn is_agent_key(row: &store::EntryRow) -> bool {
-    matches!(row.rules.kind, EntryKind::ApiKey | EntryKind::Token)
+    matches!(row.rules.kind, EntryKind::ApiKey | EntryKind::Token) || is_basic_login(row)
+}
+
+/// A login the person named and set up for agents' HTTP basic requests
+fn is_basic_login(row: &store::EntryRow) -> bool {
+    row.rules.kind == EntryKind::Login && row.rules.auth == KeyAuth::Basic && row.name.is_some()
 }
 
 /// Why nothing is released while the box is locked, for the agent
@@ -522,6 +534,8 @@ pub fn end_run(run_id: &str) {
 struct Release<'a> {
     name: &'a str,
     agent: &'a str,
+    /// The agent a package registry fetched for (`release_for_registry`)
+    requester: Option<&'a str>,
     run_id: Option<&'a str>,
     host: &'a str,
     lock: LockLevel,
@@ -529,11 +543,18 @@ struct Release<'a> {
 
 impl Release<'_> {
     fn record(&self, state: &AppState, decision: &str, by: Option<String>, note: String) {
-        let mut decided = Decided::new(RECORD_KIND, self.run_id.unwrap_or("no run"), decision)
-            .subject(format!(
+        let subject = match self.requester {
+            Some(requester) => format!(
+                "key '{}' for agent '{}' (package registry for '{requester}') to {}",
+                self.name, self.agent, self.host
+            ),
+            None => format!(
                 "key '{}' for agent '{}' to {}",
                 self.name, self.agent, self.host
-            ))
+            ),
+        };
+        let mut decided = Decided::new(RECORD_KIND, self.run_id.unwrap_or("no run"), decision)
+            .subject(subject)
             .note(Some(&format!("lock: {}; {note}", self.lock.label())));
         if let Some(by) = by {
             decided = decided.by(by);
@@ -572,6 +593,29 @@ pub async fn release(
     name: &str,
     url: &Url,
 ) -> Result<ReleasedKey, String> {
+    release_with(state, agent, name, url, None).await
+}
+
+/// Releases entry `name` for the egress proxy's package registries
+/// (`egress::registry_proxy`): judged as `nandi:registries`, recorded in
+/// `requester`'s run with its name. A download has no card to wait on, so
+/// an entry that asks each time is refused at once.
+pub async fn release_for_registry(
+    state: &AppState,
+    requester: &str,
+    name: &str,
+    url: &Url,
+) -> Result<ReleasedKey, String> {
+    release_with(state, rules::REGISTRIES_AGENT, name, url, Some(requester)).await
+}
+
+async fn release_with(
+    state: &AppState,
+    agent: &str,
+    name: &str,
+    url: &Url,
+    requester: Option<&str>,
+) -> Result<ReleasedKey, String> {
     let shown = name.trim();
     let Ok(name) = rules::validate_name(shown) else {
         return Err(refused(
@@ -594,7 +638,7 @@ pub async fn release(
     }
     let key_rules = &row.rules;
     let run = {
-        let agent = agent.to_string();
+        let agent = requester.unwrap_or(agent).to_string();
         state
             .db()
             .call(move |conn| db::active_agent_run(conn, &agent))
@@ -606,6 +650,7 @@ pub async fn release(
     let release = Release {
         name: &name,
         agent,
+        requester,
         run_id: run.as_ref().map(|r| r.id.as_str()),
         host: &host_shown,
         lock: key_rules.lock,
@@ -646,12 +691,33 @@ pub async fn release(
             ));
         }
     };
-    let Some(header) = key_rules.header.clone() else {
+    let basic = key_rules.auth == KeyAuth::Basic;
+    let header = if basic {
+        Some(KeyHeader {
+            name: "authorization".to_string(),
+            prefix: String::new(),
+        })
+    } else {
+        key_rules.header.clone()
+    };
+    let Some(header) = header else {
         return Err(refused(
             &name,
             "it has no header for the proxy to put it in (set one in the Lock box)",
         ));
     };
+    if basic && row.username.is_none() {
+        release.record(
+            state,
+            "refused",
+            Some(RULES.into()),
+            "no username for HTTP basic".into(),
+        );
+        return Err(refused(
+            &name,
+            "HTTP basic needs a login with a username (add one in the Lock box)",
+        ));
+    }
 
     // Nothing leaves a box that isn't set up and unlocked
     if state.lock_box().box_key().is_none() {
@@ -676,6 +742,18 @@ pub async fn release(
         return Err(refused(
             &name,
             "a key that asks first is never unlocked for an ask from a phone",
+        ));
+    }
+    if requester.is_some() && key_rules.lock == LockLevel::Ask {
+        release.record(
+            state,
+            "refused",
+            Some(RULES.into()),
+            "asks each time; a package download can't ask".into(),
+        );
+        return Err(refused(
+            &name,
+            "it asks each time, and a package download has no card to wait on: set it to Open or Locked",
         ));
     }
     let (decided_by, note) = match key_rules.lock {
@@ -714,7 +792,14 @@ pub async fn release(
             ))
         }
     };
-    let header_value = format!("{}{}", header.prefix, value.as_str());
+    let (header_value, secrets) = if basic {
+        basic_credentials(&box_key, &row, value.as_str()).map_err(|why| refused(&name, &why))?
+    } else {
+        (
+            format!("{}{}", header.prefix, value.as_str()),
+            vec![value.to_string()],
+        )
+    };
     if axum::http::HeaderValue::from_str(&header_value).is_err() {
         return Err(refused(&name, "its value can't go in a request header"));
     }
@@ -730,8 +815,85 @@ pub async fn release(
     Ok(ReleasedKey {
         header: header.name,
         header_value,
-        secret: value.to_string(),
+        secrets,
     })
+}
+
+/// Why entry `name` can't serve the package registry at `url`, if it can't.
+/// The proxy releases it through [`release`] as `nandi:registries`
+/// (`egress::registry_proxy`), so the same rules apply: an API key or a
+/// token with a header, or a login set up for HTTP basic (an Artifactory
+/// user and token), allowed for `nandi:registries`, bound to the registry's
+/// host. A package download has no run to ask in, so an entry that asks
+/// each time is refused here, not at the first `pip install`.
+pub async fn check_registry_entry(state: &AppState, name: &str, url: &Url) -> Result<(), String> {
+    let name = rules::validate_name(name)?;
+    let Some(row) = row(state, &name).await?.filter(is_agent_key) else {
+        return Err(format!(
+            "There is no API key, token or HTTP basic login named '{name}' in the Lock box"
+        ));
+    };
+    let basic = is_basic_login(&row);
+    let key_rules = &row.rules;
+    if !key_rules.allows_agent(rules::REGISTRIES_AGENT) {
+        return Err(format!(
+            "Allow 'Package registries' among the agents of '{name}' in the Lock box"
+        ));
+    }
+    match rules::destination(key_rules, url) {
+        Destination::Bound { .. } => {}
+        Destination::NotHttps => {
+            return Err("A registry's entry goes only over https on port 443".to_string())
+        }
+        Destination::NotBound(host) => {
+            return Err(format!(
+                "Add {host} to the sites of '{name}' in the Lock box"
+            ))
+        }
+    }
+    if basic && row.username.is_none() {
+        return Err(format!(
+            "HTTP basic needs a username: add one to '{name}' in the Lock box"
+        ));
+    }
+    if !basic && key_rules.header.is_none() {
+        return Err(format!(
+            "Set the header '{name}' goes in (e.g. Authorization, Bearer) in the Lock box"
+        ));
+    }
+    if key_rules.lock == LockLevel::Ask {
+        return Err(format!(
+            "'{name}' asks each time, and a package download has no task to ask in: set it to Open or Locked"
+        ));
+    }
+    Ok(())
+}
+
+/// A login's `Authorization: Basic base64(user:pass)` value, and the three
+/// forms the proxy must hide in the reply: the password, the base64 and
+/// `user:pass`
+fn basic_credentials(
+    box_key: &BoxKey,
+    row: &store::EntryRow,
+    password: &str,
+) -> Result<(String, Vec<String>), String> {
+    use base64::Engine as _;
+    let sealed = row
+        .username
+        .as_deref()
+        .ok_or_else(|| "HTTP basic needs a login with a username".to_string())?;
+    let username = crypto::open(box_key, &row.keychain_id, SealedKind::Username, sealed)
+        .map_err(|_| "its username doesn't open with this Lock box: add it again".to_string())?;
+    // RFC 7617: the user name holds no colon
+    if username.contains(':') {
+        return Err("a username with a colon can't go in HTTP basic".to_string());
+    }
+    let pair = format!("{}:{password}", username.as_str());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(pair.as_bytes());
+    Ok((
+        format!("Basic {encoded}"),
+        vec![password.to_string(), encoded, pair],
+    ))
 }
 
 /// Whether `run` was asked from a paired phone
@@ -905,5 +1067,18 @@ pub struct Releaser(pub AppState);
 impl crate::services::egress::KeyRelease for Releaser {
     async fn release(&self, agent: &str, key: &str, url: &Url) -> Result<ReleasedKey, String> {
         release(&self.0, agent, key, url).await
+    }
+
+    async fn release_for_registry(
+        &self,
+        requester: &str,
+        key: &str,
+        url: &Url,
+    ) -> Result<ReleasedKey, String> {
+        release_for_registry(&self.0, requester, key, url).await
+    }
+
+    fn box_open(&self) -> bool {
+        self.0.lock_box().box_key().is_some()
     }
 }

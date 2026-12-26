@@ -30,7 +30,7 @@ use zeroize::Zeroizing;
 use super::store::{self, EntryRow};
 use super::{keychain_entry, vault, RECORD_KIND};
 use crate::db;
-use crate::services::domain::lock_box::{self as rules, EntryKind, KeyRules};
+use crate::services::domain::lock_box::{self as rules, EntryKind, KeyAuth, KeyRules};
 use crate::services::domain::lock_box_vault::{self as crypto, BoxKey, SealedKind};
 use crate::services::domain::password_csv::{self, CsvLogin, ParsedCsv, Skipped};
 use crate::services::inbox::audit::{self, Decided};
@@ -236,7 +236,9 @@ fn list_or_none(items: &[String]) -> String {
 
 /// `describe`, with the rules of an entry an agent may use
 fn describe_with_rules(row: &EntryRow) -> String {
-    if matches!(row.rules.kind, EntryKind::ApiKey | EntryKind::Token) {
+    if matches!(row.rules.kind, EntryKind::ApiKey | EntryKind::Token)
+        || row.rules.auth == KeyAuth::Basic
+    {
         format!(
             "{}: sites {}; agents {}; {}",
             describe(row),
@@ -251,7 +253,9 @@ fn describe_with_rules(row: &EntryRow) -> String {
 
 /// Checks that every allowed agent exists
 fn known_agents(state: &AppState, rules: &KeyRules) -> Result<(), String> {
-    for agent in &rules.agents {
+    // `nandi:registries` is the proxy's package registries, not an agent
+    let registries = crate::services::domain::lock_box::REGISTRIES_AGENT;
+    for agent in rules.agents.iter().filter(|a| *a != registries) {
         state.store().require_agent(agent)?;
     }
     Ok(())
@@ -347,8 +351,27 @@ fn clean(state: &AppState, draft: &Draft<'_>) -> Result<Fields, String> {
                     Some(url)
                 }
             };
+            if draft.rules.auth != KeyAuth::Basic {
+                return Ok(Fields {
+                    name: None,
+                    title,
+                    url,
+                    rules: chosen,
+                });
+            }
+            // Used by agents for HTTP basic: named, and bound to its one site
+            let name = rules::validate_name(draft.name.unwrap_or_default())?;
+            if url.is_none() {
+                return Err("HTTP basic needs the login's site: type its address".to_string());
+            }
+            chosen.auth = KeyAuth::Basic;
+            chosen.agents = draft.rules.agents.clone();
+            chosen.lock = draft.rules.lock;
+            chosen.unlock_minutes = draft.rules.unlock_minutes;
+            let chosen = chosen.validated()?;
+            known_agents(state, &chosen)?;
             Ok(Fields {
-                name: None,
+                name: Some(name),
                 title,
                 url,
                 rules: chosen,
@@ -523,6 +546,7 @@ pub async fn add_entry(state: &AppState, new: NewEntry) -> Result<String, String
     if new.kind == EntryKind::Login && username.is_none() {
         return Err("Type the username".to_string());
     }
+    basic_username(&fields.rules, username.as_deref().map(String::as_str))?;
     let notes = clean_notes(new.kind, new.notes.as_deref())?;
     if let Some(name) = &fields.name {
         if name_taken(state, name, None).await? {
@@ -546,6 +570,14 @@ pub async fn add_entry(state: &AppState, new: NewEntry) -> Result<String, String
         },
     )
     .await
+}
+
+/// HTTP basic's user name holds no colon (RFC 7617)
+fn basic_username(rules: &KeyRules, username: Option<&str>) -> Result<(), String> {
+    if rules.auth == KeyAuth::Basic && username.is_some_and(|u| u.contains(':')) {
+        return Err("A username used for HTTP basic can't hold a colon".to_string());
+    }
+    Ok(())
 }
 
 /// Notes (a note's text is its value, so it has none): `None` when blank
@@ -589,6 +621,10 @@ pub async fn update_entry(state: &AppState, change: EntryChange) -> Result<(), S
     } else {
         None
     };
+    if fields.rules.auth == KeyAuth::Basic && username.is_none() && row.username.is_none() {
+        return Err("Type the username".to_string());
+    }
+    basic_username(&fields.rules, username.as_deref().map(String::as_str))?;
     // `None` leaves the notes as they are; a blank removes them
     let notes = match (kind, change.notes.as_deref()) {
         (EntryKind::Note, _) | (_, None) => None,
@@ -598,7 +634,8 @@ pub async fn update_entry(state: &AppState, change: EntryChange) -> Result<(), S
     // box unlocked, like a new secret
     let reach_changed = fields.rules.hosts != row.rules.hosts
         || fields.rules.agents != row.rules.agents
-        || fields.rules.lock != row.rules.lock;
+        || fields.rules.lock != row.rules.lock
+        || fields.rules.auth != row.rules.auth;
     let needs_box =
         value.is_some() || username.is_some() || matches!(notes, Some(Some(_))) || reach_changed;
     let box_key = if needs_box {

@@ -181,6 +181,8 @@ vi.mock('@/lib/tauri-bindings', async importOriginal => {
       messageChildChat: ok('m-1'),
       getBudgetSettings: ok({ runTokens: 5_000_000, treeTokens: 10_000_000 }),
       setBudgetSettings: ok(null),
+      getPackageRegistries: ok({}),
+      setPackageRegistries: ok(null),
       listPendingApprovals: ok([]),
       listWork: ok([]),
       listPendingManualSteps: ok([]),
