@@ -171,10 +171,18 @@ function SettingsForm({
   const [imageIncomplete, setImageIncomplete] =
     useState<ImageChoiceKind | null>(null)
   const [lastSaved, setLastSaved] = useState(saved)
+  // What Save sent: the files come back normalized (trimmed, numbers
+  // formatted), so the draft adopts them instead of staying "unsaved"
+  const [submitted, setSubmitted] = useState<EditorDraft | null>(null)
   // The saved definition moved (e.g. a mount was saved): keep the edits
   if (!sameDraft(lastSaved, saved)) {
     setLastSaved(saved)
-    setDraft(current => rebaseDraft(current, lastSaved, saved))
+    if (submitted && sameDraft(draft, submitted)) {
+      setDraft(saved)
+      setSubmitted(null)
+    } else {
+      setDraft(current => rebaseDraft(current, lastSaved, saved))
+    }
     if (
       lastSaved.image !== saved.image ||
       lastSaved.baseImage !== saved.baseImage
@@ -201,7 +209,8 @@ function SettingsForm({
     setDraft(current => ({ ...current, ...patch }))
   }
 
-  const submit = () =>
+  const submit = () => {
+    setSubmitted(draft)
     save.mutate(toDefinitionInput(draft), {
       onSuccess: () => {
         toast.success(t('agentPage.settings.saved'))
@@ -215,8 +224,10 @@ function SettingsForm({
             ? t('agentPage.settings.pickModel')
             : message
         )
+        setSubmitted(null)
       },
     })
+  }
 
   return (
     <div className="flex min-h-full flex-col">
