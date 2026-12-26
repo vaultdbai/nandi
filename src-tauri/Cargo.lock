@@ -4038,6 +4038,7 @@ dependencies = [
  "csv",
  "dirs 6.0.0",
  "ed25519-dalek 2.2.0",
+ "flate2",
  "futures-util",
  "git2",
  "glob",

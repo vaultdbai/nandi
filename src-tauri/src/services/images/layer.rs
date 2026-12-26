@@ -1104,6 +1104,34 @@ mod tests {
         );
     }
 
+    /// The layer build's temporary proxy token travels in Docker's
+    /// predefined proxy arguments, which Docker leaves out of the image's
+    /// history and metadata only while the Dockerfile never declares them
+    /// (`ARG`) or sets them (`ENV`)
+    #[test]
+    fn the_layer_never_declares_the_proxy_arguments() {
+        for line in DOCKERFILE.lines() {
+            let upper = line.trim().to_uppercase();
+            if !(upper.starts_with("ARG ") || upper.starts_with("ENV ")) {
+                continue;
+            }
+            for name in [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "NO_PROXY",
+                "FTP_PROXY",
+            ] {
+                assert!(!upper.contains(name), "{name} declared: {line}");
+            }
+        }
+        // `ENV a=b \` continues on the next lines
+        let lower = DOCKERFILE.to_lowercase();
+        for name in ["http_proxy", "https_proxy", "all_proxy", "no_proxy"] {
+            assert!(!lower.contains(name), "{name} in the layer");
+        }
+    }
+
     #[test]
     fn the_layer_holds_no_secrets_and_no_docker_socket() {
         let lower = DOCKERFILE.to_lowercase();
