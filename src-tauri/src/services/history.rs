@@ -27,39 +27,39 @@ fn truncate(text: &str) -> String {
     }
 }
 
-/// Tool results older than this many assistant turns are trimmed
-/// (prompt assembly only; the stored transcript stays whole)
-pub const KEEP_FULL_TURNS: usize = 6;
 /// Only results longer than this are trimmed
 const TRIM_OVER_CHARS: usize = 2_000;
 /// How much of a trimmed result the model still reads
 const TRIM_HEAD_CHARS: usize = 400;
 
-/// Shortens long tool results from before the last [`KEEP_FULL_TURNS`]
-/// assistant turns to their head plus a note. Only content changes: every
-/// tool call keeps its result message, so the API pairing holds.
-pub fn trim_old_tool_results(history: &mut [Message]) {
-    let mut turns = 0;
-    let mut cutoff = 0;
-    for (index, message) in history.iter().enumerate().rev() {
-        if matches!(message, Message::Assistant { .. }) {
-            turns += 1;
-            if turns == KEEP_FULL_TURNS {
-                cutoff = index;
-                break;
-            }
+/// Shortens long tool results from runs before `run_id` to their head plus
+/// a note. The current run is never touched, so what the model has seen
+/// stays byte-identical from step to step (prompt caching) and no result
+/// it may still use is cut. Prompt assembly only: the caller passes rows
+/// it loaded for this step, the stored transcript stays whole. Every tool
+/// call keeps its result message, so the API pairing holds.
+pub fn trim_earlier_runs(rows: &mut [MessageRow], run_id: &str) {
+    for row in rows
+        .iter_mut()
+        .filter(|m| m.role == role::TOOL_CALL && m.run_id.as_deref() != Some(run_id))
+    {
+        let Ok(mut meta) = serde_json::from_value::<ToolCallMeta>(row.metadata.clone()) else {
+            continue;
+        };
+        let Some(result) = meta.result.as_deref() else {
+            continue;
+        };
+        let total = result.chars().count();
+        if total <= TRIM_OVER_CHARS {
+            continue;
         }
-    }
-    for message in &mut history[..cutoff] {
-        if let Message::Tool { content, .. } = message {
-            let total = content.chars().count();
-            if total > TRIM_OVER_CHARS {
-                let head: String = content.chars().take(TRIM_HEAD_CHARS).collect();
-                let cut = total - TRIM_HEAD_CHARS;
-                *content = format!(
-                    "{head}\n[… trimmed {cut} chars from an earlier step; call the tool again if you need it]"
-                );
-            }
+        let head: String = result.chars().take(TRIM_HEAD_CHARS).collect();
+        let cut = total - TRIM_HEAD_CHARS;
+        meta.result = Some(format!(
+            "{head}\n[… trimmed {cut} chars from an earlier step; call the tool again if you need it]"
+        ));
+        if let Ok(value) = serde_json::to_value(&meta) {
+            row.metadata = value;
         }
     }
 }
@@ -219,54 +219,60 @@ mod tests {
         )
     }
 
-    #[test]
-    fn trims_only_long_results_older_than_the_last_turns() {
-        let long = "x".repeat(5_000);
-        let mut rows = vec![MessageRow::new(
-            "u1",
-            "c",
-            Some("r"),
-            role::USER,
-            long.clone(),
-            UserMeta::default(),
-        )];
-        for i in 0..8 {
-            rows.push(assistant(
-                &format!("a{i}"),
-                "step",
-                vec![call(&format!("t{i}"), "list_dir")],
-            ));
-            let text = if i == 1 { "short" } else { long.as_str() };
-            rows.push(tool_result(&format!("t{i}"), text));
-        }
-        let stored = rows.clone();
-        let mut history = build(&rows, &HashMap::new());
-        let untrimmed = history.clone();
-        trim_old_tool_results(&mut history);
-        assert_eq!(rows, stored);
-        assert_eq!(history.len(), untrimmed.len());
-        let results: Vec<(&str, usize)> = history
+    fn tool_result_in(id: &str, run: &str, result: &str) -> MessageRow {
+        let mut row = tool_result(id, result);
+        row.run_id = Some(run.into());
+        row
+    }
+
+    fn tool_texts(history: &[Message]) -> Vec<String> {
+        history
             .iter()
             .filter_map(|m| match m {
-                Message::Tool {
-                    tool_call_id,
-                    content,
-                    ..
-                } => Some((tool_call_id.as_str(), content.chars().count())),
+                Message::Tool { content, .. } => Some(content.clone()),
                 _ => None,
             })
-            .collect();
-        // Turns 0 and 1 are older than the last six; t1 is short
-        assert!(results[0].1 < 700 && results[0].1 > 400);
-        assert_eq!(results[1].1, 5);
-        for (_, len) in &results[2..] {
-            assert_eq!(*len, 5_000);
-        }
-        // Pairing and the user message are untouched
+            .collect()
+    }
+
+    #[test]
+    fn trims_long_results_of_earlier_runs_only() {
+        let long = "x".repeat(5_000);
+        let rows = vec![
+            MessageRow::new(
+                "u1",
+                "c",
+                Some("old"),
+                role::USER,
+                "go",
+                UserMeta::default(),
+            ),
+            assistant(
+                "a1",
+                "step",
+                vec![call("t1", "list_dir"), call("t2", "list_dir")],
+            ),
+            tool_result_in("t1", "old", &long),
+            tool_result_in("t2", "old", "short"),
+            assistant("a2", "step", vec![call("t3", "list_dir")]),
+            tool_result_in("t3", "now", &long),
+        ];
+        let stored = rows.clone();
+        let mut trimmed = rows.clone();
+        trim_earlier_runs(&mut trimmed, "now");
+        assert_eq!(rows, stored);
+        let history = build(&trimmed, &HashMap::new());
+        let untrimmed = build(&rows, &HashMap::new());
+        assert_eq!(history.len(), untrimmed.len());
+        let texts = tool_texts(&history);
+        assert!(texts[0].contains("trimmed 4600 chars from an earlier step"));
+        assert!(texts[0].chars().count() < 700);
+        assert_eq!(texts[1], "short");
+        // The current run is never touched
+        assert_eq!(texts[2], long);
+        // Pairing and order hold
         for (a, b) in history.iter().zip(&untrimmed) {
             match (a, b) {
-                (Message::User { content: x }, Message::User { content: y }) => assert_eq!(x, y),
-                (Message::Assistant { .. }, Message::Assistant { .. }) => {}
                 (
                     Message::Tool {
                         tool_call_id: x, ..
@@ -275,28 +281,42 @@ mod tests {
                         tool_call_id: y, ..
                     },
                 ) => assert_eq!(x, y),
+                (Message::User { content: x }, Message::User { content: y }) => assert_eq!(x, y),
+                (Message::Assistant { .. }, Message::Assistant { .. }) => {}
                 _ => panic!("message order changed"),
             }
-        }
-        match &history[2] {
-            Message::Tool { content, .. } => {
-                assert!(content.contains("trimmed 4600 chars from an earlier step"));
-            }
-            _ => panic!("expected a tool result"),
         }
     }
 
     #[test]
-    fn few_turns_are_never_trimmed() {
-        let long = "y".repeat(5_000);
-        let rows = vec![
-            MessageRow::new("u1", "c", Some("r"), role::USER, "go", UserMeta::default()),
-            assistant("a1", "x", vec![call("t1", "list_dir")]),
-            tool_result("t1", &long),
+    fn trimming_is_stable_across_steps_of_a_run() {
+        let long = "z".repeat(5_000);
+        let mut rows = vec![
+            MessageRow::new(
+                "u1",
+                "c",
+                Some("old"),
+                role::USER,
+                "go",
+                UserMeta::default(),
+            ),
+            assistant("a1", "s", vec![call("t1", "list_dir")]),
+            tool_result_in("t1", "old", &long),
         ];
-        let mut history = build(&rows, &HashMap::new());
-        trim_old_tool_results(&mut history);
-        assert!(matches!(&history[2], Message::Tool { content, .. } if content.len() == 5_000));
+        let mut step_one = rows.clone();
+        trim_earlier_runs(&mut step_one, "now");
+        for i in 0..10 {
+            rows.push(assistant(
+                &format!("n{i}"),
+                "s",
+                vec![call(&format!("c{i}"), "list_dir")],
+            ));
+            rows.push(tool_result_in(&format!("c{i}"), "now", &long));
+        }
+        let mut later = rows.clone();
+        trim_earlier_runs(&mut later, "now");
+        assert_eq!(&later[..3], &step_one[..3]);
+        assert_eq!(later[4].metadata, rows[4].metadata);
     }
 
     #[test]

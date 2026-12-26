@@ -43,6 +43,20 @@ pub(super) async fn run_call(
         }
     }
 
+    // The same call keeps failing in this run: say so before asking anyone
+    // to approve it or paying for it again
+    if let Some(reason) = repeated_failure(messages, &ctx.run_id, call) {
+        if existing.is_none() {
+            bus.tool_call(ctx, call).await?;
+        }
+        let outcome = ToolOutcome {
+            result: reason,
+            is_error: true,
+        };
+        bus.tool_result(ctx, call, &outcome).await?;
+        return Ok(Called::Done);
+    }
+
     let gate = CallGate::new(LiveChecks {
         deps,
         ctx,
@@ -68,20 +82,6 @@ pub(super) async fn run_call(
         // Rejected or expired: skip (the model is told when it replans)
         Verdict::Declined => return Ok(Called::Done),
     };
-
-    // The same call already failed in this run: say so instead of paying
-    // for it again (approved or not, it would fail the same way)
-    if let Some(reason) = repeated_failure(messages, &ctx.run_id, call) {
-        if existing.is_none() {
-            bus.tool_call(ctx, call).await?;
-        }
-        let outcome = ToolOutcome {
-            result: reason,
-            is_error: true,
-        };
-        bus.tool_result(ctx, call, &outcome).await?;
-        return Ok(Called::Done);
-    }
 
     if existing.is_none() {
         bus.tool_call(ctx, call).await?;
@@ -419,30 +419,64 @@ pub(super) async fn run_call(
     Ok(Called::Done)
 }
 
-/// When a call with this tool and these exact arguments already failed
-/// earlier in `run_id`, the refusal to send back (calls that succeeded are
-/// never refused: reading again is legitimate)
+/// Failures that may pass on their own: a retry is always fine
+fn is_transient(error: &str) -> bool {
+    let text = error.to_lowercase();
+    [
+        "timed out",
+        "timeout",
+        "connection",
+        "network",
+        "rate limit",
+        "too many requests",
+        "429",
+        "500",
+        "502",
+        "503",
+        "504",
+        "temporar",
+        "unavailable",
+        "try again",
+        "overloaded",
+    ]
+    .iter()
+    .any(|hint| text.contains(hint))
+}
+
+/// The refusal to send back when this exact call (tool and arguments) has
+/// failed twice in a row in `run_id`: one retry is always allowed. Any
+/// success in the run since (a fix, a write) resets the count, and a
+/// transient error never counts, so fix-and-retest and flaky networks work.
 fn repeated_failure(messages: &[MessageRow], run_id: &str, call: &PlannedCall) -> Option<String> {
-    messages
+    let mut failures = 0;
+    let mut first_line = None;
+    for meta in messages
         .iter()
         .filter(|m| m.role == role::TOOL_CALL && m.run_id.as_deref() == Some(run_id))
         .filter_map(|m| serde_json::from_value::<ToolCallMeta>(m.metadata.clone()).ok())
-        .find(|meta| {
-            meta.status == ToolCallStatus::Done
-                && meta.is_error
-                && meta.tool == call.tool
-                && meta.args == call.args
-        })
-        .map(|meta| {
-            let first_line = meta
-                .result
-                .as_deref()
-                .and_then(|text| text.lines().next())
-                .unwrap_or("(no message)");
-            format!(
-                "This exact call already failed in this run: {first_line}. Change the input or try another approach."
-            )
-        })
+        .filter(|meta| meta.status == ToolCallStatus::Done)
+    {
+        let text = meta.result.as_deref().unwrap_or("");
+        if !meta.is_error {
+            failures = 0;
+        } else if meta.tool == call.tool && meta.args == call.args {
+            if is_transient(text) {
+                failures = 0;
+            } else {
+                if failures == 0 {
+                    first_line = text.lines().next().map(str::to_string);
+                }
+                failures += 1;
+            }
+        }
+    }
+    if failures < 2 {
+        return None;
+    }
+    Some(format!(
+        "This exact call already failed in this run: {}. Change the input or try another approach.",
+        first_line.as_deref().unwrap_or("(no message)")
+    ))
 }
 
 /// Answers a planned call with an error without running it (a step's
@@ -615,52 +649,88 @@ mod repeat_tests {
         }
     }
 
+    fn fail(id: &str, args: Value, text: &str) -> MessageRow {
+        done(id, "r", "list_dir", args, text, true)
+    }
+
     #[test]
-    fn an_identical_failed_call_is_refused_with_the_first_error_line() {
-        let rows = vec![done(
-            "t1",
-            "r",
-            "list_dir",
-            json!({"path": "/nope", "depth": 1}),
-            "no such directory
-more detail",
-            true,
-        )];
+    fn the_third_identical_consecutive_failure_is_refused() {
+        let a = json!({"path": "/nope", "depth": 1});
         let again = planned("list_dir", json!({"depth": 1, "path": "/nope"}));
-        let reason = repeated_failure(&rows, "r", &again).expect("refused");
+        let one = vec![fail("t1", a.clone(), "no such directory\nmore")];
+        assert!(repeated_failure(&one, "r", &again).is_none());
+        let two = vec![
+            fail("t1", a.clone(), "no such directory\nmore"),
+            fail("t2", a, "no such directory\nmore"),
+        ];
         assert_eq!(
-            reason,
-            "This exact call already failed in this run: no such directory. Change the input or try another approach."
+            repeated_failure(&two, "r", &again).as_deref(),
+            Some("This exact call already failed in this run: no such directory. Change the input or try another approach.")
         );
     }
 
     #[test]
-    fn successes_other_inputs_other_tools_and_other_runs_are_allowed() {
+    fn a_success_in_between_allows_the_retry() {
+        let a = json!({"path": "x"});
         let rows = vec![
-            done("t1", "r", "read_file", json!({"path": "a"}), "ok", false),
+            fail("t1", a.clone(), "missing"),
+            fail("t2", a.clone(), "missing"),
             done(
-                "t2",
+                "t3",
                 "r",
-                "list_dir",
-                json!({"path": "/nope"}),
-                "boom",
-                true,
+                "write_file",
+                json!({"path": "x"}),
+                "written",
+                false,
             ),
         ];
-        assert!(
-            repeated_failure(&rows, "r", &planned("read_file", json!({"path": "a"}))).is_none()
-        );
-        assert!(
-            repeated_failure(&rows, "r", &planned("list_dir", json!({"path": "/yes"}))).is_none()
-        );
-        assert!(
-            repeated_failure(&rows, "r", &planned("shell", json!({"path": "/nope"}))).is_none()
-        );
-        assert!(repeated_failure(
-            &rows,
-            "other",
-            &planned("list_dir", json!({"path": "/nope"}))
-        )
-        .is_none());
+        assert!(repeated_failure(&rows, "r", &planned("list_dir", a)).is_none());
+    }
+
+    #[test]
+    fn other_inputs_tools_and_runs_are_never_refused() {
+        let a = json!({"path": "/nope"});
+        let rows = vec![fail("t1", a.clone(), "boom"), fail("t2", a, "boom")];
+        let other_input = planned("list_dir", json!({"path": "/yes"}));
+        assert!(repeated_failure(&rows, "r", &other_input).is_none());
+        let other_tool = planned("shell", json!({"path": "/nope"}));
+        assert!(repeated_failure(&rows, "r", &other_tool).is_none());
+        let same = planned("list_dir", json!({"path": "/nope"}));
+        assert!(repeated_failure(&rows, "other", &same).is_none());
+    }
+
+    #[test]
+    fn transient_errors_are_never_refused() {
+        let a = json!({"q": 1});
+        for text in [
+            "request timed out",
+            "HTTP 429 too many requests",
+            "connection reset",
+            "503 Service Unavailable",
+        ] {
+            let rows = vec![
+                fail("t1", a.clone(), text),
+                fail("t2", a.clone(), text),
+                fail("t3", a.clone(), text),
+            ];
+            assert!(
+                repeated_failure(&rows, "r", &planned("list_dir", a.clone())).is_none(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repeat_that_needs_approval_is_refused_without_asking() {
+        // The guard reads only stored results and runs before the approval
+        // gate, so a call flagged requires_approval gets the same answer
+        let a = json!({"cmd": "make"});
+        let rows = vec![
+            fail("t1", a.clone(), "exit 2"),
+            fail("t2", a.clone(), "exit 2"),
+        ];
+        let mut call = planned("list_dir", a);
+        call.requires_approval = true;
+        assert!(repeated_failure(&rows, "r", &call).is_some());
     }
 }

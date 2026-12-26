@@ -502,11 +502,10 @@ pub(crate) fn history_for_step(
     conversation_id: &str,
     run_id: &str,
 ) -> rusqlite::Result<Vec<llm::Message>> {
-    let rows = history_rows(conn, conversation_id, run_id)?;
+    let mut rows = history_rows(conn, conversation_id, run_id)?;
+    history::trim_earlier_runs(&mut rows, run_id);
     let approvals = db::approvals_by_call(conn, conversation_id)?;
-    let mut history = history::build(&rows, &approvals);
-    history::trim_old_tool_results(&mut history);
-    Ok(history)
+    Ok(history::build(&rows, &approvals))
 }
 
 /// The conversation rows the model sees for a step of `run_id`.
