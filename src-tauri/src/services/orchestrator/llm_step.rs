@@ -249,6 +249,7 @@ pub(super) async fn llm_step(
                     &skill.id,
                     run_source(deps, &ctx.run_id).await,
                 ))
+                .chain(crate::services::help::tool::offered(&deps.store, &skill.id))
             {
                 if !tools.iter().any(|t| t.name == spec.name) {
                     tools.push(spec);
