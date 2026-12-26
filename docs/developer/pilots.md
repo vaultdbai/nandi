@@ -209,7 +209,7 @@ pilots:
     secrets: { SITE_PASSWORD: nandi.pilot.shopper.site-password } # keychain entries
 ```
 
-The values and secret names go into the system prompt ("What your browser may type", `PilotToolset::prompt_notes`) and the descriptions of the typing tools and `browser_navigate`. On the tools alone the model treated them as documentation and asked the user for values it had. The secret's value is saved from the agent's Permissions tab (`set_pilot_secret`, write-only); the agent never sees it. Unknown keys, an unknown `allow` word or a secret name that isn't `CAPITALS_AND_DIGITS` are errors in agent.md. Saving the agent from its Settings tab keeps a pilot's mapping.
+The values and secret names go into the system prompt ("What your browser may type", `PilotToolset::prompt_notes`) and the descriptions of the typing tools and `browser_navigate`. On the tools alone the model treated them as documentation and asked the user for values it had. The secret's value is saved from the agent's Permissions tab (`set_pilot_secret`, write-only); the agent never sees it. Unknown keys, an unknown `allow` word or a secret name that isn't `CAPITALS_AND_DIGITS` are errors in agent.md. Saving the agent from its Settings tab keeps a pilot's mapping. `allow`, `values` or `secrets` at the top level of agent.md (outside a pilot entry) are an error too, so they can't be silently ignored; the agent shows as a load problem.
 
 ### My Nandi browser (shared profiles)
 

@@ -629,6 +629,14 @@ impl Agent {
             Some(yaml) => serde_yaml::from_str(yaml).map_err(|e| DomainError::parse(what(), e))?,
             None => Frontmatter::default(),
         };
+        if let Some(key) = PILOT_ENTRY_KEYS.iter().find(|k| fm.extra.contains_key(**k)) {
+            return Err(DomainError::parse(
+                what(),
+                format!(
+                    "`{key}` belongs under a pilot entry, e.g. `pilots: [{{ id: browser, {key}: ... }}]`, not at the top level"
+                ),
+            ));
+        }
         let mut pilot_options = BTreeMap::new();
         let pilots = fm
             .pilots
@@ -1015,6 +1023,10 @@ enum PilotItem {
     Entry(PilotEntry),
 }
 
+/// The `PilotEntry` option keys. At the top level of agent.md they would
+/// land in `extra` and be silently ignored, so parsing rejects them.
+const PILOT_ENTRY_KEYS: [&str; 3] = ["allow", "values", "secrets"];
+
 /// A `pilots:` item written as a mapping (unknown keys are an error, so a
 /// typo in `allow` can't quietly ask less)
 #[derive(Debug, Deserialize)]
@@ -1280,6 +1292,26 @@ Find papers.
         );
         assert_eq!(agent.agent_body(), "# Researcher\nFind papers.");
         assert!(agent.extra.contains_key("command"));
+    }
+
+    #[test]
+    fn rejects_pilot_options_at_the_top_level() {
+        for key in ["allow", "values", "secrets"] {
+            let md = format!("---\npilots: [browser]\n{key}: [interact]\n---\nBody\n");
+            let err = Agent::from_agent_md(id("a"), &md).unwrap_err().to_string();
+            assert!(
+                err.contains(&format!("`{key}` belongs under a pilot entry")),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_pilot_options_under_the_pilot_and_keeps_other_extra_keys() {
+        let md = "---\npilots:\n  - id: browser\n    allow: [interact]\ncommand: run.sh\n---\nBody\n";
+        let agent = Agent::from_agent_md(id("a"), md).unwrap();
+        assert!(agent.extra.contains_key("command"));
+        assert!(!agent.extra.contains_key("allow"));
     }
 
     #[test]
