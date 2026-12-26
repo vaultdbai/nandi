@@ -104,6 +104,10 @@ pub struct AgentDefinitionInput {
     /// Container ports opened on 127.0.0.1 (`ports:`)
     #[serde(default)]
     pub ports: Vec<u16>,
+    /// Plain environment variables for the container (`env:`); checked on
+    /// save, secrets are refused
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub memory_mb: Option<u32>,
     #[serde(default)]
@@ -573,6 +577,18 @@ pub fn definition_agent(
         (!input.ports.is_empty())
             .then(|| Value::Sequence(input.ports.iter().map(|p| Value::from(*p)).collect())),
     );
+    put(
+        "env",
+        (!input.env.is_empty()).then(|| {
+            Value::Mapping(
+                input
+                    .env
+                    .iter()
+                    .map(|(name, value)| (Value::from(name.as_str()), Value::from(value.as_str())))
+                    .collect(),
+            )
+        }),
+    );
     put(TOOLS_KEY, list(&input.capabilities.tools));
     let pilots: Vec<Value> = input
         .capabilities
@@ -707,6 +723,7 @@ fn definition_json(
         image: agent.container().image().map(str::to_string),
         base_image: agent.container().base_image().map(str::to_string),
         ports: agent.container().ports().to_vec(),
+        env: agent.container().env().clone(),
         memory_mb: agent.container().memory_mb(),
         cpu: agent.container().cpu(),
         capabilities: AgentDefinitionCapabilities {
@@ -1320,6 +1337,7 @@ mod tests {
             image: None,
             base_image: None,
             ports: Vec::new(),
+            env: Default::default(),
             memory_mb: None,
             cpu: None,
             capabilities: AgentDefinitionCapabilities::default(),
@@ -1370,6 +1388,30 @@ mod tests {
         assert!(cleared.capabilities().tools().allowed().is_none());
         assert!(cleared.capabilities().network().allow.is_empty());
         assert!(cleared.to_agent_md().contains("custom: kept"));
+    }
+
+    #[test]
+    fn env_is_saved_checked_and_cleared_by_the_editor() {
+        let with_env = AgentDefinitionInput {
+            env: [("DEVELOPMENT".to_string(), "true".to_string())].into(),
+            ..input("Dev")
+        };
+        let agent = definition_agent(&id("dev"), None, &with_env).unwrap();
+        assert_eq!(agent.container().env()["DEVELOPMENT"], "true");
+        let md = agent.to_agent_md();
+        let reloaded = definition_agent(&id("dev"), Some(&md), &with_env).unwrap();
+        assert_eq!(reloaded.container().env(), agent.container().env());
+        // The editor's other fields leave it as it is, and clearing removes it
+        let cleared = definition_agent(&id("dev"), Some(&md), &input("Dev")).unwrap();
+        assert!(cleared.container().env().is_empty());
+        assert!(!cleared.to_agent_md().contains("env"));
+        // A secret is refused with a pointer to the Lock box
+        let secret = AgentDefinitionInput {
+            env: [("GITHUB_TOKEN".to_string(), "x".to_string())].into(),
+            ..input("Dev")
+        };
+        let err = definition_agent(&id("dev"), None, &secret).unwrap_err();
+        assert!(err.contains("Lock box"), "{err}");
     }
 
     #[test]

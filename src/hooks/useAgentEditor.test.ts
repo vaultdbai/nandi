@@ -17,6 +17,7 @@ const draft = (patch: Partial<EditorDraft> = {}): EditorDraft => ({
   image: '',
   baseImage: '',
   ports: '',
+  env: [],
   memoryMb: '',
   cpu: '',
   tools: [],
@@ -80,6 +81,39 @@ describe('validateDraft', () => {
     expect(validateDraft(draft({ pilots: ['b', 'b'] })).pilots).toBe(
       'editor.errors.duplicatePilot'
     )
+  })
+})
+
+describe('environment variables', () => {
+  const rows = (...pairs: [string, string][]) =>
+    pairs.map(([name, value]) => ({ name, value }))
+
+  it('are saved as a map, with blank rows dropped', () => {
+    const input = toDefinitionInput(
+      draft({ env: rows(['DEVELOPMENT', 'true'], ['', ''], [' LOG ', 'x']) })
+    )
+    expect(input.env).toEqual({ DEVELOPMENT: 'true' })
+    expect(validateDraft(draft({ env: rows(['DEVELOPMENT', 'true']) }))).toEqual(
+      {}
+    )
+  })
+
+  it('refuse a secret with the first row error', () => {
+    expect(
+      validateDraft(draft({ env: rows(['API_KEY', 'x']) })).env
+    ).toBe('agentPage.env.errors.secret')
+  })
+
+  it('load as sorted rows', () => {
+    const definition = parseAgentDefinition({
+      id: 'a',
+      name: 'A',
+      env: { ZED: '1', DEVELOPMENT: 'true' },
+    })
+    expect(definition.draft.env).toEqual(
+      rows(['DEVELOPMENT', 'true'], ['ZED', '1'])
+    )
+    expect(parseAgentDefinition({ id: 'a', name: 'A' }).draft.env).toEqual([])
   })
 })
 

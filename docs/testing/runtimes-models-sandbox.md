@@ -88,6 +88,18 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Needs relay:** no
 - **Status:** Shipped (unreleased)
 
+### RT-36 — Set an agent's environment variables
+
+- **What:** An agent can carry plain environment variables for its container (`env:` in agent.md), for example `DEVELOPMENT=true`. Agent › Settings › Image › **Environment variables** has name and value rows with **Add a variable** and a remove button; a problem shows under its row. Names are capitals, digits and `_`; up to 32 variables, values up to 1024 characters. Anything that looks like a key, token or password is refused and points to the Lock box, and so is anything Nandi sets itself (`NANDI_*`, `AWS_*`, model-provider names, `HOME`, `USER`, the proxy variables).
+- **Where:** Agent › Settings › Image. `src/components/agents/AgentEnvField.tsx`, `agent-env-model.ts`, `src/hooks/useAgentEditor.ts` (`env`). `src-tauri/src/services/domain/agent.rs` (`container_env`), `services/repo_service.rs` (`put("env")`), `services/agents.rs` (`SkillConfig.env`), `runtime.rs` (`container_config`).
+- **Preconditions:** Docker running.
+- **Steps:** 1. Add `DEVELOPMENT` = `true`, save, run the agent and ask it to run `env`. 2. Add `API_KEY`. 3. Add `HTTPS_PROXY`, then `AWS_REGION`. 4. Add `lower`, then the same name twice. 5. Remove the row and save.
+- **Expected:** 1. agent.md has `env:` with `DEVELOPMENT: 'true'`; the output lists `DEVELOPMENT=true` and Nandi's own `NANDI_AGENT_ID`, `HOME` and proxy variables. 2. "This looks like a key, token or password. Put it in the Lock box instead" and Save stays off. 3. "Nandi sets this one itself ... Keys go in the Lock box." 4. The row says what is wrong. 5. agent.md has no `env:` and the next run has no `DEVELOPMENT`.
+- **Edge / negative cases:** A hand-edited agent.md with `env: {API_KEY: x}` doesn't load (the last good version keeps running); values are visible in `docker inspect`, so the hint says secrets don't belong here.
+- **Automation:** Covered by: `services/domain/agent.rs` (`env_round_trips_through_agent_md`, `env_refuses_secrets_and_what_nandi_sets`, `env_checks_names_values_and_count`), `runtime.rs` (`agent_env_reaches_the_container_beside_nandis_own`, `no_agent_env_adds_nothing_to_the_container`, `a_secret_or_nandi_variable_never_reaches_the_container_spec`), `services/repo_service.rs` (`env_is_saved_checked_and_cleared_by_the_editor`), `agent-env-model.test.ts`, `useAgentEditor.test.ts` | Layer: unit | Gap: no test starts a real container with the variable.
+- **Needs relay:** no
+- **Status:** Shipped (unreleased)
+
 ### RT-18 — Download the pinned sandbox image from GitHub's container registry
 
 - **What:** Both of Nandi's sandbox images are published to `ghcr.io/vaultdbai/nandi-runtime` and `ghcr.io/vaultdbai/nandi-harness` by `.github/workflows/images.yml`. The app pulls the tag pinned to its sandbox version (`sandbox-6`, from `runtime::SANDBOX_VERSION`), never `latest`. A run, a connector or the harness Test button that needs a missing image starts the download by itself and waits; **Download now** starts it ahead of time. Its size comes from the registry before the pull; progress is bytes of that size.

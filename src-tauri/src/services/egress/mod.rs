@@ -834,6 +834,7 @@ pub(crate) mod tests {
             image: None,
             base_image: None,
             ports: Vec::new(),
+            env: Default::default(),
             memory_mb: None,
             cpu: None,
             shell_timeout_s: None,

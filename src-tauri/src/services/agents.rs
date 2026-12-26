@@ -137,6 +137,9 @@ pub struct SkillConfig {
     pub shell_timeout_s: Option<u32>,
     /// agent.md `ports`: container ports published on the host's 127.0.0.1
     pub ports: Vec<u16>,
+    /// agent.md `env`: plain variables for the container, already checked
+    /// not to collide with Nandi's own (`domain::agent::container_env`)
+    pub env: std::collections::BTreeMap<String, String>,
     /// agent.md without frontmatter, plus `instructions.md` if present —
     /// the agent's own part of the system prompt
     pub instructions: String,
@@ -182,6 +185,7 @@ impl SkillConfig {
             cpu: agent.container().cpu(),
             shell_timeout_s: agent.container().shell_timeout_s(),
             ports: agent.container().ports().to_vec(),
+            env: agent.container().env().clone(),
             instructions: agent.system_prompt(),
             allowed_tools: tools.allowed().map(<[String]>::to_vec),
             requires_approval: tools.approval_list(),
@@ -523,6 +527,7 @@ fn new_agent(input: &CreateAgentInput) -> Result<domain::Agent, String> {
         None,
         None,
         input.ports.iter().map(|p| u32::from(*p)).collect(),
+        Default::default(),
     )?;
     let agent = domain::Agent::new(draft)?;
     agent.check_new()?;
