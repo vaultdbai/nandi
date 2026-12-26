@@ -140,6 +140,16 @@ impl ProxyTokens {
         let tokens = self.0.read().unwrap_or_else(|e| e.into_inner());
         tokens.get(token).cloned()
     }
+
+    /// `(token, agent)` for the first valid token `matches` accepts (an AWS
+    /// client names its token by a digest: `aws_sigv4_proxy`).
+    pub fn token_where(&self, matches: impl Fn(&str) -> bool) -> Option<(String, String)> {
+        let tokens = self.0.read().unwrap_or_else(|e| e.into_inner());
+        tokens
+            .iter()
+            .find(|(token, _)| matches(token))
+            .map(|(token, agent)| (token.clone(), agent.clone()))
+    }
 }
 
 /// 244 random bits from two v4 UUIDs.

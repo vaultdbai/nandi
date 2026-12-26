@@ -1,0 +1,1887 @@
+//! `ANY /aws/sigv4/{*rest}`: the AWS endpoint an agent's SDKs and CLIs use
+//! (`AWS_ENDPOINT_URL=http://nandi-egress:11435/aws/sigv4`).
+//!
+//! The container holds placeholder keys only: the access key ID
+//! `nandi-<sha256(proxy token)[..16]>` and the agent's proxy token as the
+//! secret. The client signs each call with them (SigV4); the signature
+//! proves which agent sent it and that nothing changed on the way. The
+//! credential scope names the service and region; both are checked, the
+//! action is read from the request and checked against the agent's `aws`
+//! grants, and the call is signed again with the agent's scoped session
+//! (`credentials`) and sent to the AWS endpoint from [`SERVICES`], never to
+//! the host the request names.
+//!
+//! Changing actions are refused for now: they will wait for the person's
+//! approval. Every call is logged (`EgressKind::Aws`): service, action,
+//! region, allowed or not. Never query strings, bodies or keys.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use aws_sigv4::http_request::{
+    PayloadChecksumKind, PercentEncodingMode, SigningSettings, UriPathNormalizationMode,
+};
+use axum::body::{to_bytes, Body};
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{header, HeaderMap, HeaderName, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use axum::Router;
+use futures_util::future::BoxFuture;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use super::capabilities::{aws_action_kind, AwsActionKind};
+use super::credentials::{
+    AgentSession, AwsIdentity, SignInKeys, EXPIRED_MESSAGE, NEEDS_ROLE_MESSAGE,
+};
+use super::sigv4::{sign_with, signature_with};
+use super::{record, EgressKind, EgressLogEntry, EgressState, ProxyContext};
+use crate::services::domain::capability::is_region;
+
+/// Where the endpoint lives on the egress proxy
+const ROUTE: &str = "/aws/sigv4";
+const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
+/// Sessions for proxied calls; cached per agent and policy
+const PROXY_SESSION_SECS: u32 = 60 * 60;
+/// How far a request's `X-Amz-Date` may be from now (AWS allows the same)
+const MAX_CLOCK_SKEW: Duration = Duration::from_secs(15 * 60);
+const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// Why a changing action is refused (until approvals land)
+/// What the agent hears when no session could be made (details: host log)
+const SESSION_FAILED: &str =
+    "Nandi couldn't get AWS keys for this agent. The details are in Nandi's log on the computer.";
+/// How much of an S3 resource the log keeps
+const MAX_LOGGED_RESOURCE: usize = 256;
+const CHANGE_REFUSED: &str =
+    "Changing AWS actions need approval; coming in the next update. Only reading actions run for now.";
+
+/// How a service's API reads requests and writes errors
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Protocol {
+    /// `X-Amz-Target: Prefix.Action`, JSON body
+    Json,
+    /// Form `Action=...`, XML errors in `<ErrorResponse>`
+    Query,
+    /// EC2's query flavour: form `Action=...`, errors in `<Response>`
+    Ec2,
+    /// REST paths with JSON bodies ([`REST_JSON_ROUTES`])
+    RestJson,
+    /// S3: REST paths, path-style buckets
+    RestXml,
+}
+
+impl Protocol {
+    /// Before the service is known: JSON when the request names a target
+    fn guess(headers: &HeaderMap) -> Self {
+        if headers.contains_key("x-amz-target") {
+            Self::Json
+        } else {
+            Self::Query
+        }
+    }
+}
+
+/// A service agents may call through the endpoint.
+#[derive(Debug)]
+struct AwsService {
+    /// The credential scope's service name
+    signing_name: &'static str,
+    /// The endpoint host's first label
+    endpoint_prefix: &'static str,
+    /// The name grants and IAM use (`monitoring` is `cloudwatch`)
+    iam_name: &'static str,
+    protocol: Protocol,
+    /// One endpoint for every region
+    global: bool,
+}
+
+/// Every service the endpoint serves; anything else is refused.
+static SERVICES: [AwsService; 6] = [
+    AwsService {
+        signing_name: "ec2",
+        endpoint_prefix: "ec2",
+        iam_name: "ec2",
+        protocol: Protocol::Ec2,
+        global: false,
+    },
+    AwsService {
+        signing_name: "logs",
+        endpoint_prefix: "logs",
+        iam_name: "logs",
+        protocol: Protocol::Json,
+        global: false,
+    },
+    AwsService {
+        signing_name: "batch",
+        endpoint_prefix: "batch",
+        iam_name: "batch",
+        protocol: Protocol::RestJson,
+        global: false,
+    },
+    AwsService {
+        signing_name: "monitoring",
+        endpoint_prefix: "monitoring",
+        iam_name: "cloudwatch",
+        protocol: Protocol::Query,
+        global: false,
+    },
+    AwsService {
+        signing_name: "ecs",
+        endpoint_prefix: "ecs",
+        iam_name: "ecs",
+        protocol: Protocol::Json,
+        global: false,
+    },
+    AwsService {
+        signing_name: "s3",
+        endpoint_prefix: "s3",
+        iam_name: "s3",
+        protocol: Protocol::RestXml,
+        global: false,
+    },
+];
+
+/// Services that hand out identities, keys or credentials: never proxied
+const REFUSED_SERVICES: [&str; 3] = ["sts", "iam", "kms"];
+
+/// `(service, POST path, action)` for REST-JSON services
+const REST_JSON_ROUTES: [(&str, &str, &str); 9] = [
+    ("batch", "/v1/describejobs", "DescribeJobs"),
+    ("batch", "/v1/describejobqueues", "DescribeJobQueues"),
+    (
+        "batch",
+        "/v1/describejobdefinitions",
+        "DescribeJobDefinitions",
+    ),
+    (
+        "batch",
+        "/v1/describecomputeenvironments",
+        "DescribeComputeEnvironments",
+    ),
+    ("batch", "/v1/listjobs", "ListJobs"),
+    (
+        "batch",
+        "/v1/listschedulingpolicies",
+        "ListSchedulingPolicies",
+    ),
+    ("batch", "/v1/submitjob", "SubmitJob"),
+    ("batch", "/v1/terminatejob", "TerminateJob"),
+    ("batch", "/v1/canceljob", "CancelJob"),
+];
+
+/// Query parameters an S3 object listing may carry
+const S3_LIST_PARAMS: [&str; 9] = [
+    "list-type",
+    "prefix",
+    "delimiter",
+    "max-keys",
+    "continuation-token",
+    "start-after",
+    "encoding-type",
+    "marker",
+    "fetch-owner",
+];
+
+/// Signed headers that are not passed on: the signature's own, and the
+/// ones the upstream call sets itself
+const NOT_FORWARDED: [&str; 9] = [
+    "host",
+    "authorization",
+    "x-amz-date",
+    "x-amz-security-token",
+    "x-amz-content-sha256",
+    "content-length",
+    "connection",
+    "transfer-encoding",
+    "expect",
+];
+
+/// Hop-by-hop headers of the upstream answer
+const HOP_HEADERS: [&str; 3] = ["connection", "transfer-encoding", "keep-alive"];
+
+fn find_service(signing_name: &str) -> Option<&'static AwsService> {
+    SERVICES.iter().find(|s| s.signing_name == signing_name)
+}
+
+/// The AWS endpoint for `service` in `region`. Only ever from the table.
+fn aws_endpoint(service: &AwsService, region: &str) -> String {
+    let suffix = if region.starts_with("cn-") {
+        "amazonaws.com.cn"
+    } else {
+        "amazonaws.com"
+    };
+    if service.global {
+        format!("https://{}.{suffix}", service.endpoint_prefix)
+    } else {
+        format!("https://{}.{region}.{suffix}", service.endpoint_prefix)
+    }
+}
+
+/// The access key ID a container signs with for `token`: names the token
+/// without revealing it
+pub fn placeholder_access_key_id(token: &str) -> String {
+    format!("nandi-{}", &sha256_hex(token.as_bytes())[..16])
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A session for an agent's calls: `(agent_id, identity, session policy)`
+type SessionFn = Arc<
+    dyn Fn(String, AwsIdentity, String) -> BoxFuture<'static, Result<AgentSession, String>>
+        + Send
+        + Sync,
+>;
+/// The base URL calls to a service in a region go to ([`aws_endpoint`])
+type EndpointFn = Arc<dyn Fn(&AwsService, &str) -> String + Send + Sync>;
+/// Where each call's log entry goes (the egress log)
+type LogFn = Arc<dyn Fn(EgressLogEntry) -> BoxFuture<'static, ()> + Send + Sync>;
+
+#[derive(Clone)]
+struct ProxyState {
+    context: ProxyContext,
+    session: SessionFn,
+    endpoint: EndpointFn,
+    log: LogFn,
+    client: reqwest::Client,
+}
+
+pub(super) fn router(context: ProxyContext, egress: Arc<EgressState>) -> Router {
+    let session: SessionFn = Arc::new(move |agent, identity, policy| {
+        let egress = egress.clone();
+        Box::pin(async move {
+            egress
+                .credentials()
+                .session(&agent, &identity, &policy, PROXY_SESSION_SECS)
+                .await
+        })
+    });
+    let endpoint: EndpointFn = Arc::new(aws_endpoint);
+    let log: LogFn =
+        Arc::new(|entry: EgressLogEntry| -> BoxFuture<'static, ()> { Box::pin(record(entry)) });
+    router_with(ProxyState {
+        context,
+        session,
+        endpoint,
+        log,
+        client: upstream_client(),
+    })
+}
+
+fn router_with(state: ProxyState) -> Router {
+    Router::new()
+        .route(ROUTE, any(handle))
+        .route(&format!("{ROUTE}/"), any(handle))
+        .route(&format!("{ROUTE}/{{*rest}}"), any(handle))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+        .with_state(state)
+}
+
+fn upstream_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        // A redirect would carry the session's signature somewhere else
+        .redirect(reqwest::redirect::Policy::none())
+        // The host's own proxy settings must not apply (or loop back here)
+        .no_proxy()
+        .timeout(UPSTREAM_TIMEOUT)
+        .connect_timeout(Duration::from_secs(10))
+        .build()
+        .unwrap_or_default()
+}
+
+/// One call's log entry, filled in as the call is understood
+struct Call<'a> {
+    log: &'a LogFn,
+    agent: String,
+    /// `ec2:DescribeInstances us-east-1`: never a query, body or key
+    target: String,
+    protocol: Protocol,
+    started: Instant,
+}
+
+impl Call<'_> {
+    async fn record(&self, allowed: bool, status: StatusCode, error: Option<String>) {
+        (self.log)(EgressLogEntry {
+            ts: crate::db::ts(crate::db::now_ms()),
+            agent_id: self.agent.clone(),
+            kind: EgressKind::Aws,
+            target: self.target.clone(),
+            allowed,
+            status: Some(status.as_u16()),
+            duration_ms: Some(self.started.elapsed().as_secs_f64() * 1000.0),
+            error,
+        })
+        .await;
+    }
+
+    /// Refused by Nandi's rules
+    async fn refuse(&self, status: StatusCode, code: &str, message: &str) -> Response {
+        self.record(false, status, Some(message.to_string())).await;
+        aws_error(self.protocol, status, code, message)
+    }
+
+    /// Allowed, but it couldn't be made
+    async fn fail(&self, status: StatusCode, code: &str, message: &str) -> Response {
+        self.record(true, status, Some(message.to_string())).await;
+        aws_error(self.protocol, status, code, message)
+    }
+}
+
+async fn handle(State(state): State<ProxyState>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let mut call = Call {
+        log: &state.log,
+        agent: "unknown".to_string(),
+        target: "aws".to_string(),
+        protocol: Protocol::guess(&parts.headers),
+        started: Instant::now(),
+    };
+    // Who: the placeholder key names the agent's token, which signed it.
+    // Checked before the body is read.
+    let Some(auth) = parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(parse_authorization)
+    else {
+        return call
+            .refuse(
+                StatusCode::FORBIDDEN,
+                "MissingAuthenticationToken",
+                "The request is not signed with AWS Signature V4 in its headers",
+            )
+            .await;
+    };
+    let Some((token, agent)) = state
+        .context
+        .tokens
+        .token_where(|token| placeholder_access_key_id(token) == auth.key_id)
+    else {
+        return call
+            .refuse(
+                StatusCode::FORBIDDEN,
+                "InvalidClientTokenId",
+                "Unknown access key: use the AWS keys Nandi set in this container",
+            )
+            .await;
+    };
+    call.agent = agent;
+    if let Err(why) = check_headers(&parts.headers, &auth.signed_headers) {
+        return call
+            .refuse(StatusCode::BAD_REQUEST, "InvalidRequest", why)
+            .await;
+    }
+    let Ok(body) = to_bytes(body, MAX_REQUEST_BYTES).await else {
+        return call
+            .refuse(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "RequestEntityTooLarge",
+                "The request body is too large",
+            )
+            .await;
+    };
+    // TODO(2.4b): before changing actions can run, keep a short-lived cache
+    // of seen signatures and refuse a replayed one.
+    if let Err(why) = verify_signature(
+        &parts.method,
+        &parts.uri,
+        &parts.headers,
+        &body,
+        &auth,
+        &token,
+        SystemTime::now(),
+    ) {
+        return call
+            .refuse(StatusCode::FORBIDDEN, "SignatureDoesNotMatch", why)
+            .await;
+    }
+
+    // Where: a service Nandi knows, in a region the agent may use
+    if REFUSED_SERVICES.contains(&auth.service.as_str()) {
+        call.target = log_name(&auth.service);
+        let message = format!("Agents can't call AWS {} through Nandi", call.target);
+        return call
+            .refuse(StatusCode::FORBIDDEN, "AccessDenied", &message)
+            .await;
+    }
+    let Some(service) = find_service(&auth.service) else {
+        call.target = format!("{} (unknown service)", log_name(&auth.service));
+        let message = format!(
+            "AWS service '{}' isn't available through Nandi",
+            log_name(&auth.service)
+        );
+        return call
+            .refuse(StatusCode::FORBIDDEN, "AccessDenied", &message)
+            .await;
+    };
+    call.protocol = service.protocol;
+    call.target = service.iam_name.to_string();
+    if !is_region(&auth.region) {
+        return call
+            .refuse(
+                StatusCode::FORBIDDEN,
+                "AccessDenied",
+                "The signature's scope names no valid AWS region",
+            )
+            .await;
+    }
+    let region = auth.region.as_str();
+    call.target = format!("{} {region}", service.iam_name);
+    let capabilities = match (state.context.capabilities)(&call.agent) {
+        Ok(capabilities) => capabilities,
+        Err(e) => return call.refuse(StatusCode::FORBIDDEN, "AccessDenied", &e).await,
+    };
+    let Some(aws) = capabilities.aws.as_ref() else {
+        return call
+            .refuse(
+                StatusCode::FORBIDDEN,
+                "AccessDenied",
+                "This agent has no AWS capabilities",
+            )
+            .await;
+    };
+    if !service.global && !aws.regions.is_empty() && !aws.regions.iter().any(|r| r == region) {
+        let message = format!("This agent may not call AWS in {region}");
+        return call
+            .refuse(StatusCode::FORBIDDEN, "AccessDenied", &message)
+            .await;
+    }
+
+    // What: the action, granted and only reading
+    let rest = parts
+        .uri
+        .path()
+        .strip_prefix(ROUTE)
+        .filter(|rest| !rest.is_empty())
+        .unwrap_or("/");
+    if !safe_path(rest) {
+        return call
+            .refuse(
+                StatusCode::BAD_REQUEST,
+                "InvalidRequest",
+                "The request path isn't allowed",
+            )
+            .await;
+    }
+    let query = parts.uri.query();
+    let api = match api_call(service, &parts.method, rest, query, &parts.headers, &body) {
+        Ok(api) => api,
+        Err(e) => {
+            return call
+                .refuse(StatusCode::BAD_REQUEST, "InvalidAction", &e)
+                .await
+        }
+    };
+    call.target = if api.resource == "*" {
+        format!("{}:{} {region}", service.iam_name, api.action)
+    } else {
+        format!(
+            "{}:{} {region} {}",
+            service.iam_name,
+            api.action,
+            log_text(&api.resource, MAX_LOGGED_RESOURCE)
+        )
+    };
+    if !capabilities.allows_aws(service.iam_name, &api.action, &api.resource) {
+        let message = format!(
+            "{}:{} is not granted by this agent's aws capabilities",
+            service.iam_name, api.action
+        );
+        return call
+            .refuse(StatusCode::FORBIDDEN, "AccessDenied", &message)
+            .await;
+    }
+    if aws_action_kind(service.iam_name, &api.action) == AwsActionKind::Change {
+        return call
+            .refuse(StatusCode::FORBIDDEN, "AccessDenied", CHANGE_REFUSED)
+            .await;
+    }
+    let Some(policy) = capabilities.session_policy() else {
+        return call
+            .refuse(
+                StatusCode::FORBIDDEN,
+                "AccessDenied",
+                "This agent grants no AWS actions",
+            )
+            .await;
+    };
+
+    // As whom: the agent's scoped session
+    let identity = AwsIdentity {
+        profile: aws.profile.clone(),
+        role: aws.role.clone(),
+    };
+    let session = match (state.session)(call.agent.clone(), identity, policy).await {
+        Ok(session) => session,
+        Err(e) if e.contains(EXPIRED_MESSAGE) => {
+            return call
+                .fail(StatusCode::FORBIDDEN, "ExpiredToken", EXPIRED_MESSAGE)
+                .await
+        }
+        Err(e) if e.contains(NEEDS_ROLE_MESSAGE) => {
+            return call
+                .fail(StatusCode::FORBIDDEN, "AccessDenied", NEEDS_ROLE_MESSAGE)
+                .await
+        }
+        Err(e) => {
+            // AWS's words name roles and accounts: the host's log only
+            log::warn!("No AWS session for agent '{}': {e}", call.agent);
+            return call
+                .fail(StatusCode::FORBIDDEN, "AccessDenied", SESSION_FAILED)
+                .await;
+        }
+    };
+
+    // Signed again and sent to the endpoint from the table
+    let s3 = service.signing_name == "s3";
+    let url = format!(
+        "{}{rest}{}",
+        (state.endpoint)(service, region),
+        query.map(|q| format!("?{q}")).unwrap_or_default()
+    );
+    let forwarded = forwarded_headers(&auth.signed_headers, &parts.headers);
+    let keys = SignInKeys {
+        access_key: session.credentials.access_key.clone(),
+        secret_key: session.credentials.secret_key.clone(),
+        session_token: Some(session.credentials.session_token.clone()),
+        expires_at: Some(session.credentials.expires_at),
+        region: region.to_string(),
+    };
+    let signature = match sign_with(
+        &keys,
+        service.signing_name,
+        region,
+        parts.method.as_str(),
+        &url,
+        &forwarded,
+        &body,
+        SystemTime::now(),
+        upstream_settings(s3),
+    ) {
+        Ok(signature) => signature,
+        Err(e) => {
+            return call
+                .fail(StatusCode::BAD_GATEWAY, "InternalFailure", &e)
+                .await
+        }
+    };
+    let mut outgoing = state
+        .client
+        .request(parts.method.clone(), url.as_str())
+        .body(body);
+    for (name, value) in forwarded
+        .iter()
+        .copied()
+        .chain(signature.iter().map(|(n, v)| (n.as_str(), v.as_str())))
+    {
+        outgoing = outgoing.header(name, value);
+    }
+    let answer = match outgoing.send().await {
+        Ok(answer) => answer,
+        Err(e) => {
+            // Without the URL: its query is the agent's
+            let message = e.without_url().to_string();
+            return call
+                .fail(StatusCode::BAD_GATEWAY, "ServiceUnavailable", &message)
+                .await;
+        }
+    };
+    let status = answer.status();
+    let headers = answer.headers().clone();
+    if status.is_client_error() {
+        // AWS's own text names roles and accounts: only its error code
+        // reaches the agent and the egress log
+        let bytes = answer.bytes().await.unwrap_or_default();
+        let code = aws_error_code(&headers, &bytes).unwrap_or_else(|| {
+            log_name(
+                &status
+                    .canonical_reason()
+                    .unwrap_or("ClientError")
+                    .replace(' ', ""),
+            )
+        });
+        log::info!(
+            "AWS refused {} for agent '{}' ({status}): {}",
+            call.target,
+            call.agent,
+            String::from_utf8_lossy(&bytes)
+                .chars()
+                .take(1000)
+                .collect::<String>()
+        );
+        if EXPIRED_CODES.contains(&code.as_str()) {
+            return call
+                .fail(StatusCode::FORBIDDEN, "ExpiredToken", EXPIRED_MESSAGE)
+                .await;
+        }
+        let message = format!("AWS refused this call ({code})");
+        call.record(true, status, Some(message.clone())).await;
+        return aws_error(call.protocol, status, &code, &message);
+    }
+    call.record(true, status, None).await;
+    relay(
+        call.protocol,
+        status,
+        &headers,
+        Body::from_stream(answer.bytes_stream()),
+    )
+}
+
+/// The upstream's answer, streamed as it arrives
+fn relay(protocol: Protocol, status: StatusCode, headers: &HeaderMap, body: Body) -> Response {
+    let mut response = Response::builder().status(status);
+    for (name, value) in headers {
+        if !HOP_HEADERS.contains(&name.as_str()) {
+            response = response.header(name, value);
+        }
+    }
+    response.body(body).unwrap_or_else(|_| {
+        aws_error(
+            protocol,
+            StatusCode::BAD_GATEWAY,
+            "InternalFailure",
+            "unreadable upstream answer",
+        )
+    })
+}
+
+/// AWS error codes that mean the session's keys are expired or unknown:
+/// the person logs in again
+const EXPIRED_CODES: [&str; 3] = [
+    "ExpiredToken",
+    "ExpiredTokenException",
+    "InvalidClientTokenId",
+];
+
+/// The error code in an AWS error answer (header, XML `<Code>` or JSON
+/// `__type`), cleaned; never its message
+fn aws_error_code(headers: &HeaderMap, body: &[u8]) -> Option<String> {
+    let from_header = headers
+        .get("x-amzn-errortype")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(':').next().unwrap_or_default().to_string());
+    let text = String::from_utf8_lossy(body);
+    let from_xml = text
+        .split_once("<Code>")
+        .and_then(|(_, rest)| rest.split_once("</Code>"))
+        .map(|(code, _)| code.to_string());
+    let from_json = serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("__type")
+                .or_else(|| v.get("code"))
+                .and_then(|c| c.as_str())
+                .map(|c| c.rsplit('#').next().unwrap_or_default().to_string())
+        });
+    from_header
+        .or(from_xml)
+        .or(from_json)
+        .map(|code| log_name(&code))
+        .filter(|code| !code.is_empty())
+}
+
+/// Headers whose second value could steer the check one way and AWS the
+/// other
+const SINGLE_HEADERS: [&str; 6] = [
+    "host",
+    "authorization",
+    "content-type",
+    "x-amz-date",
+    "x-amz-target",
+    "x-amz-content-sha256",
+];
+
+/// Headers that steer which action runs: present only if signed
+const STEERING_HEADERS: [&str; 2] = ["content-type", "x-amz-target"];
+
+/// Refuses requests whose headers could mean one call to the check and
+/// another to AWS
+fn check_headers(headers: &HeaderMap, signed: &[String]) -> Result<(), &'static str> {
+    if SINGLE_HEADERS
+        .iter()
+        .any(|name| headers.get_all(*name).iter().count() > 1)
+    {
+        return Err("The request repeats a header that must appear once");
+    }
+    if STEERING_HEADERS
+        .iter()
+        .any(|name| headers.contains_key(*name) && !signed.iter().any(|s| s == name))
+    {
+        return Err("Content-Type and X-Amz-Target must be signed");
+    }
+    Ok(())
+}
+
+/// An inbound `Authorization: AWS4-HMAC-SHA256 ...` header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InboundAuth {
+    key_id: String,
+    /// `YYYYMMDD` from the credential scope
+    date: String,
+    region: String,
+    service: String,
+    /// Lowercase, as the client listed them
+    signed_headers: Vec<String>,
+    signature: String,
+}
+
+fn parse_authorization(value: &str) -> Option<InboundAuth> {
+    let fields = value.strip_prefix("AWS4-HMAC-SHA256 ")?;
+    let (mut credential, mut signed, mut signature) = (None, None, None);
+    for field in fields.split(',') {
+        let (name, value) = field.trim().split_once('=')?;
+        match name {
+            "Credential" => credential = Some(value),
+            "SignedHeaders" => signed = Some(value),
+            "Signature" => signature = Some(value),
+            _ => return None,
+        }
+    }
+    let scope: Vec<&str> = credential?.split('/').collect();
+    let [key_id, date, region, service, "aws4_request"] = scope.as_slice() else {
+        return None;
+    };
+    let signature = signature?;
+    if signature.len() != 64 || !signature.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let signed_headers: Vec<String> = signed?.split(';').map(str::to_string).collect();
+    if signed_headers
+        .iter()
+        .any(|h| h.is_empty() || h.chars().any(|c| c.is_ascii_uppercase()))
+    {
+        return None;
+    }
+    Some(InboundAuth {
+        key_id: key_id.to_string(),
+        date: date.to_string(),
+        region: region.to_string(),
+        service: service.to_string(),
+        signed_headers,
+        signature: signature.to_ascii_lowercase(),
+    })
+}
+
+/// Checks the client's SigV4 signature with `secret` (the agent's proxy
+/// token): the request came from that agent, unchanged.
+#[allow(clippy::too_many_arguments)]
+fn verify_signature(
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body: &[u8],
+    auth: &InboundAuth,
+    secret: &str,
+    now: SystemTime,
+) -> Result<(), &'static str> {
+    let date = headers
+        .get("x-amz-date")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("The request has no X-Amz-Date")?;
+    let time = parse_amz_date(date).ok_or("X-Amz-Date is not a date")?;
+    if auth.date.len() != 8 || !date.starts_with(&auth.date) {
+        return Err("The signature's scope date doesn't match X-Amz-Date");
+    }
+    let skew = match now.duration_since(time) {
+        Ok(skew) => skew,
+        Err(e) => e.duration(),
+    };
+    if skew > MAX_CLOCK_SKEW {
+        return Err("The request time is too far from now (check the container's clock)");
+    }
+    for required in ["host", "x-amz-date"] {
+        if !auth.signed_headers.iter().any(|h| h == required) {
+            return Err("The signature must cover the host and x-amz-date headers");
+        }
+    }
+    if let Some(hash) = headers.get("x-amz-content-sha256") {
+        if hash.as_bytes() != sha256_hex(body).as_bytes() {
+            return Err("The payload hash doesn't match the body (unsigned and streaming payloads aren't supported)");
+        }
+    }
+    let mut signed: Vec<(&str, &str)> = Vec::new();
+    for name in auth.signed_headers.iter().filter(|h| *h != "x-amz-date") {
+        let mut found = false;
+        for value in headers.get_all(name.as_str()) {
+            let value = value.to_str().map_err(|_| "A signed header isn't text")?;
+            signed.push((name.as_str(), value));
+            found = true;
+        }
+        if !found {
+            return Err("A signed header is missing from the request");
+        }
+    }
+    let path = uri.path_and_query().map_or("/", |p| p.as_str());
+    let url = format!("http://nandi-egress{path}");
+    let keys = SignInKeys {
+        access_key: auth.key_id.clone(),
+        secret_key: secret.to_string(),
+        session_token: None,
+        expires_at: None,
+        region: auth.region.clone(),
+    };
+    let expected = signature_with(
+        &keys,
+        &auth.service,
+        &auth.region,
+        method.as_str(),
+        &url,
+        &signed,
+        body,
+        time,
+        client_settings(auth.service == "s3"),
+    )
+    .map_err(|_| "The request can't be checked")?;
+    if constant_time_eq(expected.as_bytes(), auth.signature.as_bytes()) {
+        Ok(())
+    } else {
+        Err("The signature doesn't match (the secret key must be this agent's proxy token)")
+    }
+}
+
+/// How a client signed: every header it listed, S3 paths as sent
+fn client_settings(s3: bool) -> SigningSettings {
+    let mut settings = SigningSettings::default();
+    settings.excluded_headers = None;
+    if s3 {
+        settings.percent_encoding_mode = PercentEncodingMode::Single;
+        settings.uri_path_normalization_mode = UriPathNormalizationMode::Disabled;
+    }
+    settings
+}
+
+/// How Nandi signs the call to AWS (S3 wants its payload hash header)
+fn upstream_settings(s3: bool) -> SigningSettings {
+    let mut settings = SigningSettings::default();
+    if s3 {
+        settings.percent_encoding_mode = PercentEncodingMode::Single;
+        settings.uri_path_normalization_mode = UriPathNormalizationMode::Disabled;
+        settings.payload_checksum_kind = PayloadChecksumKind::XAmzSha256;
+    }
+    settings
+}
+
+/// `20231114T221320Z`
+fn parse_amz_date(value: &str) -> Option<SystemTime> {
+    let time = chrono::NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%SZ")
+        .ok()?
+        .and_utc();
+    let secs = u64::try_from(time.timestamp()).ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// The client's signed headers that go on to AWS (so only verified ones do)
+fn forwarded_headers<'a>(signed: &'a [String], headers: &'a HeaderMap) -> Vec<(&'a str, &'a str)> {
+    signed
+        .iter()
+        .filter(|name| !NOT_FORWARDED.contains(&name.as_str()))
+        .flat_map(|name| {
+            headers
+                .get_all(name.as_str())
+                .into_iter()
+                .filter_map(move |value| value.to_str().ok().map(|value| (name.as_str(), value)))
+        })
+        .collect()
+}
+
+/// A path that means the same to the grant check and to AWS: no `.` or
+/// `..` segments (encoded or not) and no backslashes
+fn safe_path(rest: &str) -> bool {
+    rest.starts_with('/')
+        && percent_decode(rest).is_some_and(|decoded| {
+            !decoded.contains('\\') && !decoded.split('/').any(|seg| seg == "." || seg == "..")
+        })
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = text.get(i + 1..i + 3)?;
+            if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// What the agent's name for a service (or AWS's error code) looks like
+/// in the log
+fn log_name(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(64)
+        .collect()
+}
+
+/// Agent-chosen text (an S3 key) as the log shows it: no control
+/// characters, at most `max` characters
+fn log_text(text: &str, max: usize) -> String {
+    text.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+/// The API call a request makes, and the resource it names (`*`: not
+/// known yet; only grants without resources match it)
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ApiCall {
+    action: String,
+    resource: String,
+}
+
+fn api_call(
+    service: &AwsService,
+    method: &Method,
+    rest: &str,
+    query: Option<&str>,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<ApiCall, String> {
+    let any_resource = |action: String| ApiCall {
+        action,
+        resource: "*".to_string(),
+    };
+    match service.protocol {
+        Protocol::Json | Protocol::Query | Protocol::Ec2 => {
+            rpc_action(service.protocol, rest, query, headers, body).map(any_resource)
+        }
+        Protocol::RestJson => {
+            rest_json_action(service.signing_name, method, rest, query).map(any_resource)
+        }
+        Protocol::RestXml => s3_call(method, rest, query, headers),
+    }
+}
+
+/// The action of a JSON or Query call. Every place a request can name one
+/// (`X-Amz-Target`, a CBOR `/service/.../operation/...` path, `Action=` in
+/// the query or, for Query services, the body) must agree, so AWS runs
+/// what was checked. [`check_headers`] already made the headers single and
+/// signed.
+fn rpc_action(
+    protocol: Protocol,
+    rest: &str,
+    query: Option<&str>,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<String, String> {
+    let mut named: Vec<String> = Vec::new();
+    if let Some(target) = headers.get("x-amz-target") {
+        let target = target.to_str().map_err(|_| "X-Amz-Target isn't text")?;
+        named.push(target.rsplit('.').next().unwrap_or_default().to_string());
+    }
+    let operation = rest
+        .strip_prefix("/service/")
+        .and_then(|path| path.split_once("/operation/"))
+        .map(|(_, operation)| operation);
+    match operation {
+        Some(operation) => named.push(operation.to_string()),
+        None if rest != "/" => return Err("This AWS call's path isn't supported".to_string()),
+        None => {}
+    }
+    named.extend(form_values(query.unwrap_or_default(), "Action"));
+    // Query services may read a body as a form whatever it claims to be
+    if matches!(protocol, Protocol::Query | Protocol::Ec2) && !body.is_empty() {
+        if !headers.contains_key(header::CONTENT_TYPE) {
+            return Err("A request with a body needs a signed Content-Type".to_string());
+        }
+        let body = std::str::from_utf8(body).map_err(|_| "The form body isn't text")?;
+        named.extend(form_values(body, "Action"));
+    }
+    let Some(first) = named.first() else {
+        return Err("The request names no AWS action".to_string());
+    };
+    if named.iter().any(|action| action != first) {
+        return Err("The request names more than one AWS action".to_string());
+    }
+    if first.is_empty() || first.len() > 128 || !first.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("The AWS action name isn't valid".to_string());
+    }
+    Ok(first.clone())
+}
+
+/// Every value of `key` (any case) in a form or query string
+fn form_values(form: &str, key: &str) -> Vec<String> {
+    form_pairs(form)
+        .into_iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(key))
+        .map(|(_, value)| value)
+        .collect()
+}
+
+fn form_pairs(form: &str) -> Vec<(String, String)> {
+    let Ok(mut url) = reqwest::Url::parse("http://form.invalid/") else {
+        return Vec::new();
+    };
+    url.set_query(Some(form));
+    url.query_pairs()
+        .map(|(name, value)| (name.into_owned(), value.into_owned()))
+        .collect()
+}
+
+/// REST-JSON actions from [`REST_JSON_ROUTES`]
+fn rest_json_action(
+    service: &str,
+    method: &Method,
+    rest: &str,
+    query: Option<&str>,
+) -> Result<String, String> {
+    REST_JSON_ROUTES
+        .iter()
+        .find(|(s, path, _)| *s == service && *path == rest)
+        .filter(|_| *method == Method::POST && query.is_none_or(str::is_empty))
+        .map(|(_, _, action)| (*action).to_string())
+        .ok_or_else(|| format!("This AWS {service} call isn't supported through Nandi yet"))
+}
+
+/// S3, path-style (`/bucket/key`): listing, reading and writing objects.
+/// Anything else is refused until S3's route table lands.
+fn s3_call(
+    method: &Method,
+    rest: &str,
+    query: Option<&str>,
+    headers: &HeaderMap,
+) -> Result<ApiCall, String> {
+    const UNSUPPORTED: &str =
+        "This S3 call isn't supported through Nandi yet (only listing and reading objects)";
+    let path = rest.strip_prefix('/').unwrap_or(rest);
+    let (bucket, key) = match path.split_once('/') {
+        Some((bucket, key)) => (bucket, Some(key).filter(|k| !k.is_empty())),
+        None => (path, None),
+    };
+    if !valid_bucket(bucket) {
+        return Err(UNSUPPORTED.to_string());
+    }
+    let params = form_pairs(query.unwrap_or_default());
+    let only = |allowed: &[&str]| {
+        params
+            .iter()
+            .all(|(name, _)| name == "x-id" || allowed.contains(&name.as_str()))
+    };
+    let action = match (method, key) {
+        (&Method::GET, None) if only(&S3_LIST_PARAMS) => {
+            if params.iter().any(|(k, v)| k == "list-type" && v == "2") {
+                "ListObjectsV2"
+            } else {
+                "ListObjects"
+            }
+        }
+        (&Method::GET, Some(_)) if only(&[]) => "GetObject",
+        (&Method::HEAD, Some(_)) if only(&[]) => "HeadObject",
+        (&Method::PUT, Some(_)) if only(&[]) && !headers.contains_key("x-amz-copy-source") => {
+            "PutObject"
+        }
+        (&Method::DELETE, Some(_)) if only(&[]) => "DeleteObject",
+        _ => return Err(UNSUPPORTED.to_string()),
+    };
+    if params
+        .iter()
+        .any(|(name, value)| name == "x-id" && value != action)
+    {
+        return Err(UNSUPPORTED.to_string());
+    }
+    let resource = match key {
+        Some(key) => {
+            let key = percent_decode(key).ok_or("The object key isn't valid")?;
+            format!("arn:aws:s3:::{bucket}/{key}")
+        }
+        None => format!("arn:aws:s3:::{bucket}"),
+    };
+    Ok(ApiCall {
+        action: action.to_string(),
+        resource,
+    })
+}
+
+/// 3 to 63 of lowercase letters, digits, `.` and `-`
+fn valid_bucket(bucket: &str) -> bool {
+    (3..=63).contains(&bucket.len())
+        && bucket
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
+}
+
+/// An error the way `protocol`'s SDKs read one, so the agent sees our
+/// message
+fn aws_error(protocol: Protocol, status: StatusCode, code: &str, message: &str) -> Response {
+    let escaped = xml_escape(message);
+    match protocol {
+        Protocol::Json | Protocol::RestJson => {
+            let code = if code.ends_with("Exception") {
+                code.to_string()
+            } else {
+                format!("{code}Exception")
+            };
+            let content_type = if protocol == Protocol::Json {
+                "application/x-amz-json-1.1"
+            } else {
+                "application/json"
+            };
+            let body = json!({ "__type": code, "message": message }).to_string();
+            (
+                status,
+                [
+                    (header::CONTENT_TYPE, content_type.to_string()),
+                    (HeaderName::from_static("x-amzn-errortype"), code),
+                ],
+                body,
+            )
+                .into_response()
+        }
+        Protocol::Query => xml_error(
+            status,
+            format!("<ErrorResponse><Error><Type>Sender</Type><Code>{code}</Code><Message>{escaped}</Message></Error><RequestId>nandi</RequestId></ErrorResponse>"),
+        ),
+        Protocol::Ec2 => xml_error(
+            status,
+            format!("<Response><Errors><Error><Code>{code}</Code><Message>{escaped}</Message></Error></Errors><RequestID>nandi</RequestID></Response>"),
+        ),
+        Protocol::RestXml => xml_error(
+            status,
+            format!("<Error><Code>{code}</Code><Message>{escaped}</Message></Error>"),
+        ),
+    }
+}
+
+fn xml_error(status: StatusCode, body: String) -> Response {
+    (status, [(header::CONTENT_TYPE, "text/xml")], body).into_response()
+}
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::context;
+    use super::*;
+    use crate::runtime::ProxyTokens;
+    use crate::services::egress::capabilities::Capabilities;
+    use crate::services::egress::credentials::StsCredentials;
+    use std::sync::Mutex;
+    use tower::ServiceExt;
+
+    const SESSION_KEY: &str = "ASIASESSIONEXAMPLE";
+    const SESSION_SECRET: &str = "session-secret-example";
+    const SESSION_TOKEN: &str = "session-token-example";
+    const HOST: &str = "nandi-egress:11435";
+    const FORM: &str = "application/x-www-form-urlencoded; charset=utf-8";
+
+    fn capabilities() -> Capabilities {
+        serde_yaml::from_str::<Capabilities>(
+            r#"
+aws:
+  regions: [us-east-1]
+  services:
+    - service: ec2
+      actions: ["Describe*", TerminateInstances]
+    - service: logs
+      actions: [DescribeLogGroups]
+"#,
+        )
+        .unwrap()
+        .validate()
+        .unwrap()
+    }
+
+    /// One request the fake AWS got
+    #[derive(Debug, Clone)]
+    struct Seen {
+        host: String,
+        /// Its SigV4 checks out with the session's keys
+        verified: bool,
+        security_token: Option<String>,
+        /// Every header, `name: value` per line
+        headers: String,
+    }
+
+    type SeenLog = Arc<Mutex<Vec<Seen>>>;
+    type Entries = Arc<Mutex<Vec<EgressLogEntry>>>;
+
+    const OK_BODY: &str = "<DescribeInstancesResponse/>";
+    const EXPIRED_BODY: &str = "<ErrorResponse><Error><Code>ExpiredToken</Code><Message>The security token included in the request is expired</Message></Error></ErrorResponse>";
+    const DENIED_BODY: &str = "<Response><Errors><Error><Code>UnauthorizedOperation</Code><Message>You are not authorized to perform this operation. User: arn:aws:sts::123456789012:assumed-role/nandi-agents/writer is not authorized</Message></Error></Errors></Response>";
+
+    /// A fake AWS endpoint that checks each request's signature against the
+    /// session's keys, and answers `status` with `answer`
+    async fn fake_aws(status: StatusCode, answer: &'static str) -> (u16, SeenLog) {
+        let seen: SeenLog = Arc::default();
+        let kept = seen.clone();
+        let app = Router::new().fallback(move |request: Request| {
+            let kept = kept.clone();
+            async move {
+                let (parts, body) = request.into_parts();
+                let body = to_bytes(body, usize::MAX).await.unwrap();
+                let header = |name: &str| {
+                    parts
+                        .headers
+                        .get(name)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string)
+                };
+                let verified = header("authorization")
+                    .as_deref()
+                    .and_then(parse_authorization)
+                    .is_some_and(|auth| {
+                        auth.key_id == SESSION_KEY
+                            && verify_signature(
+                                &parts.method,
+                                &parts.uri,
+                                &parts.headers,
+                                &body,
+                                &auth,
+                                SESSION_SECRET,
+                                SystemTime::now(),
+                            )
+                            .is_ok()
+                    });
+                let headers = parts
+                    .headers
+                    .iter()
+                    .map(|(n, v)| format!("{n}: {}", v.to_str().unwrap_or_default()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                kept.lock().unwrap().push(Seen {
+                    host: header("host").unwrap_or_default(),
+                    verified,
+                    security_token: header("x-amz-security-token"),
+                    headers,
+                });
+                (status, answer).into_response()
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        (port, seen)
+    }
+
+    /// The endpoint with every agent holding [`capabilities`], its session
+    /// fixed, its AWS at `upstream`, its log kept in `entries`
+    fn proxy(tokens: ProxyTokens, upstream: u16, entries: Entries) -> Router {
+        let session: SessionFn = Arc::new(|_, _, _| {
+            Box::pin(async {
+                Ok(AgentSession {
+                    credentials: StsCredentials {
+                        access_key: SESSION_KEY.into(),
+                        secret_key: SESSION_SECRET.into(),
+                        session_token: SESSION_TOKEN.into(),
+                        expires_at: SystemTime::now() + Duration::from_secs(3600),
+                    },
+                    region: "us-east-1".into(),
+                })
+            })
+        });
+        proxy_with(tokens, upstream, entries, session)
+    }
+
+    /// [`proxy`] with its own session
+    fn proxy_with(
+        tokens: ProxyTokens,
+        upstream: u16,
+        entries: Entries,
+        session: SessionFn,
+    ) -> Router {
+        let endpoint: EndpointFn =
+            Arc::new(move |_: &AwsService, _: &str| format!("http://127.0.0.1:{upstream}"));
+        let log: LogFn = Arc::new(move |entry: EgressLogEntry| -> BoxFuture<'static, ()> {
+            entries.lock().unwrap().push(entry);
+            Box::pin(async {})
+        });
+        router_with(ProxyState {
+            context: context(tokens, capabilities()),
+            session,
+            endpoint,
+            log,
+            client: upstream_client(),
+        })
+    }
+
+    /// A request signed the way an SDK signs it, as `key_id` with `secret`
+    #[allow(clippy::too_many_arguments)]
+    fn signed_as(
+        key_id: &str,
+        secret: &str,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        scope: (&str, &str),
+        host: &str,
+    ) -> axum::http::Request<Body> {
+        let (service, region) = scope;
+        let keys = SignInKeys {
+            access_key: key_id.to_string(),
+            secret_key: secret.to_string(),
+            session_token: None,
+            expires_at: None,
+            region: region.to_string(),
+        };
+        let url = format!("http://{host}{path}");
+        let signature = sign_with(
+            &keys,
+            service,
+            region,
+            method,
+            &url,
+            headers,
+            body,
+            SystemTime::now(),
+            upstream_settings(service == "s3"),
+        )
+        .unwrap();
+        let mut request = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, host);
+        for (name, value) in headers.iter().copied() {
+            request = request.header(name, value);
+        }
+        for (name, value) in &signature {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        request.body(Body::from(body.to_vec())).unwrap()
+    }
+
+    /// An EC2 call the agent holding `token` signed
+    fn ec2(token: &str, form: &str) -> axum::http::Request<Body> {
+        signed_as(
+            &placeholder_access_key_id(token),
+            token,
+            "POST",
+            "/aws/sigv4/",
+            &[("content-type", FORM)],
+            form.as_bytes(),
+            ("ec2", "us-east-1"),
+            HOST,
+        )
+    }
+
+    async fn send(app: &Router, request: axum::http::Request<Body>) -> (StatusCode, String) {
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    fn setup() -> (ProxyTokens, String, Entries) {
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue("writer");
+        (tokens, token, Arc::default())
+    }
+
+    #[tokio::test]
+    async fn forged_signature_is_refused() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries.clone());
+        let describe = "Action=DescribeInstances&Version=2016-11-15";
+
+        // The right key ID, the wrong secret
+        let forged = signed_as(
+            &placeholder_access_key_id(&token),
+            "not-the-token",
+            "POST",
+            "/aws/sigv4/",
+            &[("content-type", FORM)],
+            describe.as_bytes(),
+            ("ec2", "us-east-1"),
+            HOST,
+        );
+        let (status, body) = send(&app, forged).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("SignatureDoesNotMatch"), "{body}");
+
+        // Signed for one body, sent with another
+        let (parts, _) = ec2(&token, describe).into_parts();
+        let tampered = axum::http::Request::from_parts(
+            parts,
+            Body::from("Action=DescribeInstances&Version=2016-11-15&DryRun=false"),
+        );
+        let (status, _) = send(&app, tampered).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // A key ID no agent holds, and no signature at all
+        let unknown = signed_as(
+            &placeholder_access_key_id("someone-else"),
+            "someone-else",
+            "POST",
+            "/aws/sigv4/",
+            &[("content-type", FORM)],
+            describe.as_bytes(),
+            ("ec2", "us-east-1"),
+            HOST,
+        );
+        let (status, body) = send(&app, unknown).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("InvalidClientTokenId"), "{body}");
+        let unsigned = axum::http::Request::post("/aws/sigv4/")
+            .header(header::CONTENT_TYPE, FORM)
+            .body(Body::from(describe))
+            .unwrap();
+        let (status, _) = send(&app, unsigned).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+        let entries = entries.lock().unwrap();
+        assert_eq!(entries.len(), 4);
+        assert!(entries.iter().all(|e| !e.allowed));
+        assert_eq!(entries[0].agent_id, "writer");
+    }
+
+    #[tokio::test]
+    async fn unknown_service_is_refused() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries.clone());
+        for service in ["sqs", "sts", "iam", "kms"] {
+            let request = signed_as(
+                &placeholder_access_key_id(&token),
+                &token,
+                "POST",
+                "/aws/sigv4/",
+                &[("content-type", FORM)],
+                b"Action=GetCallerIdentity&Version=2011-06-15",
+                (service, "us-east-1"),
+                HOST,
+            );
+            let (status, body) = send(&app, request).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{service}");
+            assert!(body.contains("AccessDenied"), "{service}: {body}");
+        }
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+        assert!(entries.lock().unwrap().iter().all(|e| !e.allowed));
+    }
+
+    #[tokio::test]
+    async fn forged_region_is_refused() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries.clone());
+        // Not one of the agent's regions; not a region at all (it would
+        // become part of the upstream host)
+        for region in ["eu-west-1", "us-east-1.evil.example", "169"] {
+            let request = signed_as(
+                &placeholder_access_key_id(&token),
+                &token,
+                "POST",
+                "/aws/sigv4/",
+                &[("content-type", FORM)],
+                b"Action=DescribeInstances&Version=2016-11-15",
+                ("ec2", region),
+                HOST,
+            );
+            let (status, _) = send(&app, request).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{region}");
+        }
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+        assert_eq!(entries.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn host_header_never_picks_upstream() {
+        // In production the upstream comes from the table alone
+        let ec2 = find_service("ec2").unwrap();
+        assert_eq!(
+            aws_endpoint(ec2, "us-east-1"),
+            "https://ec2.us-east-1.amazonaws.com"
+        );
+        assert_eq!(
+            aws_endpoint(find_service("monitoring").unwrap(), "cn-north-1"),
+            "https://monitoring.cn-north-1.amazonaws.com.cn"
+        );
+
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries);
+        // Signed for (and naming) the metadata address
+        let request = signed_as(
+            &placeholder_access_key_id(&token),
+            &token,
+            "POST",
+            "/aws/sigv4/",
+            &[("content-type", FORM)],
+            b"Action=DescribeInstances&Version=2016-11-15",
+            ("ec2", "us-east-1"),
+            "169.254.169.254",
+        );
+        let (status, _) = send(&app, request).await;
+        assert_eq!(status, StatusCode::OK);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].host, format!("127.0.0.1:{port}"));
+        assert!(!seen[0].headers.contains("169.254.169.254"));
+    }
+
+    #[tokio::test]
+    async fn resigned_request_verifies_at_fake_upstream() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries);
+        let (status, body) = send(
+            &app,
+            ec2(&token, "Action=DescribeInstances&Version=2016-11-15"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, "<DescribeInstancesResponse/>");
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].verified, "signed with the session's keys");
+        assert_eq!(seen[0].security_token.as_deref(), Some(SESSION_TOKEN));
+        let placeholder = placeholder_access_key_id(&token);
+        assert!(
+            !seen[0].headers.contains(&placeholder),
+            "placeholder key gone"
+        );
+        assert!(!seen[0].headers.contains(&token), "proxy token gone");
+    }
+
+    #[tokio::test]
+    async fn every_call_logged_without_query_or_secrets() {
+        let (port, _seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries.clone());
+        let placeholder = placeholder_access_key_id(&token);
+        // Allowed, with the action and a filter in the query
+        let get = signed_as(
+            &placeholder,
+            &token,
+            "GET",
+            "/aws/sigv4/?Action=DescribeInstances&Version=2016-11-15&Filter.1.Name=tag%3Asecretname",
+            &[],
+            b"",
+            ("ec2", "us-east-1"),
+            HOST,
+        );
+        assert_eq!(send(&app, get).await.0, StatusCode::OK);
+        // Allowed, in a form body
+        let post = ec2(
+            &token,
+            "Action=DescribeVolumes&Version=2016-11-15&Filter.1.Value=bodysecret",
+        );
+        assert_eq!(send(&app, post).await.0, StatusCode::OK);
+        // Refused: not granted
+        let denied = ec2(
+            &token,
+            "Action=RunInstances&Version=2016-11-15&UserData=userdatasecret",
+        );
+        assert_eq!(send(&app, denied).await.0, StatusCode::FORBIDDEN);
+
+        let entries = entries.lock().unwrap();
+        assert_eq!(entries.len(), 3, "every call");
+        assert_eq!(entries[0].target, "ec2:DescribeInstances us-east-1");
+        assert!(entries[0].allowed && entries[1].allowed && !entries[2].allowed);
+        assert!(entries.iter().all(|e| e.kind == EgressKind::Aws));
+        let logged = serde_json::to_string(&*entries).unwrap();
+        for secret in [
+            "secretname",
+            "bodysecret",
+            "userdatasecret",
+            "Version=",
+            "?",
+            token.as_str(),
+            placeholder.as_str(),
+            SESSION_KEY,
+            SESSION_SECRET,
+            SESSION_TOKEN,
+        ] {
+            assert!(!logged.contains(secret), "{secret} in {logged}");
+        }
+    }
+
+    #[tokio::test]
+    async fn change_action_is_refused_in_2_4a() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries.clone());
+        // Granted, but it changes things
+        let (status, body) = send(
+            &app,
+            ec2(
+                &token,
+                "Action=TerminateInstances&Version=2016-11-15&InstanceId.1=i-1",
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("<Response><Errors>"), "EC2-shaped: {body}");
+        assert!(body.contains("need approval"), "{body}");
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+        let entries = entries.lock().unwrap();
+        assert_eq!(entries[0].target, "ec2:TerminateInstances us-east-1");
+        assert!(!entries[0].allowed);
+    }
+
+    #[tokio::test]
+    async fn ungranted_read_is_403_and_logged() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries.clone());
+        let request = signed_as(
+            &placeholder_access_key_id(&token),
+            &token,
+            "POST",
+            "/aws/sigv4/",
+            &[
+                ("content-type", "application/x-amz-json-1.1"),
+                ("x-amz-target", "Logs_20140328.DescribeLogStreams"),
+            ],
+            b"{\"logGroupName\":\"app\"}",
+            ("logs", "us-east-1"),
+            HOST,
+        );
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            response.headers()["x-amzn-errortype"],
+            "AccessDeniedException"
+        );
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+        let entries = entries.lock().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].target, "logs:DescribeLogStreams us-east-1");
+        assert_eq!(entries[0].status, Some(403));
+        assert!(!entries[0].allowed);
+    }
+
+    #[tokio::test]
+    async fn upstream_expired_token_says_log_in_again() {
+        let (port, seen) = fake_aws(StatusCode::BAD_REQUEST, EXPIRED_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries);
+        let (status, body) = send(
+            &app,
+            ec2(&token, "Action=DescribeInstances&Version=2016-11-15"),
+        )
+        .await;
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("<Code>ExpiredToken</Code>"), "{body}");
+        assert!(body.contains("Log in again"), "{body}");
+        assert!(!body.contains("security token included"), "not AWS's words");
+    }
+
+    #[tokio::test]
+    async fn repeated_steering_headers_are_refused() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries.clone());
+
+        let mut twice = ec2(&token, "Action=TerminateInstances&Version=2016-11-15");
+        twice
+            .headers_mut()
+            .append(header::CONTENT_TYPE, "text/plain".parse().unwrap());
+        assert_eq!(send(&app, twice).await.0, StatusCode::BAD_REQUEST);
+
+        let mut target = signed_as(
+            &placeholder_access_key_id(&token),
+            &token,
+            "POST",
+            "/aws/sigv4/",
+            &[
+                ("content-type", "application/x-amz-json-1.1"),
+                ("x-amz-target", "Logs_20140328.DescribeLogGroups"),
+            ],
+            b"{}",
+            ("logs", "us-east-1"),
+            HOST,
+        );
+        target.headers_mut().append(
+            "x-amz-target",
+            "Logs_20140328.DeleteLogGroup".parse().unwrap(),
+        );
+        assert_eq!(send(&app, target).await.0, StatusCode::BAD_REQUEST);
+
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+        assert!(entries.lock().unwrap().iter().all(|e| !e.allowed));
+    }
+
+    #[tokio::test]
+    async fn body_action_must_match_query_action() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries);
+        let request = signed_as(
+            &placeholder_access_key_id(&token),
+            &token,
+            "POST",
+            "/aws/sigv4/?Action=DescribeInstances&Version=2016-11-15",
+            &[("content-type", FORM)],
+            b"Action=TerminateInstances&InstanceId.1=i-1",
+            ("ec2", "us-east-1"),
+            HOST,
+        );
+        let (status, body) = send(&app, request).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("more than one AWS action"), "{body}");
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+    }
+
+    #[tokio::test]
+    async fn unsigned_content_type_is_refused() {
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let app = proxy(tokens, port, entries);
+        // Signed without a content type, which is added afterwards
+        let mut request = signed_as(
+            &placeholder_access_key_id(&token),
+            &token,
+            "POST",
+            "/aws/sigv4/?Action=DescribeInstances&Version=2016-11-15",
+            &[],
+            b"Action=TerminateInstances",
+            ("ec2", "us-east-1"),
+            HOST,
+        );
+        request
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, "text/plain".parse().unwrap());
+        assert_eq!(send(&app, request).await.0, StatusCode::BAD_REQUEST);
+        assert!(seen.lock().unwrap().is_empty(), "nothing reached AWS");
+    }
+
+    #[tokio::test]
+    async fn aws_text_and_arns_never_reach_the_agent() {
+        // The session can't be made: STS's words stay on the host
+        let (port, seen) = fake_aws(StatusCode::OK, OK_BODY).await;
+        let (tokens, token, entries) = setup();
+        let failing: SessionFn = Arc::new(|_, _, _| {
+            Box::pin(async {
+                Err("User: arn:aws:sts::123456789012:assumed-role/sso/me is not authorized to perform: sts:AssumeRole on resource: arn:aws:iam::123456789012:role/nandi-agents".to_string())
+            })
+        });
+        let app = proxy_with(tokens, port, entries.clone(), failing);
+        let (status, body) = send(
+            &app,
+            ec2(&token, "Action=DescribeInstances&Version=2016-11-15"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(seen.lock().unwrap().is_empty());
+
+        // AWS refuses the call: only its code comes back
+        let (port, _seen) = fake_aws(StatusCode::FORBIDDEN, DENIED_BODY).await;
+        let (tokens, token, denied_entries) = setup();
+        let app = proxy(tokens, port, denied_entries.clone());
+        let (denied_status, denied) = send(
+            &app,
+            ec2(&token, "Action=DescribeInstances&Version=2016-11-15"),
+        )
+        .await;
+        assert_eq!(denied_status, StatusCode::FORBIDDEN);
+        assert!(
+            denied.contains("<Code>UnauthorizedOperation</Code>"),
+            "{denied}"
+        );
+
+        let logged = serde_json::to_string(&*entries.lock().unwrap()).unwrap()
+            + &serde_json::to_string(&*denied_entries.lock().unwrap()).unwrap();
+        for text in [&body, &denied, &logged] {
+            assert!(!text.contains("arn:"), "{text}");
+            assert!(!text.contains("123456789012"), "{text}");
+            assert!(!text.contains("not authorized"), "{text}");
+        }
+    }
+
+    #[test]
+    fn s3_resources_are_cleaned_for_the_log() {
+        assert_eq!(
+            log_text("arn:aws:s3:::b/a\nb\rc", 256),
+            "arn:aws:s3:::b/abc"
+        );
+        assert_eq!(log_text(&"k".repeat(1000), 256).len(), 256);
+    }
+
+    #[test]
+    fn actions_named_twice_must_agree() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, FORM.parse().unwrap());
+        let body = b"Action=DescribeInstances";
+        assert_eq!(
+            rpc_action(Protocol::Ec2, "/", None, &headers, body).unwrap(),
+            "DescribeInstances"
+        );
+        assert!(rpc_action(
+            Protocol::Ec2,
+            "/",
+            Some("Action=TerminateInstances"),
+            &headers,
+            body
+        )
+        .is_err());
+        headers.insert("x-amz-target", "X.TerminateInstances".parse().unwrap());
+        assert!(rpc_action(Protocol::Ec2, "/", None, &headers, body).is_err());
+        assert!(rpc_action(Protocol::Ec2, "/", None, &HeaderMap::new(), b"").is_err());
+        assert!(rpc_action(
+            "/other",
+            Some("Action=DescribeInstances"),
+            &HeaderMap::new(),
+            b""
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn s3_paths_mean_one_object() {
+        let none = HeaderMap::new();
+        let get = s3_call(&Method::GET, "/reports/2026/q3.csv", None, &none).unwrap();
+        assert_eq!(get.action, "GetObject");
+        assert_eq!(get.resource, "arn:aws:s3:::reports/2026/q3.csv");
+        let list = s3_call(
+            &Method::GET,
+            "/reports",
+            Some("list-type=2&prefix=a"),
+            &none,
+        )
+        .unwrap();
+        assert_eq!(list.action, "ListObjectsV2");
+        assert!(s3_call(&Method::GET, "/reports/a", Some("acl"), &none).is_err());
+        assert!(s3_call(&Method::GET, "/", None, &none).is_err());
+        for path in [
+            "/reports/public/../secret",
+            "/reports/public/%2e%2e/secret",
+            "/a\\b",
+        ] {
+            assert!(!safe_path(path), "{path}");
+        }
+        assert!(safe_path("/reports/q3%20final.csv"));
+    }
+
+    #[test]
+    fn parses_only_sigv4_headers() {
+        let auth = parse_authorization(
+            "AWS4-HMAC-SHA256 Credential=nandi-0123456789abcdef/20261226/us-east-1/ec2/aws4_request, SignedHeaders=content-type;host;x-amz-date, Signature=0000000000000000000000000000000000000000000000000000000000000000",
+        )
+        .unwrap();
+        assert_eq!(auth.service, "ec2");
+        assert_eq!(auth.region, "us-east-1");
+        assert_eq!(auth.signed_headers, ["content-type", "host", "x-amz-date"]);
+        assert!(parse_authorization("Bearer token").is_none());
+        assert!(parse_authorization(
+            "AWS4-HMAC-SHA256 Credential=k/20261226/us-east-1/ec2/other, SignedHeaders=host, Signature=00"
+        )
+        .is_none());
+    }
+}

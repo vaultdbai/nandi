@@ -28,6 +28,7 @@ mod address;
 mod aws_credentials;
 pub mod aws_helper;
 mod aws_proxy;
+mod aws_sigv4_proxy;
 pub mod capabilities;
 pub mod credentials;
 pub mod door;
@@ -383,6 +384,7 @@ fn routes() -> Vec<EgressRoute> {
         (EgressKind::Llm, "POST", "/bedrock/model/{model}/{action}"),
         (EgressKind::Aws, "POST", "/aws/{service}/{action}"),
         (EgressKind::Aws, "GET", "/aws/credentials"),
+        (EgressKind::Aws, "ANY", "/aws/sigv4/{*rest}"),
         (EgressKind::Fetch, "POST", "/fetch"),
         (EgressKind::Tunnel, "CONNECT", "host:443"),
     ]
@@ -674,6 +676,10 @@ pub fn start_server(state: &AppState) {
         )))
         .merge(aws_proxy::router(context.clone(), state.egress().clone()))
         .merge(aws_credentials::router(
+            context.clone(),
+            state.egress().clone(),
+        ))
+        .merge(aws_sigv4_proxy::router(
             context.clone(),
             state.egress().clone(),
         ))

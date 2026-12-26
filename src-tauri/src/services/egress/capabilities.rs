@@ -243,14 +243,16 @@ impl Capabilities {
     }
 
     /// Whether the agent may call `service:action` on `resource` (an ARN).
+    /// Actions are case-insensitive globs, like IAM's (`Describe*`).
     pub fn allows_aws(&self, service: &str, action: &str, resource: &str) -> bool {
+        let action = action.to_ascii_lowercase();
         self.aws.as_ref().is_some_and(|aws| {
             aws.services.iter().any(|grant| {
                 grant.service.eq_ignore_ascii_case(service)
                     && grant
                         .actions
                         .iter()
-                        .any(|a| a == "*" || a.eq_ignore_ascii_case(action))
+                        .any(|a| glob_match(&a.to_ascii_lowercase(), &action))
                     && (grant.resources.is_empty()
                         || grant.resources.iter().any(|r| glob_match(r, resource)))
             })
