@@ -2529,7 +2529,7 @@
   "agentPage.ports.errors.duplicate": "Escribe cada puerto una sola vez.",
   "agentPage.ports.errors.tooMany": "Como máximo 5 puertos.",
   "agentPage.env.label": "Variables de entorno",
-  "agentPage.env.hint": "Opcional. Ajustes simples que recibe el contenedor de este agente, por ejemplo DEVELOPMENT = true. Cualquiera que tenga el agente puede leerlos y Docker los muestra. Las claves y contraseñas van en la Caja de claves, no aquí. Las sesiones de agentes de programación (Claude Code, Codex, Gemini CLI) aún no las reciben.",
+  "agentPage.env.hint": "Opcional. Ajustes simples que recibe el contenedor de este agente, por ejemplo DEVELOPMENT = true. Cualquiera que tenga el agente puede leerlos y Docker los muestra. Las claves y contraseñas van en la Caja de claves, no aquí.",
   "agentPage.env.name": "Nombre",
   "agentPage.env.value": "Valor",
   "agentPage.env.add": "Añadir una variable",

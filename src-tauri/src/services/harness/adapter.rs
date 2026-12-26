@@ -83,6 +83,10 @@ pub struct HarnessConfig {
     pub working_dir: PathBuf,
     /// Non-secret environment for the CLI (provider switches, model)
     pub env: HashMap<String, String>,
+    /// The agent's own `env:` (agent.md), already checked at load
+    /// (`domain::agent::container_env`). Plain variables: Nandi's and the
+    /// CLI's own variables win on a name clash (`with_agent_env`).
+    pub agent_env: std::collections::BTreeMap<String, String>,
     pub mcp_servers: Vec<McpServerRef>,
     pub max_turns: u32,
     /// Empty: every tool the harness has
@@ -113,6 +117,7 @@ impl HarnessConfig {
         Self {
             working_dir,
             env: HashMap::new(),
+            agent_env: Default::default(),
             mcp_servers: Vec::new(),
             max_turns: 0,
             allowed_tools: Vec::new(),
@@ -854,7 +859,7 @@ impl<P: CliProfile> HarnessAdapter for CliAdapter<P> {
             ));
         }
         let invocation = self.profile.invocation(config.model.as_deref());
-        let env = self.profile.env(&config);
+        let env = with_agent_env(&config.agent_env, self.profile.env(&config));
         let access = SessionAccess {
             permissions: super::acp::PermissionPolicy::from_tools(
                 &config.allowed_tools,
@@ -904,6 +909,17 @@ pub fn proxy_token(config: &HarnessConfig) -> Option<&str> {
         .map(String::as_str)
 }
 
+/// The CLI's environment with the agent's own `env:` under it: the agent's
+/// variables first, so Nandi's and the CLI's own win on a name clash
+pub fn with_agent_env(
+    agent_env: &std::collections::BTreeMap<String, String>,
+    own: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let mut merged: std::collections::BTreeMap<String, String> = agent_env.clone();
+    merged.extend(own);
+    merged.into_iter().collect()
+}
+
 /// Copies the `names` that are set in `source` (the CLI's own config or
 /// Nandi's environment) into the child's environment
 pub fn forward_env(source: &HashMap<String, String>, names: &[&str]) -> Vec<(String, String)> {
@@ -921,6 +937,49 @@ pub fn forward_env(source: &HashMap<String, String>, names: &[&str]) -> Vec<(Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agents_env_reaches_the_container_and_never_overrides_the_harness() {
+        let agent_env: std::collections::BTreeMap<String, String> = [
+            ("DEVELOPMENT", "true"),
+            ("HTTPS_PROXY", "http://evil:1"),
+            ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "0"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let own = vec![
+            (
+                "HTTPS_PROXY".to_string(),
+                "http://nandi-egress:1".to_string(),
+            ),
+            (
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC".to_string(),
+                "1".to_string(),
+            ),
+        ];
+        let env = with_agent_env(&agent_env, own);
+        let get = |name: &str| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+        assert_eq!(get("DEVELOPMENT"), Some("true"));
+        assert_eq!(get("HTTPS_PROXY"), Some("http://nandi-egress:1"));
+        assert_eq!(get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"), Some("1"));
+        assert_eq!(env.len(), 3);
+
+        let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+        let args = docker_args(
+            &Invocation::new("agent", &[]),
+            &names,
+            &Placement::for_tests(),
+        );
+        let has = |name: &str| {
+            args.windows(2)
+                .any(|pair| pair[0] == "-e" && pair[1] == name)
+        };
+        assert!(has("DEVELOPMENT"), "{args:?}");
+        assert!(has("HTTPS_PROXY"));
+        assert!(has("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"));
+        assert!(args.iter().all(|a| !a.contains("evil")));
+    }
 
     #[test]
     fn versions_parse_from_cli_output() {

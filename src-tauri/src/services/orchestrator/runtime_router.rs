@@ -364,6 +364,9 @@ pub fn plan(agent: &Agent, inputs: RouterInputs) -> RuntimeDecision {
         config: HarnessConfig {
             working_dir: inputs.workdir,
             env,
+            // Checked when the agent loaded; the adapter puts it under the
+            // CLI's and Nandi's own variables
+            agent_env: agent.container().env().clone(),
             mcp_servers: Vec::new(),
             max_turns: max_turns(agent),
             allowed_tools: allowed_tool_kinds(grant.allowed.as_deref()),
@@ -1211,6 +1214,52 @@ cpu: 2.5
             "no ~/.aws in the container"
         );
         assert!(!env.contains_key("UNRELATED_SECRET"));
+    }
+
+    #[test]
+    fn the_agents_env_reaches_the_harness_container_under_the_harness_own() {
+        use crate::services::harness::adapter::{
+            docker_args, with_agent_env, CliProfile, Invocation,
+        };
+        let mut inputs = inputs();
+        inputs.proxy_token = "tok".to_string();
+        let plan = harness_plan(plan(
+            &agent("runtime: claude-code\nenv:\n  DEVELOPMENT: \"true\"\n  LOG_LEVEL: debug\n"),
+            inputs,
+        ));
+        assert_eq!(plan.config.agent_env["DEVELOPMENT"], "true");
+        let home = tempfile::tempdir().unwrap();
+        let adapter =
+            crate::services::harness::claude_code::ClaudeCodeAdapter::with_env(DetectEnv {
+                home: home.path().to_path_buf(),
+                path: Some(home.path().as_os_str().to_owned()),
+                vars: HashMap::new(),
+            });
+        let own = adapter.profile().env(&plan.config);
+        let env = with_agent_env(&plan.config.agent_env, own.clone());
+        // The harness's own variables are unchanged
+        for (name, value) in &own {
+            assert!(env.contains(&(name.clone(), value.clone())), "{name}");
+        }
+        assert!(env.contains(&("DEVELOPMENT".to_string(), "true".to_string())));
+        assert!(env.contains(&("LOG_LEVEL".to_string(), "debug".to_string())));
+        let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+        let args = docker_args(
+            &Invocation::new("claude-agent-acp", &[]),
+            &names,
+            &plan.config.placement,
+        );
+        assert!(
+            args.windows(2)
+                .any(|p| p[0] == "-e" && p[1] == "DEVELOPMENT"),
+            "{args:?}"
+        );
+        // A reserved name can't be set in the first place
+        let reserved = Agent::from_agent_md(
+            AgentId::parse("writer").unwrap(),
+            "---\nname: Writer\nruntime: claude-code\nenv:\n  HTTPS_PROXY: http://evil\n---\n\nx\n",
+        );
+        assert!(reserved.is_err());
     }
 
     #[test]

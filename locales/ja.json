@@ -2529,7 +2529,7 @@
   "agentPage.ports.errors.duplicate": "同じポートは一度だけ書いてください。",
   "agentPage.ports.errors.tooMany": "ポートは 5 つまでです。",
   "agentPage.env.label": "環境変数",
-  "agentPage.env.hint": "任意。このエージェントのコンテナに渡す通常の設定です(例: DEVELOPMENT = true)。エージェントを持つ人なら読めますし、Docker にも表示されます。キーやパスワードはここではなく、キーの保管庫に入れてください。コーディングエージェントのセッション(Claude Code、Codex、Gemini CLI)にはまだ渡されません。",
+  "agentPage.env.hint": "任意。このエージェントのコンテナに渡す通常の設定です(例: DEVELOPMENT = true)。エージェントを持つ人なら読めますし、Docker にも表示されます。キーやパスワードはここではなく、キーの保管庫に入れてください。",
   "agentPage.env.name": "名前",
   "agentPage.env.value": "値",
   "agentPage.env.add": "変数を追加",

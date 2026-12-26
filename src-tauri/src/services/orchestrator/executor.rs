@@ -121,7 +121,11 @@ async fn harness_run(deps: &RunDeps, agent_id: &str, run_id: &str) -> Result<boo
                 .await?;
             Ok(true)
         }
-        RuntimeDecision::Harness(plan) => {
+        RuntimeDecision::Harness(mut plan) => {
+            if let Ok(skill) = deps.store.skill(agent_id) {
+                let source = llm_step::run_source(deps, run_id).await;
+                llm_step::add_harness_situation(&mut plan, &skill, &ctx, source);
+            }
             let service = app.harnesses();
             match service.get_adapter(&plan.harness_id).await {
                 Ok(adapter) => {
