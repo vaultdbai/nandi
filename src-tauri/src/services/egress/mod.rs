@@ -976,6 +976,9 @@ pub(crate) mod tests {
     /// relay needs it), and containers' relay pointed at it (the sandbox
     /// suite). `keys` and `registries` are what the proxy's Lock box and
     /// Settings say (the suite's registry tests change `registries` per test).
+    /// As in `start_server`, a build's temporary token gets the registries
+    /// only (`build_registries::capabilities`), and `build_registries::start`
+    /// reads `registries`.
     pub async fn serve_on_with_aws(
         listener: tokio::net::TcpListener,
         tokens: ProxyTokens,
@@ -985,10 +988,15 @@ pub(crate) mod tests {
         keys: Arc<dyn KeyRelease>,
         registries: RegistriesFn,
     ) -> std::io::Result<()> {
+        let of_identity: CapabilitiesFn = Arc::new(move |identity| {
+            Ok(build_registries::capabilities(identity).unwrap_or_else(|| capabilities.clone()))
+        });
         let context = ProxyContext {
+            capabilities: of_identity,
             registries,
-            ..context_with_keys(tokens, capabilities, keys)
+            ..context_with_keys(tokens, Capabilities::default(), keys)
         };
+        let _ = REGISTRIES.set(context.registries.clone());
         let router = http_proxy::router(context.clone())
             .merge(aws_credentials::router(context.clone(), egress.clone()))
             .merge(aws_sigv4_proxy::router_to(

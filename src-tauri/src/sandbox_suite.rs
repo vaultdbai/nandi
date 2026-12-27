@@ -148,7 +148,9 @@ fn proxy_capabilities(allowed: &str) -> Capabilities {
             services: aws_grants(),
             ..AwsCapabilities::default()
         }),
-        ..allow_hosts(&[allowed])
+        // The registries' virtual hosts: an agent uses a company registry
+        // only when its network.allow names it (`registry_proxy::opted_in`)
+        ..allow_hosts(&[allowed, PIP_HOST, NPM_HOST])
     }
 }
 
