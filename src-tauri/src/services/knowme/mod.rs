@@ -244,14 +244,7 @@ pub async fn confirm(
     }
     // Checked now, so a mistake shows on the card, not in the chat
     let checked = proposal.checked(&my_groups(state), &served(state))?;
-    let has_personal = checked
-        .responsibilities
-        .iter()
-        .any(|r| r.kind == proposal::ResponsibilityKind::Personal)
-        || checked.notes.iter().any(|n| n.private);
-    if has_personal {
-        crate::services::managed_policy::require_personal_notes_allowed()?;
-    }
+    require_personal_allowed(&checked)?;
     let args = serde_json::to_value(&checked).map_err(|e| e.to_string())?;
     let row = approval.clone();
     state
@@ -262,6 +255,20 @@ pub async fn confirm(
         .await
 }
 
+/// Refuses a proposal with personal items (a personal responsibility or a
+/// private note) when the organization turned personal notes off
+fn require_personal_allowed(proposal: &KnowMeProposal) -> Result<(), String> {
+    let personal = proposal
+        .responsibilities
+        .iter()
+        .any(|r| r.kind == proposal::ResponsibilityKind::Personal)
+        || proposal.notes.iter().any(|n| n.private);
+    if personal {
+        crate::services::managed_policy::require_personal_notes_allowed()?;
+    }
+    Ok(())
+}
+
 /// A confirmed proposal: NANDI.md and My notes written through their own
 /// paths, the decision recorded, the to-do closed. Returns what changed.
 pub async fn apply(state: &AppState, args: &Value) -> Result<String, String> {
@@ -269,6 +276,8 @@ pub async fn apply(state: &AppState, args: &Value) -> Result<String, String> {
         .map_err(|e| format!("The proposal doesn't read: {e}"))?;
     let groups = my_groups(state);
     let proposal = proposal.checked(&groups, &served(state))?;
+    // Checked again here: an approval from the Inbox or a phone skips `confirm`
+    require_personal_allowed(&proposal)?;
 
     if proposal.touches_manifest() {
         let gateway = state.gateway().ok_or("The gateway is unavailable")?;

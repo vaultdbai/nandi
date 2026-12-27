@@ -775,6 +775,11 @@ impl OwnDevices {
         if row.is_locked() {
             return locked();
         }
+        // A phone paired before the organization turned phones off does
+        // nothing more: no Inbox, no approvals, no asks
+        if let Err(why) = crate::services::managed_policy::require_phone_pairing_allowed() {
+            return Answer::refused(codes::DESKTOP_ONLY, why);
+        }
         match command {
             Command::Inbox => self.inbox_answer().await,
             Command::Approve { item_id, pin } => {

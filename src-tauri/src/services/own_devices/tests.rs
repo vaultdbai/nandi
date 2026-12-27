@@ -670,6 +670,50 @@ async fn risky_approvals_are_refused_from_a_device_but_may_be_declined() {
 }
 
 #[tokio::test]
+async fn a_phone_paired_before_the_policy_does_nothing_more() {
+    let home = Home::start().await;
+    home.inbox.waiting("a1", "write_file");
+    let mut phone = home.paired_phone().await;
+    let (mut socket, _) = phone.register(&home.relay).await;
+    let _managed = crate::services::managed_policy::managed_defaults_for_test();
+    let envelope = phone.seal(json!({"id": "c1", "op": "inbox"}));
+    socket
+        .send(Message::text(
+            serde_json::to_string(&RelayMessage::OwnEnvelope { envelope }).unwrap(),
+        ))
+        .await
+        .unwrap();
+    let reply = loop {
+        if let RelayMessage::OwnDelivery { envelope, .. } = next_message(&mut socket).await {
+            break phone.open(&envelope);
+        }
+    };
+    let Answer::Refused { code, message, .. } = reply.answer else {
+        panic!("{:?}", reply.answer)
+    };
+    assert_eq!(code, codes::DESKTOP_ONLY);
+    assert!(message.contains("organization"), "{message}");
+}
+
+#[tokio::test]
+async fn no_auto_mode_neither_grants_nor_uses_a_phones_trust() {
+    let home = Home::start().await;
+    let phone = home.paired_phone().await;
+    let _managed = crate::services::managed_policy::managed_defaults_for_test();
+    let refused = home
+        .devices
+        .set_trust(&phone.device_id, "todo_done", true)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("Always allow is turned off"), "{refused}");
+    // Taking trust away still works
+    home.devices
+        .set_trust(&phone.device_id, "todo_done", false)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_phone_is_trusted_only_with_what_is_on_the_list() {
     let home = Home::start().await;
     let phone = home.paired_phone().await;
@@ -1486,6 +1530,30 @@ async fn a_phone_trusted_with_an_action_does_it_without_a_yes() {
         a_call_asked_at(controls::AskLevel::Confirm, "todo_done", &["todo_done"]).await;
     assert!(!waited, "trusted on this phone: no yes");
     assert!(!said.contains("This phone may"), "not refused: {said}");
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn under_no_auto_mode_a_trusted_phone_still_waits_for_a_yes() {
+    // Phones allowed, "no auto mode" on (the default)
+    let doc = crate::services::domain::managed_policy::ManagedPolicyDoc::parse(
+        "version: 1
+expires_at: '2999-01-01T00:00:00Z'
+approvals:
+  phone_pairing: allow
+",
+        chrono::Utc::now(),
+    )
+    .unwrap();
+    let _managed = crate::services::managed_policy::set_for_test(
+        crate::services::managed_policy::LoadedPolicy::Active {
+            doc: Box::new(doc),
+            path: "managed-policy.yaml".into(),
+        },
+    );
+    let (state, waited, _, _) =
+        a_call_asked_at(controls::AskLevel::Confirm, "todo_done", &["todo_done"]).await;
+    assert!(waited, "the trust isn't used under no auto mode");
     state.shutdown();
 }
 

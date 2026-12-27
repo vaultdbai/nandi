@@ -342,3 +342,20 @@ async fn only_a_member_of_the_group_gets_what_is_shared_with_it() {
     assert!(sharing::prompt_for_task(&state, "t-bob").await.is_none());
     assert!(sharing::prompt_for_task(&state, "nope").await.is_none());
 }
+
+#[test]
+fn personal_items_are_refused_when_the_organization_turned_them_off() {
+    let personal: KnowMeProposal = serde_json::from_value(serde_json::json!({
+        "responsibilities": [{"text": "Pick up the kids", "kind": "personal"}]
+    }))
+    .unwrap();
+    let work: KnowMeProposal = serde_json::from_value(serde_json::json!({
+        "responsibilities": [{"text": "Sprint planning", "kind": "work"}]
+    }))
+    .unwrap();
+    assert!(require_personal_allowed(&personal).is_ok());
+    let _managed = crate::services::managed_policy::managed_defaults_for_test();
+    let refused = require_personal_allowed(&personal).unwrap_err();
+    assert!(refused.contains("Personal notes"), "{refused}");
+    assert!(require_personal_allowed(&work).is_ok());
+}
