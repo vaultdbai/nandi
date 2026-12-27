@@ -31,22 +31,39 @@ pub fn record_launch(kind: &'static str) {
 
 fn record_launch_at(kind: &'static str, now: Instant, window: Duration) {
     let mut guard = LAUNCHES.lock().unwrap_or_else(|e| e.into_inner());
-    let current = guard.get_or_insert_with(|| Window {
-        since: now,
-        counts: BTreeMap::new(),
-    });
-    if now.duration_since(current.since) >= window {
-        if !current.counts.is_empty() {
-            log::info!(
-                "Host process launches in the last {} min: {}",
-                now.duration_since(current.since).as_secs() / 60,
-                summary(&current.counts)
-            );
-        }
-        current.since = now;
-        current.counts.clear();
+    let current = guard.get_or_insert_with(|| Window::new(now));
+    if let Some(closed) = current.record(kind, now, window) {
+        log::info!("Host process launches in the last {closed}");
     }
-    *current.counts.entry(kind).or_insert(0) += 1;
+}
+
+impl Window {
+    fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            counts: BTreeMap::new(),
+        }
+    }
+
+    /// Counts `kind`; when the window has run out, starts a new one first
+    /// and returns the closed one's summary (`N min: kind=n, ...`)
+    fn record(&mut self, kind: &'static str, now: Instant, window: Duration) -> Option<String> {
+        let mut closed = None;
+        let age = now.saturating_duration_since(self.since);
+        if age >= window {
+            if !self.counts.is_empty() {
+                closed = Some(format!(
+                    "{} min: {}",
+                    age.as_secs() / 60,
+                    summary(&self.counts)
+                ));
+            }
+            self.since = now;
+            self.counts.clear();
+        }
+        *self.counts.entry(kind).or_insert(0) += 1;
+        closed
+    }
 }
 
 fn summary(counts: &BTreeMap<&'static str, u32>) -> String {
@@ -55,17 +72,6 @@ fn summary(counts: &BTreeMap<&'static str, u32>) -> String {
         .map(|(kind, n)| format!("{kind}={n}"))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-/// The launches counted in the current window, by kind
-#[cfg(test)]
-fn counts() -> BTreeMap<&'static str, u32> {
-    LAUNCHES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|w| w.counts.clone())
-        .unwrap_or_default()
 }
 
 /// What one model call did, for its audit entry
@@ -149,14 +155,17 @@ mod tests {
     fn launches_are_counted_by_kind_and_the_window_rolls() {
         let start = Instant::now();
         let hour = Duration::from_secs(3600);
-        *LAUNCHES.lock().unwrap() = None;
-        record_launch_at("a", start, hour);
-        record_launch_at("a", start, hour);
-        record_launch_at("b", start, hour);
-        assert_eq!(counts().get("a"), Some(&2));
-        assert_eq!(counts().get("b"), Some(&1));
-        record_launch_at("b", start + hour, hour);
-        assert_eq!(counts().get("a"), None);
-        assert_eq!(counts().get("b"), Some(&1));
+        let mut window = Window::new(start);
+        assert_eq!(window.record("a", start, hour), None);
+        assert_eq!(window.record("a", start, hour), None);
+        assert_eq!(window.record("b", start, hour), None);
+        assert_eq!(window.counts.get("a"), Some(&2));
+        assert_eq!(window.counts.get("b"), Some(&1));
+        assert_eq!(
+            window.record("b", start + hour, hour).as_deref(),
+            Some("60 min: a=2, b=1")
+        );
+        assert_eq!(window.counts.get("a"), None);
+        assert_eq!(window.counts.get("b"), Some(&1));
     }
 }
