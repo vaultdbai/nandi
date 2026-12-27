@@ -589,6 +589,9 @@ impl OwnDevices {
         tool: &str,
         trusted: bool,
     ) -> Result<(), String> {
+        if trusted {
+            crate::services::managed_policy::require_standing_approvals_allowed()?;
+        }
         let (id, name) = (device_id.to_string(), tool.to_string());
         let done = self
             .db
@@ -617,6 +620,9 @@ impl OwnDevices {
         approval_id: &str,
         store: &crate::services::repo_store::RepoStore,
     ) -> Result<Option<TrustOffer>, String> {
+        if !crate::services::managed_policy::standing_approvals_allowed() {
+            return Ok(None);
+        }
         let id = approval_id.to_string();
         let Some(approval) = self
             .db

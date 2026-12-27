@@ -840,6 +840,40 @@ async fn allow_always_lets_the_agent_answer_the_topic_from_now_on() {
 }
 
 #[tokio::test]
+async fn no_auto_mode_refuses_allow_always_and_asks_learned_topics() {
+    let world = world(AUTO_FORMAT, Scripted::echo()).await;
+    let _managed = crate::services::managed_policy::managed_defaults_for_test();
+    // "Format" is a learned topic, yet it comes to the person
+    let asking = world.ask(vec![question("Which format?", "format")]);
+    wait_for_pending(&world.requester, 1).await;
+    let error = world
+        .requester
+        .service
+        .respond(ClarificationResponse {
+            task_id: world.task_id.clone(),
+            round: 1,
+            answers: HashMap::from([("r1-q1".into(), ALLOW_ALWAYS_ANSWER.into())]),
+        })
+        .await
+        .unwrap_err();
+    assert!(error.contains("Always allow is turned off"), "{error}");
+    world
+        .requester
+        .service
+        .respond(ClarificationResponse {
+            task_id: world.task_id.clone(),
+            round: 1,
+            answers: HashMap::from([("r1-q1".into(), "Bullets".into())]),
+        })
+        .await
+        .unwrap();
+    let (_, answers) = asking.await.unwrap().unwrap();
+    assert_eq!(answers[0].1, "Bullets");
+    let policy = read_policy(world.requester.state.store(), "writer").unwrap();
+    assert_eq!(policy.auto_topics, vec!["Format"]);
+}
+
+#[tokio::test]
 async fn unknown_tasks_are_cancelled() {
     let world = world(AUTO_FORMAT, Scripted::echo()).await;
     let service = world.provider.service.clone();

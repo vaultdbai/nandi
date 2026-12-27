@@ -203,6 +203,8 @@ impl CallChecks for LiveChecks<'_> {
     /// makes new notes or adds to old ones (`controls::TrustKind`)
     async fn phone(&self, call: &PlannedCall) -> Result<Option<PhoneVerdict>, String> {
         let run_id = self.ctx.run_id.clone();
+        // A phone's trust is a standing approval: off under "no auto mode"
+        let trust_ok = crate::services::managed_policy::standing_approvals_allowed();
         let level = self
             .deps
             .bus
@@ -215,7 +217,11 @@ impl CallChecks for LiveChecks<'_> {
                     return Ok(None);
                 };
                 let level = own_devices::store::ask_level_now(conn, device)?;
-                let trusted = own_devices::store::trusted_tools(conn, device)?;
+                let trusted = if trust_ok {
+                    own_devices::store::trusted_tools(conn, device)?
+                } else {
+                    Vec::new()
+                };
                 Ok(Some((level, trusted, device.to_string())))
             })
             .await?;

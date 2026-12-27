@@ -185,7 +185,10 @@ pub async fn grant_covers(
     run_id: &str,
     args: &Value,
 ) -> bool {
-    if agent_id == STUDIO_AGENT_ID || agent_id == GATEWAY_AGENT_ID {
+    if agent_id == STUDIO_AGENT_ID
+        || agent_id == GATEWAY_AGENT_ID
+        || !crate::services::managed_policy::standing_approvals_allowed()
+    {
         return false;
     }
     let Ok(agent) = store.agent(agent_id) else {
@@ -829,6 +832,13 @@ delegation_allowed_targets: [papers]
         }
         user_run(&state, "mine", SourceType::User).await;
         assert!(grant_covers(state.store(), state.db(), "writer", "mine", &hand("papers")).await);
+        {
+            // "No auto mode": the saved grant is not used, the call asks
+            let _managed = crate::services::managed_policy::managed_defaults_for_test();
+            assert!(
+                !grant_covers(state.store(), state.db(), "writer", "mine", &hand("papers")).await
+            );
+        }
         // A run that isn't there
         assert!(
             !grant_covers(

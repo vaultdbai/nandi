@@ -602,6 +602,24 @@ pub fn set_for_test(policy: LoadedPolicy) -> TestGuard {
     TestGuard
 }
 
+/// A managed policy with every default: "no auto mode", consumer surfaces
+/// off. For tests elsewhere that check a gate.
+#[cfg(test)]
+pub fn managed_defaults_for_test() -> TestGuard {
+    let doc = ManagedPolicyDoc::parse(
+        "version: 1
+org: Acme
+expires_at: '2999-01-01T00:00:00Z'
+",
+        Utc::now(),
+    )
+    .expect("the test policy parses");
+    set_for_test(LoadedPolicy::Active {
+        doc: Box::new(doc),
+        path: PathBuf::from(POLICY_FILE),
+    })
+}
+
 /// Status DTO for the frontend (`get_managed_policy_status`)
 pub fn status() -> ManagedPolicyStatus {
     current().status()
@@ -620,6 +638,28 @@ pub fn require_auto_approve_allowed() -> Result<(), String> {
         return Err("Auto-approve rules are disabled by your organization's policy".to_string());
     }
     Ok(())
+}
+
+/// Refuses using or adding a standing approval: an always-allowed hand-off,
+/// an answer topic an agent learned, a site saved by Always allow, a
+/// phone trusted with a tool. "No auto mode" (`approvals.auto_approve:
+/// deny`) turns them all off, so every such call asks again.
+pub fn require_standing_approvals_allowed() -> Result<(), String> {
+    let policy = current();
+    policy.ensure_ok()?;
+    if policy.settings().auto_approve == AllowDeny::Deny {
+        return Err(
+            "Always allow is turned off by your organization's policy: Nandi asks each time"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// Whether standing approvals may be used now
+/// ([`require_standing_approvals_allowed`])
+pub fn standing_approvals_allowed() -> bool {
+    require_standing_approvals_allowed().is_ok()
 }
 
 /// Refuses when `delegation_automations` is denied by managed policy

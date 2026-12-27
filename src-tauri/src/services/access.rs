@@ -518,7 +518,10 @@ fn answer_site(
     let hosts = site.grant_hosts();
     match choice {
         AccessChoice::AllowOnce => sites::allow_for_run(agent, run_id, &hosts),
-        AccessChoice::AllowSaved if site.can_save => save_sites(state, agent, &hosts)?,
+        AccessChoice::AllowSaved if site.can_save => {
+            crate::services::managed_policy::require_standing_approvals_allowed()?;
+            save_sites(state, agent, &hosts)?
+        }
         AccessChoice::AllowSaved => {
             return Err(format!(
                 "This agent came with a pack, so its sites can't be changed here: allow {} once, or don't allow it",
@@ -695,8 +698,9 @@ async fn site_decision(
     } else {
         Some(format!("The page on {} needs them to load", page.display))
     };
-    let can_save = agent_locator::locate(state.store().layout(), agent)
-        .is_none_or(|place| place.origin == Origin::Local);
+    let can_save = crate::services::managed_policy::standing_approvals_allowed()
+        && agent_locator::locate(state.store().layout(), agent)
+            .is_none_or(|place| place.origin == Origin::Local);
     Some(Decision::Ask(Box::new(AccessRequest {
         agent: agent.to_string(),
         family: AccessFamily::Site,

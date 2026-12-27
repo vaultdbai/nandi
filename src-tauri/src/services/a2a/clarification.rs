@@ -982,11 +982,16 @@ impl ClarificationService {
         }
 
         let mut routes = HashMap::new();
+        // Learned topics are standing approvals: off under "no auto mode"
+        let learned_ok = crate::services::managed_policy::standing_approvals_allowed();
         for question in &request.questions {
             let (route, reason) = match ctx.agent_id {
                 // The user asked: there's no agent to answer
                 None => (Route::Escalate, "no_agent"),
-                Some(_) => classify_with_reason(&policy, question),
+                Some(_) => match classify_with_reason(&policy, question) {
+                    (Route::Auto, _) if !learned_ok => (Route::Escalate, "managed_policy"),
+                    routed => routed,
+                },
             };
             routes.insert(question.id.clone(), route);
             self.log
@@ -1359,9 +1364,16 @@ impl ClarificationService {
                             "No agent can answer this on its own: type an answer".to_string()
                         )
                     }
-                    ALLOW_ONCE_ANSWER | ALLOW_ALWAYS_ANSWER => actions.push(Action::Auto {
+                    ALLOW_ALWAYS_ANSWER => {
+                        crate::services::managed_policy::require_standing_approvals_allowed()?;
+                        actions.push(Action::Auto {
+                            question: question.clone(),
+                            always: true,
+                        })
+                    }
+                    ALLOW_ONCE_ANSWER => actions.push(Action::Auto {
                         question: question.clone(),
-                        always: answer.trim() == ALLOW_ALWAYS_ANSWER,
+                        always: false,
                     }),
                     "" => return Err("Type an answer first".to_string()),
                     text => actions.push(Action::Answer(id.clone(), text.to_string())),

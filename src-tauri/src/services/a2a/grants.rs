@@ -121,6 +121,9 @@ pub async fn offer(
     state: &AppState,
     approval_id: &str,
 ) -> Result<Option<DelegationGrantOffer>, String> {
+    if !crate::services::managed_policy::standing_approvals_allowed() {
+        return Ok(None);
+    }
     offer_for(state, approval_id).await
 }
 
@@ -128,6 +131,7 @@ pub async fn offer(
 /// to its target: written into the agent's agent.md (the gold copy). The
 /// approval itself is decided separately.
 pub async fn always_allow(state: &AppState, approval_id: &str) -> Result<(), String> {
+    crate::services::managed_policy::require_standing_approvals_allowed()?;
     let Some(offer) = offer_for(state, approval_id).await? else {
         return Err(
             "Nothing to always allow here: the call isn't waiting for you, or it comes from a run \
