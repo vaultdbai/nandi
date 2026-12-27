@@ -742,7 +742,8 @@ pub fn require_public_registries_allowed() -> Result<(), String> {
     policy.ensure_ok()?;
     if !policy.settings().public_registries {
         return Err(
-            "Public pack registries are disabled by your organization's policy".to_string(),
+            "Public registries (packs, pip and npm) are turned off by your organization's policy"
+                .to_string(),
         );
     }
     Ok(())

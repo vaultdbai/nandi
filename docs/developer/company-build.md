@@ -193,6 +193,8 @@ Nandi refuses, and blocks runs with the reason:
 
 Raise `version` with every change you sign.
 
+`registries.public: false` is one switch: it hides the public pack registries and refuses public pip and npm (`pypi.org`, `registry.npmjs.org`) to agents. With a company registry set on this computer, those public hosts are refused anyway. `.nandi/policies/managed-org-policy.md` is reserved: a user file with that name is refused.
+
 A build without `NANDI_ORG_POLICY_PUBKEY` never reads the file: anyone can create a folder under ProgramData, so an unsigned file proves nothing.
 
 Any missing, unsigned, tampered, or expired file blocks agent runs and explains why until IT fixes it. Admins can tighten or update the policy without rebuilding the installer.

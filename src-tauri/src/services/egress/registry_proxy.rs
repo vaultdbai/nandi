@@ -219,11 +219,14 @@ fn opted_in(capabilities: &super::Capabilities, registry: Registry) -> bool {
 
 /// Why a tunnel to `host` is refused: a company registry is in effect for
 /// the tool that would use it, so Nandi sends that tool there and nowhere
-/// else. `None` for any other host, and for a public host whose registry
-/// isn't set.
+/// else, or the organization's policy turns public registries off
+/// (`registries.public: false`, the same switch that hides public pack
+/// registries). `None` for any other host, and for a public host whose
+/// registry isn't set while the policy allows public registries.
 pub(super) fn public_host_refusal(registries: &PackageRegistries, host: &str) -> Option<String> {
     // `pypi.org.` is the same host as `pypi.org`
     let host = host.trim_end_matches('.');
+    let policy_off = crate::services::managed_policy::require_public_registries_allowed().err();
     [Registry::Pip, Registry::Npm]
         .into_iter()
         .find_map(|registry| {
@@ -231,12 +234,19 @@ pub(super) fn public_host_refusal(registries: &PackageRegistries, host: &str) ->
                 .public_hosts()
                 .iter()
                 .any(|public| host.eq_ignore_ascii_case(public));
-            (replaced && registry.upstream(registries).is_some()).then(|| {
-                let label = registry.label();
-                format!(
+            if !replaced {
+                return None;
+            }
+            let label = registry.label();
+            if registry.upstream(registries).is_some() {
+                Some(format!(
                     "this computer uses the company {label} registry; Nandi sends {label} there"
-                )
-            })
+                ))
+            } else {
+                policy_off
+                    .as_ref()
+                    .map(|why| format!("{why}, so the public {label} registry isn't used"))
+            }
         })
 }
 
@@ -1531,6 +1541,33 @@ mod tests {
         assert!(public_host_refusal(&set(false, true), "pypi.org").is_none());
         assert!(public_host_refusal(&set(true, true), "example.com").is_none());
         assert!(public_host_refusal(&PackageRegistries::default(), "pypi.org").is_none());
+    }
+
+    #[test]
+    fn the_policy_switch_for_public_registries_covers_pip_and_npm_too() {
+        let doc = crate::services::domain::managed_policy::ManagedPolicyDoc::parse(
+            "version: 1
+expires_at: '2999-01-01T00:00:00Z'
+registries:
+  public: false
+",
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        let _managed = crate::services::managed_policy::set_for_test(
+            crate::services::managed_policy::LoadedPolicy::Active {
+                doc: Box::new(doc),
+                path: "managed-policy.yaml".into(),
+            },
+        );
+        let none = PackageRegistries::default();
+        let pip = public_host_refusal(&none, "pypi.org").unwrap();
+        assert!(
+            pip.contains("Public registries (packs, pip and npm) are turned off"),
+            "{pip}"
+        );
+        assert!(public_host_refusal(&none, "registry.npmjs.org").is_some());
+        assert!(public_host_refusal(&none, "example.com").is_none());
     }
 
     #[tokio::test]
