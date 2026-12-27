@@ -172,6 +172,27 @@ When `NANDI_ORG_POLICY_PUBKEY` is set in `.env.local`, every build fails closed 
 5. Deploy both `managed-policy.yaml` and `managed-policy.yaml.sig` read-only to standard users with Intune, Jamf, or SCCM alongside the `.msi`/`.exe`.
 6. Verify local audit logs at any time with `nandi audit verify`.
 
+Lock the folder down before any user can create it. On Windows, run as an administrator (your Intune or SCCM script can do the same):
+
+```powershell
+New-Item -ItemType Directory -Force "$env:ProgramData\Nandi"
+icacls "$env:ProgramData\Nandi" /setowner Administrators /T
+icacls "$env:ProgramData\Nandi" /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Users:(OI)(CI)RX"
+```
+
+On macOS and Linux, the folder and files belong to `root` and only `root` can write them.
+
+Nandi refuses, and blocks runs with the reason:
+
+| Refused                                                         | Why                                       |
+| --------------------------------------------------------------- | ----------------------------------------- |
+| A folder or file not owned by Administrators or SYSTEM (`root`) | A standard user could have written it     |
+| A link or junction for the folder or a file                     | It could point at a file the user made    |
+| A policy without `expires_at`                                   | A leaked old policy would work forever    |
+| A `version` lower than the highest this computer used           | An older, looser signed policy swapped in |
+
+Raise `version` with every change you sign.
+
 A build without `NANDI_ORG_POLICY_PUBKEY` never reads the file: anyone can create a folder under ProgramData, so an unsigned file proves nothing.
 
 Any missing, unsigned, tampered, or expired file blocks agent runs and explains why until IT fixes it. Admins can tighten or update the policy without rebuilding the installer.

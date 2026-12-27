@@ -274,6 +274,8 @@ impl AppState {
             log::error!("{e}");
         }
         let db = Db::open(&db_file)?;
+        // The managed policy keeps the highest version it used here
+        managed_policy::install(db.clone());
         // Before anything reads a mailbox: Nandi 0.2's per-provider email
         // keys move to each mailbox's own names
         let moved = nandi_config::nandi_dir().and_then(|dir| {

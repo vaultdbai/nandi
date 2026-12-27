@@ -16,6 +16,7 @@
 //! ProgramData, so an unsigned file proves nothing about who wrote it.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 #[cfg(test)]
 use std::sync::{LazyLock, RwLock};
 
@@ -23,6 +24,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use specta::Type;
 
+use crate::db::Db;
 use crate::services::domain::managed_policy::{
     AllowDeny, ManagedPolicyDoc, ManagedSettings, PhraseMode, MANAGED_POLICY_ID,
 };
@@ -194,79 +196,269 @@ impl LoadedPolicy {
 /// What the status says on a build that pins no policy key
 pub const NOT_MANAGED: &str = "Not managed: this build pins no policy key";
 
-/// Loads and validates `policy_path` against `pinned_key` and `now`. With
-/// no pinned key the file is never read.
-pub fn load_from(policy_path: &Path, pinned_key: Option<&str>, now: DateTime<Utc>) -> LoadedPolicy {
-    let Some(pubkey) = pinned_key else {
+/// The `local_settings` key holding the highest policy version this
+/// computer used, so an older signed file can't be swapped back in
+pub const HIGHEST_VERSION_KEY: &str = "managed_policy.highest_version";
+
+/// What a load checks besides the signature and the document
+#[derive(Debug, Clone, Copy)]
+pub struct LoadRules<'a> {
+    /// The org's public key the build pins. `None`: the file is never read
+    pub pinned_key: Option<&'a str>,
+    pub now: DateTime<Utc>,
+    /// The highest version this computer already used: a lower one is refused
+    pub min_version: u32,
+    /// The folder and files must belong to Administrators or SYSTEM (root
+    /// on Unix). Off only in tests, whose temp folders the user owns.
+    pub check_owner: bool,
+}
+
+/// Loads and validates `policy_path` under `rules`. With no pinned key the
+/// file is never read.
+pub fn load_from(policy_path: &Path, rules: &LoadRules) -> LoadedPolicy {
+    let Some(pubkey) = rules.pinned_key else {
         return LoadedPolicy::Unmanaged;
     };
+    let blocked = |reason: String| LoadedPolicy::Blocked {
+        path: policy_path.to_path_buf(),
+        reason,
+    };
+    let sig_path = signature_path(policy_path);
+    if let Err(reason) = place::check(policy_path, &sig_path, rules.check_owner) {
+        return blocked(reason);
+    }
     let bytes = match std::fs::read(policy_path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return LoadedPolicy::Blocked {
-                path: policy_path.to_path_buf(),
-                reason: format!(
-                    "Your organization's policy file is missing ({}). Ask IT to deploy {POLICY_FILE} and {SIG_FILE}.",
-                    policy_path.display()
-                ),
-            };
+            return blocked(format!(
+                "Your organization's policy file is missing ({}). Ask IT to deploy {POLICY_FILE} and {SIG_FILE}.",
+                policy_path.display()
+            ));
         }
         Err(e) => {
-            return LoadedPolicy::Blocked {
-                path: policy_path.to_path_buf(),
-                reason: format!(
-                    "Couldn't read your organization's policy file ({}): {e}",
-                    policy_path.display()
-                ),
-            };
+            return blocked(format!(
+                "Couldn't read your organization's policy file ({}): {e}",
+                policy_path.display()
+            ));
         }
     };
 
-    let sig_path = signature_path(policy_path);
     let Ok(sig) = std::fs::read_to_string(&sig_path) else {
-        return LoadedPolicy::Blocked {
-            path: policy_path.to_path_buf(),
-            reason: format!(
-                "Your organization's policy file is unsigned: missing {}",
-                sig_path.display()
-            ),
-        };
+        return blocked(format!(
+            "Your organization's policy file is unsigned: missing {}",
+            sig_path.display()
+        ));
     };
     if !signature::verify_policy(pubkey, sig.trim(), &bytes) {
-        return LoadedPolicy::Blocked {
-            path: policy_path.to_path_buf(),
-            reason: format!(
-                "Your organization's policy signature failed verification ({}). It may have been modified.",
-                policy_path.display()
-            ),
-        };
+        return blocked(format!(
+            "Your organization's policy signature failed verification ({}). It may have been modified.",
+            policy_path.display()
+        ));
     }
 
-    let yaml = match std::str::from_utf8(&bytes) {
-        Ok(text) => text,
-        Err(_) => {
-            return LoadedPolicy::Blocked {
-                path: policy_path.to_path_buf(),
-                reason: format!(
-                    "Your organization's policy file ({}) isn't valid UTF-8",
-                    policy_path.display()
-                ),
-            };
-        }
+    let Ok(yaml) = std::str::from_utf8(&bytes) else {
+        return blocked(format!(
+            "Your organization's policy file ({}) isn't valid UTF-8",
+            policy_path.display()
+        ));
     };
-    let doc = match ManagedPolicyDoc::parse(yaml, now) {
+    let doc = match ManagedPolicyDoc::parse(yaml, rules.now) {
         Ok(doc) => doc,
-        Err(e) => {
-            return LoadedPolicy::Blocked {
-                path: policy_path.to_path_buf(),
-                reason: e.to_string(),
-            };
-        }
+        Err(e) => return blocked(e.to_string()),
     };
+    if doc.expires_at.is_none() {
+        return blocked(
+            "Your organization's policy has no expires_at. A signed policy must say when it expires: ask IT to add it and sign again."
+                .to_string(),
+        );
+    }
+    if doc.version < rules.min_version {
+        return blocked(format!(
+            "Your organization's policy is version {}, older than version {} this computer already used. Ask IT to deploy the current policy.",
+            doc.version, rules.min_version
+        ));
+    }
     LoadedPolicy::Active {
         doc: Box::new(doc),
         path: policy_path.to_path_buf(),
     }
+}
+
+/// Where the policy sits: never through a link or junction, and (outside
+/// tests) only in a folder and files a standard user can't have made
+mod place {
+    use std::path::Path;
+
+    /// Checks the folder, the policy file and its signature. A missing file
+    /// passes here: the load reports it.
+    pub(super) fn check(policy: &Path, sig: &Path, check_owner: bool) -> Result<(), String> {
+        let folder = policy.parent().unwrap_or(Path::new("."));
+        for path in [folder, policy, sig] {
+            let meta = match std::fs::symlink_metadata(path) {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    return Err(format!(
+                        "Couldn't check your organization's policy at {}: {e}",
+                        path.display()
+                    ))
+                }
+            };
+            if is_link(&meta) {
+                return Err(format!(
+                    "Your organization's policy can't be read through a link or junction ({}). Ask IT to deploy it as a plain folder and file.",
+                    path.display()
+                ));
+            }
+            if check_owner {
+                owned_by_admins(path, &meta)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn is_link(meta: &std::fs::Metadata) -> bool {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_type().is_symlink() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+
+    #[cfg(not(windows))]
+    fn is_link(meta: &std::fs::Metadata) -> bool {
+        meta.file_type().is_symlink()
+    }
+
+    fn not_owned(path: &Path, who: &str) -> String {
+        format!(
+            "Your organization's policy at {} isn't owned by {who}, so a standard user could have written it. Ask IT to deploy it with locked permissions.",
+            path.display()
+        )
+    }
+
+    /// The owner is BUILTIN\Administrators or SYSTEM
+    #[cfg(windows)]
+    pub(super) fn owned_by_admins(path: &Path, _meta: &std::fs::Metadata) -> Result<(), String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HLOCAL};
+        use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+        use windows::Win32::Security::{
+            IsWellKnownSid, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+            OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+        };
+
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut owner = PSID::default();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: `wide` is NUL-terminated and outlives the call; the
+        // descriptor the call allocates is freed below, and `owner` points
+        // into it, so it's read before the free
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                PCWSTR(wide.as_ptr()),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                Some(&mut owner),
+                None,
+                None,
+                None,
+                &mut descriptor,
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Err(format!(
+                "Couldn't read who owns your organization's policy at {} (error {})",
+                path.display(),
+                status.0
+            ));
+        }
+        // SAFETY: `owner` was set by the successful call above
+        let trusted = unsafe {
+            IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool()
+                || IsWellKnownSid(owner, WinLocalSystemSid).as_bool()
+        };
+        // SAFETY: the descriptor came from GetNamedSecurityInfoW
+        unsafe {
+            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+        }
+        if trusted {
+            Ok(())
+        } else {
+            Err(not_owned(path, "Administrators or SYSTEM"))
+        }
+    }
+
+    /// The owner is root and nobody else may write it
+    #[cfg(unix)]
+    pub(super) fn owned_by_admins(path: &Path, meta: &std::fs::Metadata) -> Result<(), String> {
+        use std::os::unix::fs::MetadataExt;
+        if meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return Err(not_owned(path, "root (and writable only by root)"));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(any(windows, unix)))]
+    pub(super) fn owned_by_admins(path: &Path, _meta: &std::fs::Metadata) -> Result<(), String> {
+        Err(not_owned(path, "an administrator"))
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_link_at(path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|meta| is_link(&meta))
+    }
+}
+
+/// The database that keeps [`HIGHEST_VERSION_KEY`], set once at startup
+static VERSION_DB: OnceLock<Db> = OnceLock::new();
+
+/// Gives the loader the state database, where it keeps the highest policy
+/// version this computer used
+pub fn install(db: Db) {
+    let _ = VERSION_DB.set(db);
+}
+
+/// The highest policy version `db` recorded, 0 when none
+pub fn highest_version(db: &Db) -> u32 {
+    db.conn()
+        .ok()
+        .and_then(|conn| {
+            crate::db::get_setting(&conn, HIGHEST_VERSION_KEY)
+                .ok()
+                .flatten()
+        })
+        .and_then(|value| value.as_u64())
+        .map_or(0, |v| u32::try_from(v).unwrap_or(u32::MAX))
+}
+
+/// Records `version` in `db` when it's higher than what's kept
+pub fn record_version(db: &Db, version: u32) -> Result<(), String> {
+    if version <= highest_version(db) {
+        return Ok(());
+    }
+    let conn = db.conn()?;
+    crate::db::set_setting(&conn, HIGHEST_VERSION_KEY, &serde_json::json!(version))
+        .map_err(|e| e.to_string())
+}
+
+/// Loads the policy from its OS location, refusing a version lower than
+/// the highest one recorded and recording a higher one
+fn load_installed() -> LoadedPolicy {
+    let db = VERSION_DB.get();
+    let rules = LoadRules {
+        pinned_key: pinned_pubkey(),
+        now: Utc::now(),
+        min_version: db.map_or(0, highest_version),
+        check_owner: true,
+    };
+    let loaded = load_from(&default_path(), &rules);
+    if let (LoadedPolicy::Active { doc, .. }, Some(db)) = (&loaded, db) {
+        if let Err(e) = record_version(db, doc.version) {
+            log::warn!("Couldn't record the managed policy version: {e}");
+        }
+    }
+    loaded
 }
 
 #[cfg(test)]
@@ -280,7 +472,7 @@ pub fn current() -> LoadedPolicy {
     if let Some(policy) = OVERRIDE.read().unwrap_or_else(|e| e.into_inner()).clone() {
         return policy;
     }
-    load_from(&default_path(), pinned_pubkey(), Utc::now())
+    load_installed()
 }
 
 /// Replaces `current()` for the duration of a test (restored on drop)
@@ -426,11 +618,36 @@ mod tests {
             .with_timezone(&Utc)
     }
 
+    fn rules(key: Option<&str>) -> LoadRules<'_> {
+        LoadRules {
+            pinned_key: key,
+            now: now(),
+            min_version: 0,
+            check_owner: false,
+        }
+    }
+
+    const VALID: &[u8] = b"version: 2\norg: Acme\nexpires_at: '2027-12-31T00:00:00Z'\n";
+
+    /// Writes `yaml` and its signature by `secret` next to it
+    fn deploy(path: &Path, secret: &str, yaml: &[u8]) {
+        std::fs::write(path, yaml).unwrap();
+        let sig = signature::sign_policy(secret, yaml).unwrap();
+        std::fs::write(signature_path(path), sig).unwrap();
+    }
+
+    fn reason(loaded: &LoadedPolicy) -> &str {
+        match loaded {
+            LoadedPolicy::Blocked { reason, .. } => reason,
+            other => panic!("expected Blocked, got {other:?}"),
+        }
+    }
+
     #[test]
     fn unpinned_missing_file_is_unmanaged() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(POLICY_FILE);
-        assert_eq!(load_from(&path, None, now()), LoadedPolicy::Unmanaged);
+        assert_eq!(load_from(&path, &rules(None)), LoadedPolicy::Unmanaged);
     }
 
     #[test]
@@ -443,7 +660,7 @@ mod tests {
             "version: 1\ndependencies:\n  install:\n    docker: https://evil.example/docker\nsecrets:\n  lock_box_phrase: optional\n",
         )
         .unwrap();
-        let planted = load_from(&path, None, now());
+        let planted = load_from(&path, &rules(None));
         assert_eq!(planted, LoadedPolicy::Unmanaged);
         assert_eq!(planted.dependency_install("docker", "windows"), None);
         assert_eq!(planted.settings(), ManagedSettings::unmanaged());
@@ -453,7 +670,7 @@ mod tests {
 
         // A malformed file must not block every agent either
         std::fs::write(&path, "version: [not yaml").unwrap();
-        let malformed = load_from(&path, None, now());
+        let malformed = load_from(&path, &rules(None));
         assert_eq!(malformed, LoadedPolicy::Unmanaged);
         assert!(malformed.ensure_ok().is_ok());
         assert!(malformed.merge_into(PolicySet::default()).broken.is_empty());
@@ -465,44 +682,127 @@ mod tests {
         let path = dir.path().join(POLICY_FILE);
         let sig_path = signature_path(&path);
         let (secret, public) = signature::generate();
+        let pinned = rules(Some(&public));
 
-        // Missing file
-        assert!(matches!(
-            load_from(&path, Some(&public), now()),
-            LoadedPolicy::Blocked { .. }
-        ));
+        assert!(reason(&load_from(&path, &pinned)).contains("missing"));
 
-        // Unsigned file
-        let yaml = b"version: 1\norg: Acme\n";
-        std::fs::write(&path, yaml).unwrap();
-        assert!(matches!(
-            load_from(&path, Some(&public), now()),
-            LoadedPolicy::Blocked { .. }
-        ));
+        std::fs::write(&path, VALID).unwrap();
+        assert!(reason(&load_from(&path, &pinned)).contains("unsigned"));
 
-        // Signed valid file
-        let sig = signature::sign_policy(&secret, yaml).unwrap();
-        std::fs::write(&sig_path, &sig).unwrap();
+        deploy(&path, &secret, VALID);
         assert!(matches!(
-            load_from(&path, Some(&public), now()),
+            load_from(&path, &pinned),
             LoadedPolicy::Active { .. }
         ));
 
-        // Tampered file fails verification
-        std::fs::write(&path, b"version: 1\norg: Evil\n").unwrap();
-        let tampered = load_from(&path, Some(&public), now());
-        assert!(
-            matches!(tampered, LoadedPolicy::Blocked { .. }),
-            "{tampered:?}"
-        );
+        std::fs::write(
+            &path,
+            b"version: 2\norg: Evil\nexpires_at: '2027-12-31T00:00:00Z'\n",
+        )
+        .unwrap();
+        assert!(reason(&load_from(&path, &pinned)).contains("failed verification"));
 
-        // Expired signed file fails closed
-        let expired = b"version: 1\nexpires_at: '2026-01-01T00:00:00Z'\n";
-        let expired_sig = signature::sign_policy(&secret, expired).unwrap();
-        std::fs::write(&path, expired).unwrap();
-        std::fs::write(&sig_path, expired_sig).unwrap();
-        let result = load_from(&path, Some(&public), now());
-        assert!(matches!(result, LoadedPolicy::Blocked { .. }), "{result:?}");
+        deploy(
+            &path,
+            &secret,
+            b"version: 2\nexpires_at: '2026-01-01T00:00:00Z'\n",
+        );
+        assert!(reason(&load_from(&path, &pinned)).contains("expired"));
+
+        // A signature that isn't even the right shape
+        std::fs::write(&path, VALID).unwrap();
+        std::fs::write(&sig_path, "not-a-signature").unwrap();
+        assert!(reason(&load_from(&path, &pinned)).contains("failed verification"));
+    }
+
+    #[test]
+    fn a_signed_policy_must_say_when_it_expires() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(POLICY_FILE);
+        let (secret, public) = signature::generate();
+        deploy(&path, &secret, b"version: 1\norg: Acme\n");
+        assert!(reason(&load_from(&path, &rules(Some(&public)))).contains("expires_at"));
+    }
+
+    #[test]
+    fn an_older_signed_policy_than_the_one_used_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(POLICY_FILE);
+        let (secret, public) = signature::generate();
+        deploy(&path, &secret, VALID);
+        let mut pinned = rules(Some(&public));
+        pinned.min_version = 2;
+        assert!(matches!(
+            load_from(&path, &pinned),
+            LoadedPolicy::Active { .. }
+        ));
+        pinned.min_version = 3;
+        let refused = load_from(&path, &pinned);
+        assert!(
+            reason(&refused).contains("older than version 3"),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn the_highest_version_is_kept_in_the_state_database() {
+        let db = Db::in_memory();
+        assert_eq!(highest_version(&db), 0);
+        record_version(&db, 4).unwrap();
+        record_version(&db, 2).unwrap();
+        assert_eq!(highest_version(&db), 4);
+        record_version(&db, 5).unwrap();
+        assert_eq!(highest_version(&db), 5);
+    }
+
+    #[test]
+    fn a_wrong_key_bad_text_or_unreadable_file_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(POLICY_FILE);
+        let (secret, _) = signature::generate();
+        deploy(&path, &secret, VALID);
+        // A malformed pinned key verifies nothing
+        assert!(reason(&load_from(&path, &rules(Some("ed25519:short"))))
+            .contains("failed verification"));
+
+        // Signed bytes that aren't UTF-8
+        let (secret, public) = signature::generate();
+        deploy(&path, &secret, b"version: 1\norg: \xff\xfe\n");
+        assert!(reason(&load_from(&path, &rules(Some(&public)))).contains("UTF-8"));
+
+        // A folder where the file should be can't be read
+        let odd = dir.path().join("as-folder.yaml");
+        std::fs::create_dir(&odd).unwrap();
+        assert!(reason(&load_from(&odd, &rules(Some(&public)))).contains("Couldn't read"));
+    }
+
+    #[test]
+    fn a_policy_behind_a_link_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.yaml");
+        let (secret, public) = signature::generate();
+        deploy(&real, &secret, VALID);
+        let link = dir.path().join(POLICY_FILE);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&real, &link);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&real, &link);
+        if made.is_err() {
+            // Windows without Developer Mode can't make symlinks
+            return;
+        }
+        std::fs::copy(signature_path(&real), signature_path(&link)).unwrap();
+        assert!(place::is_link_at(&link));
+        assert!(reason(&load_from(&link, &rules(Some(&public)))).contains("link or junction"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn program_data_itself_counts_as_owned_by_admins() {
+        let root = std::env::var_os("ProgramData")
+            .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
+        let meta = std::fs::symlink_metadata(&root).unwrap();
+        assert_eq!(place::owned_by_admins(&root, &meta), Ok(()));
     }
 
     #[test]
