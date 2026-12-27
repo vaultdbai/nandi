@@ -97,14 +97,43 @@ const PROVIDER_SWITCHES: &[&str] = &[
 /// the host has nothing to sign in with.
 pub fn host_upstream(env: &DetectEnv) -> Option<(ModelRoute, ModelUpstream)> {
     let own = detection::claude_code_env(env);
-    let set = |name: &str| setting(&own, name);
-    if set("CLAUDE_CODE_USE_BEDROCK").is_some() || set("CLAUDE_CODE_USE_VERTEX").is_some() {
+    if uses_bedrock_or_vertex(&own) {
+        return None;
+    }
+    if let Some(configured) = configured_upstream(&own) {
+        return Some(configured);
+    }
+    if setting(&own, "CLAUDE_CODE_USE_FOUNDRY").is_some() {
+        return None;
+    }
+    let token = detection::claude_code_oauth_token(env)?;
+    let upstream = ModelUpstream::anthropic(
+        ModelUpstream::ANTHROPIC_URL,
+        UpstreamAuth::ClaudeSubscription(Secret::new(token)),
+    );
+    Some((ModelRoute::Anthropic, upstream))
+}
+
+/// Claude Code is set up for Bedrock or Vertex, which sign in their own way
+pub fn uses_bedrock_or_vertex(own: &HashMap<String, String>) -> bool {
+    setting(own, "CLAUDE_CODE_USE_BEDROCK").is_some()
+        || setting(own, "CLAUDE_CODE_USE_VERTEX").is_some()
+}
+
+/// The credential Claude Code's settings (`own`, from
+/// `detection::claude_code_env`) carry, in [`host_upstream`]'s order:
+/// Foundry, a gateway token, a key. Never a subscription token: that one
+/// only Claude Code itself sends (owner, 2026-12-27). `None` for Bedrock,
+/// Vertex, a Foundry setup without its key, and a subscription sign-in.
+pub fn configured_upstream(own: &HashMap<String, String>) -> Option<(ModelRoute, ModelUpstream)> {
+    let set = |name: &str| setting(own, name);
+    if uses_bedrock_or_vertex(own) {
         return None;
     }
     if set("CLAUDE_CODE_USE_FOUNDRY").is_some() {
         let key = set("ANTHROPIC_FOUNDRY_API_KEY")?;
         let upstream = ModelUpstream::anthropic(
-            foundry_endpoint(&own)?,
+            foundry_endpoint(own)?,
             UpstreamAuth::ApiKey(Secret::new(key)),
         );
         return Some((ModelRoute::Foundry, upstream));
@@ -114,15 +143,8 @@ pub fn host_upstream(env: &DetectEnv) -> Option<(ModelRoute, ModelUpstream)> {
         let upstream = ModelUpstream::anthropic(base, UpstreamAuth::Bearer(Secret::new(token)));
         return Some((ModelRoute::Anthropic, upstream));
     }
-    if let Some(key) = set("ANTHROPIC_API_KEY") {
-        let upstream = ModelUpstream::anthropic(base, UpstreamAuth::ApiKey(Secret::new(key)));
-        return Some((ModelRoute::Anthropic, upstream));
-    }
-    let token = detection::claude_code_oauth_token(env)?;
-    let upstream = ModelUpstream::anthropic(
-        ModelUpstream::ANTHROPIC_URL,
-        UpstreamAuth::ClaudeSubscription(Secret::new(token)),
-    );
+    let key = set("ANTHROPIC_API_KEY")?;
+    let upstream = ModelUpstream::anthropic(base, UpstreamAuth::ApiKey(Secret::new(key)));
     Some((ModelRoute::Anthropic, upstream))
 }
 
