@@ -289,14 +289,18 @@ pub fn usable_model(secrets: &Secrets, preferred: &str) -> Result<String, String
 /// It only reads: the trial turns off once a call on the user's own model
 /// works (`llm_trial::own_model_worked`, from `llm::dispatch`).
 fn resolve_model(secrets: &Secrets, preferred: &str) -> Result<(String, bool), String> {
-    let provider = crate::llm::parse_model(preferred)?.0;
+    let (provider, model) = crate::llm::parse_model(preferred)?;
     let keyed = match provider {
         Provider::DeepSeek => KeyedProvider::DeepSeek,
         Provider::Anthropic => KeyedProvider::Anthropic,
         Provider::OpenAi => KeyedProvider::OpenAi,
         Provider::Ollama => return Ok((preferred.to_string(), false)),
     };
-    if has_access(secrets, keyed) {
+    // This model's own route: a Bedrock setup can serve one family over
+    // HTTP and leave another to a Claude Code that isn't installed
+    if has_key(secrets, keyed)
+        || (keyed == KeyedProvider::Anthropic && crate::llm::claude_route::sign_in(model).is_some())
+    {
         return Ok((preferred.to_string(), false));
     }
     if let Some((provider, model)) = FALLBACK_MODELS
@@ -648,6 +652,36 @@ mod tests {
         assert_eq!(
             usable_model(&secrets, "claude:claude-opus-5").unwrap(),
             "claude:claude-opus-5"
+        );
+        crate::llm::claude_route::set_host_for_tests(None);
+    }
+
+    #[test]
+    fn a_model_bedrock_has_no_id_for_falls_back_without_claude_code() {
+        // Bedrock with an Opus ID only: Sonnet would need the CLI
+        without_claude_code(
+            &[
+                ("CLAUDE_CODE_USE_BEDROCK", "1"),
+                (
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                    "us.anthropic.claude-opus-5-v1:0",
+                ),
+            ],
+            false,
+        );
+        let secrets = Secrets::in_memory();
+        assert_eq!(
+            usable_model(&secrets, "claude:claude-opus-5").unwrap(),
+            "claude:claude-opus-5"
+        );
+        assert!(usable_model(&secrets, "claude:claude-sonnet-5").is_err());
+        // With a DeepSeek key, Sonnet falls back to it instead of failing later
+        secrets
+            .set(KeyedProvider::DeepSeek.keyring_user(), "sk-deepseek")
+            .unwrap();
+        assert_eq!(
+            usable_model(&secrets, "claude:claude-sonnet-5").unwrap(),
+            "deepseek:deepseek-flash"
         );
         crate::llm::claude_route::set_host_for_tests(None);
     }
