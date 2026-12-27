@@ -169,7 +169,9 @@ A `mode: proxy` agent with grants gets Nandi's AWS endpoint instead of keys (`aw
 | `HTTPS_PROXY`, `HTTP_PROXY` (and lowercase) | `http://nandi:<token>@nandi-egress:11435` |
 | `NO_PROXY`, `no_proxy`                      | `nandi-egress,localhost,127.0.0.1`        |
 | `PIP_INDEX_URL`, `PIP_TRUSTED_HOST`         | Only with a pip registry set (below)      |
+| `UV_DEFAULT_INDEX`                          | Only with a pip registry set: uv and uvx  |
 | `NPM_CONFIG_REGISTRY`                       | Only with an npm registry set (below)     |
+| `YARN_NPM_REGISTRY_SERVER`, `YARN_UNSAFE_HTTP_WHITELIST` | Only with an npm registry set: yarn 2+ |
 
 ## Package registries
 

@@ -2,8 +2,9 @@
 //! added here and never in a container.
 //!
 //! A container gets `PIP_INDEX_URL=http://pip.nandi.internal/simple/` and
-//! `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/` ([`registry_env`]), with
-//! no credentials, and only when the registry is set (Settings › Package
+//! `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/` ([`registry_env`]; uv's
+//! `UV_DEFAULT_INDEX` and yarn 2+'s `YARN_NPM_REGISTRY_SERVER` name the same
+//! hosts), with no credentials, and only when the registry is set (Settings › Package
 //! registries, `package_registries:` in settings.yaml). The environment is
 //! fixed when the container starts: restart an agent after changing the
 //! registries. pip and npm send those plain-HTTP requests to the
@@ -154,9 +155,18 @@ pub fn registry_env(registries: &PackageRegistries) -> Vec<String> {
         // pip ignores a plain-HTTP index unless its host is trusted. The
         // hop to the registry itself is https.
         env.push(format!("PIP_TRUSTED_HOST={PIP_HOST}"));
+        // uv and uvx ignore pip's variables. A plain-HTTP index needs no
+        // setting in uv.
+        env.push(format!(
+            "UV_DEFAULT_INDEX=http://{PIP_HOST}{PIP_INDEX_MOUNT}/"
+        ));
     }
     if registries.npm.is_some() {
         env.push(format!("NPM_CONFIG_REGISTRY=http://{NPM_HOST}/"));
+        // yarn 2+ ignores npm's variable, and refuses a plain-HTTP host
+        // unless it is whitelisted
+        env.push(format!("YARN_NPM_REGISTRY_SERVER=http://{NPM_HOST}"));
+        env.push(format!("YARN_UNSAFE_HTTP_WHITELIST={NPM_HOST}"));
     }
     env
 }
@@ -1290,11 +1300,22 @@ mod tests {
         ] {
             assert!(env.contains(&expected.to_string()), "{expected}: {env:?}");
         }
+        for expected in [
+            "UV_DEFAULT_INDEX=http://pip.nandi.internal/simple/",
+            "YARN_NPM_REGISTRY_SERVER=http://npm.nandi.internal",
+            "YARN_UNSAFE_HTTP_WHITELIST=npm.nandi.internal",
+        ] {
+            assert!(env.contains(&expected.to_string()), "{expected}: {env:?}");
+        }
         let registry_vars: Vec<&String> = env
             .iter()
-            .filter(|v| v.starts_with("PIP_") || v.starts_with("NPM_"))
+            .filter(|v| {
+                ["PIP_", "NPM_", "UV_", "YARN_"]
+                    .iter()
+                    .any(|prefix| v.starts_with(prefix))
+            })
             .collect();
-        assert_eq!(registry_vars.len(), 3, "{registry_vars:?}");
+        assert_eq!(registry_vars.len(), 6, "{registry_vars:?}");
         for var in &registry_vars {
             for leak in ["proxy-tok", "@", ENTRY, "artifactory.example.com", "https"] {
                 assert!(!var.contains(leak), "{var} holds {leak}");
@@ -1311,11 +1332,31 @@ mod tests {
 
         let none = super::super::proxy_env_with("proxy-tok", &PackageRegistries::default());
         assert!(
-            !none
+            !none.iter().any(|v| ["PIP_", "NPM_", "UV_", "YARN_"]
                 .iter()
-                .any(|v| v.starts_with("PIP_") || v.starts_with("NPM_")),
+                .any(|prefix| v.starts_with(prefix))),
             "{none:?}"
         );
+
+        // Each registry brings only its own variables
+        let pip_only = super::super::proxy_env_with(
+            "proxy-tok",
+            &PackageRegistries {
+                npm: None,
+                ..configured.clone()
+            },
+        );
+        assert!(pip_only.iter().any(|v| v.starts_with("UV_DEFAULT_INDEX=")));
+        assert!(!pip_only.iter().any(|v| v.starts_with("YARN_")));
+        let npm_only = super::super::proxy_env_with(
+            "proxy-tok",
+            &PackageRegistries {
+                pip: None,
+                ..configured
+            },
+        );
+        assert!(npm_only.iter().any(|v| v.starts_with("YARN_")));
+        assert!(!npm_only.iter().any(|v| v.starts_with("UV_")));
     }
 
     fn mapping(registry: Registry, url: &str) -> Mapping {

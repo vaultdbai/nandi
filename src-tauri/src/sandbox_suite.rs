@@ -1670,6 +1670,14 @@ async fn the_registry_token_is_never_in_a_container() {
             env.contains(&format!("NPM_CONFIG_REGISTRY=http://{NPM_HOST}/")),
             "{env:?}"
         );
+        // uv and yarn 2+ go to the same virtual hosts
+        for expected in [
+            format!("UV_DEFAULT_INDEX=http://{PIP_HOST}/simple/"),
+            format!("YARN_NPM_REGISTRY_SERVER=http://{NPM_HOST}"),
+            format!("YARN_UNSAFE_HTTP_WHITELIST={NPM_HOST}"),
+        ] {
+            assert!(env.contains(&expected), "{expected}: {env:?}");
+        }
         assert!(
             !env.iter()
                 .any(|v| v.contains(&format!("127.0.0.1:{}", fake.port))),

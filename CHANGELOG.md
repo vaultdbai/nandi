@@ -11,6 +11,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 ### Fixed
 
 - **A half-set registry no longer breaks image builds.** With only a pip or only an npm registry set in Settings, the Claude Code install and the `base_image:` build use their own registry and the other step builds as before, instead of losing its way out.
+- **uvx and yarn 2+ use the company registry too.** With a pip or npm registry set, `uvx` and `uv` connectors and yarn 2+ installs go to it, not to `pypi.org` or `registry.yarnpkg.com`.
 
 ## 0.3.6 (2026-12-05)
 
