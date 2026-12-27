@@ -101,6 +101,16 @@ The CLI route:
 - Model names map to Claude Code aliases (`claude-opus-5` → `opus`), which
   resolve to what the user's plan or Bedrock offers.
 
+### Host load (corporate laptops)
+
+Endpoint security scans every process a laptop starts, so launches cost more than their size. `services/host_load.rs` measures them:
+
+- Each LLM audit entry (`llm` log) carries `route` (`cli` for the Claude Code bridge, `http` for a direct request) and, on `cli`, `spawn_ms` (time until the bridge is ready).
+- Detection (`harness::detection::VersionCache`) asks a CLI for `--version` only when its file's size or modified time changed, after 6 hours, or from the Detect button (`HarnessService::detect_now`). It runs at startup, every 30 minutes and on window focus (`health_monitor::window_focused`, at most once a minute).
+- Model calls through the bridge run at most 2 at a time (`claude_sdk::MAX_CONCURRENT_CALLS`); extra calls wait in order. The bridge's environment carries `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1` (`claude_sdk::QUIET_ENV`).
+- The machine checklist polls every 30 s while open and the window is in front (`useWindowActive`).
+- `record_launch(kind)` counts host process launches (`llm-bridge`, `harness-version`, `machine-probe`) and logs the counts once an hour at info level ("Host process launches in the last N min").
+
 ## The free tokens (trial)
 
 A new user can try Nandi before setting up a model: Nandi's trial

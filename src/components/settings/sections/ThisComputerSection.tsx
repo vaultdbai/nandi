@@ -28,7 +28,7 @@ import { SettingsSectionFrame } from '../SettingsFrame'
 
 /**
  * Settings › This computer: is it ready for agents to act? The checklist
- * re-checks every 10 s while open; Check again re-runs everything now.
+ * re-checks every 30 s while open and in front; Check again re-runs everything now.
  * Below it, whether Docker starts when Nandi opens (Windows and macOS).
  */
 export function ThisComputerSection() {

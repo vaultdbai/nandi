@@ -310,13 +310,13 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### ON-16 — Step 4: get your computer ready (recommended, skippable)
 
-- **What:** After Model, setup shows "Get your computer ready" with the line "Without Docker, agents can only talk, not act." and the same checklist as Settings › This computer (ST-33), re-checked every 10 seconds. **Skip for now** goes on while Docker isn't ready; **Continue** replaces it once Docker answers. **Back** returns to Model, and Network's Back returns here. Skipping leaves the Home item (SH-37).
+- **What:** After Model, setup shows "Get your computer ready" with the line "Without Docker, agents can only talk, not act." and the same checklist as Settings › This computer (ST-33), re-checked every 30 seconds while the window is in front (it pauses when minimised or behind other windows and checks at once on return). **Skip for now** goes on while Docker isn't ready; **Continue** replaces it once Docker answers. **Back** returns to Model, and Network's Back returns here. Skipping leaves the Home item (SH-37).
 - **Where:** `src/components/onboarding/StepComputer.tsx`, `identity-model.ts` (`ONBOARDING_STEPS` has `computer`), Rust `auth::OnboardingStep::Computer` (stored as `"computer"`).
 - **Preconditions:** A home that is not onboarded. Docker stopped (or not installed), then running.
 - **Steps:**
   1. Go through Email, Name and Model.
   2. With Docker stopped, look at the step, then click Skip for now.
-  3. Click Back on Network, start Docker, wait up to 10 seconds.
+  3. Click Back on Network, start Docker, wait up to 30 seconds.
 - **Expected:**
   - (1) `onboarding.step = "computer"` is stored; the indicator shows Computer as step 4 of 6.
   - (2) Docker running is "Not running" with Start Docker; Skip for now opens Network.
@@ -1245,12 +1245,12 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### ST-33 — Settings › This computer (get your computer ready)
 
-- **What:** A checklist of what agents need to act, checked read-only: Docker installed, Docker running, WSL 2 (Windows), Virtualization (Windows, macOS), Disk space (about 15 GB), Nandi's images (downloaded, or ghcr.io reachable). Each row shows Ready, Missing, Not running, Needs an update, Blocked or Couldn't tell, and what Nandi saw. A row that isn't ready adds one sentence saying why it matters, numbered steps for this OS (Linux: for the distribution family), copyable commands, and buttons: **Start Docker** (Docker Desktop, no admin rights) and links to official pages. A summary line says whether agents can act. The page re-checks every 10 seconds; **Check again** re-runs the slower checks too. "Docker Desktop is unable to start" lists, in order: quit Docker Desktop, `wsl --update`, `wsl --shutdown`, start it, check virtualization, Docker's factory reset. Linux shows `sudo systemctl start docker` and the `docker` group fix as commands; Nandi never runs them.
+- **What:** A checklist of what agents need to act, checked read-only: Docker installed, Docker running, WSL 2 (Windows), Virtualization (Windows, macOS), Disk space (about 15 GB), Nandi's images (downloaded, or ghcr.io reachable). Each row shows Ready, Missing, Not running, Needs an update, Blocked or Couldn't tell, and what Nandi saw. A row that isn't ready adds one sentence saying why it matters, numbered steps for this OS (Linux: for the distribution family), copyable commands, and buttons: **Start Docker** (Docker Desktop, no admin rights) and links to official pages. A summary line says whether agents can act. The page re-checks every 30 seconds while the window is in front (paused when minimised or behind other windows, checked at once on return); **Check again** re-runs the slower checks too. "Docker Desktop is unable to start" lists, in order: quit Docker Desktop, `wsl --update`, `wsl --shutdown`, start it, check virtualization, Docker's factory reset. Linux shows `sudo systemctl start docker` and the `docker` group fix as commands; Nandi never runs them.
 - **Where:** `src/components/settings/sections/ThisComputerSection.tsx`, `src/components/machine/` (`MachineChecklist`, `machine-model.ts`), `hooks/useMachine.ts`; Rust `services/machine/` (`check_machine`, `start_docker`; `POST /api/rpc/check_machine`, `POST /api/rpc/start_docker`). See `docs/developer/machine-readiness.md`.
 - **Preconditions:** None. For the states: Docker not installed, stopped, failing to start; on Linux, a user outside the `docker` group.
 - **Steps:**
   1. Open Settings › This computer with Docker running.
-  2. Quit Docker Desktop and wait up to 10 seconds.
+  2. Quit Docker Desktop and wait up to 30 seconds.
   3. Click Start Docker.
   4. Click Check again.
   5. Linux: remove yourself from the `docker` group (new login) and open the page.

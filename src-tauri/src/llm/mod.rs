@@ -39,7 +39,7 @@ use tokio::sync::mpsc;
 
 use crate::audit::{self, AuditLog};
 use crate::services::secrets::Secrets;
-use crate::services::{llm_keys, llm_trial};
+use crate::services::{host_load, llm_keys, llm_trial};
 use claude_route::ClaudeRoute;
 
 /// Generous: tool-heavy turns on large models can take minutes.
@@ -207,6 +207,11 @@ struct LlmAuditEntry<'a> {
     duration_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     cost_usd: Option<f64>,
+    /// `http` or `cli` (the `claude` bridge)
+    route: &'static str,
+    /// Time to start the bridge, on the `cli` route
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spawn_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
 }
@@ -248,7 +253,7 @@ pub async fn stream(
         Ok(_) => request,
         Err(e) => return Err(e),
     };
-    let result = dispatch(secrets, request, text).await;
+    let (result, note) = host_load::scope(dispatch(secrets, request, text)).await;
 
     let (status, usage, cost_usd, error) = match &result {
         Ok(response) => ("ok", response.usage, response.cost_usd, None),
@@ -266,6 +271,8 @@ pub async fn stream(
             output_tokens: usage.output_tokens,
             duration_ms: started.elapsed().as_millis() as u64,
             cost_usd,
+            route: note.route,
+            spawn_ms: note.spawn_ms,
             error,
         },
     )
@@ -273,8 +280,9 @@ pub async fn stream(
 
     match &result {
         Ok(r) => log::debug!(
-            "LLM {} ok: {} in / {} out tokens, {} tool calls",
+            "LLM {} ok via {}: {} in / {} out tokens, {} tool calls",
             request.model,
+            note.route,
             r.usage.input_tokens,
             r.usage.output_tokens,
             r.tool_calls.len()
@@ -312,7 +320,8 @@ async fn dispatch(
         log::debug!("LLM {} goes by {}", request.model, direct.name());
         let (upstream, model) = match direct {
             ClaudeRoute::Cli => {
-                return own_model(secrets, claude_code::stream(model, request, text).await)
+                host_load::note_route("cli");
+                return own_model(secrets, claude_code::stream(model, request, text).await);
             }
             ClaudeRoute::Messages { upstream, model } => (upstream, model),
             ClaudeRoute::Bedrock {
@@ -328,6 +337,7 @@ async fn dispatch(
                 (upstream, model_id)
             }
         };
+        host_load::note_route("http");
         let response = own_model(
             secrets,
             claude_http::ClaudeHttp::new(claude_http::client())
@@ -480,7 +490,11 @@ mod tests {
     #[tokio::test]
     async fn claude_codes_key_setup_goes_over_http_not_the_cli() {
         use claude_http::tests::{fake_provider, text_answer};
-        let (base, log) = fake_provider(vec![(200, text_answer("hello"))]).await;
+        let (base, log) = fake_provider(vec![
+            (200, text_answer("hello")),
+            (200, text_answer("again")),
+        ])
+        .await;
         crate::services::harness::claude_sdk::set_usable_for_tests(true);
         claude_route::set_host_for_tests(Some(std::sync::Arc::new(FakeHost {
             own: vec![
@@ -507,6 +521,10 @@ mod tests {
         assert_eq!(rx.recv().await.as_deref(), Some("hello"));
         let seen = log.lock().unwrap()[0].clone();
         assert_eq!(seen.header("x-api-key"), Some("sk-ant-from-claude-code"));
+        // The audit entry records the HTTP route
+        let (again, note) = host_load::scope(dispatch(&Secrets::in_memory(), &ask(), None)).await;
+        assert_eq!(again.unwrap().content, "again");
+        assert_eq!(note.route, "http");
         claude_route::set_host_for_tests(None);
         crate::services::harness::claude_sdk::set_usable_for_tests(false);
     }
