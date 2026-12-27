@@ -777,8 +777,11 @@ impl OwnDevices {
         }
         // A phone paired before the organization turned phones off does
         // nothing more: no Inbox, no approvals, no asks
-        if let Err(why) = crate::services::managed_policy::require_phone_pairing_allowed() {
-            return Answer::refused(codes::DESKTOP_ONLY, why);
+        if crate::services::managed_policy::require_phone_pairing_allowed().is_err() {
+            return Answer::refused(
+                codes::DESKTOP_ONLY,
+                "Phones are turned off by your organization's policy. Use Nandi on your computer.",
+            );
         }
         match command {
             Command::Inbox => self.inbox_answer().await,

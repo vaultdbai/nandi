@@ -692,7 +692,7 @@ async fn a_phone_paired_before_the_policy_does_nothing_more() {
         panic!("{:?}", reply.answer)
     };
     assert_eq!(code, codes::DESKTOP_ONLY);
-    assert!(message.contains("organization"), "{message}");
+    assert!(message.contains("Phones are turned off"), "{message}");
 }
 
 #[tokio::test]
