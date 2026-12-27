@@ -245,10 +245,11 @@ pub fn require_api_key(secrets: &Secrets, provider: Provider) -> Result<String, 
 }
 
 /// Whether `provider`'s models can be called: a key, or for Anthropic the
-/// user's own Claude Code sign-in (`llm::claude_code`)
+/// sign-in Claude Code is set up with (`llm::claude_route::has_sign_in`:
+/// a direct route needs no Claude Code installed, the CLI route does)
 pub fn has_access(secrets: &Secrets, provider: KeyedProvider) -> bool {
     has_key(secrets, provider)
-        || (provider == KeyedProvider::Anthropic && crate::services::harness::claude_sdk::usable())
+        || (provider == KeyedProvider::Anthropic && crate::llm::claude_route::has_sign_in())
 }
 
 /// What every model call falls back to, in order, when the model it asked
@@ -391,19 +392,26 @@ pub async fn get_default_model(state: &AppState) -> Result<DefaultModelStatus, S
 
 /// The sign-in `claude:` calls use through Claude Code, if they can
 fn claude_sign_in() -> Option<crate::services::harness::HarnessAuth> {
-    use crate::services::harness::{claude_sdk, detection, HarnessAuth, HarnessAuthKind};
-    if !claude_sdk::usable() {
-        return None;
+    use crate::llm::claude_route::{self, ClaudeRoute};
+    use crate::services::harness::{detection, HarnessAuth, HarnessAuthKind};
+    let bedrock = |aws_profile, aws_region| HarnessAuth {
+        kind: HarnessAuthKind::Bedrock,
+        aws_profile,
+        aws_region,
+        ..HarnessAuth::default()
+    };
+    let (route, setup) = claude_route::any_sign_in()?;
+    if let Some(team) = setup.team {
+        return Some(bedrock(team.aws_profile, team.aws_region));
     }
-    match claude_sdk::bedrock_route() {
-        Some(route) => Some(HarnessAuth {
-            kind: HarnessAuthKind::Bedrock,
-            aws_profile: route.aws_profile,
-            aws_region: route.aws_region,
-            ..HarnessAuth::default()
-        }),
-        None => detection::auth_of("claude-code", &detection::DetectEnv::current()),
-    }
+    detection::auth_of("claude-code", &detection::DetectEnv::current()).or(match route {
+        ClaudeRoute::Bedrock {
+            aws_profile,
+            aws_region,
+            ..
+        } => Some(bedrock(aws_profile, aws_region)),
+        _ => None,
+    })
 }
 
 /// Sets the default model in `settings.yaml` (portable; committed with
@@ -594,6 +602,67 @@ mod tests {
             "deepseek:deepseek-flash"
         );
         crate::services::harness::claude_sdk::set_usable_for_tests(false);
+    }
+
+    /// Claude Code's sign-in as `own` (its settings) and the team's Bedrock
+    /// choice, on a machine without Claude Code or Node
+    fn without_claude_code(own: &[(&str, &str)], team: bool) {
+        use crate::llm::claude_route::{self, ClaudeSetup, FixedSetup, TeamBedrock};
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
+        claude_route::set_host_for_tests(Some(std::sync::Arc::new(FixedSetup(ClaudeSetup {
+            team: team.then(|| TeamBedrock {
+                aws_profile: Some("corp".into()),
+                aws_region: Some("us-west-2".into()),
+                model: Some("us.anthropic.claude-sonnet-5-v1:0".into()),
+            }),
+            own: own
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }))));
+    }
+
+    #[test]
+    fn the_teams_bedrock_is_offered_without_claude_code() {
+        without_claude_code(&[], true);
+        let secrets = Secrets::in_memory();
+        assert!(has_access(&secrets, KeyedProvider::Anthropic));
+        assert_eq!(
+            usable_model(&secrets, "deepseek:deepseek-flash").unwrap(),
+            "claude:claude-sonnet-5"
+        );
+        let sign_in = claude_sign_in().unwrap();
+        assert_eq!(
+            sign_in.kind,
+            crate::services::harness::HarnessAuthKind::Bedrock
+        );
+        assert_eq!(sign_in.aws_profile.as_deref(), Some("corp"));
+        crate::llm::claude_route::set_host_for_tests(None);
+    }
+
+    #[test]
+    fn a_key_in_claude_codes_settings_is_offered_without_claude_code() {
+        without_claude_code(&[("ANTHROPIC_API_KEY", "sk-ant-key")], false);
+        let secrets = Secrets::in_memory();
+        assert!(has_access(&secrets, KeyedProvider::Anthropic));
+        assert_eq!(
+            usable_model(&secrets, "claude:claude-opus-5").unwrap(),
+            "claude:claude-opus-5"
+        );
+        crate::llm::claude_route::set_host_for_tests(None);
+    }
+
+    #[test]
+    fn a_subscription_without_claude_code_is_not_offered() {
+        without_claude_code(&[], false);
+        let secrets = Secrets::in_memory();
+        assert!(!has_access(&secrets, KeyedProvider::Anthropic));
+        assert!(claude_sign_in().is_none());
+        // With Claude Code installed and signed in, it is
+        crate::services::harness::claude_sdk::set_usable_for_tests(true);
+        assert!(has_access(&secrets, KeyedProvider::Anthropic));
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
+        crate::llm::claude_route::set_host_for_tests(None);
     }
 
     /// Where a model call is served from

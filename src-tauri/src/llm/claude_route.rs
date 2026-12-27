@@ -225,6 +225,51 @@ pub fn host() -> Option<Arc<dyn ClaudeHost>> {
     }
 }
 
+/// Tests: a host with a fixed setup and no AWS sign-in
+#[cfg(test)]
+pub(crate) struct FixedSetup(pub ClaudeSetup);
+
+#[cfg(test)]
+impl ClaudeHost for FixedSetup {
+    fn setup(&self) -> ClaudeSetup {
+        self.0.clone()
+    }
+
+    fn bedrock_upstream(
+        &self,
+        _profile: Option<String>,
+        _region: Option<String>,
+    ) -> BoxFuture<'static, Result<ModelUpstream, String>> {
+        Box::pin(std::future::ready(Err("no AWS sign-in".to_string())))
+    }
+}
+
+/// The model [`sign_in`] asks about when no call is in hand (`has_access`)
+const PROBE_MODEL: &str = "claude-sonnet-5";
+
+/// How `model`'s calls sign in without a pasted key, with the setup read
+/// for it, or `None` when they can't. Only the CLI route needs Claude
+/// Code and Node installed (`claude_sdk::usable`): a direct route works
+/// on a machine with neither (owner, 2026-12-27).
+pub fn sign_in(model: &str) -> Option<(ClaudeRoute, ClaudeSetup)> {
+    let setup = host().map(|host| host.setup()).unwrap_or_default();
+    match choose(&setup, model) {
+        ClaudeRoute::Cli if !crate::services::harness::claude_sdk::usable() => None,
+        route => Some((route, setup)),
+    }
+}
+
+/// Whether `claude:` calls can sign in without a pasted key: a direct
+/// route, or a usable Claude Code for the CLI one
+pub fn has_sign_in() -> bool {
+    any_sign_in().is_some()
+}
+
+/// [`sign_in`] for no model in particular (status screens)
+pub fn any_sign_in() -> Option<(ClaudeRoute, ClaudeSetup)> {
+    sign_in(PROBE_MODEL)
+}
+
 /// The app's host: the repo's `.nandi/llm.yaml`, Claude Code's settings
 /// on this machine, and the AWS sign-in service
 pub struct AppClaudeHost {

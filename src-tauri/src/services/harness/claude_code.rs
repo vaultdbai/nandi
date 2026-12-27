@@ -267,6 +267,24 @@ mod tests {
         (ClaudeCode { env }, home)
     }
 
+    #[test]
+    fn a_key_in_the_environment_counts_without_claude_codes_files() {
+        // No `~/.claude`, no `claude` on PATH: the key in the environment
+        let (absent, _home) = profile(None, &[("ANTHROPIC_API_KEY", "sk-ant-env")]);
+        let own = detection::claude_code_env(&absent.env);
+        let (route, upstream) = configured_upstream(&own).unwrap();
+        assert_eq!(route, ModelRoute::Anthropic);
+        assert_eq!(
+            upstream.auth,
+            UpstreamAuth::ApiKey(Secret::new("sk-ant-env"))
+        );
+        assert!(host_upstream(&absent.env).is_some());
+        // Nothing at all: nothing to sign in with, and no error
+        let (nothing, _home) = profile(None, &[]);
+        assert!(configured_upstream(&detection::claude_code_env(&nothing.env)).is_none());
+        assert!(host_upstream(&nothing.env).is_none());
+    }
+
     fn sign_in_on_host(home: &tempfile::TempDir, access_token: &str, expires_at: i64) {
         std::fs::create_dir_all(home.path().join(".claude")).unwrap();
         std::fs::write(

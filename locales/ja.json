@@ -4193,7 +4193,7 @@
   "harness.auth.gateway": "チームのゲートウェイ",
   "harness.auth.apiKey": "API キー",
   "harness.auth.none": "まだありません：このコンピューターでサインインしてください",
-  "models.claudeSignIn": "Claude モデルは Claude Code 経由で{{method}}を使います。Anthropic キーは不要です。",
+  "models.claudeSignIn": "Claude モデルは {{method}}を使います。Anthropic キーは不要です。",
   "models.useKeyInstead": "代わりに API キーを使う",
   "nav.notes": "マイノート",
   "notes.title": "マイノート",
