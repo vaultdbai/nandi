@@ -60,7 +60,7 @@ machine, and with no `~/.claude` folder (a key in the environment counts).
 `claude_sign_in` (the Settings line, onboarding) ask `sign_in` too, so a
 Claude model is offered exactly when a call can go. A subscription with
 no Claude Code installed is not offered, and the no-model message says
-to add a key or sign in to Claude Code.
+to add a key or install Claude Code and sign in.
 
 `llm::claude_route::choose` (pure) picks the way, in one place:
 

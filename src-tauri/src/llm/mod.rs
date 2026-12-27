@@ -606,7 +606,7 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(error.contains("sign in to Claude Code"), "{error}");
+        assert!(error.contains("install Claude Code"), "{error}");
         assert!(!error.contains("sk-ant-oat01-secret"), "{error}");
         claude_route::set_host_for_tests(None);
     }

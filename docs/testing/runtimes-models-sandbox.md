@@ -551,7 +551,7 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Where:** `src-tauri/src/llm/claude_route.rs` (`choose`, `sign_in`, `has_sign_in`), `llm/claude_http.rs`, `services/llm_keys.rs` (`has_access`, `claude_sign_in`).
 - **Preconditions:** No Anthropic key in Nandi, trial off. Claude Code and Node **not** on PATH.
 - **Steps:** 1. Put `provider: bedrock` with a `model:` Bedrock ID and an AWS profile in `.nandi/llm.yaml`. Chat with Ask. 2. Remove it; set `ANTHROPIC_API_KEY` in the environment (no `~/.claude` folder). Chat again. 3. Remove that too, keep only a Claude login file. Chat again.
-- **Expected:** 1 and 2: the answer arrives, Provider keys shows the sign-in line (MD-11, "Claude models use … No Anthropic key is needed."), `llm.log` notes route `http`, Task Manager shows no `claude` or `node` start. 3: no Claude model is offered; the call says to add a key or sign in to Claude Code.
+- **Expected:** 1 and 2: the answer arrives, Provider keys shows the sign-in line (MD-11, "Claude models use … No Anthropic key is needed."), `llm.log` notes route `http`, Task Manager shows no `claude` or `node` start. 3: no Claude model is offered; the call says to add a key or install Claude Code and sign in.
 - **Edge / negative cases:** Bedrock with no Bedrock model ID keeps the CLI route; a 401/403 reads "Claude Code: authentication failed …"; no message carries a key or token.
 - **Automation:** Covered by: `llm::claude_route`, `llm::claude_http`, `llm::tests`, `llm_keys` tests (`…_without_claude_code`) | Layer: unit | Gap: no live Bedrock test.
 - **Needs relay:** no

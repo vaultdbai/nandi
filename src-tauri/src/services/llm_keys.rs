@@ -261,7 +261,7 @@ const FALLBACK_MODELS: [(KeyedProvider, &str); 3] = [
     (KeyedProvider::DeepSeek, "deepseek:deepseek-flash"),
 ];
 
-const NO_KEY: &str = "No LLM API key is set. Add one (Anthropic, OpenAI, or DeepSeek) in Settings › Models & runtimes, or sign in to Claude Code (`claude`) to use it for every model call.";
+const NO_KEY: &str = "No LLM API key is set. Add one (Anthropic, OpenAI, or DeepSeek) in Settings › Models & runtimes, or install Claude Code and sign in to it (`claude`) to use it for every model call.";
 
 fn has_key(secrets: &Secrets, provider: KeyedProvider) -> bool {
     secrets
