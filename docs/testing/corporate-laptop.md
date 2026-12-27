@@ -38,9 +38,15 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
 
 ### 4. Company package registry
 
-1. **Settings › Package registries**: add your registry's pip and npm addresses. Put the token in the Lock box as a **Token**.
-2. In an agent's chat, ask it to `pip install requests` and `npm install left-pad`.
-3. **Expected:** both install from your registry. Ask the agent to print its environment and its `pip.conf` and `.npmrc`: the token is not in any of them.
+1. On a laptop already set up for the company registry (`~/.npmrc`, `pip.conf` or `pip.ini`, or `uv.toml` with the registry and a token), open **Settings › Package registries** without changing anything.
+2. **Expected:** "Found on this computer" lists pip and npm with their addresses and the file each came from. A token is mentioned only as "used by Nandi's proxy only", never shown.
+3. In an agent's chat, ask it to `pip install requests` and `npm install left-pad` (also a `@scope/` package if your `.npmrc` has `@scope:registry`). The agent's `network.allow` may name only `pypi.org` and `registry.npmjs.org`.
+4. **Expected:** both install from your registry with no setup in Nandi. Ask the agent to print its environment and its `pip.conf` and `.npmrc`: the token is not in any of them. A `curl https://pypi.org` from the agent is refused ("this computer uses the company pip registry; Nandi sends pip there").
+5. Now add the pip and npm addresses in the form and put a token in the Lock box as a **Token**. **Expected:** the form wins over the found settings, and the found list says "Overridden by the registry below."
+6. Run `uvx` and `yarn` (2 or later) commands through a connector or agent. **Expected:** they use the same registry.
+7. If your registry's certificate is signed by a company CA, make sure `cafile` (npm), `cert` (pip) or `SSL_CERT_FILE` (uv) names its PEM file, or type the path in **Company CA** in the form. **Expected:** "Found on this computer" shows "Company CA: <path>, from <file>". In an agent, `curl https://<your registry host>/` and `pip install` work with no certificate error, and `node` installs too (`NODE_EXTRA_CA_CERTS` is set). `/etc/nandi/company-ca.pem` is there and read-only.
+8. Point the CA at a file that holds a private key. **Expected:** Settings says why it isn't used ("It holds a private key"), saving it in the form is refused, and agents don't get it.
+9. For a registry whose token came from a file ("A token is used by Nandi's proxy only"), unlock the Lock box and press **Move to Lock box**. **Expected:** a toast names the new entry (for example `npm-artifactory.example.com`); the Lock box lists it for Package registries only, on that registry's site; the form now names it; the file on disk is unchanged; the token is not shown anywhere. **Test** on the registry passes.
 
 ### 5. Lock box
 

@@ -251,7 +251,8 @@ const MANAGED_ENV_PREFIXES: &[&str] = &["DOCKER_", "LD_", "DYLD_", "CLAUDE_", "C
 
 /// Variables that point a client at its own certificate authorities or turn
 /// certificate checks off. The egress proxy's tunnel and the sandbox image
-/// rely on the system's, so setting these breaks every HTTPS call.
+/// rely on the system's, so setting these breaks every HTTPS call. Nandi
+/// sets several itself for the company CA (`egress::company_ca`).
 const TLS_ENV: &[&str] = &[
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
@@ -259,6 +260,8 @@ const TLS_ENV: &[&str] = &[
     "CURL_CA_BUNDLE",
     "NODE_EXTRA_CA_CERTS",
     "NODE_TLS_REJECT_UNAUTHORIZED",
+    "PIP_CERT",
+    "GIT_SSL_CAINFO",
 ];
 
 /// Prefixes of cloud and model-provider variables: credentials, or routing
@@ -2060,6 +2063,8 @@ Body";
             "CURL_CA_BUNDLE",
             "NODE_EXTRA_CA_CERTS",
             "NODE_TLS_REJECT_UNAUTHORIZED",
+            "PIP_CERT",
+            "GIT_SSL_CAINFO",
             "ssl_cert_file",
         ] {
             let err = container_env(env_of(&[(name, "x")]))

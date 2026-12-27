@@ -346,6 +346,16 @@ impl McpConnector {
                     Some((name.to_string(), value.to_string()))
                 }),
         );
+        // The company CA for the registries; our image joins it with the
+        // system roots when Nandi puts the join script first (a command is
+        // given: see `container_args`), so only then the bundle variables
+        let company_ca = crate::services::egress::container_ca("/home/node");
+        if let Some(ca) = company_ca.as_ref().filter(|_| ours && command.is_some()) {
+            env.extend(ca.bundle_env.iter().filter_map(|pair| {
+                let (name, value) = pair.split_once('=')?;
+                Some((name.to_string(), value.to_string()))
+            }));
+        }
         let name = container_name(id);
         // A container left from an earlier run holds the name
         let _ = tokio::process::Command::new("docker")
@@ -355,7 +365,15 @@ impl McpConnector {
             .status()
             .await;
         let mut cmd = tokio::process::Command::new("docker");
-        cmd.args(container_args(id, &name, image, &env, command, args));
+        cmd.args(container_args(
+            id,
+            &name,
+            image,
+            &env,
+            command,
+            args,
+            company_ca.as_ref(),
+        ));
         #[cfg(windows)]
         {
             cmd.creation_flags(0x0800_0000);
@@ -441,8 +459,9 @@ fn container_args(
     env: &[(String, String)],
     command: Option<&str>,
     args: &[String],
+    company_ca: Option<&crate::services::egress::company_ca::ContainerCa>,
 ) -> Vec<String> {
-    let spec = SandboxSpec::new(image)
+    let mut spec = SandboxSpec::new(image)
         .interactive()
         .remove_on_exit()
         .init()
@@ -458,13 +477,26 @@ fn container_args(
         .tmpfs(Tmpfs::home("/home/node", 512).exec())
         .network(&crate::services::egress::relay::agent_network())
         .env_names(env.iter().map(|(name, _)| name));
-    match command {
-        // Past any entrypoint the image has
-        Some(command) => spec.entrypoint(command),
-        // `docker run <image>`: the image's own server
-        None => spec,
+    // The company CA (slice 2.9i), read-only, for any image
+    if let Some(ca) = company_ca {
+        spec = spec.bind(
+            &ca.source,
+            crate::services::egress::company_ca::TARGET,
+            crate::sandbox::Access::ReadOnly,
+        );
     }
-    .command(args)
+    match command {
+        // Our image joins the CA with the system roots first, then runs the
+        // command ([`crate::services::egress::company_ca::JOIN_SCRIPT`])
+        Some(command) if company_ca.is_some() && image == crate::runtime::CONNECTORS_IMAGE => spec
+            .entrypoint(crate::services::egress::company_ca::JOIN_SCRIPT)
+            .command(std::iter::once(command))
+            .command(args),
+        // Past any entrypoint the image has
+        Some(command) => spec.entrypoint(command).command(args),
+        // `docker run <image>`: the image's own server
+        None => spec.command(args),
+    }
     .to_cli_args()
 }
 
@@ -752,6 +784,7 @@ pub(crate) mod tests {
             &env,
             Some("npx"),
             &["-y".to_string(), "@acme/github-mcp".to_string()],
+            None,
         );
         let joined = args.join(" ");
         assert!(joined.starts_with("run -i --rm --init --name nandi-connector-github"));
@@ -780,7 +813,7 @@ pub(crate) mod tests {
             joined.contains("--tmpfs=/home/node:rw,exec,"),
             "uvx runs what it installs in the home folder"
         );
-        assert!(joined.ends_with("nandi-connectors:sandbox-6 -y @acme/github-mcp"));
+        assert!(joined.ends_with("nandi-connectors:sandbox-7 -y @acme/github-mcp"));
         let tag = crate::utils::nandi_config::instance_tag();
         assert_eq!(
             container_name("a.b c"),
@@ -797,12 +830,65 @@ pub(crate) mod tests {
             &[("GITHUB_PERSONAL_ACCESS_TOKEN".into(), "ghp_x".into())],
             None,
             &["stdio".to_string()],
+            None,
         );
         let joined = args.join(" ");
         assert!(!joined.contains("--entrypoint"), "{joined}");
         assert!(joined.ends_with("github-mcp-server:v0.5.0 stdio"));
         assert!(joined.contains("--read-only") && joined.contains("--cap-drop=ALL"));
         assert!(!joined.contains("ghp_x"));
+    }
+
+    fn company_ca() -> crate::services::egress::company_ca::ContainerCa {
+        crate::services::egress::company_ca::ContainerCa {
+            source: "/data/company-ca.pem".to_string(),
+            bundle_env: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn our_image_joins_the_company_ca_before_the_connector_runs() {
+        let args = container_args(
+            "github",
+            "nandi-connector-github",
+            crate::runtime::CONNECTORS_IMAGE,
+            &[],
+            Some("npx"),
+            &["-y".to_string(), "@acme/github-mcp".to_string()],
+            Some(&company_ca()),
+        );
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(
+                "type=bind,source=/data/company-ca.pem,target=/etc/nandi/company-ca.pem,readonly"
+            ),
+            "read-only mount: {joined}"
+        );
+        assert!(
+            joined.contains("--entrypoint=/opt/nandi/company-ca.sh"),
+            "{joined}"
+        );
+        assert!(
+            joined.ends_with("sandbox-7 npx -y @acme/github-mcp"),
+            "{joined}"
+        );
+    }
+
+    #[test]
+    fn another_image_gets_the_ca_file_and_keeps_its_entrypoint() {
+        let args = container_args(
+            "gh",
+            "nandi-connector-gh",
+            "ghcr.io/github/github-mcp-server:v0.5.0",
+            &[],
+            None,
+            &["stdio".to_string()],
+            Some(&company_ca()),
+        );
+        let joined = args.join(" ");
+        assert!(joined.contains("/etc/nandi/company-ca.pem"), "{joined}");
+        assert!(!joined.contains("--entrypoint"), "{joined}");
+        assert!(joined.ends_with("github-mcp-server:v0.5.0 stdio"));
     }
 
     #[tokio::test]
@@ -850,7 +936,7 @@ pub(crate) mod tests {
     }
 
     /// A stdio MCP server in its own container on `nandi-agents`: needs
-    /// Docker and `ghcr.io/vaultdbai/nandi-connectors:sandbox-6`.
+    /// Docker and `ghcr.io/vaultdbai/nandi-connectors:sandbox-7`.
     /// Run with: cargo test connector_container_e2e -- --ignored --nocapture
     #[tokio::test]
     #[ignore]

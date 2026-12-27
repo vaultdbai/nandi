@@ -5819,6 +5819,21 @@
   "registries.pip.url": "URL del índice",
   "registries.npm.title": "npm",
   "registries.npm.url": "URL del registro",
+  "registries.host.title": "Encontrado en este equipo",
+  "registries.host.note": "Nandi usa estos registros salvo que configure uno abajo. Un token de estos archivos solo lo usa el proxy de Nandi: los contenedores nunca lo ven.",
+  "registries.host.line": "{{kind}}: {{url}}, de {{source}}",
+  "registries.host.token": "Un token lo usa solo el proxy de Nandi.",
+  "registries.host.overridden": "Sustituido por el registro de abajo.",
+  "registries.host.scopes": "Ámbitos de npm: {{scopes}}",
+  "registries.host.moveToLockBox": "Mover a la caja de claves",
+  "registries.host.moving": "Moviendo…",
+  "registries.host.moveHint": "Crea una entrada de la caja de claves para el sitio de este registro y la fija abajo. El archivo de este equipo no cambia.",
+  "registries.host.moved": "Movido a la caja de claves como {{entry}}. Ajustes ya lo usa.",
+  "registries.host.moveFailed": "No se pudo mover el token",
+  "registries.host.ca": "CA de la empresa: {{path}}, de {{source}}",
+  "registries.ca.title": "CA de la empresa",
+  "registries.ca.note": "La autoridad de certificación que firmó el certificado https de tu registro. El proxy de Nandi confía en ella, y los contenedores que usan los registros la reciben de solo lectura. Déjalo vacío para usar el archivo que indica la configuración de npm, pip o uv de este equipo. Solo certificados: se rechaza un archivo con una clave privada.",
+  "registries.ca.file": "Archivo de CA (PEM)",
   "registries.entry": "Entrada de la caja fuerte",
   "registries.noEntry": "Elija una clave de API o un token",
   "registries.entryNotAllowed": "{{name}} (primero permita Registros de paquetes en sus agentes)",
@@ -5835,5 +5850,5 @@
   "registries.problem.httpsOnly": "Use una URL https en el puerto predeterminado, sin nombre de usuario ni consulta",
   "registries.problem.needsEntry": "Elija la entrada de la caja fuerte que necesita el registro",
   "registries.problem.needsUrl": "Añada la URL del registro",
-  "registries.agentsNote": "Un agente usa un registro solo si su network.allow nombra pip.nandi.internal o npm.nandi.internal. Reinicie el agente después de cambiar los registros."
+  "registries.agentsNote": "Un agente usa un registro si su network.allow nombra pip.nandi.internal o npm.nandi.internal, o bien pypi.org o registry.npmjs.org. Mientras hay un registro configurado, Nandi rechaza los servidores públicos de pip y npm. Reinicie el agente después de cambiar los registros."
 }

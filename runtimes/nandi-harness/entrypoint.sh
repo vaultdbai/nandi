@@ -4,4 +4,4 @@
 set -e
 mkdir -p "$HOME/.codex"
 cp /opt/nandi/codex-config.toml "$HOME/.codex/config.toml"
-exec "$@"
+exec /opt/nandi/company-ca.sh "$@"

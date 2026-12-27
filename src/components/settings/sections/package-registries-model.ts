@@ -15,6 +15,7 @@ export interface RegistriesDraft {
   pipEntry: string
   npmUrl: string
   npmEntry: string
+  caFile: string
 }
 
 export type DraftProblem =
@@ -30,6 +31,7 @@ export function draftFrom(saved: PackageRegistries): RegistriesDraft {
     pipEntry: saved.pip?.entry ?? '',
     npmUrl: saved.npm?.url ?? '',
     npmEntry: saved.npm?.entry ?? '',
+    caFile: saved.ca_file ?? '',
   }
 }
 
@@ -127,6 +129,7 @@ export function registriesFrom(
     docker: draft.docker.trim() || null,
     pip: upstream(draft.pipUrl, draft.pipEntry),
     npm: upstream(draft.npmUrl, draft.npmEntry),
+    ca_file: draft.caFile.trim() || null,
   }
 }
 

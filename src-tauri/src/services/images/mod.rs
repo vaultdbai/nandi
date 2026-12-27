@@ -102,6 +102,10 @@ impl SandboxImage {
                     "relay.mjs",
                     include_bytes!("../../../../runtimes/nandi-harness/relay.mjs"),
                 ),
+                (
+                    "company-ca.sh",
+                    include_bytes!("../../../../runtimes/nandi-harness/company-ca.sh"),
+                ),
                 ("claude-code/package.json", tools::CLAUDE_CODE_PACKAGE),
                 ("claude-code/package-lock.json", tools::CLAUDE_CODE_LOCK),
             ],
@@ -122,6 +126,10 @@ impl SandboxImage {
                     "relay.py",
                     include_bytes!("../../../../runtimes/nandi-runtime/relay.py"),
                 ),
+                (
+                    "company-ca.sh",
+                    include_bytes!("../../../../runtimes/nandi-runtime/company-ca.sh"),
+                ),
             ],
             Self::Connectors => &[
                 (
@@ -131,6 +139,10 @@ impl SandboxImage {
                 (
                     "relay.mjs",
                     include_bytes!("../../../../runtimes/nandi-connectors/relay.mjs"),
+                ),
+                (
+                    "company-ca.sh",
+                    include_bytes!("../../../../runtimes/nandi-connectors/company-ca.sh"),
                 ),
             ],
         }
@@ -612,17 +624,24 @@ mod tests {
                 "entrypoint.sh",
                 "install-tools.sh",
                 "relay.mjs",
+                "company-ca.sh",
                 "claude-code/package.json",
                 "claude-code/package-lock.json"
             ]
         );
         assert_eq!(
             names(&context_tar(SandboxImage::Runtime).unwrap()),
-            ["Dockerfile", "requirements.txt", "app.py", "relay.py"]
+            [
+                "Dockerfile",
+                "requirements.txt",
+                "app.py",
+                "relay.py",
+                "company-ca.sh"
+            ]
         );
         assert_eq!(
             names(&context_tar(SandboxImage::Connectors).unwrap()),
-            ["Dockerfile", "relay.mjs"]
+            ["Dockerfile", "relay.mjs", "company-ca.sh"]
         );
     }
 
@@ -685,15 +704,15 @@ mod tests {
     fn tags_match_what_runs_them() {
         assert_eq!(
             SandboxImage::Harness.tag(),
-            "ghcr.io/vaultdbai/nandi-harness:sandbox-6"
+            "ghcr.io/vaultdbai/nandi-harness:sandbox-7"
         );
         assert_eq!(
             SandboxImage::Runtime.tag(),
-            "ghcr.io/vaultdbai/nandi-runtime:sandbox-6"
+            "ghcr.io/vaultdbai/nandi-runtime:sandbox-7"
         );
         assert_eq!(
             SandboxImage::Connectors.tag(),
-            "ghcr.io/vaultdbai/nandi-connectors:sandbox-6"
+            "ghcr.io/vaultdbai/nandi-connectors:sandbox-7"
         );
     }
 

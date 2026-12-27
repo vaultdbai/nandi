@@ -5819,6 +5819,21 @@
   "registries.pip.url": "عنوان URL للفهرس",
   "registries.npm.title": "npm",
   "registries.npm.url": "عنوان URL للسجل",
+  "registries.host.title": "موجود على هذا الحاسوب",
+  "registries.host.note": "تستخدم Nandi هذه السجلات ما لم تضبط سجلًا أدناه. الرمز الموجود في هذه الملفات يستخدمه وكيل Nandi فقط: لا تراه الحاويات أبدًا.",
+  "registries.host.line": "{{kind}}: {{url}}، من {{source}}",
+  "registries.host.token": "يستخدم وكيل Nandi الرمز فقط.",
+  "registries.host.overridden": "تم تجاوزه بالسجل أدناه.",
+  "registries.host.scopes": "نطاقات npm: {{scopes}}",
+  "registries.host.moveToLockBox": "انقل إلى خزنة المفاتيح",
+  "registries.host.moving": "جارٍ النقل…",
+  "registries.host.moveHint": "ينشئ إدخالًا في خزنة المفاتيح لموقع هذا السجل ويضبطه أدناه. لا يتغير الملف على هذا الحاسوب.",
+  "registries.host.moved": "تم النقل إلى خزنة المفاتيح باسم {{entry}}. تستخدمه الإعدادات الآن.",
+  "registries.host.moveFailed": "تعذّر نقل الرمز",
+  "registries.host.ca": "شهادة CA للشركة: {{path}}، من {{source}}",
+  "registries.ca.title": "شهادة CA للشركة",
+  "registries.ca.note": "سلطة الشهادات التي وقّعت شهادة https الخاصة بسجلك. يثق بها وكيل Nandi، وتحصل عليها الحاويات التي تستخدم السجلات للقراءة فقط. اتركه فارغًا لاستخدام الملف الذي تسميه إعدادات npm أو pip أو uv على هذا الحاسوب. شهادات فقط: يُرفض أي ملف يحتوي على مفتاح خاص.",
+  "registries.ca.file": "ملف CA (PEM)",
   "registries.entry": "إدخال صندوق الأقفال",
   "registries.noEntry": "اختر مفتاح API أو رمزًا مميزًا",
   "registries.entryNotAllowed": "{{name}} (اسمح أولًا بسجلات الحزم ضمن وكلائه)",
@@ -5835,5 +5850,5 @@
   "registries.problem.httpsOnly": "استخدم عنوان URL بـ https على المنفذ الافتراضي، دون اسم مستخدم أو استعلام",
   "registries.problem.needsEntry": "اختر إدخال صندوق الأقفال الذي يحتاجه السجل",
   "registries.problem.needsUrl": "أضف عنوان URL للسجل",
-  "registries.agentsNote": "لا يستخدم الوكيل سجلًا إلا إذا ذكر network.allow الخاص به pip.nandi.internal أو npm.nandi.internal. أعد تشغيل الوكيل بعد تغيير السجلات."
+  "registries.agentsNote": "يستخدم الوكيل سجلًا إذا ذكر network.allow الخاص به pip.nandi.internal أو npm.nandi.internal، أو pypi.org أو registry.npmjs.org. وما دام هناك سجل مضبوط، ترفض Nandi مضيفي pip وnpm العامين. أعد تشغيل الوكيل بعد تغيير السجلات."
 }

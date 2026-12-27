@@ -5819,6 +5819,21 @@
   "registries.pip.url": "インデックスの URL",
   "registries.npm.title": "npm",
   "registries.npm.url": "レジストリの URL",
+  "registries.host.title": "このコンピュータで見つかったもの",
+  "registries.host.note": "下でレジストリを設定しない限り、Nandi はこれらを使います。これらのファイルにあるトークンは Nandi のプロキシだけが使い、コンテナには見えません。",
+  "registries.host.line": "{{kind}}: {{url}}（{{source}} より）",
+  "registries.host.token": "トークンは Nandi のプロキシだけが使います。",
+  "registries.host.overridden": "下のレジストリで上書きされています。",
+  "registries.host.scopes": "npm のスコープ: {{scopes}}",
+  "registries.host.moveToLockBox": "キーの保管庫へ移す",
+  "registries.host.moving": "移動中…",
+  "registries.host.moveHint": "このレジストリのサイト用のキーの保管庫項目を作り、下に設定します。このコンピュータのファイルは変更されません。",
+  "registries.host.moved": "{{entry}} としてキーの保管庫に移しました。設定はこれを使います。",
+  "registries.host.moveFailed": "トークンを移せませんでした",
+  "registries.host.ca": "社内CA: {{path}}（{{source}} より）",
+  "registries.ca.title": "社内CA",
+  "registries.ca.note": "レジストリのhttps証明書に署名した認証局です。Nandiのプロキシはこれを信頼し、レジストリを使うコンテナには読み取り専用で渡されます。空欄の場合は、このコンピュータのnpm、pip、uvの設定が指すファイルを使います。証明書のみ：秘密鍵を含むファイルは拒否されます。",
+  "registries.ca.file": "CAファイル（PEM）",
   "registries.entry": "ロックボックスの項目",
   "registries.noEntry": "API キーまたはトークンを選択",
   "registries.entryNotAllowed": "{{name}}（先にエージェントでパッケージレジストリを許可してください）",
@@ -5835,5 +5850,5 @@
   "registries.problem.httpsOnly": "既定のポートの https URL を使ってください（ユーザー名やクエリは不可）",
   "registries.problem.needsEntry": "レジストリに必要なロックボックスの項目を選んでください",
   "registries.problem.needsUrl": "レジストリの URL を追加してください",
-  "registries.agentsNote": "エージェントがレジストリを使うのは、その network.allow に pip.nandi.internal または npm.nandi.internal がある場合だけです。レジストリを変更したらエージェントを再起動してください。"
+  "registries.agentsNote": "エージェントは、network.allow に pip.nandi.internal または npm.nandi.internal、あるいは pypi.org または registry.npmjs.org がある場合にレジストリを使います。レジストリが設定されている間、Nandi は pip と npm の公開ホストを拒否します。レジストリを変更したらエージェントを再起動してください。"
 }

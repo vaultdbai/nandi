@@ -2,7 +2,7 @@
 name: Echo Agent
 description: A minimal agent that runs a shell command and reports the result
 model: deepseek:deepseek-flash
-image: ghcr.io/vaultdbai/nandi-runtime:sandbox-6
+image: ghcr.io/vaultdbai/nandi-runtime:sandbox-7
 allowed-tools: [shell]
 requires_approval: []
 ---

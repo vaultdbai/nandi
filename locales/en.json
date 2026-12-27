@@ -5819,6 +5819,21 @@
   "registries.pip.url": "Index URL",
   "registries.npm.title": "npm",
   "registries.npm.url": "Registry URL",
+  "registries.host.title": "Found on this computer",
+  "registries.host.note": "Nandi uses these unless you set a registry below. A token in these files is used by Nandi's proxy only: containers never see it.",
+  "registries.host.line": "{{kind}}: {{url}}, from {{source}}",
+  "registries.host.token": "A token is used by Nandi's proxy only.",
+  "registries.host.overridden": "Overridden by the registry below.",
+  "registries.host.scopes": "npm scopes: {{scopes}}",
+  "registries.host.moveToLockBox": "Move to Lock box",
+  "registries.host.moving": "Moving…",
+  "registries.host.moveHint": "Makes a Lock box entry for this registry's site and sets it below. The file on this computer is not changed.",
+  "registries.host.moved": "Moved to the Lock box as {{entry}}. Settings now uses it.",
+  "registries.host.moveFailed": "Couldn't move the token",
+  "registries.host.ca": "Company CA: {{path}}, from {{source}}",
+  "registries.ca.title": "Company CA",
+  "registries.ca.note": "The certificate authority that signed your registry's https certificate. Nandi's proxy trusts it, and containers that use the registries get it read-only. Leave blank to use the file this computer's npm, pip or uv config names. Certificates only: a file with a private key is refused.",
+  "registries.ca.file": "CA file (PEM)",
   "registries.entry": "Lock box entry",
   "registries.noEntry": "Pick an API key or token",
   "registries.entryNotAllowed": "{{name}} (allow Package registries in its agents first)",
@@ -5835,5 +5850,5 @@
   "registries.problem.httpsOnly": "Use an https URL on the default port, with no user name or query",
   "registries.problem.needsEntry": "Pick the Lock box entry the registry needs",
   "registries.problem.needsUrl": "Add the registry's URL",
-  "registries.agentsNote": "An agent uses a registry only when its network.allow names pip.nandi.internal or npm.nandi.internal. Restart an agent after changing the registries."
+  "registries.agentsNote": "An agent uses a registry when its network.allow names pip.nandi.internal or npm.nandi.internal, or pypi.org or registry.npmjs.org. While a registry is set, Nandi refuses the public pip and npm hosts. Restart an agent after changing the registries."
 }

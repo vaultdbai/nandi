@@ -28,7 +28,7 @@ const RETRY_AFTER: Duration = Duration::from_secs(60);
 static SIZES: LazyLock<Mutex<HashMap<String, Result<u64, Instant>>>> =
     LazyLock::new(Mutex::default);
 
-/// `ghcr.io/vaultdbai/nandi-harness:sandbox-6` as registry, repository, tag
+/// `ghcr.io/vaultdbai/nandi-harness:sandbox-7` as registry, repository, tag
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
     pub registry: String,
@@ -259,11 +259,11 @@ mod tests {
     #[test]
     fn references_split_into_registry_repository_and_tag() {
         assert_eq!(
-            Reference::parse("ghcr.io/vaultdbai/nandi-harness:sandbox-6"),
+            Reference::parse("ghcr.io/vaultdbai/nandi-harness:sandbox-7"),
             Some(Reference {
                 registry: "ghcr.io".into(),
                 repository: "vaultdbai/nandi-harness".into(),
-                tag: "sandbox-6".into(),
+                tag: "sandbox-7".into(),
             })
         );
         let local = Reference::parse("localhost:5000/team/img").unwrap();

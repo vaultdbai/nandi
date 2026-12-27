@@ -4,7 +4,7 @@
 # Nandi runs it once per bundle version, in a one-off container:
 #
 #   docker run --rm ... -v nandi-tools-claude-code-<rev>:/opt/nandi-tools/claude-code \
-#     ghcr.io/vaultdbai/nandi-harness:sandbox-6 /opt/nandi/install-tools.sh claude-code
+#     ghcr.io/vaultdbai/nandi-harness:sandbox-7 /opt/nandi/install-tools.sh claude-code
 #
 # npm ci installs exactly the lockfile shipped in this image and checks every
 # package against its integrity hash. The last line written is the marker

@@ -1,12 +1,12 @@
 # Harness Container
 
-Agents with a harness `runtime:` run their CLI in `ghcr.io/vaultdbai/nandi-harness:sandbox-6`
+Agents with a harness `runtime:` run their CLI in `ghcr.io/vaultdbai/nandi-harness:sandbox-7`
 (`runtimes/nandi-harness/`). It is Node plus the pinned harness CLIs, and
 nothing of Nandi's own: no tool server. The CLI's model writes files and
 runs commands with the CLI's built-in tools, and they execute in this
 container against the agent's workdir.
 
-Native agents keep using `ghcr.io/vaultdbai/nandi-runtime:sandbox-6` (the MCP tool server). The
+Native agents keep using `ghcr.io/vaultdbai/nandi-runtime:sandbox-7` (the MCP tool server). The
 two images are independent.
 
 ## Get the images (pull only)
@@ -26,7 +26,7 @@ Users never build an image. Both images are public on GitHub's container registr
 - **Every pull is the host's `docker pull`** (`images/pull.rs`): the person's `~/.docker/config.json` logins and credential helpers, the daemon's proxy and CA apply, and Nandi reads none of them. The reference is pulled exactly as written, never rewritten to a company registry: the company's Docker setup redirects it. Layers, `image:` and `base_image:`, connector images, the LiteLLM gateway and the headless browser all use `pull::pull`. `daemon.json` `registry-mirrors` covers only `docker.io`, so a blocked `ghcr.io` needs IT (the error says so).
 - **Failure:** `pull::classify` is the one classifier. Each message names the image and one next step: `docker login <host>`, the VPN, the company root certificate for Docker, or "Your company's Docker setup doesn't reach ghcr.io. Ask IT to allow ghcr.io/vaultdbai or route it through the company registry." (Try again in the panel and the toast). It never falls back to a build.
 - **Pulled when missing:** `egress::relay::ensure_ready` first calls `images::ensure` for the relay's own image (a reset or a pilot start with no runtime image still comes back). The gateway's LiteLLM image and the headless browser's image are pulled at launch; the pilot's Install calls `browser::install_image`, never a shell command. A third-party image (a connector's `image:`, LiteLLM) is present when `pull::is_here` says so: it has no Nandi label.
-- **Names in one place:** `runtime::DEFAULT_RUNTIME_IMAGE` and `runtime::HARNESS_IMAGE` (`ghcr.io/vaultdbai/<name>:sandbox-<SANDBOX_VERSION>`). Raise `SANDBOX_VERSION` and the Dockerfiles' `LABEL org.nandi.sandbox` together; a test checks they match. Sandbox 6: the harness image lost Claude Code and gained the tools volume below.
+- **Names in one place:** `runtime::DEFAULT_RUNTIME_IMAGE` and `runtime::HARNESS_IMAGE` (`ghcr.io/vaultdbai/<name>:sandbox-<SANDBOX_VERSION>`). Raise `SANDBOX_VERSION` and the Dockerfiles' `LABEL org.nandi.sandbox` together; a test checks they match. Sandbox 7: the images join a company CA into the home tmpfs (`company-ca.sh`). Sandbox 6: the harness image lost Claude Code and gained the tools volume below.
 - **Build here (advanced, optional):** Settings › Models & runtimes › Advanced › "Build the sandboxes on this computer". The contexts are compiled into the app, and the build tags the same name, so the rest of the app doesn't care which. Nothing requires it.
 - **Labels:** `org.opencontainers.image.source`, `title`, `description`, `licenses` (`Apache-2.0`; the CLIs in the harness image keep their own Apache-2.0 licences), `vendor=VaultDB.ai`, and `org.nandi.built-by` (the app version).
 - **Platforms:** `linux/amd64` for now. Nandi Cloud (v2) needs arm64 too: add it when a native arm64 runner is available (QEMU makes the harness build slow).
@@ -89,11 +89,11 @@ http://127.0.0.1:<web port>/pages/<agent>/<page token>/<path>
 Plus git, ripgrep, Python 3 and uv (for connectors' `uvx` servers). Keep the versions in the Dockerfile and in `services/harness/*.rs` in step.
 
 ```bash
-docker build -t ghcr.io/vaultdbai/nandi-harness:sandbox-6 runtimes/nandi-harness
-docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-6 codex --version
-docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-6 gemini --version
+docker build -t ghcr.io/vaultdbai/nandi-harness:sandbox-7 runtimes/nandi-harness
+docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-7 codex --version
+docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-7 gemini --version
 # No Claude Code in the image:
-docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-6 sh -c 'ls /usr/local/lib/node_modules'
+docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-7 sh -c 'ls /usr/local/lib/node_modules'
 ```
 
 ## Claude Code: the tools volume
@@ -122,7 +122,7 @@ docker run -i --rm --init --name nandi-harness-<tag>-<agent>
   -e HOME=/home/node -e USER=node
   -w /agent/workdir -v <workdir>:/agent/workdir
   [-v nandi-tools-claude-code-<hex>:/opt/nandi-tools/claude-code:ro]
-  --network=nandi-agents -e NAME ... ghcr.io/vaultdbai/nandi-harness:sandbox-6 <acp command>
+  --network=nandi-agents -e NAME ... ghcr.io/vaultdbai/nandi-harness:sandbox-7 <acp command>
 ```
 
 - stdin/stdout carry ACP (JSON-RPC, one message per line); stderr is kept

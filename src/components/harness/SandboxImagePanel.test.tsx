@@ -9,7 +9,7 @@ import { SandboxBuildPanel, SandboxImagePanel } from './SandboxImagePanel'
 const MB = 1024 * 1024
 
 const status = (overrides: Partial<ImageStatus> = {}): ImageStatus => ({
-  tag: 'ghcr.io/vaultdbai/nandi-harness:sandbox-6',
+  tag: 'ghcr.io/vaultdbai/nandi-harness:sandbox-7',
   present: false,
   current: false,
   dockerRunning: true,
@@ -96,7 +96,7 @@ describe('SandboxImagePanel', () => {
     mock(status({ present: true, current: true }))
     render(<SandboxImagePanel image="harness" />)
     expect(await screen.findByTestId('image-state')).toHaveTextContent(
-      'Ready (ghcr.io/vaultdbai/nandi-harness:sandbox-6).'
+      'Ready (ghcr.io/vaultdbai/nandi-harness:sandbox-7).'
     )
     expect(screen.queryByRole('button')).toBeNull()
   })
@@ -105,7 +105,7 @@ describe('SandboxImagePanel', () => {
     mock(status({ present: true, current: false, builtBy: '0.8.0' }))
     render(<SandboxImagePanel image="runtime" />)
     expect(await screen.findByTestId('image-state')).toHaveTextContent(
-      'From an older Nandi (ghcr.io/vaultdbai/nandi-harness:sandbox-6). Nandi downloads the current one the next time an agent needs it.'
+      'From an older Nandi (ghcr.io/vaultdbai/nandi-harness:sandbox-7). Nandi downloads the current one the next time an agent needs it.'
     )
   })
 
