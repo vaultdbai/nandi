@@ -651,7 +651,10 @@ mod tests {
                 .call_tool_for("read_page", &json!({ "url": target }), Some(&options))
                 .await
                 .unwrap_err();
-            assert!(!err.is_empty(), "{target}");
+            assert!(
+                err.contains("on this computer or its network, which agents can't read"),
+                "{target}: {err}"
+            );
         }
     }
 
