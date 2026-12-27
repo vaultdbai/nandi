@@ -185,6 +185,10 @@ pub fn for_container(registries: &PackageRegistries, home: &str) -> Option<Conta
 /// Writes `ca`'s checked bytes to Nandi's own file, unless it holds them
 /// already. Replaced in one step, so a container never mounts half a file.
 fn write_copy(ca: &CompanyCa) -> Result<PathBuf, String> {
+    // Containers start in parallel: two writers on the one temporary file
+    // could rename half a file into place
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let dir = crate::utils::nandi_config::local_dir()?.join("company-ca");
     let path = dir.join("company-ca.pem");
     if std::fs::read(&path).is_ok_and(|held| held == ca.pem) {
