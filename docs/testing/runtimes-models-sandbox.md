@@ -545,6 +545,18 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Needs relay:** no
 - **Status:** Shipped
 
+### MD-25 — Claude models over direct HTTP, no Claude Code needed
+
+- **What:** When the team chose Bedrock (`.nandi/llm.yaml`) or Claude Code's settings (`~/.claude/settings.json` `env`, or the environment) hold Bedrock, Foundry, a gateway token or a key, Nandi's own `claude:` calls go straight to that API from the host, with real tool calls. No `claude` and no `node` process starts, and neither has to be installed. A Claude subscription sign-in (and Vertex) keeps the CLI route (MD-10), which needs Claude Code and Node.
+- **Where:** `src-tauri/src/llm/claude_route.rs` (`choose`, `sign_in`, `has_sign_in`), `llm/claude_http.rs`, `services/llm_keys.rs` (`has_access`, `claude_sign_in`).
+- **Preconditions:** No Anthropic key in Nandi, trial off. Claude Code and Node **not** on PATH.
+- **Steps:** 1. Put `provider: bedrock` with a `model:` Bedrock ID and an AWS profile in `.nandi/llm.yaml`. Chat with Ask. 2. Remove it; set `ANTHROPIC_API_KEY` in the environment (no `~/.claude` folder). Chat again. 3. Remove that too, keep only a Claude login file. Chat again.
+- **Expected:** 1 and 2: the answer arrives, Provider keys shows the sign-in line (MD-11, "Claude models use … No Anthropic key is needed."), `llm.log` notes route `http`, Task Manager shows no `claude` or `node` start. 3: no Claude model is offered; the call says to add a key or sign in to Claude Code.
+- **Edge / negative cases:** Bedrock with no Bedrock model ID keeps the CLI route; a 401/403 reads "Claude Code: authentication failed …"; no message carries a key or token.
+- **Automation:** Covered by: `llm::claude_route`, `llm::claude_http`, `llm::tests`, `llm_keys` tests (`…_without_claude_code`) | Layer: unit | Gap: no live Bedrock test.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ### MD-11 — Claude sign-in shown on the Anthropic key row
 
 - **What:** When Claude calls can sign in through Claude Code, the Anthropic row says which sign-in they use (account login or Bedrock profile/region) and keeps the key form behind "Use an API key instead".
