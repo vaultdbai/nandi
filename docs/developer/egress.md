@@ -160,35 +160,35 @@ A `mode: proxy` agent with grants gets Nandi's AWS endpoint instead of keys (`aw
 
 `runtime::start_container` takes its proxy env from `EgressState::container_env`; harness containers get the same (`egress::proxy_env`, through `runtime_router::plan`):
 
-| Variable                                    | Value                                     |
-| ------------------------------------------- | ----------------------------------------- |
-| `NANDI_LLM_PROXY`, `NANDI_LLM_PROXY_URL`    | `http://nandi-egress:11435/llm`           |
-| `NANDI_LLM_PROXY_TOKEN`                     | Per-container proxy token                 |
-| `NANDI_AWS_PROXY`                           | `http://nandi-egress:11435/aws`           |
-| `NANDI_FETCH_PROXY`                         | `http://nandi-egress:11435/fetch`         |
-| `HTTPS_PROXY`, `HTTP_PROXY` (and lowercase) | `http://nandi:<token>@nandi-egress:11435` |
-| `NO_PROXY`, `no_proxy`                      | `nandi-egress,localhost,127.0.0.1`        |
-| `PIP_INDEX_URL`, `PIP_TRUSTED_HOST`         | Only with a pip registry set (below)      |
-| `UV_DEFAULT_INDEX`                          | Only with a pip registry set: uv and uvx  |
-| `NPM_CONFIG_REGISTRY`                       | Only with an npm registry set (below)     |
-| `YARN_NPM_REGISTRY_SERVER`, `YARN_UNSAFE_HTTP_WHITELIST` | Only with an npm registry set: yarn 2+ |
+| Variable                                                 | Value                                     |
+| -------------------------------------------------------- | ----------------------------------------- |
+| `NANDI_LLM_PROXY`, `NANDI_LLM_PROXY_URL`                 | `http://nandi-egress:11435/llm`           |
+| `NANDI_LLM_PROXY_TOKEN`                                  | Per-container proxy token                 |
+| `NANDI_AWS_PROXY`                                        | `http://nandi-egress:11435/aws`           |
+| `NANDI_FETCH_PROXY`                                      | `http://nandi-egress:11435/fetch`         |
+| `HTTPS_PROXY`, `HTTP_PROXY` (and lowercase)              | `http://nandi:<token>@nandi-egress:11435` |
+| `NO_PROXY`, `no_proxy`                                   | `nandi-egress,localhost,127.0.0.1`        |
+| `PIP_INDEX_URL`, `PIP_TRUSTED_HOST`                      | Only with a pip registry set (below)      |
+| `UV_DEFAULT_INDEX`                                       | Only with a pip registry set: uv and uvx  |
+| `NPM_CONFIG_REGISTRY`                                    | Only with an npm registry set (below)     |
+| `YARN_NPM_REGISTRY_SERVER`, `YARN_UNSAFE_HTTP_WHITELIST` | Only with an npm registry set: yarn 2+    |
 
 ## Package registries
 
 This computer's own npm, pip and uv config is the primary source ([Host config](#host-config)). Settings › Package registries (`package_registries:` in settings.yaml) is an override: it names the company's pip index and npm registry, each with a Lock box entry: an API key, a token, or a login set up for HTTP basic (an Artifactory user and token). `egress::registry_proxy` forwards them; the entry never enters a container.
 
-| Step          | What happens                                                                                                                                                                             |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Container env | `PIP_INDEX_URL=http://pip.nandi.internal/simple/`, `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/`: no credentials                                                                      |
-| Request       | pip and npm send plain HTTP to `HTTP_PROXY` in absolute form, with the proxy token as `Proxy-Authorization` (407 without it)                                                             |
+| Step          | What happens                                                                                                                                                                                                                                             |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Container env | `PIP_INDEX_URL=http://pip.nandi.internal/simple/`, `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/`: no credentials                                                                                                                                      |
+| Request       | pip and npm send plain HTTP to `HTTP_PROXY` in absolute form, with the proxy token as `Proxy-Authorization` (407 without it)                                                                                                                             |
 | Opt-in        | The agent's own `network.allow` names `pip.nandi.internal` or `npm.nandi.internal`, or the public host the registry replaces (`pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`). A `*` rule doesn't count. Connectors always do. 403 otherwise |
-| Public hosts  | While a registry is in effect, `CONNECT` to the public hosts it replaces is refused for everyone (`registry_proxy::public_host_refusal`), whatever `network.allow` says |
-| Methods       | GET and HEAD only                                                                                                                                                                        |
-| Paths         | Package paths only: pip index pages and package files, npm metadata and tarballs. No `..`/`.` segments, no npm `/-/` API, no other registry API                                          |
-| Token         | `lock_box::release_for_registry`, judged as `nandi:registries`: sites, allowed agents and lock level apply; Ask is refused at once. https on 443 only                                    |
-| Kept          | One release per agent and registry for 15 minutes (one decision record per install), dropped when the box locks. Every file is in the egress log                                         |
-| Redirects     | Followed on the registry's own host, to a package path only. Another host (a CDN) is refused with the reason                                                                             |
-| Replies       | The registry's absolute URLs (npm `dist.tarball`, pip `href`s) point back at the virtual host; every form of the entry is hidden in headers and in every reply that isn't a package file |
+| Public hosts  | While a registry is in effect, `CONNECT` to the public hosts it replaces is refused for everyone (`registry_proxy::public_host_refusal`), whatever `network.allow` says                                                                                  |
+| Methods       | GET and HEAD only                                                                                                                                                                                                                                        |
+| Paths         | Package paths only: pip index pages and package files, npm metadata and tarballs. No `..`/`.` segments, no npm `/-/` API, no other registry API                                                                                                          |
+| Token         | `lock_box::release_for_registry`, judged as `nandi:registries`: sites, allowed agents and lock level apply; Ask is refused at once. https on 443 only                                                                                                    |
+| Kept          | One release per agent and registry for 15 minutes (one decision record per install), dropped when the box locks. Every file is in the egress log                                                                                                         |
+| Redirects     | Followed on the registry's own host, to a package path only. Another host (a CDN) is refused with the reason                                                                                                                                             |
+| Replies       | The registry's absolute URLs (npm `dist.tarball`, pip `href`s) point back at the virtual host; every form of the entry is hidden in headers and in every reply that isn't a package file                                                                 |
 
 - `*.nandi.internal` must never be in `NO_PROXY`.
 - The environment is fixed when a container starts: restart an agent after changing the registries.
@@ -200,11 +200,11 @@ This computer's own npm, pip and uv config is the primary source ([Host config](
 
 `egress::host_registries` finds the files and `domain::host_registries` parses them (pure: text and an env map in, values out). First match wins:
 
-| Tool | Environment                                               | User file                                       | Global file                              |
-| ---- | --------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------- |
-| npm  | `NPM_CONFIG_REGISTRY` (any case), `NPM_CONFIG_USERCONFIG` | `~/.npmrc`                                      | `<prefix>/etc/npmrc`                     |
-| pip  | `PIP_INDEX_URL`, `PIP_CERT`, `PIP_CONFIG_FILE`            | per OS `pip.conf` / `pip.ini` (see `candidates`) | per OS                                   |
-| uv   |                                                           | `~/.config/uv/uv.toml`, Windows `%APPDATA%/uv`  | `/etc/uv/uv.toml`, Windows `%PROGRAMDATA%/uv` |
+| Tool | Environment                                               | User file                                        | Global file                                   |
+| ---- | --------------------------------------------------------- | ------------------------------------------------ | --------------------------------------------- |
+| npm  | `NPM_CONFIG_REGISTRY` (any case), `NPM_CONFIG_USERCONFIG` | `~/.npmrc`                                       | `<prefix>/etc/npmrc`                          |
+| pip  | `PIP_INDEX_URL`, `PIP_CERT`, `PIP_CONFIG_FILE`            | per OS `pip.conf` / `pip.ini` (see `candidates`) | per OS                                        |
+| uv   |                                                           | `~/.config/uv/uv.toml`, Windows `%APPDATA%/uv`   | `/etc/uv/uv.toml`, Windows `%PROGRAMDATA%/uv` |
 
 - One Python upstream serves pip and uv: pip's config, else uv's. `extra-index-url` is found and noted in Settings, not used yet.
 - npm's global file is found from `NPM_CONFIG_PREFIX`/`PREFIX` or the usual folders: Nandi doesn't run `npm config get globalconfig`.
@@ -215,6 +215,27 @@ This computer's own npm, pip and uv config is the primary source ([Host config](
 - The detector keeps its answer until a file's modified time or a watched variable changes, so a rotated token works without restarting an agent.
 - `strict-ssl=false` and `trusted-host` are ignored with a note: the proxy always checks TLS. Client certificates, keyring providers and project files aren't read.
 - Scoped npm registries (`@scope:registry`, host config only): the proxy routes `/@scope%2fname` and `/@scope/name` to the scope's registry with its own login, and rewrites its tarball URLs to `npm.nandi.internal/.scope/<scope>/...`. An override in Settings is one upstream for every package, so scopes then don't apply.
+
+### Company CA (slice 2.9i)
+
+When the host config names a CA (npm `cafile`, pip `cert`, or `SSL_CERT_FILE` in Nandi's environment, which uv reads), or Settings does (`package_registries.ca_file`, which wins), and a pip or npm registry is in effect, `egress::company_ca` does three things:
+
+| Where                                   | What                                                                                                                                                                                                                                                                                                                                                                |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The registry proxy                      | `company_ca::client` adds the CA to the roots of the client that makes the registry hop (the system roots stay). Rebuilt when the file's bytes change.                                                                                                                                                                                                              |
+| Agent, harness and connector containers | The checked bytes, written by Nandi to `~/.nandi/local/company-ca/company-ca.pem`, are bound read-only at `/etc/nandi/company-ca.pem`. `proxy_env` sets `NODE_EXTRA_CA_CERTS` to it. Never the person's own file: it can't change between check and mount.                                                                                                          |
+| Nandi's images                          | `/opt/nandi/company-ca.sh` (the runtime image's entrypoint, called by the harness entrypoint, or put first by Nandi for a connector) joins the system bundle and the CA into `$HOME/.nandi/ca-bundle.pem` in the home tmpfs. Nandi sets `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `PIP_CERT` and `GIT_SSL_CAINFO` to it (`ContainerCa::bundle_env`). |
+
+- `domain::company_ca::check_pem` runs first: PEM text of `CERTIFICATE` blocks only, at most 1 MB. A `PRIVATE KEY` anywhere, any other block type, a header line or bad base64 refuses the file. A refused file is logged and left out; Settings shows why (`HostRegistriesFound.company_ca.problem`), and saving a Settings file that fails is refused.
+- Nandi sets these variables itself, so `agent::TLS_ENV` still refuses them from an agent.
+- A business image (`image:` or `base_image:` on an agent) gets the file and `NODE_EXTRA_CA_CERTS` but not the bundle variables, which point at a file only Nandi's images make: it keeps its own certificate bundle. Another connector image is the same.
+- One CA file serves every registry. When npm, pip and uv name different files the first (npm, pip, uv) is used and Settings says so.
+- The sandbox suite (`a_company_ca_is_trusted_in_a_container`) runs `curl` and Python against an https server signed by a test CA, with and without the joined bundle.
+- Raising `SANDBOX_VERSION` to 7 means the app pulls `sandbox-7` images; the three Dockerfiles carry the label and `company-ca.sh`. CI publishes them (see [images.yml](../../.github/workflows/images.yml)).
+
+### Move to Lock box
+
+Settings › Package registries › "Found on this computer" offers **Move to Lock box** for a registry whose login came from a host file (`registry_settings::move_to_lock_box`, RPC `move_host_registry_to_lock_box(kind)`). The RPC takes `pip` or `npm`, never a token: Nandi reads the login again on the host, makes a Lock box entry (`Token`, or a `Login` for HTTP basic) bound to the registry's host, open to `nandi:registries`, `Open`, and sets Settings' override to the registry's URL and that entry. The host file is not edited. If saving the override fails, the new entry is deleted. The box must be unlocked.
 
 ### Build tokens
 

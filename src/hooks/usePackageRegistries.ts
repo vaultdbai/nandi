@@ -39,3 +39,15 @@ export function useSavePackageRegistries() {
 export function useTestRegistry() {
   return useClientMutation((kind: RegistryKind) => client.testRegistry(kind))
 }
+
+/**
+ * "Move to Lock box": the token a host file holds for one registry goes into
+ * a Lock box entry and Settings names it. The token never reaches the screen:
+ * only the registry is named.
+ */
+export function useMoveToLockBox() {
+  return useClientMutation(
+    (kind: RegistryKind) => client.moveHostRegistryToLockBox(kind),
+    { invalidates: packageRegistriesQueryKeys.all }
+  )
+}

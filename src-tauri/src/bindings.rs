@@ -146,6 +146,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             egress::set_package_registries,
             egress::test_registry,
             egress::get_host_registries,
+            egress::move_host_registry_to_lock_box,
             workflows::get_workflow,
             workflows::create_workflow,
             workflows::run_workflow,

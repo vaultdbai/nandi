@@ -27,4 +27,7 @@ super::commands! {
 
     /// Tests one registry: Docker with the person's own sign-in, pip and npm through the egress proxy with the Lock box entry
     fn test_registry(state, kind: RegistryKind) -> RegistryTest => registry_settings::test_registry(&state, kind).await;
+
+    /// Moves the pip or npm login this computer's own config holds into a new Lock box entry bound to that registry's host, and sets Settings' override to use it. The host file is not edited. The token never reaches the screen: this takes the registry, not the token
+    fn move_host_registry_to_lock_box(state, kind: RegistryKind) -> registry_settings::MovedToLockBox => registry_settings::move_to_lock_box(&state, kind).await;
 }

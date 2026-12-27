@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useLockBox } from '@/hooks/useLockBox'
 import {
   useHostRegistries,
+  useMoveToLockBox,
   usePackageRegistries,
   useSavePackageRegistries,
   useTestRegistry,
@@ -56,12 +57,22 @@ export function PackageRegistriesSection() {
 /** What this computer's own npm, pip and uv config names, and where from */
 function HostRegistriesNote() {
   const { data } = useHostRegistries()
-  if (!data || data.registries.length === 0) return null
+  if (!data || (data.registries.length === 0 && !data.companyCa)) return null
   return <HostRegistriesList found={data} />
 }
 
 function HostRegistriesList({ found }: { found: HostRegistriesFound }) {
   const { t } = useTranslation()
+  const move = useMoveToLockBox()
+  const moveToLockBox = (kind: RegistryKind) =>
+    move.mutate(kind, {
+      onSuccess: moved =>
+        toast.success(t('registries.host.moved', { entry: moved.entry })),
+      onError: e =>
+        toast.error(t('registries.host.moveFailed'), {
+          description: e.message,
+        }),
+    })
   return (
     <SettingsGroup
       title={t('registries.host.title')}
@@ -87,9 +98,35 @@ function HostRegistriesList({ found }: { found: HostRegistriesFound }) {
                 {t('registries.host.overridden')}
               </span>
             )}
+            {registry.credential === 'used' && registry.inEffect && (
+              <span className="ms-2 inline-flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={move.isPending}
+                  title={t('registries.host.moveHint')}
+                  onClick={() => moveToLockBox(registry.kind as RegistryKind)}
+                >
+                  {move.isPending && move.variables === registry.kind
+                    ? t('registries.host.moving')
+                    : t('registries.host.moveToLockBox')}
+                </Button>
+              </span>
+            )}
           </li>
         ))}
       </ul>
+      {found.companyCa && (
+        <p className="text-xs text-muted-foreground">
+          {t('registries.host.ca', {
+            path: found.companyCa.path,
+            source: found.companyCa.source,
+          })}
+          {found.companyCa.problem && (
+            <span className="text-destructive"> {found.companyCa.problem}</span>
+          )}
+        </p>
+      )}
       {found.npmScopes.length > 0 && (
         <p className="text-xs text-muted-foreground">
           {t('registries.host.scopes', { scopes: found.npmScopes.join(', ') })}
@@ -190,6 +227,20 @@ function RegistriesForm({ saved }: { saved: PackageRegistries }) {
         onEntry={npmEntry => set({ npmEntry })}
         {...tester('npm')}
       />
+
+      <SettingsGroup
+        title={t('registries.ca.title')}
+        description={t('registries.ca.note')}
+      >
+        <label className="flex flex-col gap-1 text-sm">
+          {t('registries.ca.file')}
+          <Input
+            value={draft.caFile}
+            placeholder="/etc/ssl/company-ca.pem"
+            onChange={event => set({ caFile: event.target.value })}
+          />
+        </label>
+      </SettingsGroup>
 
       <p className="text-xs text-muted-foreground">
         {t('registries.httpsNote')}{' '}
