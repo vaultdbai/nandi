@@ -248,6 +248,11 @@ impl Policy {
     /// Parses `.nandi/policies/<id>.md`. A file with no frontmatter, or none
     /// of the rule keys, is prose and applies nothing.
     pub fn parse(id: &str, content: &str) -> DomainResult<Self> {
+        if id == super::managed_policy::MANAGED_POLICY_ID {
+            return Err(DomainError::Rule(format!(
+                "The ID '{id}' is reserved for your organization's policy: give this file another name"
+            )));
+        }
         let what = format!("policy '{id}'");
         let (yaml, _body) = split_frontmatter(content).map_err(|e| DomainError::parse(&what, e))?;
         let front: Frontmatter = match yaml.map(str::trim).filter(|y| !y.is_empty()) {
@@ -1481,6 +1486,23 @@ name: [
         assert_eq!(
             (unreadable.name.as_str(), unreadable.valid),
             ("mess", false)
+        );
+    }
+
+    #[test]
+    fn a_user_file_can_not_take_the_managed_policy_id() {
+        let set = PolicySet::parse([(
+            super::super::managed_policy::MANAGED_POLICY_ID,
+            "---
+applies_to: [\"*\"]
+---
+",
+        )]);
+        assert!(set.policies.is_empty());
+        assert!(
+            set.broken[0].error.contains("reserved"),
+            "{}",
+            set.broken[0].error
         );
     }
 
