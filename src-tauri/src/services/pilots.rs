@@ -263,7 +263,12 @@ pub(crate) async fn install_definition(
     pilot: &PilotDefinition,
 ) -> Result<(), String> {
     let source = format!("pilot:{}", pilot.id);
-    if let Err(error) = install::run(bus, &pilot.id, &pilot.install_command).await {
+    let installed = if pilot.id == browser::HEADLESS {
+        browser::install_image(bus).await
+    } else {
+        install::run(bus, &pilot.id, &pilot.install_command).await
+    };
+    if let Err(error) = installed {
         // The headless browser's install is a `docker pull`: record it with
         // a Try again, like any image download
         if pilot.id == browser::HEADLESS {

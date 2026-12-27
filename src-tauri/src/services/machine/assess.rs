@@ -625,7 +625,9 @@ fn images(o: &Observations) -> MachineCheck {
             id,
             Blocked,
             CheckReason::Unreachable,
-            e.clone(),
+            format!(
+                "Not downloaded yet. Nandi downloads it the first time it's needed, through                  your computer's Docker. This check couldn't reach ghcr.io directly: {e}"
+            ),
             vec![link(links::PROXY)],
         ),
         ImagesFinding::Certificate(e) => check(
@@ -962,6 +964,12 @@ mod tests {
         ] {
             o.images = finding;
             assert_eq!(state(&o, CheckId::Images), expected);
+        }
+        o.images = ImagesFinding::Unreachable("timed out".into());
+        {
+            let detail = &get(&report(&o, String::new()), CheckId::Images).detail;
+            assert!(detail.starts_with("Not downloaded yet"), "{detail}");
+            assert!(detail.contains("timed out"), "{detail}");
         }
     }
 
