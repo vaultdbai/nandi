@@ -49,9 +49,38 @@ aren't in the image, and the SSO cache can't refresh read-only.
 ## Nandi's own model calls
 
 Studio, chat, compaction, and native agents' turns go through `llm`. A
-`claude:` model goes through Claude Code when it can sign in
+`claude:` model goes through Claude Code's sign-in when it can sign in
 (`harness::claude_sdk::usable`), else the Anthropic key. With nothing else
-set up, every call uses Claude Code (`llm_keys::usable_model`).
+set up, every call uses Claude Code's sign-in (`llm_keys::usable_model`).
+
+`llm::claude_route::choose` (pure) picks the way, in one place:
+
+| Claude Code is set up with                                    | Route                                                  |
+| ------------------------------------------------------------- | ------------------------------------------------------ |
+| The team's Bedrock choice (`.nandi/llm.yaml`), or its Bedrock | Direct HTTP to Bedrock `invoke`, SigV4 on the host     |
+| Foundry, a gateway token (`ANTHROPIC_AUTH_TOKEN`) or a key    | Direct HTTP to the Messages API with that credential   |
+| A Claude subscription sign-in, or Vertex                      | The `claude` CLI through the Agent SDK bridge (below)  |
+
+- The direct route (`llm::claude_http`) starts no process, sends Nandi's
+  tools as real `tools` and reads `tool_use` blocks back, with real token
+  counts. The credential is added on the host by
+  `ModelUpstream::signed_post`, the same signing the egress model proxy
+  uses (`claude_code::configured_upstream`, `aws_auth::bedrock_upstream`).
+  It reaches no container. The text arrives in one piece, not streamed.
+- Nandi never sends a subscription token itself (owner, 2026-12-27):
+  `claude_http` refuses one.
+- Model names: Claude Code's `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`
+  when set. Bedrock needs an ID: the model when it is one, else that
+  default, else the team's `model` or `ANTHROPIC_MODEL`. With none, the
+  call keeps the CLI, which resolves its own aliases.
+- Errors read like the CLI's (`Claude Code: …`). A 401 or 403 says
+  "authentication failed", so a run's blocker reads it as a sign-in
+  problem.
+- Tests: `claude_route` (route per sign-in kind), `claude_http` (a fake
+  provider on loopback: tool round trip, Bedrock SigV4, errors) and
+  `llm::tests` (dispatch with a fake host).
+
+The CLI route:
 
 - `claude_sdk::complete` runs `runtimes/claude-sdk/bridge.mjs` under the
   user's Node. It uses the Claude Agent SDK
