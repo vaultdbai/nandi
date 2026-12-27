@@ -12,8 +12,10 @@ import {
   useAutoApproveRules,
   useSaveAutoApproveRules,
 } from '@/hooks/useAutoApproveRules'
+import { useStandingApprovalsLocked } from '@/hooks/useManagedPolicy'
 import { useNetworkSnapshot } from '@/hooks/useNetwork'
 import type { AutoApproveRule, IntakeAction } from '@/lib/bindings'
+import { ManagedByOrgNotice } from '../ManagedByOrgNotice'
 import { SettingsGroup, SettingsSectionFrame } from '../SettingsFrame'
 import {
   RULE_KINDS,
@@ -38,6 +40,7 @@ import {
 export function AutoApproveSection() {
   const { t } = useTranslation()
   const rules = useAutoApproveRules()
+  const locked = useStandingApprovalsLocked()
 
   return (
     <SettingsSectionFrame
@@ -57,7 +60,8 @@ export function AutoApproveSection() {
       {rules.error && (
         <p className="text-sm text-destructive">{String(rules.error)}</p>
       )}
-      {rules.data && <RulesBody rules={rules.data} />}
+      {locked && <ManagedByOrgNotice what={t('managedPolicy.autoApproveOff')} />}
+      {rules.data && !locked && <RulesBody rules={rules.data} />}
     </SettingsSectionFrame>
   )
 }

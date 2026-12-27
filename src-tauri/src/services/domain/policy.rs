@@ -1490,6 +1490,33 @@ name: [
     }
 
     #[test]
+    fn a_looser_user_policy_can_not_undo_the_managed_one() {
+        let doc = super::super::managed_policy::ManagedPolicyDoc::parse(
+            "version: 1
+expires_at: '2999-01-01T00:00:00Z'
+rules:
+  tools:
+    deny: [shell]
+    ask: [write_file]
+",
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        let mut set = PolicySet::parse([(
+            "loose",
+            "---
+applies_to: ['*']
+tools: { allow: [shell, write_file] }
+---
+",
+        )]);
+        set.policies.insert(0, doc.to_domain_policy().unwrap());
+        let e = set.effective(&request(), &subject("writer")).unwrap();
+        assert!(!e.allows_tool("shell"));
+        assert!(e.approval.iter().any(|t| t == "write_file"));
+    }
+
+    #[test]
     fn a_user_file_can_not_take_the_managed_policy_id() {
         let set = PolicySet::parse([(
             super::super::managed_policy::MANAGED_POLICY_ID,

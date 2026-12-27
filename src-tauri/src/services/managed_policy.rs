@@ -122,7 +122,8 @@ impl LoadedPolicy {
                 delegation_automations: AllowDeny::Deny,
                 trial: false,
                 public_registries: false,
-                lock_box_phrase: PhraseMode::Optional,
+                // A broken policy loosens nothing: the phrase stays required
+                lock_box_phrase: PhraseMode::Required,
                 always_allow_signin: AllowDeny::Deny,
             },
         }

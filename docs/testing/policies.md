@@ -209,6 +209,18 @@ Policy files in `~/.nandi/repo/.nandi/policies/<id>.md` say what agents may do. 
 - **Needs relay:** no
 - **Status:** Shipped
 
+### PO-17 — The organization's managed policy
+
+- **What:** A company build pins `NANDI_ORG_POLICY_PUBKEY`. Nandi then reads the signed `managed-policy.yaml` from ProgramData (macOS `/Library/Application Support/Nandi`, Linux `/etc/nandi`) and merges its rules ahead of `.nandi/policies/`. Missing, unsigned, tampered, expired, without `expires_at`, older than the highest version used, behind a link or junction, or not owned by Administrators/SYSTEM (`root`): every agent is blocked with the reason. A build without the key never reads the file. "No auto mode" (`approvals.auto_approve: deny`, the default) turns off auto-approve rules and every Always allow (hand-offs, learned answers, browser sites, phone trust), each at the point of use. Settings › Auto-approve and Trust say "Managed by your organization". The companion, phones (paired before too), personal know-me items, the trial and public registries (packs, pip and npm) follow their switches. A read that fails while IT replaces the files keeps the last good policy for 30 s.
+- **Where:** `services/managed_policy.rs` (`load_from`, `PolicySource`, `place`), `domain/managed_policy.rs`, gates in `a2a/grants.rs`, `a2a/tool.rs` (`grant_covers`), `a2a/clarification.rs`, `access.rs`, `orchestrator/call_gate.rs`, `own_devices/mod.rs`, `knowme/mod.rs`, `desktop/companion.rs`, `egress/registry_proxy.rs` (`public_host_refusal`), `lock_box/vault.rs` (`setup_without_phrase`); UI `ManagedByOrgNotice.tsx`, `managed-policy-model.ts`. Admin steps: `docs/developer/company-build.md`.
+- **Preconditions:** A build with `NANDI_ORG_POLICY_PUBKEY`; a policy signed with `nandi sign --kind policy`, deployed to a locked folder.
+- **Steps:** Start Nandi; open Settings › Auto-approve and Trust; run an agent; replace the policy with an older signed version; plant a file on a build without the key.
+- **Expected:** Settings say "Managed by your organization" and the editors are gone; runs follow the rules; the older version blocks runs with "older than version N"; the unpinned build ignores the planted file.
+- **Edge / negative cases:** A user `.nandi/policies/managed-org-policy.md` is refused as broken; a looser user policy can't undo the managed one; a malformed pinned key fails the build.
+- **Automation:** Covered by: Rust `managed_policy.rs` (unpinned planted and malformed files, fail closed, `expires_at`, rollback, links, ProgramData owner, cache, grace), `domain/policy.rs` (`a_looser_user_policy_can_not_undo_the_managed_one`, `a_user_file_can_not_take_the_managed_policy_id`), `a2a/tool.rs`, `clarification/tests.rs`, `own_devices/tests.rs`, `knowme/tests.rs`, `vault_tests.rs`, `companion.rs`, `registry_proxy.rs`; `managed-policy-model.test.ts` | Layer: unit | Gap: a live run on a managed Windows laptop (owner).
+- **Needs relay:** no
+- **Status:** Shipped
+
 ## Gaps and planned (not testable yet)
 
 From `docs/tasks-todo/task-x-enforced-policies.md`:
@@ -217,4 +229,4 @@ From `docs/tasks-todo/task-x-enforced-policies.md`:
 - Model access through the gateway: every coding agent's model calls through LiteLLM with a per-run key, real keys kept on the host; then `models.allow` refused at the gateway and the LLM proxy as well as before the run (PO-08).
 - Runtime and pilot use deniable by policy (`runtime: { placement }` is a note today, PO-01).
 - Wave 4 leftovers: a preview of the agents and workflows a policy reaches; a blocked log of recent denies per agent; the before-and-after view for any looser change; `network` and `files` in the policy form (YAML only today, PO-12).
-- Later: budgets per policy (modelled on the trial gateway's reserve-and-settle), managed read-only policy sources ("Managed by your organization"), roles as named policy bundles.
+- Later: budgets per policy (modelled on the trial gateway's reserve-and-settle), roles as named policy bundles.

@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAgents } from '@/hooks/useAgents'
+import { useStandingApprovalsLocked } from '@/hooks/useManagedPolicy'
 import {
   useRemoveAutoApproveRule,
   useRemoveAutomation,
@@ -19,6 +20,7 @@ import {
 import { BROWSER_LABELS } from '@/lib/browser-profile'
 import { openSettings } from '@/lib/settings-nav'
 import { ruleLabel } from '../auto-approve/auto-approve-model'
+import { ManagedByOrgNotice } from '../ManagedByOrgNotice'
 import { SettingsSectionFrame } from '../SettingsFrame'
 import { lockKey } from './lock-box-model'
 import { isTrustEmpty } from './trust-model'
@@ -35,6 +37,7 @@ function errorText(error: unknown): string {
 export function TrustSection() {
   const { t } = useTranslation()
   const trust = useStandingTrust()
+  const locked = useStandingApprovalsLocked()
   const { data: agents = [] } = useAgents()
   const removePhone = useRemovePhoneTrust()
   const removeSignIn = useRemoveTrustedSignIn()
@@ -61,6 +64,7 @@ export function TrustSection() {
       title={t('settings.section.trust')}
       description={t('standingTrust.description')}
     >
+      {locked && <ManagedByOrgNotice what={t('managedPolicy.standingOff')} />}
       {trust.isPending && <Skeleton className="h-32 w-full" />}
       {trust.isError && (
         <Alert variant="destructive">

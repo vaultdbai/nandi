@@ -82,6 +82,35 @@ async fn setting_up_seals_every_key_in_place_and_unlocks_the_box() {
     state.shutdown();
 }
 
+#[tokio::test]
+async fn the_phrase_can_be_skipped_only_when_the_organization_allows_it() {
+    let state = state_with_agent();
+    let refused = vault::setup_without_phrase(&state, BOX_PASSWORD.into())
+        .await
+        .unwrap_err();
+    assert!(refused.contains("recovery phrase is required"), "{refused}");
+    // A blocked policy loosens nothing
+    {
+        let _blocked = crate::services::managed_policy::set_for_test(
+            crate::services::managed_policy::LoadedPolicy::Blocked {
+                reason: "tampered".into(),
+                path: "managed-policy.yaml".into(),
+            },
+        );
+        assert!(vault::setup_without_phrase(&state, BOX_PASSWORD.into())
+            .await
+            .is_err());
+    }
+    let _managed = crate::services::managed_policy::managed_defaults_for_test();
+    let status = vault::setup_without_phrase(&state, BOX_PASSWORD.into())
+        .await
+        .unwrap();
+    assert!(status.set_up);
+    assert!(status.unlocked_until.is_some());
+    assert!(decisions(&state).contains("recovery phrase skipped by org policy"));
+    state.shutdown();
+}
+
 /// The words `finish_setup` asks for
 fn asked_words(phrase: &vault::SetupPhrase) -> Vec<String> {
     phrase

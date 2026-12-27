@@ -8728,9 +8728,9 @@ version: number | null;
  */
 expiresAt: string | null; 
 /**
- * True when verified with an Ed25519 signature
+ * Why Nandi is not managed, when it isn't
  */
-signed: boolean; 
+detail: string | null; 
 /**
  * Non-empty when fail-closed (runs blocked until IT fixes it)
  */
