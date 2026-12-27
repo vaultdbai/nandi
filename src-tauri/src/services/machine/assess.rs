@@ -626,7 +626,8 @@ fn images(o: &Observations) -> MachineCheck {
             Blocked,
             CheckReason::Unreachable,
             format!(
-                "Not downloaded yet. Nandi downloads it the first time it's needed, through                  your computer's Docker. This check couldn't reach ghcr.io directly: {e}"
+                "Not downloaded yet. Nandi downloads it the first time it's needed, through \
+                 your computer's Docker. This check couldn't reach ghcr.io directly: {e}"
             ),
             vec![link(links::PROXY)],
         ),
@@ -970,6 +971,7 @@ mod tests {
             let detail = &get(&report(&o, String::new()), CheckId::Images).detail;
             assert!(detail.starts_with("Not downloaded yet"), "{detail}");
             assert!(detail.contains("timed out"), "{detail}");
+            assert!(!detail.contains("  "), "{detail}");
         }
     }
 
