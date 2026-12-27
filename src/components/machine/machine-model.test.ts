@@ -3,6 +3,7 @@ import type { MachineCheck, MachineReport } from '@/lib/bindings'
 import { check, report } from './machine.fixtures'
 import {
   actionKey,
+  detailKey,
   isToolsUnavailable,
   linkLabelKey,
   notReady,
@@ -168,11 +169,26 @@ describe('machine model', () => {
       )
     ).toEqual(['virtFirmware', 'virtTurnOn', 'virtRestart'])
     expect(
-      keys(check({ id: 'images', state: 'blocked', reason: 'certificate' }), r)
-    ).toEqual(['imagesCertificate'])
+      keys(
+        check({ id: 'images', state: 'ok', reason: 'downloadsOnFirstUse' }),
+        r
+      )
+    ).toEqual([])
     expect(
       keys(check({ id: 'disk', state: 'blocked', reason: 'lowDisk' }), r)
     ).toEqual(['diskFree'])
+  })
+
+  it('says an image not downloaded yet downloads on first use', () => {
+    const ready = check({
+      id: 'images',
+      state: 'ok',
+      reason: 'downloadsOnFirstUse',
+    })
+    expect(detailKey(ready)).toBe('machine.reason.downloadsOnFirstUse')
+    expect(
+      detailKey(check({ id: 'images', state: 'ok', reason: 'downloaded' }))
+    ).toBeNull()
   })
 
   it('labels links and leaves Check again to the page', () => {

@@ -1261,11 +1261,11 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   - (4) WSL, virtualization, disk and image rows are re-read (otherwise kept for a minute).
   - (5) Docker running: Blocked, with `sudo usermod -aG docker $USER` and "Log out and back in".
 - **Edge / negative cases:**
-  - Offline or ghcr.io blocked with the image not downloaded: Nandi's images is Blocked with network and proxy steps; nothing else is affected.
+  - Offline or ghcr.io blocked with the image not downloaded: Nandi's images is Ready, "Not downloaded yet. Nandi downloads it the first time it's needed." (the check from this computer to ghcr.io is only a hint; hover for what it saw). The summary stays "ready". The first pull goes through the computer's Docker, and if it fails Home says why (a problem with Try again). Docker not running still blocks.
   - Podman's `docker`, or rootless Docker only: Couldn't tell, with a note that it isn't supported yet.
   - Intel Docker Desktop on Apple silicon: Needs an update, with the Apple silicon download.
   - Arabic: steps read right to left, commands stay left to right.
-- **Automation:** Covered by: Rust `services::machine::parse::tests`, `services::machine::assess::tests` (every state on Windows, macOS, Linux), `probe::tests::an_unreachable_registry_says_so_quickly`, offline suite `with_no_relay_the_computer_checklist_answers`; Vitest `machine-model.test.ts`, `MachineChecklist.test.tsx`, `SettingsView.test.tsx` | Layer: api + unit | Gap: macOS and Linux by hand.
+- **Automation:** Covered by: Rust `services::machine::parse::tests`, `services::machine::assess::tests` (every state on Windows, macOS, Linux), `assess::tests::an_image_not_downloaded_yet_is_ready_but_docker_down_is_not`, `probe::tests::an_unreachable_registry_says_so_quickly`, offline suite `with_no_relay_the_computer_checklist_answers`; Vitest `machine-model.test.ts`, `MachineChecklist.test.tsx`, `SettingsView.test.tsx` | Layer: api + unit | Gap: macOS and Linux by hand.
 - **Needs relay:** no
 - **Status:** Shipped
 

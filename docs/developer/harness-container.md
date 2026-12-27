@@ -23,7 +23,9 @@ Users never build an image. Both images are public on GitHub's container registr
 - **One image service:** `images::ensure(SandboxImage)` is the only way the app gets one of its images: here and labelled for this sandbox, else pull the pinned tag (size and progress on `images://pull`), then check `org.nandi.sandbox` again. `runtime::start_container`, `runtime_router` (harness runs), the harness Test button and the connectors' containers all call it. A new image (say `nandi-connectors`) is a new `SandboxImage` variant (its tag and build context) and nothing else.
 - **Size first:** `images::registry::download_size` reads the image's compressed size for this platform from the registry (an anonymous token from its `WWW-Authenticate` challenge) before the pull, so the UI says "Download now (450 MB)". Offline it's `None`, and the progress counts the layers seen.
 - **Progress:** `images://pull` carries `{ image, build, line, progress: { doneBytes, totalBytes }, finished, error }`, progress at most every 250 ms. Settings › Models & runtimes shows it, and `SandboxProgressToasts` shows one toast per job, whichever view is open.
-- **Failure:** a failed pull says what went wrong and to try again (Try again in the panel and the toast). It never falls back to a build.
+- **Every pull is the host's `docker pull`** (`images/pull.rs`): the person's `~/.docker/config.json` logins and credential helpers, the daemon's proxy and CA apply, and Nandi reads none of them. The reference is pulled exactly as written, never rewritten to a company registry: the company's Docker setup redirects it. Layers, `image:` and `base_image:`, connector images, the LiteLLM gateway and the headless browser all use `pull::pull`. `daemon.json` `registry-mirrors` covers only `docker.io`, so a blocked `ghcr.io` needs IT (the error says so).
+- **Failure:** `pull::classify` is the one classifier. Each message names the image and one next step: `docker login <host>`, the VPN, the company root certificate for Docker, or "Your company's Docker setup doesn't reach ghcr.io. Ask IT to allow ghcr.io/vaultdbai or route it through the company registry." (Try again in the panel and the toast). It never falls back to a build.
+- **Pulled when missing:** `egress::relay::ensure_ready` first calls `images::ensure` for the relay's own image (a reset or a pilot start with no runtime image still comes back). The gateway's LiteLLM image and the headless browser's image are pulled at launch; the pilot's Install calls `browser::install_image`, never a shell command. A third-party image (a connector's `image:`, LiteLLM) is present when `pull::is_here` says so: it has no Nandi label.
 - **Names in one place:** `runtime::DEFAULT_RUNTIME_IMAGE` and `runtime::HARNESS_IMAGE` (`ghcr.io/vaultdbai/<name>:sandbox-<SANDBOX_VERSION>`). Raise `SANDBOX_VERSION` and the Dockerfiles' `LABEL org.nandi.sandbox` together; a test checks they match. Sandbox 6: the harness image lost Claude Code and gained the tools volume below.
 - **Build here (advanced, optional):** Settings › Models & runtimes › Advanced › "Build the sandboxes on this computer". The contexts are compiled into the app, and the build tags the same name, so the rest of the app doesn't care which. Nothing requires it.
 - **Labels:** `org.opencontainers.image.source`, `title`, `description`, `licenses` (`Apache-2.0`; the CLIs in the harness image keep their own Apache-2.0 licences), `vendor=VaultDB.ai`, and `org.nandi.built-by` (the app version).
@@ -203,6 +205,8 @@ and others on Bedrock, Nandi runs the official LiteLLM image
   on `nandi-agents`: Claude Code reaches it through the proxy's
   `/anthropic` route with its proxy token, and the host adds the master
   key (`GatewayService::session_upstream`).
+
+The app pulls it when missing (`images::pull`, the host's `docker pull`). To get it ahead of time:
 
 ```bash
 docker pull ghcr.io/berriai/litellm:v1.102.0

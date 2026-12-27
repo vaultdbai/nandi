@@ -348,11 +348,18 @@ impl GatewayService {
         // A sandbox reset in progress finishes first
         let _start = crate::services::egress::reset::starting().await;
         let docker = docker()?;
-        if docker.inspect_image(LITELLM_IMAGE).await.is_err() {
-            return Err(format!(
-                "The LiteLLM image is missing. Pull it with: docker pull {LITELLM_IMAGE}"
-            ));
-        }
+        // Pulled when missing, through the host's Docker
+        crate::services::images::pull::ensure_with(
+            crate::services::images::pull::is_here(LITELLM_IMAGE),
+            async {
+                crate::services::images::pull::pull(LITELLM_IMAGE, |line| {
+                    log::debug!("[pull litellm] {line}")
+                })
+                .await
+                .map_err(|failure| failure.message())
+            },
+        )
+        .await?;
         ensure_network().await?;
         // Only this home's gateway: another home's keeps running
         let name = self.container_name();

@@ -6501,21 +6501,11 @@ export type CheckReason = "ready" | "notInstalled" |
  */
 "downloaded" | "reachable" | 
 /**
- * No answer from ghcr.io (offline, firewall, proxy)
+ * Not downloaded, and this check couldn't reach ghcr.io directly. Ready
+ * all the same: Nandi downloads it on first use through the computer's
+ * Docker (its proxy, sign-in and CA), and a pull that fails says so then
  */
-"unreachable" | 
-/**
- * A certificate Nandi doesn't trust (often a company proxy)
- */
-"certificate" | 
-/**
- * The proxy wants a sign-in
- */
-"proxyAuth" | 
-/**
- * The registry refused (a company policy)
- */
-"refused" | 
+"downloadsOnFirstUse" | 
 /**
  * Nandi couldn't tell
  */

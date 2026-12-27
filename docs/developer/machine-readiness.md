@@ -38,22 +38,22 @@ Phase 1 (built): detection, the checklist UI, the no-admin **Start Docker** acti
 
 `CheckState`: `ok`, `missing`, `stopped`, `needsUpdate`, `blocked`, `unknown`. `CheckReason` says why, so the UI picks its steps:
 
-| Reason                                               | State       | When                                                                                                                  |
-| ---------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------- |
-| `notInstalled`                                       | missing     | No Docker / no WSL                                                                                                    |
-| `wrongBuild`                                         | needsUpdate | Intel Docker Desktop on Apple silicon                                                                                 |
-| `podman`, `rootless`                                 | unknown     | Linux: the `docker` command is Podman's; only a rootless socket                                                       |
-| `needsDocker`                                        | missing     | Docker running, when Docker isn't installed                                                                           |
-| `notRunning`                                         | stopped     | Engine doesn't answer, app closed / engine stopped / `docker.service` inactive or failed                              |
-| `starting`                                           | stopped     | `docker desktop status` says starting, app open with no status command, `activating`                                  |
-| `desktopFailed`                                      | blocked     | "Docker Desktop is unable to start", a 500 from the engine API, or the app says running and the engine doesn't answer |
-| `socketPermission`                                   | blocked     | Linux: permission denied on `/var/run/docker.sock`                                                                    |
-| `oldWsl`, `kernelUpdate`                             | needsUpdate | WSL older than 2.1.5, the inbox WSL, or a kernel update message                                                       |
-| `virtualizationOff`                                  | blocked     | Firmware flag off with no hypervisor; Intel Mac without VT-x                                                          |
-| `lowDisk`                                            | blocked     | Less than 15 GB free                                                                                                  |
-| `downloaded`, `reachable`                            | ok          | The image is here / ghcr.io answers                                                                                   |
-| `unreachable`, `certificate`, `proxyAuth`, `refused` | blocked     | No answer, TLS certificate error, 407, other HTTP status                                                              |
-| `notChecked`                                         | unknown     | Nandi couldn't tell                                                                                                   |
+| Reason                    | State       | When                                                                                                                                                                                                   |
+| ------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `notInstalled`            | missing     | No Docker / no WSL                                                                                                                                                                                     |
+| `wrongBuild`              | needsUpdate | Intel Docker Desktop on Apple silicon                                                                                                                                                                  |
+| `podman`, `rootless`      | unknown     | Linux: the `docker` command is Podman's; only a rootless socket                                                                                                                                        |
+| `needsDocker`             | missing     | Docker running, when Docker isn't installed                                                                                                                                                            |
+| `notRunning`              | stopped     | Engine doesn't answer, app closed / engine stopped / `docker.service` inactive or failed                                                                                                               |
+| `starting`                | stopped     | `docker desktop status` says starting, app open with no status command, `activating`                                                                                                                   |
+| `desktopFailed`           | blocked     | "Docker Desktop is unable to start", a 500 from the engine API, or the app says running and the engine doesn't answer                                                                                  |
+| `socketPermission`        | blocked     | Linux: permission denied on `/var/run/docker.sock`                                                                                                                                                     |
+| `oldWsl`, `kernelUpdate`  | needsUpdate | WSL older than 2.1.5, the inbox WSL, or a kernel update message                                                                                                                                        |
+| `virtualizationOff`       | blocked     | Firmware flag off with no hypervisor; Intel Mac without VT-x                                                                                                                                           |
+| `lowDisk`                 | blocked     | Less than 15 GB free                                                                                                                                                                                   |
+| `downloaded`, `reachable` | ok          | The image is here / ghcr.io answers                                                                                                                                                                    |
+| `downloadsOnFirstUse`     | ok          | Not downloaded and the direct check of ghcr.io failed (no answer, certificate, 407, other status): downloaded on first use through Docker. The UI shows its own sentence; `detail` keeps what was seen |
+| `notChecked`              | unknown     | Nandi couldn't tell                                                                                                                                                                                    |
 
 `MachineReport.dockerReady` is `dockerRunning == ok`; `ready` is every check `ok`.
 

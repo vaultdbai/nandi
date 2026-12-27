@@ -66,6 +66,16 @@ impl RelayImage {
         }
     }
 
+    /// The sandbox image that runs the relay
+    fn sandbox_image(self) -> crate::services::images::SandboxImage {
+        use crate::services::images::SandboxImage;
+        match self {
+            Self::Runtime => SandboxImage::Runtime,
+            Self::Harness => SandboxImage::Harness,
+            Self::Connectors => SandboxImage::Connectors,
+        }
+    }
+
     fn command(self, target_port: u16) -> Vec<String> {
         let (interpreter, script) = match self {
             Self::Runtime => ("python", "/opt/nandi/relay.py"),
@@ -101,7 +111,11 @@ fn docker() -> Result<Docker, String> {
 /// Creates [`agent_network`] (internal) and starts the relay if either is
 /// missing. Agents must not start without both: they'd have no way out,
 /// or (on a non-internal network) one that skips the proxy.
+///
+/// The relay's own image is pulled first when it is missing, so a reset or
+/// a pilot start on a computer without it still comes back.
 pub async fn ensure_ready(image: RelayImage) -> Result<(), String> {
+    crate::services::images::ensure(image.sandbox_image()).await?;
     let docker = docker()?;
     ensure_network(&docker, &agent_network()).await?;
     reach_the_proxy(&docker).await?;

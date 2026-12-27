@@ -537,22 +537,22 @@ fn window_channel() -> Option<&'static str> {
     profiles::installed().first().map(|kind| kind.channel())
 }
 
-/// What the pilot needs before it can start: Docker and the image, or npx
-/// and Chrome/Edge
+/// What the pilot needs before it can start: Docker (the image is pulled
+/// when missing), or npx and Chrome/Edge
 pub async fn prerequisites(pilot: &PilotDefinition) -> Result<(), String> {
     if pilot.id == HEADLESS {
-        let present = tokio::process::Command::new("docker")
-            .args(["image", "inspect", IMAGE])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await
-            .map_err(|_| "Docker is not installed".to_string())?;
-        if !present.success() {
-            return Err(format!(
-                "The browser image isn't here yet: Install it first ({IMAGE})"
-            ));
-        }
+        // Pulled when missing, through the host's Docker
+        crate::services::images::pull::ensure_with(
+            crate::services::images::pull::is_here(IMAGE),
+            async {
+                crate::services::images::pull::pull(IMAGE, |line| {
+                    log::debug!("[pull browser-headless] {line}")
+                })
+                .await
+                .map_err(|failure| failure.message())
+            },
+        )
+        .await?;
         return Ok(());
     }
     let env = crate::services::harness::detection::DetectEnv::current();
@@ -1759,6 +1759,24 @@ fn inline_snapshots(content: &str, output: &Path) -> String {
         .join("\n")
 }
 
+/// The headless browser's Install: downloads [`IMAGE`] with the host's
+/// Docker, each output line on `pilot://install_output`
+pub async fn install_image(bus: &crate::services::events::EventBus) -> Result<(), String> {
+    use crate::services::events;
+    crate::services::images::pull::pull(IMAGE, |line| {
+        events::emit(
+            bus,
+            &super::install::PilotInstallOutput {
+                pilot_id: HEADLESS.to_string(),
+                stream: "stdout",
+                line: crate::audit::redact_text(line),
+            },
+        )
+    })
+    .await
+    .map_err(|failure| failure.message())
+}
+
 /// Where each browser's install puts it ([`super::detect`])
 pub fn probe(pilot_id: &str) -> Option<Probe> {
     match pilot_id {
@@ -1794,7 +1812,7 @@ pub fn definitions() -> Vec<PilotDefinition> {
         definition(
             HEADLESS,
             "Browser (headless)",
-            format!("docker pull {IMAGE}"),
+            format!("Downloads {IMAGE} with Docker"),
             "A browser agents drive in a sandbox, without a window (Playwright MCP). Only the sites in an agent's Internet access open.",
         ),
     ]
@@ -2200,6 +2218,8 @@ mod tests {
         let ids: Vec<String> = definitions().into_iter().map(|d| d.id).collect();
         assert_eq!(ids, [BROWSER, HEADLESS]);
         assert!(definitions()[1].install_command.contains(IMAGE));
+        // Never a shell `docker pull`: Install uses `install_image`
+        assert!(!definitions()[1].install_command.contains("docker pull"));
         assert!(definitions()[0].install_command.contains(PACKAGE));
     }
 

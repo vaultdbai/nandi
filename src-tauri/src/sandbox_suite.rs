@@ -1283,6 +1283,46 @@ async fn the_egress_relay_holds_nothing_and_is_replaced_when_wrong() {
     .await;
 }
 
+/// RT-03, corp 2.9g: with no runtime image on this computer, a relay start
+/// pulls it with the host's `docker pull`, checks its sandbox label, and the
+/// relay comes back
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
+async fn a_relay_start_pulls_a_missing_runtime_image() {
+    with_relay(|_| async {
+        let image = crate::services::images::SandboxImage::Runtime.tag();
+        crate::services::images::ensure(crate::services::images::SandboxImage::Runtime)
+            .await
+            .unwrap();
+        docker(&["rm", "-f", &relay::relay_container()]).await;
+        let removed = docker(&["rmi", image]).await;
+        assert!(
+            removed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&removed.stderr)
+        );
+        relay::ensure_ready(RelayImage::Runtime).await.unwrap();
+        let info = inspect(image).await.expect("the image is pulled again");
+        assert!(
+            runtime::image_is_current(
+                info["Config"]["Labels"]
+                    .as_object()
+                    .map(|labels| {
+                        labels
+                            .iter()
+                            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                            .collect::<HashMap<_, _>>()
+                    })
+                    .as_ref()
+            ),
+            "{info}"
+        );
+        let relay = inspect(&relay::relay_container()).await.unwrap();
+        assert_eq!(relay["State"]["Running"], true);
+    })
+    .await;
+}
+
 /// RT-06: the tool server over `docker exec` stdio, confined to the
 /// workdir, in a read-only sandbox with no keys and no direct way out
 #[tokio::test]
