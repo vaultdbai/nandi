@@ -5839,5 +5839,5 @@
   "registries.problem.httpsOnly": "Use una URL https en el puerto predeterminado, sin nombre de usuario ni consulta",
   "registries.problem.needsEntry": "Elija la entrada de la caja fuerte que necesita el registro",
   "registries.problem.needsUrl": "Añada la URL del registro",
-  "registries.agentsNote": "Un agente usa un registro solo si su network.allow nombra pip.nandi.internal o npm.nandi.internal. Reinicie el agente después de cambiar los registros."
+  "registries.agentsNote": "Un agente usa un registro si su network.allow nombra pip.nandi.internal o npm.nandi.internal, o bien pypi.org o registry.npmjs.org. Mientras hay un registro configurado, Nandi rechaza los servidores públicos de pip y npm. Reinicie el agente después de cambiar los registros."
 }

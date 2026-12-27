@@ -5839,5 +5839,5 @@
   "registries.problem.httpsOnly": "استخدم عنوان URL بـ https على المنفذ الافتراضي، دون اسم مستخدم أو استعلام",
   "registries.problem.needsEntry": "اختر إدخال صندوق الأقفال الذي يحتاجه السجل",
   "registries.problem.needsUrl": "أضف عنوان URL للسجل",
-  "registries.agentsNote": "لا يستخدم الوكيل سجلًا إلا إذا ذكر network.allow الخاص به pip.nandi.internal أو npm.nandi.internal. أعد تشغيل الوكيل بعد تغيير السجلات."
+  "registries.agentsNote": "يستخدم الوكيل سجلًا إذا ذكر network.allow الخاص به pip.nandi.internal أو npm.nandi.internal، أو pypi.org أو registry.npmjs.org. وما دام هناك سجل مضبوط، ترفض Nandi مضيفي pip وnpm العامين. أعد تشغيل الوكيل بعد تغيير السجلات."
 }

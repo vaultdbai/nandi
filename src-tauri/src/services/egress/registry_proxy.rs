@@ -14,9 +14,13 @@
 //! user and password that way. For each request the proxy:
 //!
 //! 1. Checks the proxy token (407 without one).
-//! 2. Checks the agent opted in: the virtual host (`pip.nandi.internal`,
-//!    `npm.nandi.internal`) is a host of its own in its `network.allow`
-//!    (a `*` rule doesn't count). 403 with the reason otherwise.
+//! 2. Checks the agent uses the registry: the virtual host
+//!    (`pip.nandi.internal`, `npm.nandi.internal`) or the public host it
+//!    replaces (`pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`)
+//!    is a host of its own in its `network.allow` (a `*` rule doesn't
+//!    count). Connectors always do. 403 with the reason otherwise. While a
+//!    registry is in effect the tunnel refuses the public hosts it replaces
+//!    ([`public_host_refusal`]), so nothing goes around it.
 //! 3. Takes GET and HEAD only: nothing is published through it.
 //! 4. Maps the path onto the configured registry and lets through only
 //!    package paths: pip's index pages and package files, npm package
@@ -138,6 +142,14 @@ impl Registry {
         }
     }
 
+    /// The public hosts the company registry replaces
+    fn public_hosts(self) -> &'static [&'static str] {
+        match self {
+            Self::Pip => &["pypi.org", "files.pythonhosted.org"],
+            Self::Npm => &["registry.npmjs.org"],
+        }
+    }
+
     fn upstream(self, registries: &PackageRegistries) -> Option<&RegistryUpstream> {
         match self {
             Self::Pip => registries.pip.as_ref(),
@@ -187,14 +199,40 @@ pub(super) fn registry_of(request: &Request<Body>) -> Option<Registry> {
     }
 }
 
-/// Whether the agent opted in to `registry`: its virtual host is one of the
-/// agent's own `network.allow` hosts
+/// Whether the agent uses `registry`: its virtual host is one of the
+/// agent's own `network.allow` hosts, or it allows a public host the company
+/// registry replaces (`pypi.org`, `registry.npmjs.org`). An agent that
+/// allowed the public registry gets the company's with no change. A `*` rule
+/// doesn't count: it names no registry.
 fn opted_in(capabilities: &super::Capabilities, registry: Registry) -> bool {
-    capabilities
-        .network
-        .allow
-        .iter()
-        .any(|rule| rule.host.eq_ignore_ascii_case(registry.host()))
+    capabilities.network.allow.iter().any(|rule| {
+        rule.host.eq_ignore_ascii_case(registry.host())
+            || registry
+                .public_hosts()
+                .iter()
+                .any(|public| rule.host.eq_ignore_ascii_case(public))
+    })
+}
+
+/// Why a tunnel to `host` is refused: a company registry is in effect for
+/// the tool that would use it, so Nandi sends that tool there and nowhere
+/// else. `None` for any other host, and for a public host whose registry
+/// isn't set.
+pub(super) fn public_host_refusal(registries: &PackageRegistries, host: &str) -> Option<String> {
+    [Registry::Pip, Registry::Npm]
+        .into_iter()
+        .find_map(|registry| {
+            let replaced = registry
+                .public_hosts()
+                .iter()
+                .any(|public| host.eq_ignore_ascii_case(public));
+            (replaced && registry.upstream(registries).is_some()).then(|| {
+                let label = registry.label();
+                format!(
+                    "this computer uses the company {label} registry; Nandi sends {label} there"
+                )
+            })
+        })
 }
 
 /// `text` with each `%XX` decoded (anything else kept as it is)
@@ -527,8 +565,9 @@ pub(super) async fn handle(
     };
     if !opted_in(&capabilities, registry) {
         let message = format!(
-            "This agent doesn't use the {label} registry: add {} to its network.allow",
-            registry.host()
+            "This agent doesn't use the {label} registry: add {} (or {}) to its network.allow",
+            registry.host(),
+            registry.public_hosts()[0]
         );
         record(entry(false, Some(403), Some(message.clone()))).await;
         return error(StatusCode::FORBIDDEN, &message);
@@ -1260,6 +1299,91 @@ mod tests {
         assert!(seen.lock().unwrap().is_empty());
         assert!(proxy.releases().is_empty());
         let response = proxy.get("http://npm.nandi.internal/left-pad").await;
+        assert_eq!(response.status(), 200);
+    }
+
+    #[test]
+    fn opted_in_truth_table() {
+        let caps = |hosts: &[&str]| allow_hosts(hosts);
+        for (hosts, pip, npm) in [
+            (vec![PIP_HOST], true, false),
+            (vec![NPM_HOST], false, true),
+            (vec!["pypi.org"], true, false),
+            (vec!["files.pythonhosted.org"], true, false),
+            (vec!["PyPI.org"], true, false),
+            (vec!["registry.npmjs.org"], false, true),
+            (vec!["pypi.org", "registry.npmjs.org"], true, true),
+            // A `*` rule names no registry
+            (vec!["*"], false, false),
+            (vec!["example.com", "*.pythonhosted.org"], false, false),
+            (vec![], false, false),
+        ] {
+            assert_eq!(
+                opted_in(&caps(&hosts), Registry::Pip),
+                pip,
+                "pip: {hosts:?}"
+            );
+            assert_eq!(
+                opted_in(&caps(&hosts), Registry::Npm),
+                npm,
+                "npm: {hosts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_connectors_capabilities_reach_both_virtual_hosts() {
+        // What every stdio connector may reach (`connector_hosts`) starts with
+        // the public package hosts
+        let caps = allow_hosts(super::super::PACKAGE_REGISTRIES);
+        assert!(opted_in(&caps, Registry::Pip));
+        assert!(opted_in(&caps, Registry::Npm));
+    }
+
+    #[test]
+    fn public_hosts_are_refused_only_for_a_registry_that_is_set() {
+        let set = |pip: bool, npm: bool| {
+            let upstream = |on: bool| {
+                on.then(|| RegistryUpstream {
+                    url: "https://art.example.com/x".into(),
+                    entry: ENTRY.into(),
+                })
+            };
+            PackageRegistries {
+                docker: None,
+                pip: upstream(pip),
+                npm: upstream(npm),
+            }
+        };
+        let pip = public_host_refusal(&set(true, false), "pypi.org").unwrap();
+        assert!(
+            pip.contains("company pip registry") && pip.contains("Nandi sends pip there"),
+            "{pip}"
+        );
+        assert!(public_host_refusal(&set(true, false), "FILES.pythonhosted.org").is_some());
+        assert!(public_host_refusal(&set(true, false), "registry.npmjs.org").is_none());
+        let npm = public_host_refusal(&set(false, true), "registry.npmjs.org").unwrap();
+        assert!(npm.contains("company npm registry"), "{npm}");
+        assert!(public_host_refusal(&set(false, true), "pypi.org").is_none());
+        assert!(public_host_refusal(&set(true, true), "example.com").is_none());
+        assert!(public_host_refusal(&PackageRegistries::default(), "pypi.org").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_allows_the_public_host_uses_the_company_registry() {
+        let (registry, seen) = start_registry(1).await;
+        let proxy = start_proxy_for(registry, &["pypi.org", "registry.npmjs.org"]).await;
+        assert_eq!(
+            proxy
+                .get("http://npm.nandi.internal/left-pad")
+                .await
+                .status(),
+            200
+        );
+        assert!(!seen.lock().unwrap().is_empty());
+        let response = proxy
+            .get("http://pip.nandi.internal/simple/requests/")
+            .await;
         assert_eq!(response.status(), 200);
     }
 

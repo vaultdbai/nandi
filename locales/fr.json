@@ -5839,5 +5839,5 @@
   "registries.problem.httpsOnly": "Utilisez une URL https sur le port par défaut, sans nom d'utilisateur ni requête",
   "registries.problem.needsEntry": "Choisissez l'entrée du coffre dont le registre a besoin",
   "registries.problem.needsUrl": "Ajoutez l'URL du registre",
-  "registries.agentsNote": "Un agent n'utilise un registre que si son network.allow nomme pip.nandi.internal ou npm.nandi.internal. Redémarrez un agent après avoir modifié les registres."
+  "registries.agentsNote": "Un agent utilise un registre si son network.allow nomme pip.nandi.internal ou npm.nandi.internal, ou pypi.org ou registry.npmjs.org. Tant qu'un registre est défini, Nandi refuse les hôtes publics de pip et npm. Redémarrez un agent après avoir modifié les registres."
 }

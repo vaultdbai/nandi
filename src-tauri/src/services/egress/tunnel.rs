@@ -50,6 +50,23 @@ pub(super) async fn handle_connect(context: ProxyContext, mut request: Request<B
     }
 
     let target = format!("{host}:{port}");
+    // A company registry is in effect: its public hosts are refused for
+    // everyone, whatever `network.allow` says
+    if let Some(reason) = super::registry_proxy::public_host_refusal(&(context.registries)(), &host)
+    {
+        record(EgressLogEntry {
+            ts: audit::now_ms() as f64,
+            agent_id: agent_id.clone(),
+            kind: EgressKind::Tunnel,
+            target: target.clone(),
+            allowed: false,
+            status: Some(StatusCode::FORBIDDEN.as_u16()),
+            duration_ms: Some(started.elapsed().as_secs_f64() * 1000.0),
+            error: Some(reason.clone()),
+        })
+        .await;
+        return super::error(StatusCode::FORBIDDEN, &reason);
+    }
     let entry = |allowed: bool, status: StatusCode, error: Option<String>| EgressLogEntry {
         ts: audit::now_ms() as f64,
         agent_id: agent_id.clone(),
@@ -221,6 +238,34 @@ mod tests {
         let mut reply = [0u8; 4];
         stream.read_exact(&mut reply).await.unwrap();
         assert_eq!(&reply, b"ping");
+    }
+
+    #[tokio::test]
+    async fn a_company_registry_closes_the_tunnel_to_the_public_one() {
+        use crate::services::domain::settings::{PackageRegistries, RegistryUpstream};
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue("writer");
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let proxy = listener.local_addr().unwrap().port();
+        let registries = PackageRegistries {
+            pip: Some(RegistryUpstream {
+                url: "https://art.example.com/api/pypi/pypi/simple".into(),
+                entry: "art".into(),
+            }),
+            ..PackageRegistries::default()
+        };
+        // The agent allows the public host; the rule still refuses it
+        let context = ProxyContext {
+            registries: std::sync::Arc::new(move || registries.clone()),
+            ..context(tokens, allow_hosts(&["pypi.org", "registry.npmjs.org"]))
+        };
+        tokio::spawn(super::super::serve(listener, axum::Router::new(), context));
+        for target in ["pypi.org:443", "files.pythonhosted.org:443"] {
+            let (_, head) = connect(proxy, target, Some(&token)).await;
+            assert!(head.starts_with("HTTP/1.1 403"), "{target}: {head}");
+        }
     }
 
     #[tokio::test]

@@ -5839,5 +5839,5 @@
   "registries.problem.httpsOnly": "Use an https URL on the default port, with no user name or query",
   "registries.problem.needsEntry": "Pick the Lock box entry the registry needs",
   "registries.problem.needsUrl": "Add the registry's URL",
-  "registries.agentsNote": "An agent uses a registry only when its network.allow names pip.nandi.internal or npm.nandi.internal. Restart an agent after changing the registries."
+  "registries.agentsNote": "An agent uses a registry when its network.allow names pip.nandi.internal or npm.nandi.internal, or pypi.org or registry.npmjs.org. While a registry is set, Nandi refuses the public pip and npm hosts. Restart an agent after changing the registries."
 }

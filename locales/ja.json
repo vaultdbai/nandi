@@ -5839,5 +5839,5 @@
   "registries.problem.httpsOnly": "既定のポートの https URL を使ってください（ユーザー名やクエリは不可）",
   "registries.problem.needsEntry": "レジストリに必要なロックボックスの項目を選んでください",
   "registries.problem.needsUrl": "レジストリの URL を追加してください",
-  "registries.agentsNote": "エージェントがレジストリを使うのは、その network.allow に pip.nandi.internal または npm.nandi.internal がある場合だけです。レジストリを変更したらエージェントを再起動してください。"
+  "registries.agentsNote": "エージェントは、network.allow に pip.nandi.internal または npm.nandi.internal、あるいは pypi.org または registry.npmjs.org がある場合にレジストリを使います。レジストリが設定されている間、Nandi は pip と npm の公開ホストを拒否します。レジストリを変更したらエージェントを再起動してください。"
 }

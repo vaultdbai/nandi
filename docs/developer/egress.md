@@ -181,7 +181,8 @@ Settings › Package registries (`package_registries:` in settings.yaml) names t
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Container env | `PIP_INDEX_URL=http://pip.nandi.internal/simple/`, `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/`: no credentials                                                                      |
 | Request       | pip and npm send plain HTTP to `HTTP_PROXY` in absolute form, with the proxy token as `Proxy-Authorization` (407 without it)                                                             |
-| Opt-in        | The agent's own `network.allow` names `pip.nandi.internal` or `npm.nandi.internal` (a `*` rule doesn't count). 403 otherwise                                                             |
+| Opt-in        | The agent's own `network.allow` names `pip.nandi.internal` or `npm.nandi.internal`, or the public host the registry replaces (`pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`). A `*` rule doesn't count. Connectors always do. 403 otherwise |
+| Public hosts  | While a registry is in effect, `CONNECT` to the public hosts it replaces is refused for everyone (`registry_proxy::public_host_refusal`), whatever `network.allow` says |
 | Methods       | GET and HEAD only                                                                                                                                                                        |
 | Paths         | Package paths only: pip index pages and package files, npm metadata and tarballs. No `..`/`.` segments, no npm `/-/` API, no other registry API                                          |
 | Token         | `lock_box::release_for_registry`, judged as `nandi:registries`: sites, allowed agents and lock level apply; Ask is refused at once. https on 443 only                                    |
