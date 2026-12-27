@@ -203,6 +203,27 @@ impl ModelUpstream {
         }
     }
 
+    /// The URL and credential headers of a JSON `POST` to `path` that the
+    /// host makes itself (`llm::claude_http`): the same signing as a
+    /// proxied call, so a key, gateway token or AWS identity is added on
+    /// the host and nowhere else
+    pub(crate) async fn signed_post(
+        &self,
+        path: &str,
+        body: &[u8],
+    ) -> Result<(String, Vec<(String, String)>), String> {
+        let url = self.url(path, None);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        let credential = self
+            .credential_headers("POST", &url, &headers, body)
+            .await?;
+        Ok((url, credential))
+    }
+
     /// The headers that carry the host's credential on a call to `url`
     /// with `body`, and the CLI's `anthropic-beta` list (with the OAuth beta
     /// for a subscription)

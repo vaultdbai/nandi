@@ -144,7 +144,9 @@ docker run -i --rm --init --name nandi-harness-<tag>-<agent>
 - A harness session has no host placement and no default one:
   `adapter::Placement` is the container (image, name, network, limits),
   and every `HarnessConfig` names it. Only Nandi's own tool-less Claude SDK
-  bridge runs a process on the host (`claude_sdk`, `adapter::spawn_piped`).
+  bridge runs a process on the host (`claude_sdk`, `adapter::spawn_piped`),
+  and only for a Claude subscription sign-in or Vertex: other sign-ins go
+  over direct HTTP (`llm::claude_route`, see `sign-in.md`).
 
 ## Credentials stay on the host
 
