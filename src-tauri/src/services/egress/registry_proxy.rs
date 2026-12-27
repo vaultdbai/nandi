@@ -16,7 +16,8 @@
 //! 1. Checks the proxy token (407 without one).
 //! 2. Checks the agent uses the registry: the virtual host
 //!    (`pip.nandi.internal`, `npm.nandi.internal`) or the public host it
-//!    replaces (`pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`)
+//!    replaces (`pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`,
+//!    `registry.yarnpkg.com`)
 //!    is a host of its own in its `network.allow` (a `*` rule doesn't
 //!    count). Connectors always do. 403 with the reason otherwise. While a
 //!    registry is in effect the tunnel refuses the public hosts it replaces
@@ -147,7 +148,8 @@ impl Registry {
     fn public_hosts(self) -> &'static [&'static str] {
         match self {
             Self::Pip => &["pypi.org", "files.pythonhosted.org"],
-            Self::Npm => &["registry.npmjs.org"],
+            // yarn 1's default is the same registry under another name
+            Self::Npm => &["registry.npmjs.org", "registry.yarnpkg.com"],
         }
     }
 
@@ -220,6 +222,8 @@ fn opted_in(capabilities: &super::Capabilities, registry: Registry) -> bool {
 /// else. `None` for any other host, and for a public host whose registry
 /// isn't set.
 pub(super) fn public_host_refusal(registries: &PackageRegistries, host: &str) -> Option<String> {
+    // `pypi.org.` is the same host as `pypi.org`
+    let host = host.trim_end_matches('.');
     [Registry::Pip, Registry::Npm]
         .into_iter()
         .find_map(|registry| {
@@ -1518,6 +1522,9 @@ mod tests {
             "{pip}"
         );
         assert!(public_host_refusal(&set(true, false), "FILES.pythonhosted.org").is_some());
+        assert!(public_host_refusal(&set(true, false), "pypi.org.").is_some());
+        assert!(public_host_refusal(&set(false, true), "registry.yarnpkg.com").is_some());
+        assert!(public_host_refusal(&set(false, true), "registry.npmjs.org..").is_some());
         assert!(public_host_refusal(&set(true, false), "registry.npmjs.org").is_none());
         let npm = public_host_refusal(&set(false, true), "registry.npmjs.org").unwrap();
         assert!(npm.contains("company npm registry"), "{npm}");
