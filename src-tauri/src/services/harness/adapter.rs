@@ -514,6 +514,17 @@ pub fn docker_args(
     for tool in tools {
         spec = spec.volume(&tool.volume, &tool.target, Access::ReadOnly);
     }
+    // The company CA for the registries (slice 2.9i): the entrypoint joins
+    // it with the system roots in the home tmpfs
+    if let Some(ca) = crate::services::egress::container_ca(CONTAINER_HOME) {
+        spec = spec
+            .bind(
+                &ca.source,
+                crate::services::egress::company_ca::TARGET,
+                Access::ReadOnly,
+            )
+            .env(ca.bundle_env);
+    }
     // The agent's plain variables, as values, unless Nandi or the CLI sets
     // the name itself (those are passed by name below)
     spec = spec.env(

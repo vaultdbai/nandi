@@ -1,12 +1,12 @@
 # Harness Container
 
-Agents with a harness `runtime:` run their CLI in `ghcr.io/vaultdbai/nandi-harness:sandbox-6`
+Agents with a harness `runtime:` run their CLI in `ghcr.io/vaultdbai/nandi-harness:sandbox-7`
 (`runtimes/nandi-harness/`). It is Node plus the pinned harness CLIs, and
 nothing of Nandi's own: no tool server. The CLI's model writes files and
 runs commands with the CLI's built-in tools, and they execute in this
 container against the agent's workdir.
 
-Native agents keep using `ghcr.io/vaultdbai/nandi-runtime:sandbox-6` (the MCP tool server). The
+Native agents keep using `ghcr.io/vaultdbai/nandi-runtime:sandbox-7` (the MCP tool server). The
 two images are independent.
 
 ## Get the images (pull only)
@@ -24,7 +24,7 @@ Users never build an image. Both images are public on GitHub's container registr
 - **Size first:** `images::registry::download_size` reads the image's compressed size for this platform from the registry (an anonymous token from its `WWW-Authenticate` challenge) before the pull, so the UI says "Download now (450 MB)". Offline it's `None`, and the progress counts the layers seen.
 - **Progress:** `images://pull` carries `{ image, build, line, progress: { doneBytes, totalBytes }, finished, error }`, progress at most every 250 ms. Settings › Models & runtimes shows it, and `SandboxProgressToasts` shows one toast per job, whichever view is open.
 - **Failure:** a failed pull says what went wrong and to try again (Try again in the panel and the toast). It never falls back to a build.
-- **Names in one place:** `runtime::DEFAULT_RUNTIME_IMAGE` and `runtime::HARNESS_IMAGE` (`ghcr.io/vaultdbai/<name>:sandbox-<SANDBOX_VERSION>`). Raise `SANDBOX_VERSION` and the Dockerfiles' `LABEL org.nandi.sandbox` together; a test checks they match. Sandbox 6: the harness image lost Claude Code and gained the tools volume below.
+- **Names in one place:** `runtime::DEFAULT_RUNTIME_IMAGE` and `runtime::HARNESS_IMAGE` (`ghcr.io/vaultdbai/<name>:sandbox-<SANDBOX_VERSION>`). Raise `SANDBOX_VERSION` and the Dockerfiles' `LABEL org.nandi.sandbox` together; a test checks they match. Sandbox 7: the images join a company CA into the home tmpfs (`company-ca.sh`). Sandbox 6: the harness image lost Claude Code and gained the tools volume below.
 - **Build here (advanced, optional):** Settings › Models & runtimes › Advanced › "Build the sandboxes on this computer". The contexts are compiled into the app, and the build tags the same name, so the rest of the app doesn't care which. Nothing requires it.
 - **Labels:** `org.opencontainers.image.source`, `title`, `description`, `licenses` (`Apache-2.0`; the CLIs in the harness image keep their own Apache-2.0 licences), `vendor=VaultDB.ai`, and `org.nandi.built-by` (the app version).
 - **Platforms:** `linux/amd64` for now. Nandi Cloud (v2) needs arm64 too: add it when a native arm64 runner is available (QEMU makes the harness build slow).
@@ -87,11 +87,11 @@ http://127.0.0.1:<web port>/pages/<agent>/<page token>/<path>
 Plus git, ripgrep, Python 3 and uv (for connectors' `uvx` servers). Keep the versions in the Dockerfile and in `services/harness/*.rs` in step.
 
 ```bash
-docker build -t ghcr.io/vaultdbai/nandi-harness:sandbox-6 runtimes/nandi-harness
-docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-6 codex --version
-docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-6 gemini --version
+docker build -t ghcr.io/vaultdbai/nandi-harness:sandbox-7 runtimes/nandi-harness
+docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-7 codex --version
+docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-7 gemini --version
 # No Claude Code in the image:
-docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-6 sh -c 'ls /usr/local/lib/node_modules'
+docker run --rm ghcr.io/vaultdbai/nandi-harness:sandbox-7 sh -c 'ls /usr/local/lib/node_modules'
 ```
 
 ## Claude Code: the tools volume
@@ -120,7 +120,7 @@ docker run -i --rm --init --name nandi-harness-<tag>-<agent>
   -e HOME=/home/node -e USER=node
   -w /agent/workdir -v <workdir>:/agent/workdir
   [-v nandi-tools-claude-code-<hex>:/opt/nandi-tools/claude-code:ro]
-  --network=nandi-agents -e NAME ... ghcr.io/vaultdbai/nandi-harness:sandbox-6 <acp command>
+  --network=nandi-agents -e NAME ... ghcr.io/vaultdbai/nandi-harness:sandbox-7 <acp command>
 ```
 
 - stdin/stdout carry ACP (JSON-RPC, one message per line); stderr is kept

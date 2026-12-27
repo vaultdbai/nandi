@@ -32,14 +32,14 @@ use crate::utils::nandi_config;
 /// them when missing (`services::images::ensure`); the advanced local build
 /// tags the same name. The one place their names live.
 /// The tool server of Nandi's own agents (`runtimes/nandi-runtime`)
-pub const DEFAULT_RUNTIME_IMAGE: &str = "ghcr.io/vaultdbai/nandi-runtime:sandbox-6";
+pub const DEFAULT_RUNTIME_IMAGE: &str = "ghcr.io/vaultdbai/nandi-runtime:sandbox-7";
 /// The harness container (`runtimes/nandi-harness`): Node and the harness
 /// CLIs, nothing of Nandi's own. Claude Code is fetched on first use into a
 /// volume (`services::images::tools`)
-pub const HARNESS_IMAGE: &str = "ghcr.io/vaultdbai/nandi-harness:sandbox-6";
+pub const HARNESS_IMAGE: &str = "ghcr.io/vaultdbai/nandi-harness:sandbox-7";
 /// Where published MCP connectors run (`runtimes/nandi-connectors`): Node
 /// LTS, Python and uv, nothing else
-pub const CONNECTORS_IMAGE: &str = "ghcr.io/vaultdbai/nandi-connectors:sandbox-6";
+pub const CONNECTORS_IMAGE: &str = "ghcr.io/vaultdbai/nandi-connectors:sandbox-7";
 
 /// Who an agent container runs as: the containers that write the host's
 /// folders (its workdir, shared folders it may write).
@@ -223,7 +223,7 @@ pub async fn image_present(image: &str) -> Result<bool, String> {
 /// The `SANDBOX_LABEL` our Dockerfiles set. Raised when the containers
 /// need something new from the image (read-only root, stdio tools), so an
 /// image built for an older Nandi is rebuilt rather than half-working.
-pub const SANDBOX_VERSION: u32 = 6;
+pub const SANDBOX_VERSION: u32 = 7;
 pub const SANDBOX_LABEL: &str = "org.nandi.sandbox";
 
 /// Whether an image's labels say it was built for [`SANDBOX_VERSION`] or later
@@ -429,6 +429,8 @@ fn container_config_with(
     egress_env: Vec<String>,
     aws_dir: Option<&str>,
 ) -> ContainerCreateBody {
+    // The company CA for the registries (slice 2.9i), when one is in effect
+    let company_ca = crate::services::egress::container_ca(HOME);
     let mut spec = SandboxSpec::new(image)
         .label(AGENT_ID_LABEL, &skill.id)
         .label(INSTANCE_LABEL, nandi_config::instance_tag())
@@ -461,8 +463,23 @@ fn container_config_with(
                         .shell_timeout_s
                         .map(|seconds| format!("NANDI_SHELL_TIMEOUT_SECONDS={seconds}")),
                 )
-                .chain(egress_env),
+                .chain(egress_env)
+                // Only Nandi's image joins the CA into the bundle these point
+                // at; a business image keeps its own bundle
+                .chain(
+                    company_ca
+                        .iter()
+                        .filter(|_| image == DEFAULT_RUNTIME_IMAGE)
+                        .flat_map(|ca| ca.bundle_env.clone()),
+                ),
         );
+    if let Some(ca) = &company_ca {
+        spec = spec.bind(
+            &ca.source,
+            crate::services::egress::company_ca::TARGET,
+            sandbox::Access::ReadOnly,
+        );
+    }
     if let Some(aws_dir) = aws_dir {
         spec = spec.bind(
             aws_dir,

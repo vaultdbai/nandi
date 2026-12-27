@@ -83,7 +83,7 @@ const ORIGIN_MOUNT: &str = "/.origin";
 /// pip's index on its virtual host
 const PIP_INDEX_MOUNT: &str = "/simple";
 /// A whole package download may take a while; a stall still ends it
-const TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub(super) const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// The largest JSON or HTML reply read whole (a big npm packument)
 const MAX_TEXT_BYTES: usize = 128 * 1024 * 1024;
 /// The largest other reply that isn't a package file, read whole to hide
@@ -815,7 +815,8 @@ pub(super) async fn handle(
     let mut current = url.clone();
     let mut redirects = 0;
     let response = loop {
-        let mut outgoing = CLIENT.request(method.clone(), current.clone());
+        let mut outgoing = super::company_ca::client(&CLIENT, &registries)
+            .request(method.clone(), current.clone());
         for name in FORWARDED {
             for value in parts.headers.get_all(*name) {
                 outgoing = outgoing.header(*name, value.clone());
@@ -1126,6 +1127,7 @@ mod tests {
                 url: format!("http://127.0.0.1:{registry}/npm/"),
                 entry: ENTRY.into(),
             }),
+            ..Default::default()
         };
         let context = ProxyContext {
             registries: Arc::new(move || configured.clone()),
@@ -1507,6 +1509,7 @@ mod tests {
                 docker: None,
                 pip: upstream(pip),
                 npm: upstream(npm),
+                ..Default::default()
             }
         };
         let pip = public_host_refusal(&set(true, false), "pypi.org").unwrap();
@@ -1569,6 +1572,7 @@ mod tests {
                 url: "https://artifactory.example.com/api/npm/npm/".into(),
                 entry: ENTRY.into(),
             }),
+            ..Default::default()
         };
         let env = super::super::proxy_env_with("proxy-tok", &configured);
         for expected in [

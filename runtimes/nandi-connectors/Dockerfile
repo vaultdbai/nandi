@@ -4,14 +4,14 @@
 # `uvx <package>==<version>`), fetched through the egress proxy when its
 # container starts. It reaches only its connector.md hosts.
 #
-# Build: docker build -t ghcr.io/vaultdbai/nandi-connectors:sandbox-6 runtimes/nandi-connectors (or pull it)
-# Nandi runs `docker run -i --rm --init --read-only ... --entrypoint npx ghcr.io/vaultdbai/nandi-connectors:sandbox-6 -y <package>@<version>`
+# Build: docker build -t ghcr.io/vaultdbai/nandi-connectors:sandbox-7 runtimes/nandi-connectors (or pull it)
+# Nandi runs `docker run -i --rm --init --read-only ... --entrypoint npx ghcr.io/vaultdbai/nandi-connectors:sandbox-7 -y <package>@<version>`
 # on the internal nandi-agents network. The image also carries the egress
 # relay (relay.mjs) for the nandi-egress container.
 FROM node:22.20.0-bookworm-slim
 
 # Checked by the app before it starts a container (runtime.rs SANDBOX_VERSION)
-LABEL org.nandi.sandbox="6"
+LABEL org.nandi.sandbox="7"
 
 ARG UV_VERSION=0.9.5
 
@@ -27,7 +27,9 @@ ENV NO_UPDATE_NOTIFIER=1 \
     NPM_CONFIG_FUND=false \
     UV_NO_PROGRESS=1
 
-COPY relay.mjs /opt/nandi/
+COPY relay.mjs company-ca.sh /opt/nandi/
+# Nandi runs a connector through it (--entrypoint) when a company CA is mounted
+RUN chmod 0555 /opt/nandi/company-ca.sh
 
 USER node
 WORKDIR /home/node

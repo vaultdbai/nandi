@@ -37,7 +37,7 @@ Installed, a package is two files in the gold copy: its declaration in `.nandi/c
 
 ### The connectors image
 
-stdio connectors run in `ghcr.io/vaultdbai/nandi-connectors:sandbox-6` (`runtimes/nandi-connectors`: Node LTS, Python, uv, the egress relay; no coding CLIs), pulled on first use like the other sandbox images (`images::SandboxImage::Connectors`). A connector with `image:` runs in that image (`docker pull` on first use); the install dialog says so. `images.yml` builds it on pushes to main.
+stdio connectors run in `ghcr.io/vaultdbai/nandi-connectors:sandbox-7` (`runtimes/nandi-connectors`: Node LTS, Python, uv, the egress relay; no coding CLIs), pulled on first use like the other sandbox images (`images::SandboxImage::Connectors`). A connector with `image:` runs in that image (`docker pull` on first use); the install dialog says so. `images.yml` builds it on pushes to main.
 
 ### Registry, install and publish
 

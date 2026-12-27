@@ -25,6 +25,9 @@ pub async fn save_settings(state: &AppState, registries: PackageRegistries) -> R
     use crate::services::repos::SingletonRepository;
 
     let registries = registries.validated().map_err(|e| e.to_string())?;
+    if let Some(path) = &registries.ca_file {
+        super::company_ca::load(path)?;
+    }
     for (label, upstream) in [("pip", &registries.pip), ("npm", &registries.npm)] {
         let Some(upstream) = upstream else {
             continue;
@@ -317,5 +320,27 @@ mod tests {
         assert!(registry_reply("pip", 401, "")
             .message
             .contains("refused the Lock box entry"));
+    }
+
+    use crate::services::lock_box::tests::state_with_agent;
+
+    #[tokio::test]
+    async fn a_ca_file_with_a_private_key_is_not_saved() {
+        let state = state_with_agent();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ca-with-key.pem");
+        std::fs::write(
+            &file,
+            "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        let registries = PackageRegistries {
+            ca_file: Some(file.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let refused = save_settings(&state, registries).await.unwrap_err();
+        assert!(refused.contains("private key"), "{refused}");
+        assert!(settings(&state).is_empty());
+        state.shutdown();
     }
 }

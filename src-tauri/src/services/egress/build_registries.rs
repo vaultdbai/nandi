@@ -252,6 +252,7 @@ mod tests {
             docker: None,
             pip: Some(upstream("https://art.example.com/api/pypi/pypi/simple")),
             npm: Some(upstream("https://art.example.com/api/npm/npm/")),
+            ..Default::default()
         }
     }
 

@@ -327,6 +327,7 @@ fn host() -> HostRegistries {
             credential: None,
             source: "pip.conf".into(),
         }),
+        ca_file: None,
         notes: Vec::new(),
     }
 }
@@ -340,6 +341,7 @@ fn the_override_wins_and_the_host_fills_the_rest() {
             entry: "my-entry".into(),
         }),
         npm: None,
+        ..Default::default()
     };
     let effective = host().effective(&over);
     assert_eq!(effective.docker.as_deref(), Some("reg.example.com"));
@@ -366,4 +368,27 @@ fn expand_env_handles_edges() {
     assert_eq!(expand_env("${B}", &e), Err("B".to_string()));
     assert_eq!(expand_env("no vars $ {", &e).unwrap(), "no vars $ {");
     assert_eq!(expand_env("open ${A", &e).unwrap(), "open ${A");
+}
+
+#[test]
+fn a_ca_file_from_settings_wins_over_the_hosts() {
+    let mut found = host();
+    found.ca_file = Some(Sourced {
+        value: "/etc/ssl/company.pem".into(),
+        source: "~/.npmrc".into(),
+    });
+    let none = PackageRegistries::default();
+    assert_eq!(
+        found.effective(&none).ca_file.as_deref(),
+        Some("/etc/ssl/company.pem")
+    );
+    let over = PackageRegistries {
+        ca_file: Some("/home/me/other.pem".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        found.effective(&over).ca_file.as_deref(),
+        Some("/home/me/other.pem")
+    );
+    assert_eq!(host().effective(&none).ca_file, None);
 }

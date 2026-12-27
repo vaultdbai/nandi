@@ -23,6 +23,7 @@ pub mod automation;
 pub mod browser_rule;
 pub mod calendar;
 pub mod capability;
+pub mod company_ca;
 pub mod connector;
 pub mod connector_package;
 pub mod decision;

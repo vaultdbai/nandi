@@ -485,6 +485,11 @@ pub struct PackageRegistries {
     /// The npm registry, e.g. `https://artifactory.example.com/api/npm/npm/`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub npm: Option<RegistryUpstream>,
+    /// The company CA file (PEM, certificates only) the registries' https
+    /// certificates are signed by. Set only to override what this computer's
+    /// own config names (`cafile`, `cert`, `SSL_CERT_FILE`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ca_file: Option<String>,
 }
 
 /// One registry the proxy forwards to, and the Lock box entry it adds
@@ -509,6 +514,17 @@ impl PackageRegistries {
             None | Some("") => None,
             Some(host) => Some(docker_registry(host)?),
         };
+        let ca_file = match self.ca_file.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(path) if path.contains('\0') => {
+                return Err(DomainError::invalid(
+                    "settings",
+                    "package_registries.ca_file",
+                    "isn't a file path".to_string(),
+                ))
+            }
+            Some(path) => Some(path.to_string()),
+        };
         Ok(Self {
             docker,
             pip: self
@@ -521,6 +537,7 @@ impl PackageRegistries {
                 .map(|u| u.validated("package_registries.npm"))
                 .transpose()?
                 .flatten(),
+            ca_file,
         })
     }
 }
@@ -1380,6 +1397,7 @@ secret_refs:
                     " Artifactory ",
                 ),
                 npm: upstream("", ""),
+                ..Default::default()
             })
             .unwrap();
         let kept = settings.package_registries().clone();

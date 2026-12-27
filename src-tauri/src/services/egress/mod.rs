@@ -31,6 +31,7 @@ mod aws_proxy;
 mod aws_sigv4_proxy;
 pub mod build_registries;
 pub mod capabilities;
+pub mod company_ca;
 pub mod credentials;
 pub mod door;
 pub mod host_registries;
@@ -302,6 +303,14 @@ pub fn proxy_env(proxy_token: &str) -> Vec<String> {
     proxy_env_with(proxy_token, &configured_registries())
 }
 
+/// The company CA a container with the registry environment mounts at
+/// [`company_ca::TARGET`] (read-only), and the variables for images whose
+/// entrypoint joins it into the home tmpfs at `home`. `None` when no CA is
+/// in effect ([`proxy_env`] sets `NODE_EXTRA_CA_CERTS` on the same terms).
+pub fn container_ca(home: &str) -> Option<company_ca::ContainerCa> {
+    company_ca::for_container(&configured_registries(), home)
+}
+
 /// The package registries set in Settings, as this process's proxy reads
 /// them; none before the proxy starts
 fn configured_registries() -> PackageRegistries {
@@ -336,6 +345,10 @@ pub fn proxy_env_with(proxy_token: &str, registries: &PackageRegistries) -> Vec<
     ]
     .into_iter()
     .chain(registry_proxy::registry_env(registries))
+    .chain(
+        company_ca::current(registries)
+            .map(|_| format!("NODE_EXTRA_CA_CERTS={}", company_ca::TARGET)),
+    )
     .collect()
 }
 

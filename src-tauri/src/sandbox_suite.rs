@@ -204,6 +204,17 @@ fn proxy() -> &'static Proxy {
                 tokio::spawn(async move {
                     while let Ok((mut socket, _)) = echo.accept().await {
                         tokio::spawn(async move {
+                            // A TLS handshake starts with 0x16: answered as
+                            // the company's https server (2.9i)
+                            let mut first = [0u8; 1];
+                            if socket
+                                .peek(&mut first)
+                                .await
+                                .is_ok_and(|n| n == 1 && first[0] == 0x16)
+                            {
+                                serve_company_https(socket).await;
+                                return;
+                            }
                             let (mut read, mut write) = socket.split();
                             let _ = tokio::io::copy(&mut read, &mut write).await;
                         });
@@ -1400,6 +1411,7 @@ static REGISTRIES: Mutex<PackageRegistries> = Mutex::new(PackageRegistries {
     docker: None,
     pip: None,
     npm: None,
+    ca_file: None,
 });
 
 /// Releases `REGISTRY_SECRET` as a bearer token for any entry
@@ -1426,6 +1438,11 @@ struct RegistriesSet;
 
 impl RegistriesSet {
     fn new(port: u16) -> Self {
+        Self::with_ca(port, None)
+    }
+
+    /// The same, with the company CA file Settings names
+    fn with_ca(port: u16, ca_file: Option<&Path>) -> Self {
         let upstream = |path: &str| RegistryUpstream {
             url: format!("http://127.0.0.1:{port}{path}"),
             entry: "registry".into(),
@@ -1434,6 +1451,7 @@ impl RegistriesSet {
             docker: None,
             pip: Some(upstream("/pip/simple")),
             npm: Some(upstream("/npm/")),
+            ca_file: ca_file.map(|path| path.to_string_lossy().into_owned()),
         };
         Self
     }
@@ -1704,6 +1722,157 @@ async fn the_registry_token_is_never_in_a_container() {
         assert!(fake.requests() > 0, "the fetch never reached the registry");
         fake.assert_all_authed();
         assert_no_registry_token_inside(&id, "after the fetch").await;
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------
+// Company CA (slice 2.9i)
+//
+// The "company's https server" is the proxy's echo listener: a TLS handshake
+// is answered with a certificate for 127.0.0.1 signed by a test CA, and
+// anything else is echoed as before. A container reaches it through a
+// CONNECT tunnel, as it reaches any allowed host.
+// ---------------------------------------------------------------------------
+
+/// A test CA and a server certificate it signed for 127.0.0.1
+struct TestCa {
+    /// The CA certificate (what Settings or a `cafile` names)
+    pem: String,
+    acceptor: tokio_rustls::TlsAcceptor,
+}
+
+fn test_ca() -> &'static TestCa {
+    static CA: OnceLock<TestCa> = OnceLock::new();
+    CA.get_or_init(|| {
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        ca_params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "Nandi test company CA");
+        let ca = ca_params.self_signed(&ca_key).unwrap();
+        let leaf_key = rcgen::KeyPair::generate().unwrap();
+        let mut leaf_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        leaf_params.subject_alt_names = vec![rcgen::SanType::IpAddress(
+            std::net::Ipv4Addr::LOCALHOST.into(),
+        )];
+        let leaf = leaf_params.signed_by(&leaf_key, &ca, &ca_key).unwrap();
+        let key = rustls_pki_types::PrivateKeyDer::Pkcs8(
+            rustls_pki_types::PrivatePkcs8KeyDer::from(leaf_key.serialize_der()),
+        );
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![leaf.der().clone()], key)
+        .unwrap();
+        TestCa {
+            pem: ca.pem(),
+            acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
+        }
+    })
+}
+
+/// Answers one https request with `ok`
+async fn serve_company_https(socket: tokio::net::TcpStream) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let Ok(mut tls) = test_ca().acceptor.accept(socket).await else {
+        return;
+    };
+    let mut request = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+        match tls.read(&mut chunk).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => request.extend_from_slice(&chunk[..n]),
+        }
+    }
+    let _ = tls
+        .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+        .await;
+    let _ = tls.shutdown().await;
+}
+
+/// `exec` through the egress proxy: the container's own `NO_PROXY` lists
+/// loopback, so it is emptied for this one command (the test server is
+/// the allowed host on the host's loopback)
+async fn exec_through_proxy(container: &str, command: &[&str]) -> (i32, String, String) {
+    let mut args = vec!["exec", "-e", "NO_PROXY=", "-e", "no_proxy=", container];
+    args.extend_from_slice(command);
+    let output = docker(&args).await;
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// 2.9i: with a company CA named, the container gets it read-only at
+/// `/etc/nandi/company-ca.pem`, its entrypoint joins it with the system
+/// roots in the home tmpfs, and curl and Python reach an https server signed
+/// by it. Without the join (the system roots alone) the same request fails,
+/// so the pass is the CA's doing.
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
+async fn a_company_ca_is_trusted_in_a_container() {
+    with_relay(|proxy| async move {
+        let fake = FakeRegistry::start().await;
+        let ca_dir = tempfile::tempdir().unwrap();
+        let ca_file = ca_dir.path().join("company-ca.pem");
+        std::fs::write(&ca_file, &test_ca().pem).unwrap();
+        let _registries = RegistriesSet::with_ca(fake.port, Some(&ca_file));
+        let home = tempfile::tempdir().unwrap();
+        let (id, _remove) = start_registry_agent(proxy, "sandbox-e2e-company-ca", home.path()).await;
+
+        let info = inspect(&id).await.unwrap();
+        let env = strings(&info["Config"]["Env"]);
+        let bundle = "/home/agent/.nandi/ca-bundle.pem";
+        for expected in [
+            "NODE_EXTRA_CA_CERTS=/etc/nandi/company-ca.pem".to_string(),
+            format!("SSL_CERT_FILE={bundle}"),
+            format!("REQUESTS_CA_BUNDLE={bundle}"),
+            format!("CURL_CA_BUNDLE={bundle}"),
+            format!("PIP_CERT={bundle}"),
+        ] {
+            assert!(env.contains(&expected), "{expected}: {env:?}");
+        }
+        let mounts = info["Mounts"].as_array().cloned().unwrap_or_default();
+        let ca_mount = mounts
+            .iter()
+            .find(|m| m["Destination"] == "/etc/nandi/company-ca.pem")
+            .unwrap_or_else(|| panic!("the CA is not mounted: {mounts:?}"));
+        assert_eq!(ca_mount["RW"], false, "the CA is mounted read-only");
+        let (code, mounted, _) = exec(&id, &["cat", "/etc/nandi/company-ca.pem"]).await;
+        assert_eq!(code, 0);
+        assert_eq!(mounted, test_ca().pem, "the mounted file is the checked CA");
+        let (code, joined, _) = exec(&id, &["cat", bundle]).await;
+        assert_eq!(code, 0, "the entrypoint made the joined bundle");
+        assert!(
+            joined.contains(test_ca().pem.trim()) && joined.matches("BEGIN CERTIFICATE").count() > 1,
+            "the bundle holds the system roots and the company CA"
+        );
+
+        let url = format!("https://{}/", proxy.allowed);
+        // curl, with the joined bundle (CURL_CA_BUNDLE)
+        let (code, out, err) = exec_through_proxy(&id, &["curl", "-sS", &url]).await;
+        assert_eq!((code, out.as_str()), (0, "ok"), "curl: {err}");
+        // ...and without it: the system roots alone refuse the test CA
+        let (code, _, err) = exec_through_proxy(
+            &id,
+            &["curl", "-sS", "--cacert", "/etc/ssl/certs/ca-certificates.crt", &url],
+        )
+        .await;
+        assert_eq!(code, 60, "the system roots alone trust the test CA: {err}");
+        // Python: requests when the image has it, else the standard library
+        // (both read SSL_CERT_FILE / REQUESTS_CA_BUNDLE)
+        let python = format!(
+            "import urllib.request\ntry:\n    import requests\n    print(requests.get('{url}').text)\nexcept ImportError:\n    print(urllib.request.urlopen('{url}').read().decode())"
+        );
+        let (code, out, err) = exec_through_proxy(&id, &["python3", "-c", &python]).await;
+        assert_eq!((code, out.trim()), (0, "ok"), "python: {err}");
     })
     .await;
 }

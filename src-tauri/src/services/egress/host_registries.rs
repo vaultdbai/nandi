@@ -30,7 +30,7 @@ use specta::Type;
 
 use crate::services::domain::host_registries::{
     netrc_login, parse_npmrc, parse_pip_conf, parse_uv_toml, HostRegistries, HostUpstream,
-    NpmHostConfig, PipHostConfig,
+    NpmHostConfig, PipHostConfig, Sourced,
 };
 
 /// The operating systems whose config folders differ
@@ -238,6 +238,7 @@ pub fn detect_with(
         }
     }
 
+    let ca_file = host_ca_file(&npm, &pip, env, home, &mut notes);
     notes.extend(npm.warnings);
     notes.extend(pip.warnings);
     if !pip.extra_index_urls.is_empty() {
@@ -252,8 +253,62 @@ pub fn detect_with(
         npm: npm_upstream,
         npm_scopes,
         pip: pip_upstream,
+        ca_file,
         notes,
     }
+}
+
+/// The CA file the host's config names: npm's `cafile`, else pip's `cert`,
+/// else `SSL_CERT_FILE` (what uv reads). One file goes into containers, so
+/// when two differ the first wins and `notes` says so. A relative path is
+/// not guessed at.
+fn host_ca_file(
+    npm: &NpmHostConfig,
+    pip: &PipHostConfig,
+    env: &HashMap<String, String>,
+    home: Option<&Path>,
+    notes: &mut Vec<String>,
+) -> Option<Sourced> {
+    let from_env = env
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("SSL_CERT_FILE"))
+        .map(|(_, value)| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(|value| Sourced {
+            value: value.to_string(),
+            source: "the SSL_CERT_FILE variable".to_string(),
+        });
+    let named: Vec<Sourced> = [npm.cafile.clone(), pip.cert.clone(), from_env]
+        .into_iter()
+        .flatten()
+        .filter_map(|ca| {
+            let path = match (ca.value.strip_prefix("~/"), home) {
+                (Some(rest), Some(home)) => home.join(rest),
+                _ => PathBuf::from(&ca.value),
+            };
+            // A `/path` is full on every system Nandi reads a config from
+            if path.is_absolute() || path.to_string_lossy().starts_with('/') {
+                Some(Sourced {
+                    value: path.to_string_lossy().into_owned(),
+                    source: ca.source,
+                })
+            } else {
+                notes.push(format!(
+                    "The CA file '{}' (from {}) isn't a full path. Set it in Settings.",
+                    ca.value, ca.source
+                ));
+                None
+            }
+        })
+        .collect();
+    let first = named.first()?.clone();
+    if named.iter().any(|other| other.value != first.value) {
+        notes.push(format!(
+            "npm, pip and uv name different CA files. Nandi uses the one from {}.",
+            first.source
+        ));
+    }
+    Some(first)
 }
 
 /// Reads the real files, keeping the result until a file or a relevant
@@ -277,6 +332,7 @@ const WATCHED: &[&str] = &[
     "PIP_INDEX_URL",
     "PIP_EXTRA_INDEX_URL",
     "PIP_CERT",
+    "SSL_CERT_FILE",
     "PIP_CONFIG_FILE",
 ];
 
@@ -373,6 +429,8 @@ pub struct HostRegistriesFound {
     pub npm_scopes: Vec<String>,
     /// Found but not used, or not readable, in words
     pub notes: Vec<String>,
+    /// The company CA file in effect (slice 2.9i), and why it isn't used, if it isn't
+    pub company_ca: Option<super::company_ca::FoundCa>,
 }
 
 /// What `found` holds, as Settings shows it, given the override in `over`
@@ -408,6 +466,7 @@ pub fn describe(
         .collect(),
         npm_scopes: found.npm_scopes.keys().cloned().collect(),
         notes: found.notes.clone(),
+        company_ca: super::company_ca::describe(found, over),
     }
 }
 
@@ -533,6 +592,69 @@ mod tests {
         let pip = found.pip.unwrap();
         assert_eq!(pip.source, "~/.config/pip/pip.conf");
         assert_eq!(pip.credential.unwrap().source, "~/.netrc");
+    }
+
+    #[test]
+    fn a_ca_file_is_found_from_npm_pip_or_uv() {
+        let home = Path::new("/home/me");
+        let c = candidates(Os::Linux, &HashMap::new(), Some(home));
+        let npm = files(&[("/home/me/.npmrc", "cafile=~/certs/company.pem\n")]);
+        let found = detect_with(&c, &HashMap::new(), Some(home), &reader(npm));
+        let ca = found.ca_file.unwrap();
+        assert_eq!(ca.source, "~/.npmrc");
+        assert!(
+            ca.value
+                .replace('\\', "/")
+                .ends_with("/home/me/certs/company.pem"),
+            "{}",
+            ca.value
+        );
+
+        let pip = files(&[(
+            "/home/me/.config/pip/pip.conf",
+            "[global]\ncert = /etc/ssl/pip-ca.pem\n",
+        )]);
+        let found = detect_with(&c, &HashMap::new(), Some(home), &reader(pip));
+        assert_eq!(found.ca_file.unwrap().value, "/etc/ssl/pip-ca.pem");
+
+        // What uv reads: the process's own SSL_CERT_FILE
+        let uv = env(&[("SSL_CERT_FILE", "/etc/ssl/uv-ca.pem")]);
+        let found = detect_with(&c, &uv, Some(home), &reader(HashMap::new()));
+        let ca = found.ca_file.unwrap();
+        assert_eq!(ca.value, "/etc/ssl/uv-ca.pem");
+        assert_eq!(ca.source, "the SSL_CERT_FILE variable");
+
+        let none = detect_with(&c, &HashMap::new(), Some(home), &reader(HashMap::new()));
+        assert!(none.ca_file.is_none());
+    }
+
+    #[test]
+    fn two_different_ca_files_say_which_is_used_and_a_relative_one_is_refused() {
+        let home = Path::new("/home/me");
+        let c = candidates(Os::Linux, &HashMap::new(), Some(home));
+        let both = files(&[
+            ("/home/me/.npmrc", "cafile=/etc/ssl/npm-ca.pem\n"),
+            (
+                "/home/me/.config/pip/pip.conf",
+                "[global]\ncert = /etc/ssl/pip-ca.pem\n",
+            ),
+        ]);
+        let found = detect_with(&c, &HashMap::new(), Some(home), &reader(both));
+        assert_eq!(found.ca_file.unwrap().value, "/etc/ssl/npm-ca.pem");
+        assert!(
+            found.notes.iter().any(|n| n.contains("different CA files")),
+            "{:?}",
+            found.notes
+        );
+
+        let relative = files(&[("/home/me/.npmrc", "cafile=certs/company.pem\n")]);
+        let found = detect_with(&c, &HashMap::new(), Some(home), &reader(relative));
+        assert!(found.ca_file.is_none());
+        assert!(
+            found.notes.iter().any(|n| n.contains("isn't a full path")),
+            "{:?}",
+            found.notes
+        );
     }
 
     #[test]

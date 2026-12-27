@@ -125,6 +125,10 @@ pub struct HostRegistries {
     /// `@scope` to its registry (npm `@scope:registry`)
     pub npm_scopes: BTreeMap<String, HostUpstream>,
     pub pip: Option<HostUpstream>,
+    /// The CA file npm (`cafile`), pip (`cert`) or uv (`SSL_CERT_FILE`)
+    /// names, `~` expanded. Checked and used only with a registry
+    /// ([`super::company_ca`]).
+    pub ca_file: Option<Sourced>,
     /// Things found that Nandi doesn't use, in words for Settings. Never a
     /// secret.
     pub notes: Vec<String>,
@@ -145,6 +149,10 @@ impl HostRegistries {
             docker: over.docker.clone(),
             pip: pick(&over.pip, &self.pip),
             npm: pick(&over.npm, &self.npm),
+            ca_file: over
+                .ca_file
+                .clone()
+                .or_else(|| self.ca_file.as_ref().map(|ca| ca.value.clone())),
         }
     }
 }
