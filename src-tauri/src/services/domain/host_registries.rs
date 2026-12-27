@@ -298,6 +298,7 @@ struct Partial {
 pub fn parse_npmrc(text: &str, source: &str, env: &HashMap<String, String>) -> NpmHostConfig {
     let mut config = NpmHostConfig::default();
     let mut partials: BTreeMap<String, Partial> = BTreeMap::new();
+    let mut url_logins: Vec<(String, HostCredential)> = Vec::new();
     let mut global_always_auth = false;
 
     for line in text.trim_start_matches('\u{feff}').lines() {
@@ -343,17 +344,17 @@ pub fn parse_npmrc(text: &str, source: &str, env: &HashMap<String, String>) -> N
             continue;
         }
         if let Some(scope) = key.strip_suffix(":registry").filter(|s| s.starts_with('@')) {
-            if company_url(&value) {
+            if let Some(url) = npm_registry_url(&value, source, &mut url_logins) {
                 config
                     .scopes
-                    .insert(scope.to_string(), Sourced::new(value, source));
+                    .insert(scope.to_string(), Sourced::new(url, source));
             }
             continue;
         }
         match key {
             "registry" => {
-                if company_url(&value) {
-                    config.registry = Some(Sourced::new(value, source));
+                if let Some(url) = npm_registry_url(&value, source, &mut url_logins) {
+                    config.registry = Some(Sourced::new(url, source));
                 }
             }
             "cafile" => config.cafile = Some(Sourced::new(value, source)),
@@ -394,7 +395,36 @@ pub fn parse_npmrc(text: &str, source: &str, env: &HashMap<String, String>) -> N
             );
         }
     }
+    // A login in the URL itself, where no `//host/:_authToken` names one
+    for (dart, credential) in url_logins {
+        config.credentials.entry(dart).or_insert(credential);
+    }
     config
+}
+
+/// A company registry URL from an npm setting, with any user info taken
+/// out: a `https://user:pass@host/` login goes to `logins` (by nerf dart),
+/// never into the URL Settings shows or the proxy logs
+fn npm_registry_url(
+    value: &str,
+    source: &str,
+    logins: &mut Vec<(String, HostCredential)>,
+) -> Option<String> {
+    let (clean, secret) = split_userinfo(value)?;
+    if !company_url(&clean) {
+        return None;
+    }
+    if let (Some(secret), Some(dart)) = (secret, nerf_of_url(&clean)) {
+        logins.push((
+            dart,
+            HostCredential {
+                secret,
+                source: source.to_string(),
+                always_auth: false,
+            },
+        ));
+    }
+    Some(clean)
 }
 
 /// `user:pass` out of a base64 `_auth`
@@ -434,13 +464,16 @@ impl NpmHostConfig {
                 .filter(|value| !value.is_empty())
         };
         let source = "the NPM_CONFIG_REGISTRY variable";
-        Self {
+        let mut logins = Vec::new();
+        let mut config = Self {
             registry: find("NPM_CONFIG_REGISTRY")
-                .filter(|url| company_url(url))
+                .and_then(|url| npm_registry_url(&url, source, &mut logins))
                 .map(|url| Sourced::new(url, source)),
             cafile: find("NPM_CONFIG_CAFILE").map(|file| Sourced::new(file, source)),
             ..Self::default()
-        }
+        };
+        config.credentials.extend(logins);
+        config
     }
 
     /// This config over `lower`: what `self` sets wins, the rest falls

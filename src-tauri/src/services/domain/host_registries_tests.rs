@@ -39,6 +39,41 @@ fn npmrc_registry_token_and_comments() {
 }
 
 #[test]
+fn npm_registry_urls_never_keep_a_login() {
+    let text = format!(
+        "registry=https://alice:{SECRET}@art.example.com/api/npm/npm/\n@acme:registry=https://{SECRET}@acme.example.com/npm/\n//acme.example.com/npm/:_authToken=from-the-dart\n"
+    );
+    let config = parse_npmrc(&text, "~/.npmrc", &no_env());
+    let (default, scopes) = config.upstreams();
+    let default = default.unwrap();
+    assert_eq!(default.url, "https://art.example.com/api/npm/npm/");
+    assert_eq!(
+        default.credential.unwrap().secret,
+        HostSecret::Basic {
+            user: "alice".into(),
+            password: SECRET.into()
+        }
+    );
+    let acme = &scopes["@acme"];
+    assert_eq!(acme.url, "https://acme.example.com/npm/");
+    // The nerf dart's login wins over one in the URL
+    assert_eq!(
+        acme.credential.as_ref().unwrap().secret,
+        HostSecret::Token("from-the-dart".into())
+    );
+
+    let from_env = NpmHostConfig::from_env(&env(&[(
+        "NPM_CONFIG_REGISTRY",
+        &format!("https://u:{SECRET}@env.example.com/"),
+    )]));
+    let (default, _) = from_env.upstreams();
+    let default = default.unwrap();
+    assert_eq!(default.url, "https://env.example.com/");
+    assert!(default.credential.is_some());
+    assert!(!format!("{from_env:?}{config:?}").contains(SECRET));
+}
+
+#[test]
 fn npmrc_auth_forms() {
     let encoded = STANDARD.encode("alice:s3cret");
     let password = STANDARD.encode("p@ss");
