@@ -6,7 +6,7 @@
  * go-ahead (`get_computer_ready`, live on `machine://ready`) and "Start
  * Docker when Nandi opens" (a portable setting).
  */
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -14,6 +14,7 @@ import { MACHINE_POLL_MS } from '@/components/machine/machine-model'
 import { client } from '@/lib/client'
 import type { MachineReport, ReadyProgress, ReadyStep } from '@/lib/bindings'
 import { useClientMutation, useClientQuery } from '@/hooks/useClientQuery'
+import { useWindowActive } from '@/hooks/useWindowActive'
 import { plainError, toastError } from '@/lib/toast-error'
 
 export const machineQueryKeys = {
@@ -22,13 +23,25 @@ export const machineQueryKeys = {
   settings: ['machine', 'settings'] as const,
 }
 
-/** `poll`: re-check every 10 s (a checklist is open) */
+/**
+ * `poll`: re-check every 30 s while a checklist is open and the window is
+ * in front (minimised or behind others, it pauses; coming back checks at
+ * once)
+ */
 export function useMachineReport({ poll = false }: { poll?: boolean } = {}) {
+  const queryClient = useQueryClient()
+  const active = useWindowActive()
+  const wasActive = useRef(active)
+  useEffect(() => {
+    if (poll && active && !wasActive.current)
+      void queryClient.invalidateQueries({ queryKey: machineQueryKeys.report })
+    wasActive.current = active
+  }, [poll, active, queryClient])
   return useClientQuery(
     machineQueryKeys.report,
     () => client.checkMachine(false),
     {
-      refetchInterval: poll ? MACHINE_POLL_MS : false,
+      refetchInterval: poll && active ? MACHINE_POLL_MS : false,
       staleTime: 30_000,
       retry: false,
     }

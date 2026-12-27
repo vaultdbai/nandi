@@ -34,7 +34,7 @@ use tokio::sync::mpsc;
 
 use crate::audit::{self, AuditLog};
 use crate::services::secrets::Secrets;
-use crate::services::{llm_keys, llm_trial};
+use crate::services::{host_load, llm_keys, llm_trial};
 
 /// Generous: tool-heavy turns on large models can take minutes.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
@@ -201,6 +201,11 @@ struct LlmAuditEntry<'a> {
     duration_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     cost_usd: Option<f64>,
+    /// `http` or `cli` (the `claude` bridge)
+    route: &'static str,
+    /// Time to start the bridge, on the `cli` route
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spawn_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
 }
@@ -242,7 +247,7 @@ pub async fn stream(
         Ok(_) => request,
         Err(e) => return Err(e),
     };
-    let result = dispatch(secrets, request, text).await;
+    let (result, note) = host_load::scope(dispatch(secrets, request, text)).await;
 
     let (status, usage, cost_usd, error) = match &result {
         Ok(response) => ("ok", response.usage, response.cost_usd, None),
@@ -260,6 +265,8 @@ pub async fn stream(
             output_tokens: usage.output_tokens,
             duration_ms: started.elapsed().as_millis() as u64,
             cost_usd,
+            route: note.route,
+            spawn_ms: note.spawn_ms,
             error,
         },
     )
@@ -267,8 +274,9 @@ pub async fn stream(
 
     match &result {
         Ok(r) => log::debug!(
-            "LLM {} ok: {} in / {} out tokens, {} tool calls",
+            "LLM {} ok via {}: {} in / {} out tokens, {} tool calls",
             request.model,
+            note.route,
             r.usage.input_tokens,
             r.usage.output_tokens,
             r.tool_calls.len()
@@ -299,6 +307,7 @@ async fn dispatch(
 
     // The team's or Claude Code's own sign-in before a pasted key
     if provider == Provider::Anthropic && crate::services::harness::claude_sdk::usable() {
+        host_load::note_route("cli");
         return own_model(secrets, claude_code::stream(model, request, text).await);
     }
 

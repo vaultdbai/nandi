@@ -38,6 +38,7 @@ pub mod groups;
 pub mod harness;
 pub mod help;
 pub mod history;
+pub mod host_load;
 pub mod identity;
 pub mod images;
 pub mod inbox;
