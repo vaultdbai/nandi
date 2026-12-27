@@ -214,6 +214,7 @@ This computer's own npm, pip and uv config is the primary source ([Host config](
 - `ProxyContext::registries` is the effective set: `HostRegistries::effective(override)`. A host upstream is a `RegistryUpstream` with an empty `entry` (`found_on_host`). `ProxyContext::host` holds what the files said, for the logins and scopes.
 - The detector keeps its answer until a file's modified time or a watched variable changes, so a rotated token works without restarting an agent.
 - `strict-ssl=false` and `trusted-host` are ignored with a note: the proxy always checks TLS. Client certificates, keyring providers and project files aren't read.
+- Scoped npm registries (`@scope:registry`, host config only): the proxy routes `/@scope%2fname` and `/@scope/name` to the scope's registry with its own login, and rewrites its tarball URLs to `npm.nandi.internal/.scope/<scope>/...`. An override in Settings is one upstream for every package, so scopes then don't apply.
 
 ### Build tokens
 

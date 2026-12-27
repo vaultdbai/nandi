@@ -56,7 +56,7 @@
 //! `*.nandi.internal` must never be in `NO_PROXY`: the request would go
 //! straight to a name that doesn't resolve.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -322,9 +322,22 @@ struct Mapping {
     /// `https://<host>`
     origin: String,
     host: Url,
+    /// Where this registry sits on the virtual host: `""`, or
+    /// `/.scope/<name>` for one npm scope's registry
+    mount: String,
 }
 
+/// Where a scope's registry sits on the npm virtual host
+const SCOPE_MOUNT: &str = "/.scope";
+
 impl Mapping {
+    /// The registry of one npm scope (`@name:registry`), on its own mount
+    fn scoped(name: &str, url: &str) -> Option<Self> {
+        let mut mapping = Self::new(Registry::Npm, &RegistryUpstream::from_host(url))?;
+        mapping.mount = format!("{SCOPE_MOUNT}/{name}");
+        Some(mapping)
+    }
+
     fn new(registry: Registry, upstream: &RegistryUpstream) -> Option<Self> {
         let index = upstream.url.trim().trim_end_matches('/').to_string();
         let host = Url::parse(&index).ok()?;
@@ -347,6 +360,7 @@ impl Mapping {
             parent,
             origin,
             host,
+            mount: String::new(),
         })
     }
 
@@ -364,6 +378,14 @@ impl Mapping {
         if !path.starts_with('/') || bare.contains("//") || !has_no_dot_segments(bare) {
             return Err(refuse());
         }
+        // A scope's registry is reached under its mount (a rewritten tarball
+        // URL), or by a package of that scope at the root; the rest is as
+        // for any
+        let path = match under(path, &self.mount).filter(|_| !self.mount.is_empty()) {
+            Some("") => return Err(refuse()),
+            Some(rest) => rest,
+            None => path,
+        };
         let (target, origin) = if let Some(rest) = under(path, ORIGIN_MOUNT) {
             (format!("{}{rest}", self.origin), true)
         } else {
@@ -425,7 +447,7 @@ impl Mapping {
     /// `text` with the registry's absolute URLs pointing at the virtual
     /// host: the most specific first, so each URL is mapped once
     fn rewrite(&self, text: &str) -> String {
-        let root = format!("http://{}", self.registry.host());
+        let root = format!("http://{}{}", self.registry.host(), self.mount);
         let mapped = match self.registry {
             Registry::Npm => replace_url(text, &self.index, &root),
             Registry::Pip => {
@@ -590,6 +612,40 @@ fn host_login(
     )))
 }
 
+/// A scope's registry that a request names
+struct ScopeRoute<'a> {
+    /// The scope without its `@`
+    name: String,
+    upstream: &'a HostUpstream,
+}
+
+/// The scoped registry a request path is for: `/.scope/<name>/...` (what a
+/// scope's rewritten tarball URLs use), or a package of that scope
+/// (`/@scope%2fname`, `/@scope/name`)
+fn scope_route<'a>(
+    path: &str,
+    scopes: &'a BTreeMap<String, HostUpstream>,
+) -> Option<ScopeRoute<'a>> {
+    let bare = path.split(['?', '#']).next().unwrap_or_default();
+    let name = if let Some(rest) = bare
+        .strip_prefix(SCOPE_MOUNT)
+        .and_then(|r| r.strip_prefix('/'))
+    {
+        rest.split('/').next().unwrap_or_default().to_string()
+    } else {
+        let first = percent_decode(bare.strip_prefix('/')?.split('/').next()?);
+        // `@scope%2fname` decodes to `@scope/name`
+        let scope = first.split('/').next()?;
+        scope.strip_prefix('@')?.to_string()
+    };
+    if name.is_empty() {
+        return None;
+    }
+    scopes
+        .get(&format!("@{name}"))
+        .map(|upstream| ScopeRoute { name, upstream })
+}
+
 /// Whether a reply is text the proxy rewrites (JSON, HTML, XML, text)
 fn is_text(headers: &HeaderMap) -> bool {
     let encoded = headers
@@ -677,10 +733,18 @@ pub(super) async fn handle(
             &format!("No {label} registry is set in Settings › Package registries"),
         );
     };
-    // A registry found in this computer's own config: its logins
+    // A registry found in this computer's own config: its logins and, for
+    // npm, one registry per scope
     let host = (context.host)();
     let from_host = upstream.found_on_host();
-    let Some(mapping) = Mapping::new(registry, upstream) else {
+    let scoped = (from_host && registry == Registry::Npm)
+        .then(|| scope_route(&path, &host.npm_scopes))
+        .flatten();
+    let mapping = match &scoped {
+        Some(route) => Mapping::scoped(&route.name, &route.upstream.url),
+        None => Mapping::new(registry, upstream),
+    };
+    let Some(mapping) = mapping else {
         return error(
             StatusCode::BAD_GATEWAY,
             &format!("The {label} registry's URL isn't valid"),
@@ -695,10 +759,11 @@ pub(super) async fn handle(
     };
 
     let released = if from_host {
-        match host_login(
-            host_upstream(&host, registry, &upstream.url),
-            &mapping.index,
-        ) {
+        let found = match &scoped {
+            Some(route) => Some(route.upstream),
+            None => host_upstream(&host, registry, &upstream.url),
+        };
+        match host_login(found, &mapping.index) {
             Ok(Some((released, source))) => {
                 *used.lock().unwrap_or_else(|e| e.into_inner()) = format!(" using {source}");
                 Some(released)
@@ -1867,5 +1932,144 @@ mod tests {
         assert!(released.secrets.contains(&HOST_TOKEN.to_string()));
         assert!(released.secrets.contains(&format!("alice:{HOST_TOKEN}")));
         assert_eq!(released.secrets.len(), 3);
+    }
+
+    fn scopes() -> BTreeMap<String, HostUpstream> {
+        BTreeMap::from([(
+            "@acme".to_string(),
+            host_upstream_at("https://acme.example.com/api/npm/acme/", None),
+        )])
+    }
+
+    #[test]
+    fn scoped_packages_route_to_their_scopes_registry() {
+        let scopes = scopes();
+        for path in [
+            "/@acme%2fwidget",
+            "/@acme%2Fwidget",
+            "/%40acme%2fwidget",
+            "/@acme/widget",
+            "/@acme/widget/-/widget-1.0.0.tgz",
+            "/.scope/acme/@acme/widget/-/widget-1.0.0.tgz",
+            "/.scope/acme/@acme%2fwidget?write=true",
+        ] {
+            let route = scope_route(path, &scopes).unwrap_or_else(|| panic!("{path}"));
+            assert_eq!(route.name, "acme", "{path}");
+        }
+        for path in [
+            "/left-pad",
+            "/@other%2fwidget",
+            "/.scope/other/x",
+            "/.scope/",
+            "/",
+        ] {
+            assert!(scope_route(path, &scopes).is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_scopes_urls_are_rewritten_to_its_mount_and_mapped_back() {
+        let acme = Mapping::scoped("acme", "https://acme.example.com/api/npm/acme/").unwrap();
+        let text = r#"{"tarball":"https://acme.example.com/api/npm/acme/@acme/widget/-/widget-1.0.0.tgz"}"#;
+        assert_eq!(
+            acme.rewrite(text),
+            r#"{"tarball":"http://npm.nandi.internal/.scope/acme/@acme/widget/-/widget-1.0.0.tgz"}"#
+        );
+        // The mount maps back onto the scope's registry, with its own login
+        let url = acme
+            .upstream_url("/.scope/acme/@acme/widget/-/widget-1.0.0.tgz")
+            .unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://acme.example.com/api/npm/acme/@acme/widget/-/widget-1.0.0.tgz"
+        );
+        // A package of the scope by its plain path
+        assert_eq!(
+            acme.upstream_url("/@acme%2fwidget").unwrap().as_str(),
+            "https://acme.example.com/api/npm/acme/@acme%2fwidget"
+        );
+        for path in [
+            "/.scope/acme",
+            "/.scope/acme/",
+            "/.scope/acme/-/whoami",
+            "/.scope/acme/../x",
+            "/.scope/acme/.origin/api/security/apiKey",
+        ] {
+            assert!(acme.upstream_url(path).is_err(), "{path}");
+        }
+        // The default registry never serves a scope's mount
+        let default = mapping(Registry::Npm, "https://reg.example.com/npm/");
+        assert!(default.upstream_url("/.scope/acme/@acme/widget").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_scoped_package_goes_to_its_scopes_registry_and_its_tarball_stays_there() {
+        let (default_port, default_seen) = start_open_registry().await;
+        let (scope_port, scope_seen) = start_open_registry().await;
+        let default_url = format!("http://127.0.0.1:{default_port}/npm/");
+        let scope_url = format!("http://127.0.0.1:{scope_port}/scoped/");
+        let host = HostRegistries {
+            npm: Some(host_upstream_at(&default_url, None)),
+            npm_scopes: BTreeMap::from([("@acme".to_string(), host_upstream_at(&scope_url, None))]),
+            ..HostRegistries::default()
+        };
+        let proxy = start_host_proxy(effective_npm(&default_url), host).await;
+
+        let response = proxy.get("http://npm.nandi.internal/@acme%2fwidget").await;
+        assert_eq!(response.status(), 200);
+        let body = response.text().await.unwrap();
+        assert!(
+            body.contains("http://npm.nandi.internal/.scope/acme/@acme/widget/-/widget-1.0.0.tgz"),
+            "{body}"
+        );
+        let response = proxy
+            .get("http://npm.nandi.internal/.scope/acme/@acme/widget/-/widget-1.0.0.tgz")
+            .await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            scope_seen.lock().unwrap().as_slice(),
+            [
+                "GET /scoped/@acme%2fwidget -".to_string(),
+                "GET /scoped/@acme/widget/-/widget-1.0.0.tgz -".to_string()
+            ]
+        );
+        assert!(
+            default_seen.lock().unwrap().is_empty(),
+            "the default registry saw nothing"
+        );
+
+        // Everything else still goes to the default registry
+        assert_eq!(
+            proxy
+                .get("http://npm.nandi.internal/left-pad")
+                .await
+                .status(),
+            200
+        );
+        assert_eq!(default_seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_override_in_settings_is_one_upstream_for_every_package() {
+        let (default_port, _default_seen) = start_open_registry().await;
+        let (scope_port, scope_seen) = start_open_registry().await;
+        // The override names a Lock box entry, so the host's scopes don't apply
+        let configured = PackageRegistries {
+            npm: Some(RegistryUpstream {
+                url: format!("http://127.0.0.1:{default_port}/npm/"),
+                entry: ENTRY.into(),
+            }),
+            ..PackageRegistries::default()
+        };
+        let host = HostRegistries {
+            npm_scopes: BTreeMap::from([(
+                "@acme".to_string(),
+                host_upstream_at(&format!("http://127.0.0.1:{scope_port}/scoped/"), None),
+            )]),
+            ..HostRegistries::default()
+        };
+        let proxy = start_host_proxy(configured, host).await;
+        let _ = proxy.get("http://npm.nandi.internal/@acme%2fwidget").await;
+        assert!(scope_seen.lock().unwrap().is_empty());
     }
 }
