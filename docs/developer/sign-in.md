@@ -68,7 +68,15 @@ set up, every call uses Claude Code's sign-in (`llm_keys::usable_model`).
   uses (`claude_code::configured_upstream`, `aws_auth::bedrock_upstream`).
   It reaches no container. The text arrives in one piece, not streamed.
 - Nandi never sends a subscription token itself (owner, 2026-12-27):
-  `claude_http` refuses one.
+  `claude_http` refuses one, also one pasted into Claude Code's settings
+  as a key or gateway token (`sk-ant-oat…`); `choose` keeps the CLI for it.
+- Network: the system's proxy and trust store (reqwest), plus the
+  `HTTPS_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS` in Claude Code's
+  settings, as the CLI would follow them (`claude_http::NetSettings`).
+  Connect bound 15 s, whole call 300 s, no redirects. A stopped turn drops
+  the request.
+- The LLM audit entry records `route: "http"` or `"cli"`
+  (`host_load::note_route`).
 - Model names: Claude Code's `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`
   when set. Bedrock needs an ID: the model when it is one, else that
   default, else the team's `model` or `ANTHROPIC_MODEL`. With none, the

@@ -12,28 +12,96 @@
 //! credential says "authentication failed", so a run's blocker reads the
 //! same either way (`requests::blocker::is_runtime_auth`).
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
 
 use super::anthropic::{self, API_VERSION};
-use super::{LlmRequest, LlmResponse, REQUEST_TIMEOUT};
+use super::{LlmRequest, LlmResponse, CONNECT_TIMEOUT, REQUEST_TIMEOUT};
 use crate::services::egress::model_proxy::{ModelApi, ModelUpstream, UpstreamAuth};
 
 /// The Anthropic version Bedrock's `invoke` takes in the body
 const BEDROCK_VERSION: &str = "bedrock-2023-05-31";
 
-/// One client for every direct call: a whole-call deadline, and no
-/// redirects (one would carry the host's credential somewhere else)
-pub(super) fn client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("failed to build HTTP client")
-    })
+/// The network settings in Claude Code's settings (`env` in
+/// `~/.claude/settings.json`, or the environment) that the CLI would
+/// follow: a corporate proxy and an extra CA. reqwest already follows the
+/// system's proxy and trust store; these cover a proxy or CA set for
+/// Claude Code only. The proxy URL may carry a password: never printed.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct NetSettings {
+    proxy: Option<String>,
+    no_proxy: Option<String>,
+    /// `NODE_EXTRA_CA_CERTS`: a PEM file
+    extra_ca: Option<String>,
+}
+
+impl NetSettings {
+    pub fn from_settings(own: &HashMap<String, String>) -> Self {
+        let first = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|name| own.get(*name).filter(|v| !v.trim().is_empty()))
+                .map(|v| v.trim().to_string())
+        };
+        Self {
+            proxy: first(&["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]),
+            no_proxy: first(&["NO_PROXY", "no_proxy"]),
+            extra_ca: first(&["NODE_EXTRA_CA_CERTS"]),
+        }
+    }
+}
+
+/// The client for `net`: a connect bound, a whole-call deadline, and no
+/// redirects (one would carry the host's credential somewhere else). Built
+/// once per setting.
+pub(super) fn client_for(net: &NetSettings) -> Result<reqwest::Client, String> {
+    static CLIENTS: OnceLock<Mutex<HashMap<NetSettings, reqwest::Client>>> = OnceLock::new();
+    let clients = CLIENTS.get_or_init(Mutex::default);
+    let mut clients = clients.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(client) = clients.get(net) {
+        return Ok(client.clone());
+    }
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some(proxy) = &net.proxy {
+        let proxy = reqwest::Proxy::all(proxy)
+            .map_err(|_| "Claude Code: the proxy in Claude Code's settings is not a URL")?
+            .no_proxy(
+                net.no_proxy
+                    .as_deref()
+                    .and_then(reqwest::NoProxy::from_string),
+            );
+        builder = builder.proxy(proxy);
+    }
+    if let Some(path) = &net.extra_ca {
+        // As Node does: an unreadable file is skipped with a warning
+        match std::fs::read(path)
+            .map_err(|e| e.to_string())
+            .and_then(|pem| reqwest::Certificate::from_pem_bundle(&pem).map_err(|e| e.to_string()))
+        {
+            Ok(certs) => {
+                for cert in certs {
+                    builder = builder.add_root_certificate(cert);
+                }
+            }
+            Err(e) => log::warn!("NODE_EXTRA_CA_CERTS ({path}) not read: {e}"),
+        }
+    }
+    let client = builder
+        .build()
+        .map_err(|e| format!("Claude Code: could not set up HTTP: {e}"))?;
+    clients.insert(net.clone(), client.clone());
+    Ok(client)
+}
+
+/// The client with only the system's proxy and trust store
+#[cfg(test)]
+pub(super) fn client() -> reqwest::Client {
+    client_for(&NetSettings::default()).expect("failed to build HTTP client")
 }
 
 /// Calls one model on one upstream
@@ -289,7 +357,8 @@ pub(crate) mod tests {
     async fn a_tool_call_round_trip_uses_real_tool_blocks() {
         let (base, log) =
             fake_provider(vec![(200, tool_use_answer()), (200, text_answer("a.txt"))]).await;
-        let http = ClaudeHttp::new(client());
+        let client = client();
+        let http = ClaudeHttp::new(&client);
         let upstream = keyed(&base);
         let mut history = vec![Message::User {
             content: "list files".into(),
@@ -352,7 +421,7 @@ pub(crate) mod tests {
     async fn a_gateway_token_goes_as_a_bearer() {
         let (base, log) = fake_provider(vec![(200, text_answer("hi"))]).await;
         let upstream = ModelUpstream::anthropic(&base, UpstreamAuth::Bearer(Secret::new("gw")));
-        ClaudeHttp::new(client())
+        ClaudeHttp::new(&client())
             .complete(&upstream, "corp-sonnet", &request(vec![]), 100)
             .await
             .unwrap();
@@ -360,6 +429,44 @@ pub(crate) mod tests {
         assert_eq!(seen.header("authorization"), Some("Bearer gw"));
         assert_eq!(seen.header("x-api-key"), None);
         assert_eq!(seen.header("anthropic-beta"), None);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_in_claude_codes_settings_is_followed() {
+        // The fake provider stands in for the corporate proxy: the call to
+        // an unreachable host arrives there
+        let (proxy, log) = fake_provider(vec![(200, text_answer("via proxy"))]).await;
+        let own: HashMap<String, String> = [("HTTPS_PROXY".to_string(), proxy)].into();
+        let client = client_for(&NetSettings::from_settings(&own)).unwrap();
+        let upstream = keyed("http://claude.invalid");
+        let response = ClaudeHttp::new(&client)
+            .complete(&upstream, "claude-sonnet-5", &request(vec![]), 100)
+            .await
+            .unwrap();
+        assert_eq!(response.content, "via proxy");
+        assert_eq!(
+            log.lock().unwrap()[0].header("host"),
+            Some("claude.invalid")
+        );
+    }
+
+    #[test]
+    fn network_settings_come_from_claude_codes_settings() {
+        let own: HashMap<String, String> = [
+            ("https_proxy", "http://proxy.corp:8080"),
+            ("NO_PROXY", "localhost"),
+            ("NODE_EXTRA_CA_CERTS", " C:/corp/ca.pem "),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let net = NetSettings::from_settings(&own);
+        assert_eq!(net.proxy.as_deref(), Some("http://proxy.corp:8080"));
+        assert_eq!(net.no_proxy.as_deref(), Some("localhost"));
+        assert_eq!(net.extra_ca.as_deref(), Some("C:/corp/ca.pem"));
+        // A missing CA file is skipped, as Node does
+        assert!(client_for(&net).is_ok());
+        assert!(NetSettings::from_settings(&HashMap::new()) == NetSettings::default());
     }
 
     fn fake_sign_in() -> SignInFn {
@@ -387,7 +494,7 @@ pub(crate) mod tests {
             auth: UpstreamAuth::AwsSigV4(signer),
         };
 
-        let response = ClaudeHttp::new(client())
+        let response = ClaudeHttp::new(&client())
             .complete(
                 &upstream,
                 "us.anthropic.claude-sonnet-5-v1:0",
@@ -423,7 +530,7 @@ pub(crate) mod tests {
             &base,
             UpstreamAuth::ClaudeSubscription(Secret::new("sk-ant-oat01")),
         );
-        let error = ClaudeHttp::new(client())
+        let error = ClaudeHttp::new(&client())
             .complete(&upstream, "claude-sonnet-5", &request(vec![]), 100)
             .await
             .unwrap_err();
@@ -434,7 +541,7 @@ pub(crate) mod tests {
             UpstreamAuth::Bearer(Secret::new(" sk-ant-oat01-pasted")),
         ] {
             let upstream = ModelUpstream::anthropic(&base, auth);
-            let error = ClaudeHttp::new(client())
+            let error = ClaudeHttp::new(&client())
                 .complete(&upstream, "claude-sonnet-5", &request(vec![]), 100)
                 .await
                 .unwrap_err();
@@ -454,7 +561,8 @@ pub(crate) mod tests {
             (529, json!({"error": {"message": "Overloaded"}})),
         ])
         .await;
-        let http = ClaudeHttp::new(client());
+        let client = client();
+        let http = ClaudeHttp::new(&client);
         let upstream = keyed(&base);
 
         let auth = http

@@ -313,9 +313,13 @@ async fn dispatch(
 
     // The team's or Claude Code's own sign-in before a pasted key
     if provider == Provider::Anthropic && crate::services::harness::claude_sdk::usable() {
-        let direct = match claude_route::host() {
-            Some(host) => claude_route::choose(&host.setup(), model),
-            None => ClaudeRoute::Cli,
+        let (direct, net) = match claude_route::host() {
+            Some(host) => {
+                let setup = host.setup();
+                let net = claude_http::NetSettings::from_settings(&setup.own);
+                (claude_route::choose(&setup, model), net)
+            }
+            None => (ClaudeRoute::Cli, claude_http::NetSettings::default()),
         };
         log::debug!("LLM {} goes by {}", request.model, direct.name());
         let (upstream, model) = match direct {
@@ -340,7 +344,7 @@ async fn dispatch(
         host_load::note_route("http");
         let response = own_model(
             secrets,
-            claude_http::ClaudeHttp::new(claude_http::client())
+            claude_http::ClaudeHttp::new(&claude_http::client_for(&net)?)
                 .complete(&upstream, &model, request, max_tokens)
                 .await,
         )?;
