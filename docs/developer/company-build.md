@@ -180,6 +180,8 @@ icacls "$env:ProgramData\Nandi" /setowner Administrators /T
 icacls "$env:ProgramData\Nandi" /inheritance:r /grant:r "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Users:(OI)(CI)RX"
 ```
 
+Run the `/setowner Administrators /T` line again after every policy update: on client Windows, a file an elevated admin copies in is owned by that admin's own account, and Nandi refuses it. Nandi also refuses the folder or a file when an access rule lets Users, Authenticated Users, Everyone, INTERACTIVE or the person running Nandi write, append, delete, or change its permissions or owner.
+
 On macOS and Linux, the folder and files belong to `root` and only `root` can write them.
 
 Nandi refuses, and blocks runs with the reason:

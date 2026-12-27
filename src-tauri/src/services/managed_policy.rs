@@ -340,7 +340,23 @@ mod place {
         )
     }
 
-    /// The owner is BUILTIN\Administrators or SYSTEM
+    /// Access rights that let someone change what Nandi reads: write or
+    /// append data, add or delete children, delete, change the permissions
+    /// or the owner, and the generic write and all rights
+    #[cfg(windows)]
+    const WRITE_RIGHTS: u32 = 0x0002 // FILE_WRITE_DATA / FILE_ADD_FILE
+        | 0x0004 // FILE_APPEND_DATA / FILE_ADD_SUBDIRECTORY
+        | 0x0040 // FILE_DELETE_CHILD
+        | 0x0001_0000 // DELETE
+        | 0x0004_0000 // WRITE_DAC
+        | 0x0008_0000 // WRITE_OWNER
+        | 0x0200_0000 // MAXIMUM_ALLOWED
+        | 0x1000_0000 // GENERIC_ALL
+        | 0x4000_0000; // GENERIC_WRITE
+
+    /// The owner is BUILTIN\Administrators or SYSTEM, and no access rule
+    /// lets Users, Authenticated Users, Everyone, INTERACTIVE or the person
+    /// running Nandi change it. Any error refuses.
     #[cfg(windows)]
     pub(super) fn owned_by_admins(path: &Path, _meta: &std::fs::Metadata) -> Result<(), String> {
         use std::os::windows::ffi::OsStrExt;
@@ -349,23 +365,24 @@ mod place {
         use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
         use windows::Win32::Security::{
             IsWellKnownSid, WinBuiltinAdministratorsSid, WinLocalSystemSid,
-            OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+            DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
         };
 
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut owner = PSID::default();
+        let mut dacl: *mut windows::Win32::Security::ACL = std::ptr::null_mut();
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
-        // SAFETY: `wide` is NUL-terminated and outlives the call; the
-        // descriptor the call allocates is freed below, and `owner` points
-        // into it, so it's read before the free
+        // SAFETY: `wide` is NUL-terminated and outlives the call; `owner` and
+        // `dacl` point into the descriptor the call allocates, which is read
+        // below and freed last
         let status = unsafe {
             GetNamedSecurityInfoW(
                 PCWSTR(wide.as_ptr()),
                 SE_FILE_OBJECT,
-                OWNER_SECURITY_INFORMATION,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                 Some(&mut owner),
                 None,
-                None,
+                Some(&mut dacl),
                 None,
                 &mut descriptor,
             )
@@ -377,19 +394,137 @@ mod place {
                 status.0
             ));
         }
-        // SAFETY: `owner` was set by the successful call above
-        let trusted = unsafe {
-            IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool()
-                || IsWellKnownSid(owner, WinLocalSystemSid).as_bool()
+        // SAFETY: `owner` and `dacl` were set by the successful call above
+        let verdict = unsafe {
+            let trusted_owner = IsWellKnownSid(owner, WinBuiltinAdministratorsSid).as_bool()
+                || IsWellKnownSid(owner, WinLocalSystemSid).as_bool();
+            if trusted_owner {
+                dacl_refusal(path, dacl)
+            } else {
+                Err(not_owned(path, "Administrators or SYSTEM"))
+            }
         };
         // SAFETY: the descriptor came from GetNamedSecurityInfoW
         unsafe {
             let _ = LocalFree(Some(HLOCAL(descriptor.0)));
         }
-        if trusted {
-            Ok(())
-        } else {
-            Err(not_owned(path, "Administrators or SYSTEM"))
+        verdict
+    }
+
+    /// Refuses when an allow rule of `dacl` grants [`WRITE_RIGHTS`] on this
+    /// object to someone who isn't an administrator. A missing DACL lets
+    /// everyone in, so it refuses too.
+    ///
+    /// # Safety
+    /// `dacl` is null or a valid ACL that outlives the call.
+    #[cfg(windows)]
+    unsafe fn dacl_refusal(
+        path: &Path,
+        dacl: *mut windows::Win32::Security::ACL,
+    ) -> Result<(), String> {
+        use windows::Win32::Security::{
+            EqualSid, GetAce, IsWellKnownSid, WinAuthenticatedUserSid, WinBuiltinUsersSid,
+            WinInteractiveSid, WinWorldSid, ACCESS_ALLOWED_ACE, PSID,
+        };
+        const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+        const INHERIT_ONLY_ACE: u8 = 0x08;
+
+        let writable = || {
+            format!(
+                "Your organization's policy at {} can be changed by standard users. Ask IT to deploy it with locked permissions.",
+                path.display()
+            )
+        };
+        if dacl.is_null() {
+            return Err(writable());
+        }
+        let me = current_user_sid();
+        // SAFETY: `dacl` is a valid ACL (the caller's contract)
+        let count = unsafe { (*dacl).AceCount };
+        for index in 0..u32::from(count) {
+            let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+            // SAFETY: `index` is below the ACL's count
+            if unsafe { GetAce(dacl, index, &mut ace) }.is_err() || ace.is_null() {
+                return Err(format!(
+                    "Couldn't read the permissions of your organization's policy at {}",
+                    path.display()
+                ));
+            }
+            // SAFETY: every ACE starts with its header; an allow ACE has the
+            // mask and the SID after it
+            let ace = unsafe { &*(ace as *const ACCESS_ALLOWED_ACE) };
+            if ace.Header.AceType != ACCESS_ALLOWED_ACE_TYPE
+                || ace.Header.AceFlags & INHERIT_ONLY_ACE != 0
+                || ace.Mask & WRITE_RIGHTS == 0
+            {
+                continue;
+            }
+            let sid = PSID(std::ptr::addr_of!(ace.SidStart) as *mut core::ffi::c_void);
+            // SAFETY: `sid` points at the ACE's SID, inside the ACL
+            let untrusted = unsafe {
+                [
+                    WinBuiltinUsersSid,
+                    WinAuthenticatedUserSid,
+                    WinWorldSid,
+                    WinInteractiveSid,
+                ]
+                .into_iter()
+                .any(|kind| IsWellKnownSid(sid, kind).as_bool())
+                    || me
+                        .as_ref()
+                        .is_some_and(|me| EqualSid(sid, PSID(me.as_ptr() as *mut _)).is_ok())
+            };
+            if untrusted {
+                return Err(writable());
+            }
+        }
+        if me.is_none() {
+            return Err(format!(
+                "Couldn't tell who runs Nandi to check your organization's policy at {}",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    /// The SID of the account running Nandi, copied into an aligned buffer
+    #[cfg(windows)]
+    fn current_user_sid() -> Option<Vec<u64>> {
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::Security::{
+            GetLengthSid, GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER,
+        };
+        use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        let mut token = HANDLE::default();
+        // SAFETY: the pseudo handle of this process; the token is closed below
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.ok()?;
+        let mut needed = 0u32;
+        // SAFETY: a size query (no buffer), then a buffer of that size
+        unsafe {
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut needed);
+            // u64s: aligned for TOKEN_USER and the SID in it
+            let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
+            let read = GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buffer.as_mut_ptr().cast()),
+                needed,
+                &mut needed,
+            );
+            let sid = read.ok().map(|()| {
+                let user = &*(buffer.as_ptr() as *const TOKEN_USER);
+                let len = GetLengthSid(user.User.Sid) as usize;
+                let mut copy = vec![0u64; len.div_ceil(8)];
+                std::ptr::copy_nonoverlapping(
+                    user.User.Sid.0 as *const u8,
+                    copy.as_mut_ptr().cast::<u8>(),
+                    len,
+                );
+                copy
+            });
+            let _ = CloseHandle(token);
+            sid
         }
     }
 
@@ -950,11 +1085,40 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn program_data_itself_counts_as_owned_by_admins() {
+    fn a_folder_a_standard_user_can_write_is_refused() {
+        // A temp folder the user made (or, elevated, has full control of)
+        let dir = tempfile::tempdir().unwrap();
+        let meta = std::fs::symlink_metadata(dir.path()).unwrap();
+        let refused = place::owned_by_admins(dir.path(), &meta).unwrap_err();
+        assert!(
+            refused.contains("isn't owned by") || refused.contains("changed by standard users"),
+            "{refused}"
+        );
+        // ProgramData itself lets Users create files
         let root = std::env::var_os("ProgramData")
             .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
         let meta = std::fs::symlink_metadata(&root).unwrap();
-        assert_eq!(place::owned_by_admins(&root, &meta), Ok(()));
+        assert!(place::owned_by_admins(&root, &meta).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_policy_folder_behind_a_junction_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let (secret, public) = signature::generate();
+        deploy(&real.join(POLICY_FILE), &secret, VALID);
+        let junction = dir.path().join("Nandi");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&real)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let loaded = load_from(&junction.join(POLICY_FILE), &rules(Some(&public)));
+        assert!(reason(&loaded).contains("link or junction"), "{loaded:?}");
     }
 
     #[test]
