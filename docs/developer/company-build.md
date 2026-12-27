@@ -193,7 +193,7 @@ Nandi refuses, and blocks runs with the reason:
 | A policy without `expires_at`                                   | A leaked old policy would work forever    |
 | A `version` lower than the highest this computer used           | An older, looser signed policy swapped in |
 
-Raise `version` with every change you sign.
+Raise `version` with every change you sign. The highest version is kept in the user's own `state.db`, so it is a tripwire behind the locked folder, not a guarantee: the folder's permissions are what stop an older policy being swapped in.
 
 `registries.public: false` is one switch: it hides the public pack registries and refuses public pip and npm (`pypi.org`, `registry.npmjs.org`) to agents. With a company registry set on this computer, those public hosts are refused anyway. `.nandi/policies/managed-org-policy.md` is reserved: a user file with that name is refused.
 

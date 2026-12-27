@@ -201,7 +201,10 @@ impl LoadedPolicy {
 pub const NOT_MANAGED: &str = "Not managed: this build pins no policy key";
 
 /// The `local_settings` key holding the highest policy version this
-/// computer used, so an older signed file can't be swapped back in
+/// computer used. A tripwire behind the locked folder, not a guarantee:
+/// `state.db` is the user's own file, so a user who could swap in an older
+/// signed policy could also lower this. The folder's ACL is what stops the
+/// swap.
 pub const HIGHEST_VERSION_KEY: &str = "managed_policy.highest_version";
 
 /// What a load checks besides the signature and the document
@@ -228,6 +231,9 @@ pub fn load_from(policy_path: &Path, rules: &LoadRules) -> LoadedPolicy {
         reason,
     };
     let sig_path = signature_path(policy_path);
+    // Checked, then read: a swap in between would need write access to the
+    // folder, which this check refuses (owner and ACL), so the gap is
+    // closed by the same rule rather than by opening handles first
     if let Err(reason) = place::check(policy_path, &sig_path, rules.check_owner) {
         return blocked(reason);
     }
