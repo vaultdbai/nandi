@@ -60,7 +60,9 @@ export function AutoApproveSection() {
       {rules.error && (
         <p className="text-sm text-destructive">{String(rules.error)}</p>
       )}
-      {locked && <ManagedByOrgNotice what={t('managedPolicy.autoApproveOff')} />}
+      {locked && (
+        <ManagedByOrgNotice what={t('managedPolicy.autoApproveOff')} />
+      )}
       {rules.data && !locked && <RulesBody rules={rules.data} />}
     </SettingsSectionFrame>
   )

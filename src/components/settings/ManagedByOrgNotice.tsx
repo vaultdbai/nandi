@@ -10,8 +10,7 @@ export function ManagedByOrgNotice({ what }: { what: string }) {
   return (
     <Alert>
       <AlertDescription>
-        <span className="font-medium">{t('managedPolicy.title')}</span>{' '}
-        {what}
+        <span className="font-medium">{t('managedPolicy.title')}</span> {what}
       </AlertDescription>
     </Alert>
   )
