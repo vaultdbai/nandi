@@ -329,6 +329,8 @@ pub async fn decide(
     }
     let earlier = run_decisions(state, run_id).await;
     let grants = state.grants();
+    // Saved and local grants are standing approvals: off under "no auto mode"
+    let standing_ok = crate::services::managed_policy::standing_approvals_allowed();
     let mut usable = Vec::new();
     let mut pending = Vec::new();
     let mut every_time = false;
@@ -338,7 +340,8 @@ pub async fn decide(
         every_time |= always_ask;
         // A call naming one mailbox needs a grant covering it; else any
         // grant on the connector, which the tool keeps to what it covers
-        let granted = !always_ask
+        let granted = standing_ok
+            && !always_ask
             && match &need.mailbox {
                 Some(mailbox) => grants.covers(agent, &connector.id, need.access, mailbox),
                 None => grants.allows(agent, &connector.id, need.access),
@@ -423,6 +426,9 @@ pub async fn answer(
     };
     if scope.is_some() && request.ask_every_time {
         return Err("A policy asks every time for this: allow it once, or don't allow it".into());
+    }
+    if scope.is_some() {
+        crate::services::managed_policy::require_standing_approvals_allowed()?;
     }
     // The choice itself is recorded with the request's decision
     // (`chat::approve_action`): "approved (allowSaved)", "refused (deny)"

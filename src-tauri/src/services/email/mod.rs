@@ -852,7 +852,10 @@ async fn connect(
     let grant = ConnectorGrant::new(DEFAULT_AGENT, provider.id(), GrantAccess::Read)
         .and_then(|g| g.for_mailboxes(address))
         .map_err(|e| e.to_string())?;
-    if state.grants().grant(grant, GrantScope::Saved)? {
+    // Under "no auto mode" no standing grant: Nandi asks to read each time
+    if crate::services::managed_policy::standing_approvals_allowed()
+        && state.grants().grant(grant, GrantScope::Saved)?
+    {
         let info = crate::services::grants::GrantInfo {
             agent: DEFAULT_AGENT.into(),
             connector: provider.id().into(),

@@ -589,6 +589,16 @@ async fn disconnecting_wipes_the_sign_in_the_cursor_and_the_grant() {
 }
 
 #[tokio::test]
+async fn under_no_auto_mode_connecting_saves_no_standing_grant() {
+    let mock = mock(outlook_api).await;
+    let (state, _recorder) = state_with(&mock).await;
+    let _managed = crate::services::managed_policy::managed_defaults_for_test();
+    connected(&state, MailProvider::Outlook).await;
+    assert!(state.grants().list().is_empty());
+    state.shutdown();
+}
+
+#[tokio::test]
 async fn the_mail_check_trigger_waits_for_a_mailbox() {
     let mock = mock(outlook_api).await;
     let (state, _recorder) = state_with(&mock).await;
