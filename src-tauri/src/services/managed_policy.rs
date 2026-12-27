@@ -772,14 +772,10 @@ pub fn merge_into(user_policies: PolicySet) -> PolicySet {
     current().merge_into(user_policies)
 }
 
-/// Refuses when `auto_approve` is denied by managed policy
+/// Refuses auto-approve rules: they are standing approvals too
+/// ([`require_standing_approvals_allowed`])
 pub fn require_auto_approve_allowed() -> Result<(), String> {
-    let policy = current();
-    policy.ensure_ok()?;
-    if policy.settings().auto_approve == AllowDeny::Deny {
-        return Err("Auto-approve rules are disabled by your organization's policy".to_string());
-    }
-    Ok(())
+    require_standing_approvals_allowed()
 }
 
 /// Refuses using or adding a standing approval: an always-allowed hand-off,
