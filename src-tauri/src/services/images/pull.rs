@@ -175,6 +175,11 @@ pub fn classify(detail: &str) -> PullProblem {
     }
 }
 
+/// How long a pull may print nothing before it counts as stuck. Without a
+/// terminal the CLI prints only when a layer changes state, so one large
+/// layer on a slow line is quiet for minutes.
+const IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 /// `docker pull -- <reference>` on the host, each output line to
 /// `on_line`. `Err` is what Docker printed (see [`PullFailure`]). The
 /// reference is passed as one argument after `--`: callers check it first
@@ -190,8 +195,16 @@ pub(crate) async fn run(reference: &str, mut on_line: impl FnMut(&str)) -> Resul
     let mut out = child.stdout.take().map(|s| BufReader::new(s).lines());
     let mut err = child.stderr.take().map(|s| BufReader::new(s).lines());
     let mut errors: Vec<String> = Vec::new();
-    loop {
+    while out.is_some() || err.is_some() {
         tokio::select! {
+            // Nothing printed for this long: stuck. Returning drops the
+            // child, which kills it (`kill_on_drop`).
+            () = tokio::time::sleep(IDLE_LIMIT) => {
+                return Err(format!(
+                    "timeout: docker pull printed nothing for {} minutes",
+                    IDLE_LIMIT.as_secs() / 60
+                ));
+            }
             line = async { out.as_mut().unwrap().next_line().await }, if out.is_some() => {
                 match line {
                     Ok(Some(line)) => on_line(&line),
@@ -207,7 +220,6 @@ pub(crate) async fn run(reference: &str, mut on_line: impl FnMut(&str)) -> Resul
                     _ => err = None,
                 }
             }
-            else => break,
         }
     }
     let status = child
@@ -356,6 +368,12 @@ mod tests {
                 "Cannot connect to the Docker daemon at unix:///var/run/docker.sock",
                 PullProblem::DockerDown,
                 "Start Docker Desktop",
+            ),
+            (
+                "registry.corp/team/app:2",
+                "timeout: docker pull printed nothing for 30 minutes",
+                PullProblem::Unreachable,
+                "registry.corp isn't reachable",
             ),
             ("x:1", "something odd", PullProblem::Other, "something odd"),
         ];
