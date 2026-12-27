@@ -195,7 +195,7 @@ Settings › Package registries (`package_registries:` in settings.yaml) names t
 
 ### Build tokens
 
-A build or tool install gets a temporary proxy token (`build:<purpose>:<id>`, revoked when it ends). It reaches only the pip and npm virtual hosts: every other route (`/llm`, model passthrough, `/aws/*` and SigV4, `/fetch`, CONNECT) answers 403 for it. If a registry is set and the proxy isn't running, builds fail instead of using the public registries. Output of a build or install hides the token.
+A build or tool install gets a temporary proxy token (`build:<purpose>:<id>`, revoked when it ends). It reaches only the pip and npm virtual hosts: every other route (`/llm`, model passthrough, `/aws/*` and SigV4, `/fetch`, CONNECT) answers 403 for it. A step uses only the registry it fetches from (`build_registries::Needs`): the layer build's `pip install` needs the pip registry, the Claude Code install (`npm ci`) the npm one. With pip set and npm not, the tool install runs as before, with no proxy session. If the registry a step needs is set and the proxy isn't running, the step fails instead of using the public registries. Output of a build or install hides the token.
 
 The token is in the `HTTP_PROXY` build argument. bollard sends build arguments in the request's query string, so a Docker daemon with debug logging may log the short-lived token. It is dead once the build ends.
 

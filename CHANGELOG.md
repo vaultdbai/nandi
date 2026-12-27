@@ -8,6 +8,10 @@ What changed in each Nandi release, grouped by what you notice. The release note
 
 - **Build and test an agent's image.** Settings › Image › **Build and test** downloads the image, adds Nandi's layer and runs a quick test in it with no network, before any run needs it. It says whether Nandi's tools can run there, and which tools are inside.
 
+### Fixed
+
+- **A half-set registry no longer breaks image builds.** With only a pip or only an npm registry set in Settings, the Claude Code install and the `base_image:` build use their own registry and the other step builds as before, instead of losing its way out.
+
 ## 0.3.6 (2026-12-05)
 
 ### New
