@@ -48,6 +48,13 @@ fn watch_build_env() {
     for name in BUILD_ENV {
         println!("cargo:rerun-if-env-changed={name}");
     }
+    if let Some(key) = std::env::var("NANDI_ORG_POLICY_PUBKEY")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+    {
+        check_policy_key(&key);
+    }
     let file = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
         .join("..")
         .join(".env.local");
@@ -77,8 +84,30 @@ fn watch_build_env() {
             continue;
         }
         if !value.is_empty() && std::env::var_os(name).is_none() {
+            if name == "NANDI_ORG_POLICY_PUBKEY" {
+                check_policy_key(value);
+            }
             println!("cargo:rustc-env={name}={value}");
         }
+    }
+}
+
+/// Fails the build when the pinned org policy key isn't `ed25519:` and
+/// the base64 of 32 bytes: a malformed key would only show up later as
+/// "signature failed" on every computer
+fn check_policy_key(value: &str) {
+    let ok = value.strip_prefix("ed25519:").is_some_and(|b64| {
+        b64.len() == 44
+            && b64.ends_with('=')
+            && !b64.ends_with("==")
+            && b64[..43]
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/')
+    });
+    if !ok {
+        panic!(
+            "NANDI_ORG_POLICY_PUBKEY must be the `ed25519:...` public key `nandi keygen` printed, got '{value}'"
+        );
     }
 }
 

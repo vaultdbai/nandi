@@ -311,12 +311,20 @@ Public key for publishers/<handle>.json:
                     .ok_or("sign --kind policy needs --file <PATH>")?;
                 let bytes = std::fs::read(file)
                     .map_err(|e| format!("Can't read policy file {file}: {e}"))?;
-                // Validate syntax before signing so admins never sign a broken document
-                crate::services::domain::managed_policy::ManagedPolicyDoc::parse(
-                    &String::from_utf8_lossy(&bytes),
+                // Checked as the loader checks it, so admins never sign a
+                // document Nandi would refuse
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|_| format!("Refusing to sign {file}: it isn't valid UTF-8"))?;
+                let doc = crate::services::domain::managed_policy::ManagedPolicyDoc::parse(
+                    text,
                     chrono::Utc::now(),
                 )
                 .map_err(|e| format!("Refusing to sign invalid policy file: {e}"))?;
+                if doc.expires_at.is_none() {
+                    return Err(format!(
+                        "Refusing to sign {file}: set expires_at, or Nandi refuses the policy"
+                    ));
+                }
                 let signature = sign_policy(secret, &bytes)?;
                 let sig_path = format!("{file}.sig");
                 crate::services::repos::fs_atomic::write_atomic(
