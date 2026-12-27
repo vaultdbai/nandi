@@ -66,6 +66,7 @@ const HOST_COMMANDS: &[(&str, &[&str])] = &[
     ("s3", &[]),
     ("deploy", &[]),
     ("cli-dev", &[]),
+    ("help", &[]),
     ("ec2-instance-connect", &[]),
     ("ssm", &["start-session"]),
     ("ecs", &["execute-command"]),
@@ -499,7 +500,7 @@ fn check_call(args: &Value) -> Result<AwsCall<'_>, String> {
     if service == "s3" {
         return Err("The 's3' commands work with files on this computer: use 's3api'".into());
     }
-    if listed(HOST_COMMANDS, service, operation) {
+    if operation == "help" || listed(HOST_COMMANDS, service, operation) {
         return Err(format!(
             "'aws {service} {operation}' acts on this computer or isn't an API call, so it isn't available"
         ));
@@ -2310,6 +2311,8 @@ mod tests {
             call_args(&"a".repeat(65), "describe-x", json!({})),
             call_args("s3", "ls", json!({})),
             call_args("configure", "list", json!({})),
+            call_args("help", "topics", json!({})),
+            call_args("ec2", "help", json!({})),
             call_args("sso", "login", json!({})),
             call_args("ssm", "start-session", json!({})),
             call_args("ecs", "execute-command", json!({})),
