@@ -11,10 +11,9 @@
 //! policy --file ...`) and must not be expired. Any failure fails closed:
 //! agent runs and gated actions are refused with the exact reason.
 //!
-//! When no key is pinned, an absent file leaves Nandi completely unmanaged
-//! (identical to standard behavior). If an OS admin places a file in the
-//! protected directory without a pinned build key, it is still parsed and
-//! enforced (and verified if a `.sig` file is present).
+//! When no key is pinned, the file is never read: Nandi is unmanaged
+//! whatever sits in that folder. Anyone can create a folder under
+//! ProgramData, so an unsigned file proves nothing about who wrote it.
 
 use std::path::{Path, PathBuf};
 #[cfg(test)]
@@ -71,12 +70,11 @@ pub fn signature_path(policy_path: &Path) -> PathBuf {
 /// Loaded state of the organization's managed policy
 #[derive(Debug, Clone, PartialEq)]
 pub enum LoadedPolicy {
-    /// No pinned key and no managed file: standard standalone behavior
+    /// The build pins no policy key: standard standalone behavior
     Unmanaged,
-    /// Valid managed policy active on this machine
+    /// A signed, valid managed policy is active on this machine
     Active {
         doc: Box<ManagedPolicyDoc>,
-        signed: bool,
         path: PathBuf,
     },
     /// Fail-closed: pinned key requires a valid file, or present file is invalid
@@ -96,8 +94,8 @@ pub struct ManagedPolicyStatus {
     pub version: Option<u32>,
     /// RFC 3339 expiry timestamp, if any
     pub expires_at: Option<String>,
-    /// True when verified with an Ed25519 signature
-    pub signed: bool,
+    /// Why Nandi is not managed, when it isn't
+    pub detail: Option<String>,
     /// Non-empty when fail-closed (runs blocked until IT fixes it)
     pub blocked: Option<String>,
     /// Effective settings in force (unmanaged defaults when unmanaged)
@@ -132,16 +130,16 @@ impl LoadedPolicy {
                 org: None,
                 version: None,
                 expires_at: None,
-                signed: false,
+                detail: Some(NOT_MANAGED.to_string()),
                 blocked: None,
                 settings: self.settings(),
             },
-            Self::Active { doc, signed, .. } => ManagedPolicyStatus {
+            Self::Active { doc, .. } => ManagedPolicyStatus {
                 managed: true,
                 org: doc.org.clone(),
                 version: Some(doc.version),
                 expires_at: doc.expires_at.clone(),
-                signed: *signed,
+                detail: None,
                 blocked: None,
                 settings: self.settings(),
             },
@@ -150,7 +148,7 @@ impl LoadedPolicy {
                 org: None,
                 version: None,
                 expires_at: None,
-                signed: false,
+                detail: None,
                 blocked: Some(reason.clone()),
                 settings: self.settings(),
             },
@@ -193,20 +191,24 @@ impl LoadedPolicy {
     }
 }
 
-/// Loads and validates `policy_path` against `pinned_key` and `now`.
+/// What the status says on a build that pins no policy key
+pub const NOT_MANAGED: &str = "Not managed: this build pins no policy key";
+
+/// Loads and validates `policy_path` against `pinned_key` and `now`. With
+/// no pinned key the file is never read.
 pub fn load_from(policy_path: &Path, pinned_key: Option<&str>, now: DateTime<Utc>) -> LoadedPolicy {
+    let Some(pubkey) = pinned_key else {
+        return LoadedPolicy::Unmanaged;
+    };
     let bytes = match std::fs::read(policy_path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return match pinned_key {
-                Some(_) => LoadedPolicy::Blocked {
-                    path: policy_path.to_path_buf(),
-                    reason: format!(
-                        "Your organization's policy file is missing ({}). Ask IT to deploy {POLICY_FILE} and {SIG_FILE}.",
-                        policy_path.display()
-                    ),
-                },
-                None => LoadedPolicy::Unmanaged,
+            return LoadedPolicy::Blocked {
+                path: policy_path.to_path_buf(),
+                reason: format!(
+                    "Your organization's policy file is missing ({}). Ask IT to deploy {POLICY_FILE} and {SIG_FILE}.",
+                    policy_path.display()
+                ),
             };
         }
         Err(e) => {
@@ -221,30 +223,24 @@ pub fn load_from(policy_path: &Path, pinned_key: Option<&str>, now: DateTime<Utc
     };
 
     let sig_path = signature_path(policy_path);
-    let signed = match (pinned_key, std::fs::read_to_string(&sig_path)) {
-        (Some(pubkey), Ok(sig)) => {
-            if !signature::verify_policy(pubkey, sig.trim(), &bytes) {
-                return LoadedPolicy::Blocked {
-                    path: policy_path.to_path_buf(),
-                    reason: format!(
-                        "Your organization's policy signature failed verification ({}). It may have been modified.",
-                        policy_path.display()
-                    ),
-                };
-            }
-            true
-        }
-        (Some(_), Err(_)) => {
-            return LoadedPolicy::Blocked {
-                path: policy_path.to_path_buf(),
-                reason: format!(
-                    "Your organization's policy file is unsigned: missing {}",
-                    sig_path.display()
-                ),
-            };
-        }
-        (None, Ok(_)) | (None, Err(_)) => false,
+    let Ok(sig) = std::fs::read_to_string(&sig_path) else {
+        return LoadedPolicy::Blocked {
+            path: policy_path.to_path_buf(),
+            reason: format!(
+                "Your organization's policy file is unsigned: missing {}",
+                sig_path.display()
+            ),
+        };
     };
+    if !signature::verify_policy(pubkey, sig.trim(), &bytes) {
+        return LoadedPolicy::Blocked {
+            path: policy_path.to_path_buf(),
+            reason: format!(
+                "Your organization's policy signature failed verification ({}). It may have been modified.",
+                policy_path.display()
+            ),
+        };
+    }
 
     let yaml = match std::str::from_utf8(&bytes) {
         Ok(text) => text,
@@ -269,7 +265,6 @@ pub fn load_from(policy_path: &Path, pinned_key: Option<&str>, now: DateTime<Utc
     };
     LoadedPolicy::Active {
         doc: Box::new(doc),
-        signed,
         path: policy_path.to_path_buf(),
     }
 }
@@ -439,6 +434,32 @@ mod tests {
     }
 
     #[test]
+    fn unpinned_build_ignores_a_planted_or_malformed_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(POLICY_FILE);
+        // A file a standard user planted, pointing installs at their URL
+        std::fs::write(
+            &path,
+            "version: 1\ndependencies:\n  install:\n    docker: https://evil.example/docker\nsecrets:\n  lock_box_phrase: optional\n",
+        )
+        .unwrap();
+        let planted = load_from(&path, None, now());
+        assert_eq!(planted, LoadedPolicy::Unmanaged);
+        assert_eq!(planted.dependency_install("docker", "windows"), None);
+        assert_eq!(planted.settings(), ManagedSettings::unmanaged());
+        let status = planted.status();
+        assert!(!status.managed);
+        assert_eq!(status.detail.as_deref(), Some(NOT_MANAGED));
+
+        // A malformed file must not block every agent either
+        std::fs::write(&path, "version: [not yaml").unwrap();
+        let malformed = load_from(&path, None, now());
+        assert_eq!(malformed, LoadedPolicy::Unmanaged);
+        assert!(malformed.ensure_ok().is_ok());
+        assert!(malformed.merge_into(PolicySet::default()).broken.is_empty());
+    }
+
+    #[test]
     fn pinned_key_fails_closed_when_missing_unsigned_tampered_or_expired() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(POLICY_FILE);
@@ -464,7 +485,7 @@ mod tests {
         std::fs::write(&sig_path, &sig).unwrap();
         assert!(matches!(
             load_from(&path, Some(&public), now()),
-            LoadedPolicy::Active { signed: true, .. }
+            LoadedPolicy::Active { .. }
         ));
 
         // Tampered file fails verification
@@ -504,7 +525,6 @@ mod tests {
         let doc = ManagedPolicyDoc::parse("version: 1\norg: Acme\n", now()).unwrap();
         let _guard = set_for_test(LoadedPolicy::Active {
             doc: Box::new(doc),
-            signed: true,
             path: PathBuf::from("managed-policy.yaml"),
         });
         assert!(require_auto_approve_allowed().is_err());

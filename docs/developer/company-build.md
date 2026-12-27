@@ -172,4 +172,6 @@ When `NANDI_ORG_POLICY_PUBKEY` is set in `.env.local`, every build fails closed 
 5. Deploy both `managed-policy.yaml` and `managed-policy.yaml.sig` read-only to standard users with Intune, Jamf, or SCCM alongside the `.msi`/`.exe`.
 6. Verify local audit logs at any time with `nandi audit verify`.
 
+A build without `NANDI_ORG_POLICY_PUBKEY` never reads the file: anyone can create a folder under ProgramData, so an unsigned file proves nothing.
+
 Any missing, unsigned, tampered, or expired file blocks agent runs and explains why until IT fixes it. Admins can tighten or update the policy without rebuilding the installer.

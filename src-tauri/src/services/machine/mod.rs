@@ -458,7 +458,6 @@ dependencies:
         .unwrap();
         let policy = crate::services::managed_policy::LoadedPolicy::Active {
             doc: Box::new(doc),
-            signed: true,
             path: std::path::PathBuf::from("managed-policy.yaml"),
         };
         let mut report = MachineReport {
