@@ -827,6 +827,11 @@ pub fn start(state: &AppState) {
             aws_region: repo.aws_region,
         })
     }));
+    // Nandi's own Claude calls: direct HTTP where Claude Code's setup allows
+    crate::llm::claude_route::set_host(Arc::new(crate::llm::claude_route::AppClaudeHost::new(
+        state.store().clone(),
+        state.aws_auth().clone(),
+    )));
     let db = state.db().clone();
     let background = state.harnesses().clone();
     state.runtime().spawn(async move {
