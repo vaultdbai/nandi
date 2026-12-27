@@ -62,12 +62,12 @@ impl PullFailure {
         let host = registry_host(reference);
         match self.problem {
             PullProblem::DockerMissing => format!(
-                "Couldn't download {reference}: Docker isn't installed on this computer. \
-                 Install Docker Desktop, then try again."
+                "Couldn't download {reference}: the `docker` command isn't on this computer. \
+                 Install Docker Desktop (or put the Docker CLI on the PATH), then try again."
             ),
             PullProblem::DockerDown => format!(
-                "Couldn't download {reference}: Docker isn't running. Start Docker Desktop, \
-                 then try again."
+                "Couldn't download {reference}: Docker isn't running, or this account can't \
+                 use it. Start Docker Desktop, then try again."
             ),
             PullProblem::NotFound => format!(
                 "Couldn't download {reference} ({detail}). Check the name and tag. If it's on a \
@@ -135,7 +135,9 @@ pub fn classify(detail: &str) -> PullProblem {
     } else if has(&["docker is not installed"]) {
         PullProblem::DockerMissing
     } else if has(&[
-        "cannot connect to the docker daemon",
+        // Also "permission denied while trying to connect to the Docker
+        // daemon socket": not a registry's "denied"
+        "connect to the docker daemon",
         "is the docker daemon running",
         "error during connect",
         "docker_engine",
@@ -391,6 +393,13 @@ mod tests {
         let detail = "pull access denied for x/y, repository does not exist or may require \
                       'docker login': denied: requested access to the resource is denied";
         assert_eq!(classify(detail), PullProblem::NotFound);
+    }
+
+    #[test]
+    fn a_socket_this_account_cant_use_is_docker_not_a_registry_sign_in() {
+        let detail = "permission denied while trying to connect to the Docker daemon socket at \
+                      unix:///var/run/docker.sock: connect: permission denied";
+        assert_eq!(classify(detail), PullProblem::DockerDown);
     }
 
     #[test]
