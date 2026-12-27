@@ -11,9 +11,9 @@
 //!
 //! The file is read on the host and checked ([`company_ca::check_pem`]):
 //! certificates only, so a private key is never copied into a container.
-//! Containers get a copy Nandi wrote from the bytes it checked, never the
-//! person's own file, so the file can't change between the check and the
-//! mount. Nandi sets these variables itself, so an agent still can't
+//! Containers get a copy Nandi wrote of the certificates it checked (no
+//! other text from the file), never the person's own file, so the file
+//! can't change between the check and the mount. Nandi sets these variables itself, so an agent still can't
 //! (`agent::TLS_ENV`).
 
 use std::path::PathBuf;
@@ -38,7 +38,7 @@ const BUNDLE_IN_HOME: &str = ".nandi/ca-bundle.pem";
 pub struct CompanyCa {
     /// The file it was read from
     pub path: String,
-    /// Its checked bytes
+    /// Its certificates, written again by the check (no other text)
     pub pem: Vec<u8>,
 }
 
@@ -61,7 +61,8 @@ pub fn load(path: &str) -> Result<CompanyCa, String> {
                 .read_to_end(&mut pem)
         })
         .map_err(|e| format!("Nandi can't read the CA file {path}: {e}"))?;
-    company_ca::check_pem(&pem)
+    // Only the checked certificates go on, never the file's own bytes
+    let pem = company_ca::check_pem(&pem)
         .map_err(|why| format!("The CA file {path} can't be used. {why}"))?;
     Ok(CompanyCa {
         path: path.to_string(),
