@@ -38,9 +38,12 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
 
 ### 4. Company package registry
 
-1. **Settings › Package registries**: add your registry's pip and npm addresses. Put the token in the Lock box as a **Token**.
-2. In an agent's chat, ask it to `pip install requests` and `npm install left-pad`.
-3. **Expected:** both install from your registry. Ask the agent to print its environment and its `pip.conf` and `.npmrc`: the token is not in any of them.
+1. On a laptop already set up for the company registry (`~/.npmrc`, `pip.conf` or `pip.ini`, or `uv.toml` with the registry and a token), open **Settings › Package registries** without changing anything.
+2. **Expected:** "Found on this computer" lists pip and npm with their addresses and the file each came from. A token is mentioned only as "used by Nandi's proxy only", never shown.
+3. In an agent's chat, ask it to `pip install requests` and `npm install left-pad` (also a `@scope/` package if your `.npmrc` has `@scope:registry`). The agent's `network.allow` may name only `pypi.org` and `registry.npmjs.org`.
+4. **Expected:** both install from your registry with no setup in Nandi. Ask the agent to print its environment and its `pip.conf` and `.npmrc`: the token is not in any of them. A `curl https://pypi.org` from the agent is refused ("this computer uses the company pip registry; Nandi sends pip there").
+5. Now add the pip and npm addresses in the form and put a token in the Lock box as a **Token**. **Expected:** the form wins over the found settings, and the found list says "Overridden by the registry below."
+6. Run `uvx` and `yarn` (2 or later) commands through a connector or agent. **Expected:** they use the same registry.
 
 ### 5. Lock box
 

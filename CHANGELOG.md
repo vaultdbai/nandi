@@ -7,6 +7,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 ### New
 
 - **Build and test an agent's image.** Settings › Image › **Build and test** downloads the image, adds Nandi's layer and runs a quick test in it with no network, before any run needs it. It says whether Nandi's tools can run there, and which tools are inside.
+- **Nandi uses this computer's own pip, uv and npm settings.** If your laptop already works with the company registry (`~/.npmrc`, `pip.conf` or `pip.ini`, `uv.toml`, or the `PIP_INDEX_URL` and `NPM_CONFIG_REGISTRY` variables), agents and connectors use it with no setup in Nandi. Settings › Package registries shows what it found and where, and stays as an override. A token in those files is used only by Nandi's own proxy over https, logged, never put in a container.
 
 ### Fixed
 

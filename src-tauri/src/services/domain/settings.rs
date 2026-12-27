@@ -526,6 +526,21 @@ impl PackageRegistries {
 }
 
 impl RegistryUpstream {
+    /// A registry found in this computer's own npm, pip or uv config
+    /// ([`super::host_registries`]). It names no Lock box entry: the proxy
+    /// uses the login the host file holds, if any. Never saved.
+    pub fn from_host(url: &str) -> Self {
+        Self {
+            url: url.to_string(),
+            entry: String::new(),
+        }
+    }
+
+    /// Whether this registry came from the host's own config
+    pub fn found_on_host(&self) -> bool {
+        self.entry.is_empty()
+    }
+
     /// `None` when both fields are blank (the registry is off)
     fn validated(self, field: &'static str) -> DomainResult<Option<Self>> {
         let (url, entry) = (self.url.trim(), self.entry.trim());

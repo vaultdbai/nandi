@@ -33,6 +33,7 @@ pub mod build_registries;
 pub mod capabilities;
 pub mod credentials;
 pub mod door;
+pub mod host_registries;
 mod http_proxy;
 mod llm_proxy;
 pub mod model_proxy;
@@ -553,6 +554,10 @@ pub(crate) type CapabilitiesFn = Arc<dyn Fn(&str) -> Result<Capabilities, String
 /// Reads the package registries set in Settings (settings.yaml in production)
 pub(crate) type RegistriesFn = Arc<dyn Fn() -> PackageRegistries + Send + Sync>;
 
+/// What this computer's own npm, pip and uv config names ([`host_registries`])
+pub(crate) type HostRegistriesFn =
+    Arc<dyn Fn() -> Arc<crate::services::domain::host_registries::HostRegistries> + Send + Sync>;
+
 /// Where `/fetch` gets a Lock box key for one request (`services::lock_box`).
 /// The release checks every rule (the agent, the site, the lock level) and
 /// may wait for the person; an error says why nothing was released.
@@ -607,8 +612,11 @@ pub(crate) struct ProxyContext {
     keys: Option<Arc<dyn KeyRelease>>,
     /// Told about refused tunnels; `None` where nobody asks
     refused: Option<Arc<dyn RefusedSite>>,
-    /// The company's pip and npm registries (`registry_proxy`)
+    /// The company's pip and npm registries in effect (`registry_proxy`):
+    /// Settings' override, else this computer's own config
     registries: RegistriesFn,
+    /// What that config holds, for the logins and scopes it names
+    host: HostRegistriesFn,
 }
 
 impl ProxyContext {
@@ -772,8 +780,12 @@ pub fn start_server(state: &AppState) {
         refused: Some(Arc::new(crate::services::pilots::sites::SiteRefusals)),
         registries: {
             let store = state.store().clone();
-            Arc::new(move || store.read(|repo| repo.settings().package_registries().clone()))
+            Arc::new(move || {
+                let over = store.read(|repo| repo.settings().package_registries().clone());
+                host_registries::DETECTOR.detect().effective(&over)
+            })
         },
+        host: Arc::new(|| host_registries::DETECTOR.detect()),
     };
     let _ = REGISTRIES.set(context.registries.clone());
     let router = llm_proxy::router(llm_proxy::ProxyState::new(state))
@@ -913,6 +925,9 @@ pub(crate) mod tests {
             keys: None,
             refused: None,
             registries: Arc::new(PackageRegistries::default),
+            host: Arc::new(|| {
+                Arc::new(crate::services::domain::host_registries::HostRegistries::default())
+            }),
         }
     }
 

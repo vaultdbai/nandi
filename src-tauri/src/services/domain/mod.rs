@@ -31,6 +31,7 @@ pub mod events;
 pub mod github_security;
 pub mod grant;
 pub mod group;
+pub mod host_registries;
 pub mod ids;
 pub mod installed;
 pub mod lock_box;

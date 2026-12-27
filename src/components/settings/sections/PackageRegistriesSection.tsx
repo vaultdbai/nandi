@@ -7,11 +7,13 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useLockBox } from '@/hooks/useLockBox'
 import {
+  useHostRegistries,
   usePackageRegistries,
   useSavePackageRegistries,
   useTestRegistry,
 } from '@/hooks/usePackageRegistries'
 import type {
+  HostRegistriesFound,
   PackageRegistries,
   RegistryKind,
   RegistryTest,
@@ -45,8 +47,60 @@ export function PackageRegistriesSection() {
     >
       {error && <p className="text-sm text-destructive">{error.message}</p>}
       {!data && !error && <Skeleton className="h-40 w-full" />}
+      {data && <HostRegistriesNote />}
       {data && <RegistriesForm key={JSON.stringify(data)} saved={data} />}
     </SettingsSectionFrame>
+  )
+}
+
+/** What this computer's own npm, pip and uv config names, and where from */
+function HostRegistriesNote() {
+  const { data } = useHostRegistries()
+  if (!data || data.registries.length === 0) return null
+  return <HostRegistriesList found={data} />
+}
+
+function HostRegistriesList({ found }: { found: HostRegistriesFound }) {
+  const { t } = useTranslation()
+  return (
+    <SettingsGroup
+      title={t('registries.host.title')}
+      description={t('registries.host.note')}
+    >
+      <ul className="flex flex-col gap-1 text-sm">
+        {found.registries.map(registry => (
+          <li key={registry.kind}>
+            {t('registries.host.line', {
+              kind: registry.kind,
+              url: registry.url,
+              source: registry.source,
+            })}
+            {registry.credential === 'used' && (
+              <span className="text-xs text-muted-foreground">
+                {' '}
+                {t('registries.host.token')}
+              </span>
+            )}
+            {!registry.inEffect && (
+              <span className="text-xs text-muted-foreground">
+                {' '}
+                {t('registries.host.overridden')}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {found.npmScopes.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t('registries.host.scopes', { scopes: found.npmScopes.join(', ') })}
+        </p>
+      )}
+      {found.notes.map(note => (
+        <p key={note} className="text-xs text-muted-foreground">
+          {note}
+        </p>
+      ))}
+    </SettingsGroup>
   )
 }
 

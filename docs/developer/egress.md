@@ -175,7 +175,7 @@ A `mode: proxy` agent with grants gets Nandi's AWS endpoint instead of keys (`aw
 
 ## Package registries
 
-Settings › Package registries (`package_registries:` in settings.yaml) names the company's pip index and npm registry, each with a Lock box entry: an API key, a token, or a login set up for HTTP basic (an Artifactory user and token). `egress::registry_proxy` forwards them; the entry never enters a container.
+This computer's own npm, pip and uv config is the primary source ([Host config](#host-config)). Settings › Package registries (`package_registries:` in settings.yaml) is an override: it names the company's pip index and npm registry, each with a Lock box entry: an API key, a token, or a login set up for HTTP basic (an Artifactory user and token). `egress::registry_proxy` forwards them; the entry never enters a container.
 
 | Step          | What happens                                                                                                                                                                             |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -195,6 +195,25 @@ Settings › Package registries (`package_registries:` in settings.yaml) names t
 - pip (`requests`) and npm 10 (`@npmcli/agent`, `http-proxy-agent`) send a proxy URL's user and password as `Proxy-Authorization`, so no `.npmrc` or `pip.conf` is written. If an npm version doesn't, the fallback in the design is a reverse-proxy path `/registry/npm/` with the per-container token from the environment.
 - An entry must list "Package registries" (`nandi:registries`) among its agents and be Open or Locked: a download has no run to ask in. Settings checks this on save (`lock_box::check_registry_entry`).
 - Docker uses the person's own `docker login` on the host.
+
+### Host config
+
+`egress::host_registries` finds the files and `domain::host_registries` parses them (pure: text and an env map in, values out). First match wins:
+
+| Tool | Environment                                               | User file                                       | Global file                              |
+| ---- | --------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------- |
+| npm  | `NPM_CONFIG_REGISTRY` (any case), `NPM_CONFIG_USERCONFIG` | `~/.npmrc`                                      | `<prefix>/etc/npmrc`                     |
+| pip  | `PIP_INDEX_URL`, `PIP_CERT`, `PIP_CONFIG_FILE`            | per OS `pip.conf` / `pip.ini` (see `candidates`) | per OS                                   |
+| uv   |                                                           | `~/.config/uv/uv.toml`, Windows `%APPDATA%/uv`  | `/etc/uv/uv.toml`, Windows `%PROGRAMDATA%/uv` |
+
+- One Python upstream serves pip and uv: pip's config, else uv's. `extra-index-url` is found and noted in Settings, not used yet.
+- npm's global file is found from `NPM_CONFIG_PREFIX`/`PREFIX` or the usual folders: Nandi doesn't run `npm config get globalconfig`.
+- A `registry=` or index that is a public default (`registry.npmjs.org`, `pypi.org`) or Nandi's own virtual host is ignored: no company registry.
+- Logins found: npm `//host/path/:_authToken`, `_auth`, `username` with `_password` (base64), `${VAR}` from Nandi's own environment only (an unset one drops the setting, with a note); a login in the pip or uv URL (`https://user:pass@host/`); `~/.netrc` for pip. They are `HostSecret`s: never in `Debug`, zeroed on drop.
+- A login travels only as `Authorization` from the proxy: `registry_proxy::host_login` sends one only over https and only to the registry it was found for (`host_upstream` compares the URL). A login on an `http` registry is refused with the reason. A registry with no login is used without one. The egress log says `using ~/.npmrc`.
+- `ProxyContext::registries` is the effective set: `HostRegistries::effective(override)`. A host upstream is a `RegistryUpstream` with an empty `entry` (`found_on_host`). `ProxyContext::host` holds what the files said, for the logins and scopes.
+- The detector keeps its answer until a file's modified time or a watched variable changes, so a rotated token works without restarting an agent.
+- `strict-ssl=false` and `trusted-host` are ignored with a note: the proxy always checks TLS. Client certificates, keyring providers and project files aren't read.
 
 ### Build tokens
 

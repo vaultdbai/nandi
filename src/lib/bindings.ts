@@ -961,6 +961,17 @@ async testRegistry(kind: RegistryKind) : Promise<Result<RegistryTest, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The pip, uv and npm registries this computer's own config names (`~/.npmrc`, `pip.conf`, `uv.toml`), and where each came from. Never a token. Settings above it is only an override
+ */
+async getHostRegistries() : Promise<Result<HostRegistriesFound, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_host_registries") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getWorkflow(id: string) : Promise<Result<Workflow, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_workflow", { id }) };
@@ -7297,6 +7308,42 @@ agents: string[] }
  */
 export type ForkedAgent = { agent: AgentInfo; warnings: string[] }
 /**
+ * Whether a login was found with a registry
+ */
+export type FoundCredential = 
+/**
+ * The file holds none: the registry is used without one
+ */
+"none" | 
+/**
+ * A token or login is used by Nandi's proxy only
+ */
+"used"
+/**
+ * One registry found on this computer, for Settings. Never the credential.
+ */
+export type FoundRegistry = { 
+/**
+ * `pip` or `npm`
+ */
+kind: string; 
+/**
+ * The URL, without user info
+ */
+url: string; 
+/**
+ * The file it came from, like `~/.npmrc`
+ */
+source: string; credential: FoundCredential; 
+/**
+ * Where the login came from, when there is one
+ */
+credentialSource: string | null; 
+/**
+ * Whether it is in effect: the Settings override isn't set
+ */
+inEffect: boolean }
+/**
  * A server in Claude Code's settings, as the Library lists it: names
  * only, never a value
  */
@@ -7913,6 +7960,18 @@ values: Partial<{ [key in string]: string }> }
  * Where a hold is
  */
 export type HoldStatus = "pending" | "approved" | "rejected" | "expired"
+/**
+ * What Settings shows about this computer's own registry config
+ */
+export type HostRegistriesFound = { registries: FoundRegistry[]; 
+/**
+ * `@scope` names found, for npm
+ */
+npmScopes: string[]; 
+/**
+ * Found but not used, or not readable, in words
+ */
+notes: string[] }
 export type HostRule = { 
 /**
  * `api.example.com`, `*.example.com` (subdomains only), or `*`; an

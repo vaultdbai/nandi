@@ -69,6 +69,7 @@ use reqwest::Url;
 use super::http_proxy::{client_builder, hide_key, redact_url, HOP_BY_HOP};
 use super::{error, record, tunnel, EgressKind, EgressLogEntry, ProxyContext};
 use crate::audit;
+use crate::services::domain::host_registries::{HostRegistries, HostUpstream};
 use crate::services::domain::settings::{PackageRegistries, RegistryUpstream};
 use crate::services::lock_box::ReleasedKey;
 
@@ -501,6 +502,94 @@ fn proxy_auth_required() -> Response {
     response
 }
 
+/// The Lock box login for a registry set in Settings: the normal release,
+/// kept for this agent and registry for a while
+async fn lock_box_login(
+    context: &ProxyContext,
+    identity: &str,
+    registry: Registry,
+    upstream: &RegistryUpstream,
+    mapping: &Mapping,
+    url: &Url,
+) -> Result<ReleasedKey, String> {
+    let Some(keys) = &context.keys else {
+        return Err("this proxy has no Lock box".to_string());
+    };
+    let kept_key: KeptKey = (
+        identity.to_string(),
+        registry,
+        upstream.entry.clone(),
+        mapping.index.clone(),
+    );
+    let reused = {
+        let mut kept = kept();
+        kept.retain(|_, k| k.until > Instant::now());
+        if keys.box_open() {
+            kept.get(&kept_key).map(|k| k.released.clone())
+        } else {
+            kept.clear();
+            None
+        }
+    };
+    if let Some(released) = reused {
+        return Ok(released);
+    }
+    let released = keys
+        .release_for_registry(identity, &upstream.entry, url)
+        .await?;
+    kept().insert(
+        kept_key,
+        Kept {
+            until: Instant::now() + RELEASE_TTL,
+            released: released.clone(),
+        },
+    );
+    Ok(released)
+}
+
+/// The registry this computer's own config names for `registry`, if it is
+/// still the one in effect (`url`): a login is only ever sent to the
+/// registry it was found for
+fn host_upstream<'a>(
+    host: &'a HostRegistries,
+    registry: Registry,
+    url: &str,
+) -> Option<&'a HostUpstream> {
+    let found = match registry {
+        Registry::Pip => host.pip.as_ref(),
+        Registry::Npm => host.npm.as_ref(),
+    }?;
+    (found.url.trim_end_matches('/') == url.trim_end_matches('/')).then_some(found)
+}
+
+/// The login a host file holds for `found`, ready to send, and the file it
+/// came from. Only over https: a login on a plain-HTTP registry is refused,
+/// with the reason. `Ok(None)` when the file holds no login: the registry is
+/// used without one.
+fn host_login(
+    found: Option<&HostUpstream>,
+    index: &str,
+) -> Result<Option<(ReleasedKey, String)>, String> {
+    let Some(credential) = found.and_then(|f| f.credential.as_ref()) else {
+        return Ok(None);
+    };
+    if !index.starts_with("https://") {
+        return Err(format!(
+            "The login in {} is only sent over https, and this registry is {}. Ask for an https address, or set the registry in Settings",
+            credential.source, index
+        ));
+    }
+    let (header_value, secrets) = credential.secret.wire();
+    Ok(Some((
+        ReleasedKey {
+            header: "authorization".to_string(),
+            header_value,
+            secrets,
+        },
+        credential.source.clone(),
+    )))
+}
+
 /// Whether a reply is text the proxy rewrites (JSON, HTML, XML, text)
 fn is_text(headers: &HeaderMap) -> bool {
     let encoded = headers
@@ -547,11 +636,14 @@ pub(super) async fn handle(
         registry.host(),
         { path.split('?').next().unwrap_or_default() }
     );
+    // Where a login found on this computer came from, once one is used: the
+    // log says "using ~/.npmrc", never the value
+    let used = Mutex::new(String::new());
     let entry = |allowed: bool, status: Option<u16>, error: Option<String>| EgressLogEntry {
         ts: audit::now_ms() as f64,
         agent_id: identity.clone(),
         kind: EgressKind::Fetch,
-        target: target.clone(),
+        target: format!("{target}{}", used.lock().unwrap_or_else(|e| e.into_inner())),
         allowed,
         status,
         duration_ms: Some(started.elapsed().as_secs_f64() * 1000.0),
@@ -585,10 +677,13 @@ pub(super) async fn handle(
             &format!("No {label} registry is set in Settings › Package registries"),
         );
     };
+    // A registry found in this computer's own config: its logins
+    let host = (context.host)();
+    let from_host = upstream.found_on_host();
     let Some(mapping) = Mapping::new(registry, upstream) else {
         return error(
             StatusCode::BAD_GATEWAY,
-            &format!("The {label} registry's URL in Settings isn't valid"),
+            &format!("The {label} registry's URL isn't valid"),
         );
     };
     let url = match mapping.upstream_url(&path) {
@@ -599,66 +694,58 @@ pub(super) async fn handle(
         }
     };
 
-    // The normal release, kept for this agent and registry for a while
-    let Some(keys) = &context.keys else {
-        let message = "this proxy has no Lock box".to_string();
-        record(entry(false, Some(403), Some(message.clone()))).await;
-        return error(StatusCode::FORBIDDEN, &message);
-    };
-    let kept_key: KeptKey = (
-        identity.clone(),
-        registry,
-        upstream.entry.clone(),
-        mapping.index.clone(),
-    );
-    let reused = {
-        let mut kept = kept();
-        kept.retain(|_, k| k.until > Instant::now());
-        if keys.box_open() {
-            kept.get(&kept_key).map(|k| k.released.clone())
-        } else {
-            kept.clear();
-            None
-        }
-    };
-    let released = match reused {
-        Some(released) => released,
-        None => match keys
-            .release_for_registry(&identity, &upstream.entry, &url)
-            .await
-        {
-            Ok(released) => {
-                kept().insert(
-                    kept_key,
-                    Kept {
-                        until: Instant::now() + RELEASE_TTL,
-                        released: released.clone(),
-                    },
-                );
-                released
+    let released = if from_host {
+        match host_login(
+            host_upstream(&host, registry, &upstream.url),
+            &mapping.index,
+        ) {
+            Ok(Some((released, source))) => {
+                *used.lock().unwrap_or_else(|e| e.into_inner()) = format!(" using {source}");
+                Some(released)
             }
+            Ok(None) => None,
             Err(message) => {
-                let message = format!("The {label} registry's token wasn't added: {message}");
                 record(entry(false, Some(403), Some(message.clone()))).await;
                 return error(StatusCode::FORBIDDEN, &message);
             }
-        },
+        }
+    } else {
+        Some(
+            match lock_box_login(&context, &identity, registry, upstream, &mapping, &url).await {
+                Ok(released) => released,
+                Err(message) => {
+                    let message = format!("The {label} registry's token wasn't added: {message}");
+                    record(entry(false, Some(403), Some(message.clone()))).await;
+                    return error(StatusCode::FORBIDDEN, &message);
+                }
+            },
+        )
     };
-    let Ok(mut auth) = HeaderValue::from_str(&released.header_value) else {
-        return error(
-            StatusCode::FORBIDDEN,
-            "the registry's entry can't go in a request header",
-        );
+    let auth = match released
+        .as_ref()
+        .map(|r| HeaderValue::from_str(&r.header_value))
+    {
+        None => None,
+        Some(Ok(mut auth)) => {
+            // Kept out of any debug output of the request
+            auth.set_sensitive(true);
+            Some(auth)
+        }
+        Some(Err(_)) => {
+            return error(
+                StatusCode::FORBIDDEN,
+                "the registry's login can't go in a request header",
+            );
+        }
     };
-    // Kept out of any debug output of the request
-    auth.set_sensitive(true);
     let mut secrets: Vec<&str> = released
-        .secrets
         .iter()
+        .flat_map(|r| r.secrets.iter())
         .map(String::as_str)
         .filter(|s| !s.is_empty())
         .collect();
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    let header_name = released.as_ref().map(|r| r.header.clone());
 
     let mut current = url.clone();
     let mut redirects = 0;
@@ -669,7 +756,9 @@ pub(super) async fn handle(
                 outgoing = outgoing.header(*name, value.clone());
             }
         }
-        outgoing = outgoing.header(released.header.as_str(), auth.clone());
+        if let (Some(name), Some(auth)) = (&header_name, &auth) {
+            outgoing = outgoing.header(name.as_str(), auth.clone());
+        }
         let response = match outgoing.send().await {
             Ok(response) => response,
             Err(e) => {
@@ -1579,5 +1668,204 @@ mod tests {
         ] {
             assert!(npm.upstream_url(path).is_err(), "{path}");
         }
+    }
+
+    // ---- registries found in the host's own config ----------------------
+
+    use crate::services::domain::host_registries::{HostCredential, HostSecret};
+
+    const HOST_TOKEN: &str = "host-file-token-0a1b2c3d";
+
+    fn host_upstream_at(url: &str, secret: Option<HostSecret>) -> HostUpstream {
+        HostUpstream {
+            url: url.to_string(),
+            credential: secret.map(|secret| HostCredential {
+                secret,
+                source: "~/.npmrc".into(),
+                always_auth: false,
+            }),
+            source: "~/.npmrc".into(),
+        }
+    }
+
+    /// A registry that wants no login: records `<path> <authorization>`
+    async fn start_open_registry() -> (u16, Seen) {
+        let seen: Seen = Arc::default();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let me = format!("http://127.0.0.1:{port}");
+        let kept = seen.clone();
+        let app = Router::new().fallback(any(
+            move |method: Method, uri: axum::http::Uri, headers: HeaderMap| {
+                let (kept, me) = (kept.clone(), me.clone());
+                async move {
+                    let path = uri.path().to_string();
+                    seen_by(&kept, &headers, &format!("{method} {path}"));
+                    let json = [(header::CONTENT_TYPE, "application/json")];
+                    match path.as_str() {
+                        "/npm/left-pad" => (
+                            json,
+                            serde_json::json!({ "versions": { "1.0.0": { "dist": {
+                                "tarball": format!("{me}/npm/left-pad/-/left-pad-1.0.0.tgz")
+                            } } } })
+                            .to_string(),
+                        )
+                            .into_response(),
+                        "/scoped/@acme%2fwidget" => (
+                            json,
+                            serde_json::json!({ "versions": { "1.0.0": { "dist": {
+                                "tarball": format!("{me}/scoped/@acme/widget/-/widget-1.0.0.tgz")
+                            } } } })
+                            .to_string(),
+                        )
+                            .into_response(),
+                        "/scoped/@acme/widget/-/widget-1.0.0.tgz" => (
+                            [(header::CONTENT_TYPE, "application/octet-stream")],
+                            vec![0x1fu8, 0x8b],
+                        )
+                            .into_response(),
+                        _ => StatusCode::NOT_FOUND.into_response(),
+                    }
+                }
+            },
+        ));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (port, seen)
+    }
+
+    /// The real proxy with `registries` in effect and `host` as this
+    /// computer's own config. No Lock box releases anything.
+    async fn start_host_proxy(registries: PackageRegistries, host: HostRegistries) -> Proxy {
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue(&format!("writer-{}", uuid::Uuid::new_v4()));
+        let releases = Arc::new(Registries::default());
+        let host = Arc::new(host);
+        let context = ProxyContext {
+            registries: Arc::new(move || registries.clone()),
+            host: Arc::new(move || host.clone()),
+            ..context_with_keys(tokens, allow_hosts(&[PIP_HOST, NPM_HOST]), releases.clone())
+        };
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { super::super::serve(listener, Router::new(), context).await });
+        Proxy {
+            port,
+            token,
+            releases,
+        }
+    }
+
+    fn effective_npm(url: &str) -> PackageRegistries {
+        PackageRegistries {
+            npm: Some(RegistryUpstream::from_host(url)),
+            ..PackageRegistries::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_host_registry_without_a_login_is_used_without_one_and_without_the_lock_box() {
+        let (port, seen) = start_open_registry().await;
+        let url = format!("http://127.0.0.1:{port}/npm/");
+        let host = HostRegistries {
+            npm: Some(host_upstream_at(&url, None)),
+            ..HostRegistries::default()
+        };
+        let proxy = start_host_proxy(effective_npm(&url), host).await;
+        let response = proxy.get("http://npm.nandi.internal/left-pad").await;
+        assert_eq!(response.status(), 200);
+        let body = response.text().await.unwrap();
+        assert!(
+            body.contains("http://npm.nandi.internal/left-pad/-/left-pad-1.0.0.tgz"),
+            "{body}"
+        );
+        assert_eq!(seen.lock().unwrap().as_slice(), ["GET /npm/left-pad -"]);
+        assert!(proxy.releases().is_empty(), "the Lock box wasn't asked");
+    }
+
+    #[tokio::test]
+    async fn a_login_found_in_a_file_is_never_sent_over_plain_http() {
+        let (port, seen) = start_open_registry().await;
+        let url = format!("http://127.0.0.1:{port}/npm/");
+        let host = HostRegistries {
+            npm: Some(host_upstream_at(
+                &url,
+                Some(HostSecret::Token(HOST_TOKEN.into())),
+            )),
+            ..HostRegistries::default()
+        };
+        let proxy = start_host_proxy(effective_npm(&url), host).await;
+        let response = proxy.get("http://npm.nandi.internal/left-pad").await;
+        assert_eq!(response.status(), 403);
+        let message = response.text().await.unwrap();
+        assert!(message.contains("only sent over https"), "{message}");
+        assert!(message.contains("~/.npmrc"), "names the file: {message}");
+        assert!(!message.contains(HOST_TOKEN), "{message}");
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "nothing reached the registry"
+        );
+    }
+
+    #[test]
+    fn a_host_login_is_sent_only_over_https_and_only_to_its_own_registry() {
+        let token = HostSecret::Token(HOST_TOKEN.into());
+        let found = host_upstream_at("https://art.example.com/api/npm/npm/", Some(token));
+        let (released, source) = host_login(Some(&found), "https://art.example.com/api/npm/npm")
+            .unwrap()
+            .unwrap();
+        assert_eq!(released.header, "authorization");
+        assert_eq!(released.header_value, format!("Bearer {HOST_TOKEN}"));
+        assert_eq!(released.secrets, [HOST_TOKEN]);
+        assert_eq!(source, "~/.npmrc");
+        assert!(
+            !format!("{released:?}").contains(HOST_TOKEN),
+            "Debug hides it"
+        );
+
+        // No login in the file: used without one
+        let open = host_upstream_at("https://art.example.com/", None);
+        assert!(host_login(Some(&open), "https://art.example.com")
+            .unwrap()
+            .is_none());
+        assert!(host_login(None, "https://art.example.com")
+            .unwrap()
+            .is_none());
+        // Plain http
+        assert!(host_login(Some(&found), "http://art.example.com").is_err());
+
+        // The login belongs to the registry it was found for
+        let host = HostRegistries {
+            npm: Some(found),
+            ..HostRegistries::default()
+        };
+        assert!(
+            host_upstream(&host, Registry::Npm, "https://art.example.com/api/npm/npm").is_some()
+        );
+        assert!(host_upstream(&host, Registry::Npm, "https://evil.example.com/").is_none());
+        assert!(
+            host_upstream(&host, Registry::Pip, "https://art.example.com/api/npm/npm/").is_none()
+        );
+    }
+
+    #[test]
+    fn a_basic_login_hides_every_form() {
+        let found = host_upstream_at(
+            "https://art.example.com/simple",
+            Some(HostSecret::Basic {
+                user: "alice".into(),
+                password: HOST_TOKEN.into(),
+            }),
+        );
+        let (released, _) = host_login(Some(&found), "https://art.example.com/simple")
+            .unwrap()
+            .unwrap();
+        assert!(released.header_value.starts_with("Basic "));
+        assert!(released.secrets.contains(&HOST_TOKEN.to_string()));
+        assert!(released.secrets.contains(&format!("alice:{HOST_TOKEN}")));
+        assert_eq!(released.secrets.len(), 3);
     }
 }

@@ -9,6 +9,17 @@ import { useClientMutation, useClientQuery } from '@/hooks/useClientQuery'
 
 export const packageRegistriesQueryKeys = {
   all: ['package-registries'] as const,
+  host: ['package-registries', 'host'] as const,
+}
+
+/**
+ * The registries this computer's own npm, pip and uv config names. Settings
+ * is only an override of these.
+ */
+export function useHostRegistries() {
+  return useClientQuery(packageRegistriesQueryKeys.host, () =>
+    client.getHostRegistries()
+  )
 }
 
 export function usePackageRegistries() {
