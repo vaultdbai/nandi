@@ -12,3 +12,13 @@ export function standingApprovalsLocked(
   if (!status?.managed) return false
   return status.blocked !== null || status.settings.autoApprove === 'deny'
 }
+
+/** Whether the organization turned standing hand-offs (delegation automations) off */
+export function delegationAutomationsLocked(
+  status: ManagedPolicyStatus | undefined
+): boolean {
+  if (!status?.managed) return false
+  return (
+    status.blocked !== null || status.settings.delegationAutomations === 'deny'
+  )
+}

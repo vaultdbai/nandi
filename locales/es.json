@@ -4805,6 +4805,7 @@
   "managedPolicy.title": "Gestionado por tu organización.",
   "managedPolicy.autoApproveOff": "Las reglas de aprobación automática están desactivadas, así que cada elemento espera tu OK.",
   "managedPolicy.standingOff": "«Permitir siempre» está desactivado: las aprobaciones permanentes de abajo no se aplican y Nandi pregunta cada vez.",
+  "managedPolicy.automationsOff": "Las entregas permanentes están desactivadas: el trabajo no se entrega a un agente sin preguntar.",
   "runPlan.title": "Plan",
   "runPlan.revision": "revisión {{revision}}",
   "runPlan.progress": "{{closed}} de {{total}} hechos",

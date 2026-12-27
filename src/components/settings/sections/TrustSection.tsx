@@ -5,7 +5,10 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAgents } from '@/hooks/useAgents'
-import { useStandingApprovalsLocked } from '@/hooks/useManagedPolicy'
+import {
+  useDelegationAutomationsLocked,
+  useStandingApprovalsLocked,
+} from '@/hooks/useManagedPolicy'
 import {
   useRemoveAutoApproveRule,
   useRemoveAutomation,
@@ -38,6 +41,7 @@ export function TrustSection() {
   const { t } = useTranslation()
   const trust = useStandingTrust()
   const locked = useStandingApprovalsLocked()
+  const automationsLocked = useDelegationAutomationsLocked()
   const { data: agents = [] } = useAgents()
   const removePhone = useRemovePhoneTrust()
   const removeSignIn = useRemoveTrustedSignIn()
@@ -65,6 +69,9 @@ export function TrustSection() {
       description={t('standingTrust.description')}
     >
       {locked && <ManagedByOrgNotice what={t('managedPolicy.standingOff')} />}
+      {automationsLocked && (
+        <ManagedByOrgNotice what={t('managedPolicy.automationsOff')} />
+      )}
       {trust.isPending && <Skeleton className="h-32 w-full" />}
       {trust.isError && (
         <Alert variant="destructive">

@@ -4805,6 +4805,7 @@
   "managedPolicy.title": "Géré par votre organisation.",
   "managedPolicy.autoApproveOff": "Les règles d'approbation automatique sont désactivées : chaque élément attend votre accord.",
   "managedPolicy.standingOff": "« Toujours autoriser » est désactivé : les autorisations permanentes ci-dessous ne s'appliquent pas, et Nandi demande à chaque fois.",
+  "managedPolicy.automationsOff": "Les transferts permanents sont désactivés : le travail n'est pas confié à un agent sans demander.",
   "runPlan.title": "Plan",
   "runPlan.revision": "révision {{revision}}",
   "runPlan.progress": "{{closed}} sur {{total}} terminées",

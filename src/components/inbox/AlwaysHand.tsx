@@ -13,9 +13,11 @@ import {
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { useAgentsAcceptingTasks } from '@/hooks/useDelegation'
+import { useDelegationAutomationsLocked } from '@/hooks/useManagedPolicy'
 import { useAddAutomation } from '@/hooks/useStandingTrust'
 import type { AgentInfo, GatewayAssignment } from '@/lib/bindings'
 import { rawError } from '@/lib/friendly-error'
+import { ManagedByOrgNotice } from '@/components/settings/ManagedByOrgNotice'
 
 /**
  * "Always hand work like this": the person names the kind of work (the
@@ -40,6 +42,7 @@ export function AlwaysHandDialog({
 }) {
   const { t } = useTranslation()
   const add = useAddAutomation()
+  const locked = useDelegationAutomationsLocked()
   const [work, setWork] = useState(todo.request)
   const [agentId, setAgentId] = useState('')
   const { loading, accepting } = useAgentsAcceptingTasks(
@@ -68,6 +71,9 @@ export function AlwaysHandDialog({
           <DialogTitle>{t('inbox.todo.always.title')}</DialogTitle>
           <DialogDescription>{t('inbox.todo.always.body')}</DialogDescription>
         </DialogHeader>
+        {locked && (
+          <ManagedByOrgNotice what={t('managedPolicy.automationsOff')} />
+        )}
         <form
           className="flex flex-col gap-3"
           onSubmit={event => {
@@ -109,7 +115,7 @@ export function AlwaysHandDialog({
           <DialogFooter>
             <Button
               type="submit"
-              disabled={add.isPending || !work.trim() || !agentId}
+              disabled={locked || add.isPending || !work.trim() || !agentId}
             >
               {t('inbox.todo.always.save')}
             </Button>

@@ -4805,6 +4805,7 @@
   "managedPolicy.title": "組織によって管理されています。",
   "managedPolicy.autoApproveOff": "自動承認ルールはオフです。すべての項目があなたの承認を待ちます。",
   "managedPolicy.standingOff": "「常に許可」はオフです。以下の常設の許可は適用されず、Nandi は毎回確認します。",
+  "managedPolicy.automationsOff": "常設の引き継ぎはオフです。確認なしで作業がエージェントに渡されることはありません。",
   "runPlan.title": "計画",
   "runPlan.revision": "改訂 {{revision}}",
   "runPlan.progress": "{{total}} 件中 {{closed}} 件完了",

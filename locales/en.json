@@ -4805,6 +4805,7 @@
   "managedPolicy.title": "Managed by your organization.",
   "managedPolicy.autoApproveOff": "Auto-approve rules are turned off, so every item waits for your OK.",
   "managedPolicy.standingOff": "Always allow is turned off: the standing approvals below don't apply, and Nandi asks each time.",
+  "managedPolicy.automationsOff": "Standing hand-offs are turned off: work isn't handed to an agent without asking.",
   "runPlan.title": "Plan",
   "runPlan.revision": "revision {{revision}}",
   "runPlan.progress": "{{closed}} of {{total}} done",

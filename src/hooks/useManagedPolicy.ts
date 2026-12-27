@@ -1,4 +1,7 @@
-import { standingApprovalsLocked } from '@/components/settings/managed-policy-model'
+import {
+  delegationAutomationsLocked,
+  standingApprovalsLocked,
+} from '@/components/settings/managed-policy-model'
 import { client } from '@/lib/client'
 import { useClientQuery } from '@/hooks/useClientQuery'
 
@@ -19,4 +22,9 @@ export function useManagedPolicy() {
 /** Whether the organization turned standing approvals off on this computer */
 export function useStandingApprovalsLocked(): boolean {
   return standingApprovalsLocked(useManagedPolicy().data)
+}
+
+/** Whether the organization turned standing hand-offs off on this computer */
+export function useDelegationAutomationsLocked(): boolean {
+  return delegationAutomationsLocked(useManagedPolicy().data)
 }

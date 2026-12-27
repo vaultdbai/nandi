@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { ManagedPolicyStatus, ManagedSettings } from '@/lib/bindings'
-import { standingApprovalsLocked } from './managed-policy-model'
+import {
+  delegationAutomationsLocked,
+  standingApprovalsLocked,
+} from './managed-policy-model'
 
 const open: ManagedSettings = {
   companion: true,
@@ -46,5 +49,20 @@ describe('standingApprovalsLocked', () => {
       )
     ).toBe(true)
     expect(standingApprovalsLocked(status({ blocked: 'tampered' }))).toBe(true)
+  })
+})
+
+describe('delegationAutomationsLocked', () => {
+  it('follows delegationAutomations and a blocked policy', () => {
+    expect(delegationAutomationsLocked(undefined)).toBe(false)
+    expect(delegationAutomationsLocked(status({}))).toBe(false)
+    expect(
+      delegationAutomationsLocked(
+        status({ settings: { ...open, delegationAutomations: 'deny' } })
+      )
+    ).toBe(true)
+    expect(delegationAutomationsLocked(status({ blocked: 'expired' }))).toBe(
+      true
+    )
   })
 })
