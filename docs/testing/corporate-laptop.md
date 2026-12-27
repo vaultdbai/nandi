@@ -98,6 +98,27 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
 1. Run a long chat (20 or more turns, with tools).
 2. **Expected:** answers stay short. A tool that fails the same way three times in a row is stopped, not retried forever.
 
+### 14. AWS connector: whoami, read and write
+
+1. Add the **AWS** connector with your profile and region, and give it to an agent.
+2. Ask the agent: "Who am I on AWS?" Then: "List my EC2 instances" and "Describe the log groups that start with /aws/lambda".
+3. Ask it to read a Secrets Manager secret, then to run `aws configure`.
+4. Ask it to add a tag to one S3 bucket.
+5. **Expected:**
+   - `aws.whoami` shows the account and role you signed in with.
+   - The reads answer with no approval card.
+   - The secret read and `configure` are refused with a clear reason.
+   - The tag change shows an approval card with the full request and the agent's reason, every time. Denying it stops it.
+
+### 15. Load on the laptop
+
+1. Open Task Manager (or Activity Monitor). Run a chat with several tool calls.
+2. Leave Nandi minimised for 10 minutes.
+3. **Expected:**
+   - With a Bedrock, gateway or API-key sign-in, no `node` or `claude` processes start for the chat.
+   - With a Claude subscription sign-in, at most two `claude` processes run at once.
+   - While minimised, no `docker`, `claude --version` or PowerShell processes keep appearing.
+
 ## Reporting
 
 | Step | Result | Note |
@@ -115,5 +136,7 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
 | 11   |        |      |
 | 12   |        |      |
 | 13   |        |      |
+| 14   |        |      |
+| 15   |        |      |
 
 Never paste tokens, passwords or AWS keys into the notes. Redact company names and hosts if the report leaves the company.
