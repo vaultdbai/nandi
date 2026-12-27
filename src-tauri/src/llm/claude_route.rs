@@ -96,6 +96,11 @@ pub fn choose(setup: &ClaudeSetup, model: &str) -> ClaudeRoute {
         return ClaudeRoute::Cli;
     }
     match configured_upstream(own) {
+        // A subscription token pasted in as a key or gateway token is
+        // still a subscription token: only Claude Code sends it
+        Some((_, upstream)) if super::claude_http::is_subscription(&upstream.auth) => {
+            ClaudeRoute::Cli
+        }
         Some((_, upstream)) => ClaudeRoute::Messages {
             upstream,
             model: family_default(own, model).unwrap_or_else(|| model.to_string()),
@@ -311,6 +316,14 @@ mod tests {
             ),
             ClaudeRoute::Cli
         );
+        // A subscription token pasted in as a key or a gateway token
+        for name in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] {
+            assert_eq!(
+                choose(&setup(&[(name, "sk-ant-oat01-x")]), "claude-sonnet-5"),
+                ClaudeRoute::Cli,
+                "{name}"
+            );
+        }
     }
 
     #[test]

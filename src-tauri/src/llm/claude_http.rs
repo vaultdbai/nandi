@@ -54,7 +54,7 @@ impl<'a> ClaudeHttp<'a> {
         request: &LlmRequest,
         max_tokens: u32,
     ) -> Result<LlmResponse, String> {
-        if matches!(upstream.auth, UpstreamAuth::ClaudeSubscription(_)) {
+        if is_subscription(&upstream.auth) {
             return Err(
                 "Claude Code: a Claude subscription signs in through Claude Code only".to_string(),
             );
@@ -90,6 +90,19 @@ impl<'a> ClaudeHttp<'a> {
         let json: Value = serde_json::from_str(&text)
             .map_err(|e| format!("Claude Code: unexpected answer from {via}: {e}"))?;
         anthropic::parse_response(&json)
+    }
+}
+
+/// A Claude subscription token, also one pasted into Claude Code's
+/// settings as a key or gateway token (`sk-ant-oat…`, as `claude
+/// setup-token` and the sign-in make them)
+pub(super) fn is_subscription(auth: &UpstreamAuth) -> bool {
+    match auth {
+        UpstreamAuth::ClaudeSubscription(_) => true,
+        UpstreamAuth::ApiKey(secret) | UpstreamAuth::Bearer(secret) => {
+            secret.expose().trim().starts_with("sk-ant-oat")
+        }
+        UpstreamAuth::AwsSigV4(_) => false,
     }
 }
 
@@ -415,6 +428,19 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert!(error.contains("through Claude Code only"), "{error}");
+        // Nor one pasted into Claude Code's settings as a key or token
+        for auth in [
+            UpstreamAuth::ApiKey(Secret::new("sk-ant-oat01-pasted")),
+            UpstreamAuth::Bearer(Secret::new(" sk-ant-oat01-pasted")),
+        ] {
+            let upstream = ModelUpstream::anthropic(&base, auth);
+            let error = ClaudeHttp::new(client())
+                .complete(&upstream, "claude-sonnet-5", &request(vec![]), 100)
+                .await
+                .unwrap_err();
+            assert!(error.contains("through Claude Code only"), "{error}");
+            assert!(!error.contains("pasted"), "{error}");
+        }
         assert!(log.lock().unwrap().is_empty());
     }
 
