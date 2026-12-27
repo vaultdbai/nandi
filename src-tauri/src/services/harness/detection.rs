@@ -13,7 +13,8 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
@@ -91,27 +92,91 @@ pub struct Detection {
     pub health: HarnessHealth,
 }
 
+/// How long an unchanged executable's version is trusted. A fingerprint
+/// can't see an npm shim's package being upgraded, so this is the net.
+const VERSION_RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// What `--version` said about a file, and how the file looked then
+struct Probed {
+    len: u64,
+    modified: Option<SystemTime>,
+    at: Instant,
+    version: Option<String>,
+}
+
+/// `--version` needs a process, and on a corporate laptop every process is
+/// scanned. Detection runs often (startup, a timer, window focus), so the
+/// answer is kept per executable and asked again only when the file's size
+/// or modified time changes, after `VERSION_RECHECK`, or on request. A
+/// failed probe is never kept.
+#[derive(Default)]
+pub struct VersionCache(Mutex<HashMap<PathBuf, Probed>>);
+
+impl VersionCache {
+    fn lookup(&self, path: &Path, now: Instant) -> Option<Option<String>> {
+        let meta = std::fs::metadata(path).ok()?;
+        let cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let known = cache.get(path)?;
+        let same = known.len == meta.len() && known.modified == meta.modified().ok();
+        (same && now.duration_since(known.at) < VERSION_RECHECK).then(|| known.version.clone())
+    }
+
+    fn keep(&self, path: &Path, version: Option<String>, now: Instant) {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return;
+        };
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            path.to_path_buf(),
+            Probed {
+                len: meta.len(),
+                modified: meta.modified().ok(),
+                at: now,
+                version,
+            },
+        );
+    }
+
+    fn clear(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
 pub struct HarnessDetector {
     db: Db,
     env: DetectEnv,
+    versions: VersionCache,
 }
 
 impl HarnessDetector {
     pub fn new(db: Db, env: DetectEnv) -> Self {
-        Self { db, env }
+        Self {
+            db,
+            env,
+            versions: VersionCache::default(),
+        }
     }
 
     pub fn env(&self) -> &DetectEnv {
         &self.env
     }
 
-    /// Probes every built-in harness and stores the results
+    /// Probes every built-in harness and stores the results. A version is
+    /// asked of an executable only when it changed (see `VersionCache`).
     pub async fn detect_all(&self) -> Result<Vec<Detection>, String> {
-        let probes = SPECS.iter().map(|spec| detect(spec, &self.env));
+        let probes = SPECS
+            .iter()
+            .map(|spec| detect(spec, &self.env, &self.versions));
         let detections = futures_util::future::join_all(probes).await;
         let rows = detections.clone();
         self.db.call(move |conn| save(conn, &rows)).await?;
         Ok(detections)
+    }
+
+    /// Like `detect_all`, but asks every executable for its version again
+    /// (the Detect button)
+    pub async fn detect_all_fresh(&self) -> Result<Vec<Detection>, String> {
+        self.versions.clear();
+        self.detect_all().await
     }
 
     /// The stored detections (empty before the first run)
@@ -141,7 +206,7 @@ impl HarnessDetector {
 }
 
 /// Probes one harness: PATH, `--version`, its config folder
-pub async fn detect(spec: &HarnessSpec, env: &DetectEnv) -> Detection {
+async fn detect(spec: &HarnessSpec, env: &DetectEnv, versions: &VersionCache) -> Detection {
     let executable = find_executable(spec.executables, env);
     let config_dir = Some(env.home.join(spec.config_dir)).filter(|d| d.is_dir());
     let (provider, host_authenticated) = provider_and_auth(spec.runtime_id, env);
@@ -156,7 +221,7 @@ pub async fn detect(spec: &HarnessSpec, env: &DetectEnv) -> Detection {
         error: None,
     };
     if let Some(path) = &executable {
-        match version_of(path).await {
+        match cached_version_of(path, versions).await {
             Ok(version) => health.version = version,
             Err(error) => health.error = Some(error),
         }
@@ -175,6 +240,15 @@ pub fn find_executable(names: &[&str], env: &DetectEnv) -> Option<PathBuf> {
         Some(path) => which::which_in(name, Some(path), &cwd).ok(),
         None => which::which(name).ok(),
     })
+}
+
+async fn cached_version_of(path: &Path, versions: &VersionCache) -> Result<Option<String>, String> {
+    if let Some(version) = versions.lookup(path, Instant::now()) {
+        return Ok(version);
+    }
+    let version = version_of(path).await?;
+    versions.keep(path, version.clone(), Instant::now());
+    Ok(version)
 }
 
 /// `<path> --version`, parsed to `x.y.z`
@@ -656,15 +730,61 @@ mod tests {
         fake_cli(bin.path(), "gemini", "0.64.0");
         let env = env_with(bin.path(), home.path(), &[]);
 
-        let claude = detect(spec("claude-code").unwrap(), &env).await;
+        let claude = detect(spec("claude-code").unwrap(), &env, &VersionCache::default()).await;
         assert!(claude.health.installed);
         assert_eq!(claude.health.version.as_deref(), Some("2.1.301"));
-        let gemini = detect(spec("gemini-cli").unwrap(), &env).await;
+        let gemini = detect(spec("gemini-cli").unwrap(), &env, &VersionCache::default()).await;
         assert_eq!(gemini.health.version.as_deref(), Some("0.64.0"));
-        let codex = detect(spec("codex").unwrap(), &env).await;
+        let codex = detect(spec("codex").unwrap(), &env, &VersionCache::default()).await;
         assert!(!codex.health.installed);
         assert_eq!(codex.health.version, None);
         assert_eq!(codex.executable, None);
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_executable_is_not_asked_for_its_version_again() {
+        let bin = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        fake_cli(bin.path(), "gemini", "0.64.0");
+        let env = env_with(bin.path(), home.path(), &[]);
+        let gemini = spec("gemini-cli").unwrap();
+        let versions = VersionCache::default();
+
+        let first = detect(gemini, &env, &versions).await;
+        let path = first.executable.clone().unwrap();
+        assert_eq!(first.health.version.as_deref(), Some("0.64.0"));
+
+        // Pretend the last answer was another one: only a cache hit says so
+        versions.keep(&path, Some("9.9.9".to_string()), Instant::now());
+        let second = detect(gemini, &env, &versions).await;
+        assert_eq!(second.health.version.as_deref(), Some("9.9.9"));
+
+        // The file changes size: asked again
+        fake_cli(bin.path(), "gemini", "0.65.10");
+        let third = detect(gemini, &env, &versions).await;
+        assert_eq!(third.health.version.as_deref(), Some("0.65.10"));
+
+        // Cleared (the Detect button): asked again
+        versions.keep(&path, Some("9.9.9".to_string()), Instant::now());
+        versions.clear();
+        let fourth = detect(gemini, &env, &versions).await;
+        assert_eq!(fourth.health.version.as_deref(), Some("0.65.10"));
+    }
+
+    #[test]
+    fn a_kept_version_expires_and_a_missing_file_keeps_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tool");
+        std::fs::write(&file, "x").unwrap();
+        let versions = VersionCache::default();
+        let now = Instant::now();
+        assert_eq!(versions.lookup(&file, now), None);
+        versions.keep(&file, Some("1.0.0".to_string()), now);
+        assert_eq!(versions.lookup(&file, now), Some(Some("1.0.0".to_string())));
+        assert_eq!(versions.lookup(&file, now + VERSION_RECHECK), None);
+        let gone = dir.path().join("gone");
+        versions.keep(&gone, Some("1.0.0".to_string()), now);
+        assert_eq!(versions.lookup(&gone, now), None);
     }
 
     #[test]

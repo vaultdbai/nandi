@@ -352,13 +352,13 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 
 ### RT-22 — Harness health monitor
 
-- **What:** Every 5 minutes health is re-detected and `harness://health_changed` emitted when install, version, host/container sign-in, provider or error changes.
+- **What:** Every 30 minutes, and when the app window gains focus (at most once a minute), health is re-detected and `harness://health_changed` emitted when install, version, host/container sign-in, provider or error changes.
 - **Where:** `services/harness/health_monitor.rs`, `services/harness/mod.rs` (`same_health`).
 - **Preconditions:** App running.
-- **Steps:** 1. Log Claude Code out on the host; wait up to 5 min.
-- **Expected:** Card updates without Refresh.
-- **Edge / negative cases:** none.
-- **Automation:** Covered by: none | Layer: unit (inject clock) | Gap: no tests in `health_monitor.rs`.
+- **Steps:** 1. Log Claude Code out on the host; click into another app and back to Nandi (or wait up to 30 min).
+- **Expected:** Card updates without Refresh. No `--version` process starts for a CLI whose file did not change (an upgraded CLI is noticed because its size or date changes; an npm shim upgraded in place within 6 hours is noticed by **Detect again**, which asks every CLI again).
+- **Edge / negative cases:** a failed `--version` is not remembered and is asked again next time.
+- **Automation:** Covered by: `health_monitor.rs` tests (cooldown, interval), `detection.rs` tests (`an_unchanged_executable_is_not_asked_for_its_version_again`) | Layer: unit
 - **Needs relay:** no
 - **Status:** Shipped
 
