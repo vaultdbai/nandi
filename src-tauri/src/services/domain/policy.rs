@@ -168,7 +168,8 @@ pub fn connector_rule_matches(rule: &str, connector: &str, access: &str) -> bool
 }
 
 /// The rule blocks; `None` leaves that area alone
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rules {
     pub tools: Option<ToolRules>,
     pub files: Option<Vec<FileRule>>,
@@ -179,6 +180,34 @@ pub struct Rules {
     pub pilots: Option<AllowList>,
     /// Controls a browser pilot may not use ([`super::browser_rule`])
     pub browser: Option<BrowserRules>,
+}
+
+impl Rules {
+    /// Normalizes and validates every rule block under `policy_id`
+    pub fn validated(self, policy_id: &str) -> DomainResult<Self> {
+        Ok(Self {
+            tools: self.tools.map(clean_tools),
+            files: self
+                .files
+                .map(|files| validate_files(policy_id, files))
+                .transpose()?,
+            network: self.network.map(NetworkPolicy::normalized).transpose()?,
+            aws: self
+                .aws
+                .map(|aws| validate_aws(policy_id, aws))
+                .transpose()?,
+            models: self
+                .models
+                .map(|m| validate_patterns(policy_id, "models.allow", m))
+                .transpose()?,
+            connectors: self.connectors,
+            pilots: self.pilots,
+            browser: self
+                .browser
+                .map(|browser| browser.validated(policy_id))
+                .transpose()?,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -207,6 +236,15 @@ struct Frontmatter {
 }
 
 impl Policy {
+    /// A policy injected from the organization's managed policy file (`*`)
+    pub fn managed(id: String, rules: Rules) -> Self {
+        Self {
+            id,
+            applies_to: vec![Target::All],
+            rules,
+        }
+    }
+
     /// Parses `.nandi/policies/<id>.md`. A file with no frontmatter, or none
     /// of the rule keys, is prose and applies nothing.
     pub fn parse(id: &str, content: &str) -> DomainResult<Self> {

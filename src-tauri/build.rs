@@ -24,16 +24,18 @@ fn main() {
 
 /// The values read with `option_env!`: the sign-in client IDs
 /// (`services::email::provider`, `services::auth::github`), a company's own
-/// relay (`relay-defaults.md`), and the addresses that turn on the free
+/// relay (`relay-defaults.md`), the pinned Ed25519 org policy public key
+/// (`services::managed_policy`), and the addresses that turn on the free
 /// trial and the public relay (`utils::env::feature_url`). Never a secret
 /// the app must not carry, such as `NANDI_RELAY_SECRET`.
-const BUILD_ENV: [&str; 8] = [
+const BUILD_ENV: [&str; 9] = [
     "NANDI_MICROSOFT_CLIENT_ID",
     "NANDI_GOOGLE_CLIENT_ID",
     "NANDI_GOOGLE_CLIENT_SECRET",
     "NANDI_GITHUB_CLIENT_ID",
     "NANDI_DEFAULT_RELAY_URL",
     "NANDI_RELAY_JOIN_CODE",
+    "NANDI_ORG_POLICY_PUBKEY",
     "NANDI_TRIAL_GATEWAY_URL",
     "NANDI_PUBLIC_RELAY_URL",
 ];
@@ -56,13 +58,18 @@ fn watch_build_env() {
     };
     println!("cargo:rerun-if-changed={}", file.display());
     for line in text.lines().map(str::trim) {
-        if line.starts_with('#') {
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let Some((name, value)) = line.split_once('=') else {
+        let line = line
+            .strip_prefix("export ")
+            .map(str::trim_start)
+            .unwrap_or(line);
+        let Some((name, raw_value)) = line.split_once('=') else {
             continue;
         };
-        let (name, value) = (name.trim(), value.trim().trim_matches('"'));
+        let name = name.trim();
+        let value = parse_env_value(raw_value);
         if !BUILD_ENV.contains(&name) {
             if name.starts_with("NANDI_") {
                 println!("cargo:warning=.env.local: {name} isn't a build setting, so it's ignored");
@@ -73,4 +80,20 @@ fn watch_build_env() {
             println!("cargo:rustc-env={name}={value}");
         }
     }
+}
+
+/// Parses a `.env.local` value: strips matching double or single quotes, and
+/// strips unquoted inline `#` comments.
+fn parse_env_value(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(quote) = ['"', '\''].into_iter().find(|q| trimmed.starts_with(*q)) {
+        if let Some(end) = trimmed[1..].find(quote) {
+            return &trimmed[1..1 + end];
+        }
+    }
+    trimmed
+        .split_once(" #")
+        .or_else(|| trimmed.split_once("\t#"))
+        .map_or(trimmed, |(before, _)| before)
+        .trim()
 }

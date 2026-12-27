@@ -386,7 +386,7 @@ function useInvalidateRepo() {
   const queryClient = useQueryClient()
   return (agentId?: string) => {
     void queryClient.invalidateQueries({ queryKey: agentsQueryKeys.all })
-    void queryClient.invalidateQueries({ queryKey: ['git-status'] })
+    void queryClient.invalidateQueries({ queryKey: ['repo', 'git-status'] })
     if (agentId)
       void queryClient.invalidateQueries({
         queryKey: editorQueryKeys.definition(agentId),

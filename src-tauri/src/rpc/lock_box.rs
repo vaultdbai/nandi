@@ -32,6 +32,9 @@ super::commands! {
     /// Setting up, step 2: the 3 words back. Seals every key in place and unlocks the box
     fn finish_lock_box_setup(state, words: Vec<String>) -> VaultStatus => vault::finish_setup(&state, words).await;
 
+    /// Setting up in managed mode with no recovery phrase (when org policy sets `secrets.lock_box_phrase: optional`)
+    fn setup_lock_box_without_phrase(state, password: String) -> VaultStatus => vault::setup_without_phrase(&state, password).await;
+
     /// Unlocks the box with its password for its unlock time; returns when it locks again (epoch ms)
     fn unlock_lock_box(state, password: String) -> f64 => vault::unlock(&state, password).await;
 

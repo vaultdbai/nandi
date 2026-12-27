@@ -141,6 +141,11 @@ pub enum MachineAction {
     OpenLink {
         url: String,
     },
+    /// A corporate install portal or approved path from the signed managed policy
+    OpenOrgInstall {
+        dependency: String,
+        url: String,
+    },
     CheckAgain,
 }
 
@@ -204,7 +209,89 @@ pub async fn check(fresh: bool) -> MachineReport {
         }
     };
     let observations = probe::combine(os, fast, slow);
-    assess::report(&observations, chrono::Utc::now().to_rfc3339())
+    let mut report = assess::report(&observations, chrono::Utc::now().to_rfc3339());
+    apply_org_installs(&mut report, &crate::services::managed_policy::current());
+    report
+}
+
+fn os_key(os: MachineOs) -> &'static str {
+    match os {
+        MachineOs::Windows => "windows",
+        MachineOs::Macos => "macos",
+        MachineOs::Linux => "linux",
+        MachineOs::Other => "other",
+    }
+}
+
+/// Replaces public Docker/WSL install links and automatic install steps with
+/// the organization's corporate install locations when set in the managed policy.
+pub fn apply_org_installs(
+    report: &mut MachineReport,
+    policy: &crate::services::managed_policy::LoadedPolicy,
+) {
+    let os = os_key(report.os);
+    for (dependency, check_id, blocked_steps) in [
+        (
+            "docker",
+            CheckId::DockerInstalled,
+            [ReadyStep::InstallDocker].as_slice(),
+        ),
+        (
+            "wsl",
+            CheckId::Wsl,
+            [ReadyStep::WslInstall, ReadyStep::WslUpdate].as_slice(),
+        ),
+    ] {
+        let Some(location) = policy.dependency_install(dependency, os) else {
+            continue;
+        };
+        if let Some(check) = report
+            .checks
+            .iter_mut()
+            .find(|c| c.id == check_id && c.state != CheckState::Ok)
+        {
+            let has_check_again = check
+                .actions
+                .iter()
+                .any(|a| matches!(a, MachineAction::CheckAgain));
+            check
+                .actions
+                .retain(|a| !matches!(a, MachineAction::OpenLink { .. }));
+            check.actions.insert(
+                0,
+                MachineAction::OpenOrgInstall {
+                    dependency: dependency.to_string(),
+                    url: location,
+                },
+            );
+            if !has_check_again {
+                check.actions.push(MachineAction::CheckAgain);
+            }
+        }
+        report.plan.retain(|step| !blocked_steps.contains(step));
+    }
+}
+
+/// Looks up the corporate install location for `dependency` on this OS
+pub fn org_install_location(dependency: &str) -> Option<String> {
+    crate::services::managed_policy::dependency_install(dependency, os_key(MachineOs::current()))
+}
+
+/// Looks up and audits opening a corporate install location from the signed
+/// managed policy. Refuses anything not explicitly configured by IT.
+pub async fn record_org_install(state: &AppState, dependency: &str) -> Result<String, String> {
+    let location = org_install_location(dependency)
+        .ok_or_else(|| format!("No corporate install location is configured for '{dependency}'"))?;
+    crate::services::inbox::audit::record(
+        state,
+        crate::services::inbox::audit::Decided::new(
+            "computerSetup",
+            dependency.to_string(),
+            "opened org install",
+        )
+        .subject(format!("Install {dependency} from {location}")),
+    );
+    Ok(location)
 }
 
 /// Starts Docker Desktop: no admin rights, nothing installed. Linux Docker
@@ -355,6 +442,83 @@ mod tests {
         set_start_docker_on_open(&state, false).await.unwrap();
         assert_eq!(asked(state.clone()).await, Some(false));
         state.shutdown();
+    }
+
+    #[test]
+    fn org_install_locations_replace_public_links_and_automatic_install_steps() {
+        let yaml = r#"
+version: 1
+dependencies:
+  install:
+    docker:
+      windows: https://portal.acme.example/docker
+    wsl:
+      windows: https://portal.acme.example/wsl
+"#;
+        let doc = crate::services::domain::managed_policy::ManagedPolicyDoc::parse(
+            yaml,
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        let policy = crate::services::managed_policy::LoadedPolicy::Active {
+            doc: Box::new(doc),
+            signed: true,
+            path: std::path::PathBuf::from("managed-policy.yaml"),
+        };
+        let mut report = MachineReport {
+            os: MachineOs::Windows,
+            arch: "x86_64".into(),
+            apple_silicon: false,
+            distro: None,
+            checks: vec![
+                MachineCheck {
+                    id: CheckId::DockerInstalled,
+                    state: CheckState::Missing,
+                    reason: CheckReason::NotInstalled,
+                    detail: "missing".into(),
+                    actions: vec![
+                        MachineAction::OpenLink {
+                            url: "https://docs.docker.com/desktop/setup/install/windows-install/"
+                                .into(),
+                        },
+                        MachineAction::CheckAgain,
+                    ],
+                },
+                MachineCheck {
+                    id: CheckId::Wsl,
+                    state: CheckState::Missing,
+                    reason: CheckReason::NotInstalled,
+                    detail: "missing".into(),
+                    actions: vec![MachineAction::OpenLink {
+                        url: "https://learn.microsoft.com/windows/wsl/install".into(),
+                    }],
+                },
+            ],
+            docker_ready: false,
+            ready: false,
+            checked_at: "2026-12-27T00:00:00Z".into(),
+            plan: vec![
+                ReadyStep::WslInstall,
+                ReadyStep::InstallDocker,
+                ReadyStep::Restart,
+            ],
+        };
+        apply_org_installs(&mut report, &policy);
+        assert_eq!(report.plan, vec![ReadyStep::Restart]);
+        assert_eq!(
+            report.checks[0].actions[0],
+            MachineAction::OpenOrgInstall {
+                dependency: "docker".into(),
+                url: "https://portal.acme.example/docker".into(),
+            }
+        );
+        assert_eq!(
+            report.checks[1].actions[0],
+            MachineAction::OpenOrgInstall {
+                dependency: "wsl".into(),
+                url: "https://portal.acme.example/wsl".into(),
+            }
+        );
     }
 
     /// `cargo test --lib live_machine_report -- --ignored --nocapture`:

@@ -45,6 +45,34 @@ pub fn message(kind: &str, id: &str, version: &str, commit: &str) -> String {
     )
 }
 
+/// Domain-separated bytes signed for a managed policy document
+pub fn policy_message(bytes: &[u8]) -> Vec<u8> {
+    let mut msg = Vec::with_capacity("nandi-policy-v1\n".len() + bytes.len());
+    msg.extend_from_slice(b"nandi-policy-v1\n");
+    msg.extend_from_slice(bytes);
+    msg
+}
+
+/// Signs arbitrary managed policy document bytes with a secret key.
+pub fn sign_policy(secret_key: &str, bytes: &[u8]) -> Result<String, String> {
+    let key_bytes: [u8; 32] = decode(secret_key, "secret key")?
+        .try_into()
+        .map_err(|_| "An Ed25519 secret key is 32 bytes".to_string())?;
+    let key = SigningKey::from_bytes(&key_bytes);
+    let signature = key.sign(&policy_message(bytes));
+    Ok(format!("{PREFIX}{}", B64.encode(signature.to_bytes())))
+}
+
+/// Whether `signature` is `public_key`'s signature over a managed policy's bytes.
+pub fn verify_policy(public_key: &str, signature: &str, bytes: &[u8]) -> bool {
+    let (Ok(key), Ok(signature)) = (parse_public_key(public_key), parse_signature(signature))
+    else {
+        return false;
+    };
+    key.verify_strict(&policy_message(bytes), &signature)
+        .is_ok()
+}
+
 fn decode(value: &str, what: &str) -> Result<Vec<u8>, String> {
     let encoded = value
         .trim()
@@ -272,10 +300,37 @@ Public key for publishers/<handle>.json:
             release,
             commit,
             repo,
+            file,
             key,
         } => {
             let secret = KeyLocation::parse(key.as_deref())?.read(secrets)?;
             let secret = secret.trim();
+            if kind == "policy" {
+                let file = file
+                    .as_deref()
+                    .ok_or("sign --kind policy needs --file <PATH>")?;
+                let bytes = std::fs::read(file)
+                    .map_err(|e| format!("Can't read policy file {file}: {e}"))?;
+                // Validate syntax before signing so admins never sign a broken document
+                crate::services::domain::managed_policy::ManagedPolicyDoc::parse(
+                    &String::from_utf8_lossy(&bytes),
+                    chrono::Utc::now(),
+                )
+                .map_err(|e| format!("Refusing to sign invalid policy file: {e}"))?;
+                let signature = sign_policy(secret, &bytes)?;
+                let sig_path = format!("{file}.sig");
+                crate::services::repos::fs_atomic::write_atomic(
+                    std::path::Path::new(&sig_path),
+                    format!("{signature}\n").as_bytes(),
+                )
+                .map_err(|e| format!("Can't write {sig_path}: {e}"))?;
+                return Ok(format!(
+                    "Signed {file} -> {sig_path}\n\"signature\": \"{signature}\"\n(public key {})",
+                    public_key_of(secret)?
+                ));
+            }
+            let id = id.as_deref().ok_or("sign needs --id <ID>")?;
+            let release = release.as_deref().ok_or("sign needs --release <VERSION>")?;
             let version = release.trim_start_matches('v');
             let commit = match (commit, repo) {
                 (Some(commit), _) => commit.to_ascii_lowercase(),
@@ -314,10 +369,11 @@ mod tests {
     fn sign_with(key: &str) -> crate::cli::PublisherCommand {
         crate::cli::PublisherCommand::Sign {
             kind: "agent".into(),
-            id: "arxiv".into(),
-            release: "1.2.0".into(),
+            id: Some("arxiv".into()),
+            release: Some("1.2.0".into()),
             commit: Some(COMMIT.into()),
             repo: None,
+            file: None,
             key: Some(key.to_string()),
         }
     }

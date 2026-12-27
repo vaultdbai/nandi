@@ -478,6 +478,7 @@ async fn toggle(app: &AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn toggle_companion_window(app: AppHandle) -> Result<(), String> {
+    crate::services::managed_policy::require_companion_allowed()?;
     toggle(&app).await
 }
 

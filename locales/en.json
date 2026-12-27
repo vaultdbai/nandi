@@ -5065,6 +5065,8 @@
   "machine.why.disk": "Nandi's images need about 15 GB of free space.",
   "machine.why.images": "Agents' tools come in images Nandi downloads from ghcr.io.",
   "machine.action.startDocker": "Start Docker",
+  "machine.action.openOrgInstall": "Install from your organization",
+  "machine.orgInstallPath": "Install from {{path}}, then click Check again.",
   "machine.action.checkAgain": "Check again",
   "machine.link.download": "Download",
   "machine.link.docs": "Read how",

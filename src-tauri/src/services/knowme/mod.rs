@@ -244,6 +244,14 @@ pub async fn confirm(
     }
     // Checked now, so a mistake shows on the card, not in the chat
     let checked = proposal.checked(&my_groups(state), &served(state))?;
+    let has_personal = checked
+        .responsibilities
+        .iter()
+        .any(|r| r.kind == proposal::ResponsibilityKind::Personal)
+        || checked.notes.iter().any(|n| n.private);
+    if has_personal {
+        crate::services::managed_policy::require_personal_notes_allowed()?;
+    }
     let args = serde_json::to_value(&checked).map_err(|e| e.to_string())?;
     let row = approval.clone();
     state

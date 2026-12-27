@@ -259,7 +259,8 @@ fn set_mode(secrets: &Secrets, mode: TrialMode) -> Result<(), String> {
 /// Calls may use the trial (set up, not off, and the gateway didn't say
 /// it's used up, paused or unreachable)
 pub fn available(secrets: &Secrets) -> bool {
-    available_with(trial().as_deref(), secrets)
+    crate::services::managed_policy::require_trial_allowed().is_ok()
+        && available_with(trial().as_deref(), secrets)
 }
 
 fn available_with(trial: Option<&Trial>, secrets: &Secrets) -> bool {
@@ -397,6 +398,7 @@ pub struct TrialTry {
 /// anyone can see the free tokens work, even with a model of their own
 /// (which every other call uses first). It changes no setting.
 pub async fn try_it(state: &AppState) -> Result<TrialTry, String> {
+    crate::services::managed_policy::require_trial_allowed()?;
     let (trial, client) = require(state.secrets())?;
     let (_, model) = crate::llm::parse_model(TRIAL_MODEL)?;
     let request = LlmRequest {

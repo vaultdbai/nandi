@@ -39,6 +39,20 @@ pub async fn start(state: &AppState, steps: Vec<ReadyStep>) -> Result<(), String
         return Err("Nandi is already getting this computer ready".to_string());
     }
     let report = super::check(true).await;
+    for step in &steps {
+        let dep = match step {
+            ReadyStep::InstallDocker => Some("docker"),
+            ReadyStep::WslInstall | ReadyStep::WslUpdate => Some("wsl"),
+            _ => None,
+        };
+        if let Some(dep) = dep {
+            if super::org_install_location(dep).is_some() {
+                return Err(format!(
+                    "Your organization provides '{dep}': install it from your organization's link instead"
+                ));
+            }
+        }
+    }
     ready::approved(&steps, &report)?;
     {
         let mut progress = progress();

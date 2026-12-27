@@ -202,7 +202,10 @@ fn installer(state: &AppState) -> Installer {
 }
 
 fn registries(state: &AppState) -> RegistryList {
-    let configs = state.store().read(|repo| repo.settings().registries());
+    let mut configs = state.store().read(|repo| repo.settings().registries());
+    if crate::services::managed_policy::require_public_registries_allowed().is_err() {
+        configs.retain(|c| c.kind != RegistryKind::Public);
+    }
     RegistryList::from_configs(&configs)
 }
 

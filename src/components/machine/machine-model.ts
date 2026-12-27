@@ -64,7 +64,10 @@ export function whyKey(id: CheckId): `machine.why.${CheckId}` {
 /** Download pages get "Download", everything else "Read how" */
 type LinkKey = 'machine.link.download' | 'machine.link.docs'
 type ActionKey =
-  LinkKey | 'machine.action.startDocker' | 'machine.action.checkAgain'
+  | LinkKey
+  | 'machine.action.startDocker'
+  | 'machine.action.checkAgain'
+  | 'machine.action.openOrgInstall'
 
 export function linkLabelKey(url: string): LinkKey {
   return /\.dmg$|\/install\/|wsl\/install/.test(url)
@@ -78,6 +81,8 @@ export function actionKey(action: MachineAction): ActionKey {
       return 'machine.action.startDocker'
     case 'checkAgain':
       return 'machine.action.checkAgain'
+    case 'openOrgInstall':
+      return 'machine.action.openOrgInstall'
     case 'openLink':
       return linkLabelKey(action.url)
   }

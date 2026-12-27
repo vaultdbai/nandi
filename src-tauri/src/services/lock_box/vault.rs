@@ -187,6 +187,41 @@ pub async fn finish_setup(state: &AppState, words: Vec<String>) -> Result<VaultS
     status(state).await
 }
 
+/// Setting up in managed mode with no recovery phrase: permitted only when
+/// the organization's policy sets `secrets.lock_box_phrase: optional`.
+/// Recovery is IT's job (re-enter the tokens).
+pub async fn setup_without_phrase(
+    state: &AppState,
+    password: String,
+) -> Result<VaultStatus, String> {
+    if crate::services::managed_policy::lock_box_phrase_mode()
+        != crate::services::domain::managed_policy::PhraseMode::Optional
+    {
+        return Err(
+            "A recovery phrase is required to set up the Lock box unless your organization allows skipping it"
+                .to_string(),
+        );
+    }
+    let password = Zeroizing::new(password);
+    if header(state).await?.is_some() {
+        return Err("The Lock box is already set up".to_string());
+    }
+    if let Some(problem) = crypto::password_problem(&password) {
+        return Err(problem);
+    }
+    let made =
+        blocking(move || VaultHeader::create(&password, KdfParams::current(), &mut OsRng)).await?;
+    seal_keys_and_save(state, &made).await?;
+    keep_open(state, made.key.clone()).await?;
+    log::info!("Lock box: set up without recovery phrase (managed policy)");
+    audit::record(
+        state,
+        Decided::new(RECORD_KIND, RECORD_ITEM, "set up")
+            .subject("the Lock box's password (recovery phrase skipped by org policy)".to_string()),
+    );
+    status(state).await
+}
+
 /// The staging entry a key's sealed value waits in. `:` can't be in a key's
 /// name, so no entry is ever named like one.
 fn staging_entry(entry: &str) -> String {

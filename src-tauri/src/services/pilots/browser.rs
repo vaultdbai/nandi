@@ -646,6 +646,9 @@ async fn ensure<'a>(
     pilot: &str,
 ) -> Result<&'a mut Instance, String> {
     let host = host()?;
+    if pilot != HEADLESS {
+        crate::services::managed_policy::require_visible_browser_allowed()?;
+    }
     let agent_id = agent.id().as_str().to_string();
     let options = agent.capabilities().pilot_options(pilot);
     let secrets = read_secrets(&host.secrets, options)?;

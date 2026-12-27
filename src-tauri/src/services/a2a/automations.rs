@@ -30,6 +30,7 @@ pub fn list(store: &RepoStore) -> Vec<Automation> {
 /// The person adds a rule: work like `work` goes to `agent_id`, one of
 /// their own agents that takes delegated work
 pub async fn add(state: &AppState, work: String, agent_id: String) -> Result<Automation, String> {
+    crate::services::managed_policy::require_delegation_automations_allowed()?;
     let store = state.store();
     let agent_id = agent_id.trim().to_string();
     if agent_id == DEFAULT_AGENT || agent_id == STUDIO_AGENT_ID {
@@ -85,7 +86,9 @@ pub fn rule_for_call<'a>(
 
 /// [`rule_for_call`] against the person's current rules
 pub fn automated(store: &RepoStore, agent_id: &str, args: &Value) -> Option<Automation> {
-    if agent_id != DEFAULT_AGENT {
+    if agent_id != DEFAULT_AGENT
+        || crate::services::managed_policy::require_delegation_automations_allowed().is_err()
+    {
         return None;
     }
     rule_for_call(&list(store), agent_id, args).cloned()

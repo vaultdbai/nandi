@@ -23,4 +23,10 @@ super::commands! {
     /// The answer to "Start Docker automatically when Nandi opens?",
     /// remembered on this computer
     fn set_start_docker_on_open(state, start: bool) -> () => machine::set_start_docker_on_open(&state, start).await;
+
+    /// Corporate install location for a dependency from the signed managed policy
+    fn get_org_dependency_install(dependency: String) -> Option<String> => Ok(machine::org_install_location(&dependency));
+
+    /// Records that the user opened a corporate install location and returns it
+    fn record_org_dependency_install(state, dependency: String) -> String => machine::record_org_install(&state, &dependency).await;
 }

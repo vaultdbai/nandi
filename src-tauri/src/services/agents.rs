@@ -255,12 +255,15 @@ impl RepoStore {
         crate::services::policies::narrow(&agent, skill, &self.policies()?)
     }
 
-    /// The policies in `.nandi/policies/`, broken ones included
+    /// The policies in `.nandi/policies/` merged with the organization's
+    /// managed policy (if any), broken ones included
     pub fn policies(&self) -> Result<crate::services::domain::policy::PolicySet, String> {
-        self.repos()
+        let user = self
+            .repos()
             .policies
             .load_all()
-            .map_err(|e| format!("Couldn't read the policies: {e}"))
+            .map_err(|e| format!("Couldn't read the policies: {e}"))?;
+        Ok(crate::services::managed_policy::merge_into(user))
     }
 
     /// Agent `id` and its config as its own files say, before policies

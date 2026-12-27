@@ -74,6 +74,7 @@ pub async fn allowed(state: &AppState) -> Result<Vec<SignInView>, String> {
 
 /// "Always allow `agent` to sign in to `site`" (the card's second button)
 pub async fn allow(state: &AppState, agent: String, site: String) -> Result<(), String> {
+    crate::services::managed_policy::require_always_allow_signin_allowed()?;
     let site = site_name(&site)?;
     state.store().require_agent(&agent)?;
     let (a, s, now) = (agent.clone(), site.clone(), db::now_ms());
@@ -208,10 +209,11 @@ pub async fn login(
         }
     };
     let (a, s) = (agent.to_string(), site.clone());
-    let always = state
-        .db()
-        .call(move |conn| store::sign_in_allowed(conn, &a, &s))
-        .await?;
+    let always = crate::services::managed_policy::require_always_allow_signin_allowed().is_ok()
+        && state
+            .db()
+            .call(move |conn| store::sign_in_allowed(conn, &a, &s))
+            .await?;
     let by = if always {
         ALWAYS.to_string()
     } else {

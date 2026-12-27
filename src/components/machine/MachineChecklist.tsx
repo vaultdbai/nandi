@@ -168,7 +168,29 @@ export function MachineActions({ actions }: { actions: MachineAction[] }) {
   return (
     <div className="flex flex-wrap gap-2">
       {actions.map(action =>
-        action.kind === 'openLink' ? (
+        action.kind === 'openOrgInstall' ? (
+          <Button
+            key={`org:${action.dependency}`}
+            size="sm"
+            variant="default"
+            onClick={() => {
+              void client
+                .recordOrgDependencyInstall(action.dependency)
+                .then(result => {
+                  const target =
+                    result.status === 'ok' ? result.data : action.url
+                  if (/^https:\/\//i.test(target)) {
+                    void client.openExternal(target)
+                  } else {
+                    toast.info(t('machine.orgInstallPath', { path: target }))
+                  }
+                })
+            }}
+          >
+            <ExternalLink />
+            {t(actionKey(action))}
+          </Button>
+        ) : action.kind === 'openLink' ? (
           <Button
             key={action.url}
             size="sm"

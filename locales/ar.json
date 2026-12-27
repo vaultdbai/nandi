@@ -5065,6 +5065,8 @@
   "machine.why.disk": "تحتاج صور Nandi إلى نحو 15 غيغابايت من المساحة الحرة.",
   "machine.why.images": "أدوات الوكلاء موجودة في صور ينزّلها Nandi من ghcr.io.",
   "machine.action.startDocker": "تشغيل Docker",
+  "machine.action.openOrgInstall": "التثبيت من مؤسستك",
+  "machine.orgInstallPath": "ثبّت من {{path}} ثم انقر على التحقق مجددًا.",
   "machine.action.checkAgain": "تحقّق مجددًا",
   "machine.link.download": "تنزيل",
   "machine.link.docs": "اقرأ الطريقة",

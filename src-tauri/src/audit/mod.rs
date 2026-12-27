@@ -51,6 +51,54 @@ impl AuditLog {
 // `AuditEntry` is a stable contract with the UI: fields may be added, never
 // renamed or removed.
 
+/// Runs `nandi audit verify`: checks the hash chain of every audit log in
+/// `~/.nandi/local/logs/`. Exits 0 when all chains are intact, 1 otherwise.
+pub fn verify_cli() -> i32 {
+    let dir = match nandi_config::logs_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("Couldn't locate audit logs: {e}");
+            return 1;
+        }
+    };
+    let mut failed = false;
+    let mut checked = 0usize;
+    for kind in AUDIT_KINDS {
+        let path = dir.join(format!("{kind}.log"));
+        if !path.exists() {
+            continue;
+        }
+        checked += 1;
+        match verify(&path) {
+            Ok(ChainCheck::Intact { lines }) => {
+                println!("OK   {} ({lines} lines)", path.display());
+            }
+            Ok(ChainCheck::BeforeTheChain { lines, older, file }) => {
+                println!(
+                    "OK   {} ({lines} chained lines; {older} pre-chain lines in {file})",
+                    path.display()
+                );
+            }
+            Ok(ChainCheck::Broken { line, .. }) => {
+                eprintln!("FAIL {} (chain broken at line {line})", path.display());
+                failed = true;
+            }
+            Err(e) => {
+                eprintln!("FAIL {} ({e})", path.display());
+                failed = true;
+            }
+        }
+    }
+    if checked == 0 {
+        println!("No audit logs found in {}", dir.display());
+    }
+    if failed {
+        1
+    } else {
+        0
+    }
+}
+
 /// The logs the viewer can read, by `AuditEntry::kind`.
 pub const AUDIT_KINDS: [&str; 5] = ["llm", "egress", "triggers", "pilots", "connectors"];
 

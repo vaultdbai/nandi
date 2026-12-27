@@ -5065,6 +5065,8 @@
   "machine.why.disk": "Nandi のイメージには約 15 GB の空き容量が必要です。",
   "machine.why.images": "エージェントのツールは、Nandi が ghcr.io からダウンロードするイメージに入っています。",
   "machine.action.startDocker": "Docker を起動",
+  "machine.action.openOrgInstall": "組織からインストール",
+  "machine.orgInstallPath": "{{path}} からインストールして、再確認をクリックしてください。",
   "machine.action.checkAgain": "もう一度確認",
   "machine.link.download": "ダウンロード",
   "machine.link.docs": "手順を見る",

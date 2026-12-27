@@ -382,7 +382,7 @@ export function handleNandiEvent(event: NandiEvent) {
         queryKey: ['repoEntity', event.payload.kind, event.payload.id],
       })
       // The agent definition's keys (useAgentEditor.ts)
-      void queryClient.invalidateQueries({ queryKey: ['git-status'] })
+      void queryClient.invalidateQueries({ queryKey: ['repo', 'git-status'] })
       if (event.payload.kind === 'agent') {
         void queryClient.invalidateQueries({
           queryKey: ['agent-definition', event.payload.id],

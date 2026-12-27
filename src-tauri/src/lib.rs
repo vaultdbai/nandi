@@ -75,6 +75,9 @@ pub fn run() {
     if let Some(command) = &options.publisher {
         std::process::exit(services::marketplace::signature::run_cli(command));
     }
+    if options.audit_verify {
+        std::process::exit(audit::verify_cli());
+    }
     if let Some(force) = options.rebuild {
         std::process::exit(services::repo_service::rebuild_cli(force));
     }

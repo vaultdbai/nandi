@@ -1501,6 +1501,17 @@ async agentPolicies(agentId: string) : Promise<Result<AgentPolicies, string>> {
 }
 },
 /**
+ * The organization's managed policy status and effective settings
+ */
+async getManagedPolicyStatus() : Promise<Result<ManagedPolicyStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_managed_policy_status") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Every policy in the repo by id and name, broken ones included
  */
 async listPolicies() : Promise<Result<PolicySummary[], string>> {
@@ -3809,6 +3820,17 @@ async finishLockBoxSetup(words: string[]) : Promise<Result<VaultStatus, string>>
 }
 },
 /**
+ * Setting up in managed mode with no recovery phrase (when org policy sets `secrets.lock_box_phrase: optional`)
+ */
+async setupLockBoxWithoutPhrase(password: string) : Promise<Result<VaultStatus, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("setup_lock_box_without_phrase", { password }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Unlocks the box with its password for its unlock time; returns when it locks again (epoch ms)
  */
 async unlockLockBox(password: string) : Promise<Result<number, string>> {
@@ -4470,6 +4492,28 @@ async machineSettings() : Promise<Result<MachineSettings, string>> {
 async setStartDockerOnOpen(start: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_start_docker_on_open", { start }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Corporate install location for a dependency from the signed managed policy
+ */
+async getOrgDependencyInstall(dependency: string) : Promise<Result<string | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_org_dependency_install", { dependency }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Records that the user opened a corporate install location and returns it
+ */
+async recordOrgDependencyInstall(dependency: string) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("record_org_dependency_install", { dependency }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -5645,6 +5689,10 @@ export type AgentWarning = { agentId: string; message: string }
  * An agent was created or deleted; reload the agent list.
  */
 export type AgentsChanged = { agentId: string }
+/**
+ * Whether a managed setting lets the user use a feature or blocks it
+ */
+export type AllowDeny = "allow" | "deny"
 /**
  * A `capability_ambiguities` row: similar clarification questions
  */
@@ -8484,7 +8532,11 @@ export type MachineAction =
 /**
  * An official download or docs page
  */
-{ kind: "openLink"; url: string } | { kind: "checkAgain" }
+{ kind: "openLink"; url: string } | 
+/**
+ * A corporate install portal or approved path from the signed managed policy
+ */
+{ kind: "openOrgInstall"; dependency: string; url: string } | { kind: "checkAgain" }
 export type MachineCheck = { id: CheckId; state: CheckState; reason: CheckReason; 
 /**
  * What Nandi saw: a path, a version, the error line
@@ -8574,6 +8626,43 @@ readsApart: Reads;
  * Its calendar's last check, while Nandi reads its calendar
  */
 calendar: CalendarCheckStatus | null }
+/**
+ * Read-only status exposed to the UI (`bindings.ts`) so locked settings can
+ * display "Managed by your organization"
+ */
+export type ManagedPolicyStatus = { 
+/**
+ * True when a managed policy is active or fail-closed blocked
+ */
+managed: boolean; 
+/**
+ * Organization name from the document, if any
+ */
+org: string | null; 
+/**
+ * Policy version, if loaded
+ */
+version: number | null; 
+/**
+ * RFC 3339 expiry timestamp, if any
+ */
+expiresAt: string | null; 
+/**
+ * True when verified with an Ed25519 signature
+ */
+signed: boolean; 
+/**
+ * Non-empty when fail-closed (runs blocked until IT fixes it)
+ */
+blocked: string | null; 
+/**
+ * Effective settings in force (unmanaged defaults when unmanaged)
+ */
+settings: ManagedSettings }
+/**
+ * Effective managed settings once defaults are applied.
+ */
+export type ManagedSettings = { companion: boolean; personalNotes: boolean; visibleBrowser: boolean; phonePairing: AllowDeny; autoApprove: AllowDeny; delegationAutomations: AllowDeny; trial: boolean; publicRegistries: boolean; lockBoxPhrase: PhraseMode; alwaysAllowSignin: AllowDeny }
 /**
  * The mailbox owner's manager
  */
@@ -9133,6 +9222,10 @@ export type PhoneTrust = { deviceId: string; deviceName: string;
  * The tool it may do (`todo_done`)
  */
 tool: string; grantedAt: number }
+/**
+ * Whether the Lock box requires a 24-word recovery phrase during setup
+ */
+export type PhraseMode = "required" | "optional"
 /**
  * What the phrase gets: a line, nothing more
  */

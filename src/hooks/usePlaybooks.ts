@@ -26,7 +26,7 @@ function useInvalidatePlaybooks(agentId: string) {
     void queryClient.invalidateQueries({
       queryKey: playbooksQueryKeys.agent(agentId),
     })
-    void queryClient.invalidateQueries({ queryKey: ['git-status'] })
+    void queryClient.invalidateQueries({ queryKey: ['repo', 'git-status'] })
   }
 }
 

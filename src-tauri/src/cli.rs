@@ -25,11 +25,13 @@ use crate::http::DEFAULT_SERVER_PORT;
 pub const USAGE: &str = "Usage: nandi [OPTIONS]
        nandi verify --agent <ID>
        nandi rebuild [--force]
+       nandi audit verify
        nandi keygen [--key <PATH>|keyring:<NAME>] [--import <PATH>]
        nandi name
        nandi rename <NAME> | --reset
        nandi sign --kind <agent|pack|connector|trackers> --id <ID> --release <VERSION>
                  (--commit <SHA> | --repo <REPO>) [--key <PATH>|keyring:<NAME>]
+       nandi sign --kind policy --file <PATH> [--key <PATH>|keyring:<NAME>]
 
 Options:
   --server      Expose the web UI on all interfaces (port 17463 unless --port)
@@ -86,6 +88,8 @@ pub struct CliOptions {
     pub verify: Option<String>,
     /// `rebuild [--force]`: whether to skip invalid files
     pub rebuild: Option<bool>,
+    /// `audit verify`: verify every audit log hash chain in the Nandi home
+    pub audit_verify: bool,
     /// `keygen` / `sign`
     pub publisher: Option<PublisherCommand>,
     /// `name` / `rename` / the hidden phrase (`cli_mascot`)
@@ -102,12 +106,14 @@ pub enum PublisherCommand {
     },
     Sign {
         kind: String,
-        id: String,
-        release: String,
+        id: Option<String>,
+        release: Option<String>,
         /// The release commit, or…
         commit: Option<String>,
         /// …the repo whose `v<release>` tag names it
         repo: Option<String>,
+        /// Policy file for `--kind policy` (writes `<file>.sig`)
+        file: Option<String>,
         key: Option<String>,
     },
 }
@@ -126,7 +132,15 @@ fn parse_publisher(
         let allowed: &[&str] = if command == "keygen" {
             &["--key", "--import"]
         } else {
-            &["--kind", "--id", "--release", "--commit", "--repo", "--key"]
+            &[
+                "--kind",
+                "--id",
+                "--release",
+                "--commit",
+                "--repo",
+                "--file",
+                "--key",
+            ]
         };
         if !allowed.contains(&name.as_str()) {
             return Err(format!(
@@ -146,10 +160,26 @@ fn parse_publisher(
             import: take("--import"),
         });
     }
-    let kind = take("--kind").ok_or("sign needs --kind agent|pack|connector|trackers")?;
+    let kind = take("--kind").ok_or("sign needs --kind agent|pack|connector|trackers|policy")?;
     // `trackers`: the tracker list, its digest as --commit (`pilots::tracker_updates`)
-    if !matches!(kind.as_str(), "agent" | "pack" | "connector" | "trackers") {
-        return Err("--kind must be agent, pack, connector or trackers".to_string());
+    // `policy`: managed-policy.yaml, writing a detached `.sig` next to it
+    if !matches!(
+        kind.as_str(),
+        "agent" | "pack" | "connector" | "trackers" | "policy"
+    ) {
+        return Err("--kind must be agent, pack, connector, trackers or policy".to_string());
+    }
+    if kind == "policy" {
+        let file = take("--file").ok_or("sign --kind policy needs --file <PATH>")?;
+        return Ok(PublisherCommand::Sign {
+            kind,
+            id: None,
+            release: None,
+            commit: None,
+            repo: None,
+            file: Some(file),
+            key: take("--key"),
+        });
     }
     let id = take("--id").ok_or("sign needs --id <ID>")?;
     let release = take("--release").ok_or("sign needs --release <VERSION>")?;
@@ -159,10 +189,11 @@ fn parse_publisher(
     }
     Ok(PublisherCommand::Sign {
         kind,
-        id,
-        release,
+        id: Some(id),
+        release: Some(release),
         commit,
         repo,
+        file: None,
         key: take("--key"),
     })
 }
@@ -184,7 +215,13 @@ impl CliOptions {
             options.publisher = Some(parse_publisher(&command, args)?);
             return Ok(options);
         }
-        let verify = args.next_if(|arg| arg == "verify").is_some();
+        if args.next_if(|arg| arg == "audit").is_some() {
+            match args.next().as_deref() {
+                Some("verify") => options.audit_verify = true,
+                _ => return Err("audit needs a subcommand: verify".to_string()),
+            }
+        }
+        let verify = !options.audit_verify && args.next_if(|arg| arg == "verify").is_some();
         let rebuild = !verify && args.next_if(|arg| arg == "rebuild").is_some();
         let mut force = false;
         let mut agent = None;
@@ -395,10 +432,11 @@ mod tests {
             .publisher,
             Some(PublisherCommand::Sign {
                 kind: "pack".into(),
-                id: "research-pack".into(),
-                release: "1.0.0".into(),
+                id: Some("research-pack".into()),
+                release: Some("1.0.0".into()),
                 commit: None,
                 repo: Some("github.com/a/b".into()),
+                file: None,
                 key: None,
             })
         );
@@ -406,9 +444,31 @@ mod tests {
             parse_err(&["sign", "--kind", "pack", "--id", "x", "--release", "1.0.0"])
                 .contains("exactly one")
         );
-        assert!(
-            parse_err(&["sign", "--kind", "tool"]).contains("agent, pack, connector or trackers")
+        assert!(parse_err(&["sign", "--kind", "tool"])
+            .contains("agent, pack, connector, trackers or policy"));
+        assert_eq!(
+            parse(&[
+                "sign",
+                "--kind",
+                "policy",
+                "--file",
+                "managed-policy.yaml",
+                "--key",
+                "keyring:org-policy"
+            ])
+            .publisher,
+            Some(PublisherCommand::Sign {
+                kind: "policy".into(),
+                id: None,
+                release: None,
+                commit: None,
+                repo: None,
+                file: Some("managed-policy.yaml".into()),
+                key: Some("keyring:org-policy".into()),
+            })
         );
+        assert!(parse(&["audit", "verify"]).audit_verify);
+        assert!(parse_err(&["audit", "nope"]).contains("verify"));
         // The tracker list: its digest in place of a commit
         let digest = "0123456789abcdef0123456789abcdef01234567";
         assert_eq!(
@@ -428,10 +488,11 @@ mod tests {
             .publisher,
             Some(PublisherCommand::Sign {
                 kind: "trackers".into(),
-                id: "trackers".into(),
-                release: "2026.12.1".into(),
+                id: Some("trackers".into()),
+                release: Some("2026.12.1".into()),
                 commit: Some(digest.into()),
                 repo: None,
+                file: None,
                 key: Some("keyring:publisher".into()),
             })
         );

@@ -194,29 +194,57 @@ impl WebSearchConnector {
     }
 
     async fn read_page(&self, args: &Value, sites: &Sites) -> Result<Value, String> {
-        let url = reqwest::Url::parse(string_arg(args, "url")?)
+        let mut current = reqwest::Url::parse(string_arg(args, "url")?)
             .map_err(|_| "'url' must be a full web address (https://…)".to_string())?;
-        sites.check_url(&url)?;
-        let redirects = sites.clone();
-        let client = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(TIMEOUT)
-            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if attempt.previous().len() >= MAX_REDIRECTS {
-                    attempt.error("too many redirects")
-                } else if redirects.check_url(attempt.url()).is_err() {
-                    attempt.error("redirected to a site this agent may not reach")
-                } else {
-                    attempt.follow()
+        let response = {
+            let mut hops = 0usize;
+            loop {
+                sites.check_url(&current)?;
+                let host = current
+                    .host_str()
+                    .ok_or_else(|| "The page URL has no host".to_string())?
+                    .to_string();
+                let port = current.port_or_known_default().unwrap_or(443);
+                // Resolve and check on the host, then pin so DNS rebinding can't swap in an internal IP
+                let addrs =
+                    crate::services::egress::address::reachable(&host, port, |_| false).await?;
+                let client = reqwest::Client::builder()
+                    .user_agent(USER_AGENT)
+                    .timeout(TIMEOUT)
+                    .resolve_to_addrs(&host, &addrs)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .map_err(|e| format!("Could not set up the request: {e}"))?;
+                let response = client
+                    .get(current.clone())
+                    .send()
+                    .await
+                    .map_err(|e| format!("Could not read {current}: {}", e.without_url()))?;
+                if response.status().is_redirection() {
+                    if hops >= MAX_REDIRECTS {
+                        return Err(format!("Could not read {current}: too many redirects"));
+                    }
+                    let Some(location) = response
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|v| v.to_str().ok())
+                    else {
+                        break response;
+                    };
+                    let next = current
+                        .join(location)
+                        .map_err(|_| "Redirected to an invalid address".to_string())?;
+                    sites
+                        .check_url(&next)
+                        .map_err(|_| "Redirected to a site this agent may not reach".to_string())?;
+                    current = next;
+                    hops += 1;
+                    continue;
                 }
-            }))
-            .build()
-            .map_err(|e| format!("Could not set up the request: {e}"))?;
-        let response = client
-            .get(url.clone())
-            .send()
-            .await
-            .map_err(|e| format!("Could not read {url}: {}", e.without_url()))?;
+                break response;
+            }
+        };
+        let url = current;
         let status = response.status();
         if !status.is_success() {
             return Err(format!("{url} answered {status}"));
@@ -609,6 +637,22 @@ mod tests {
             .unwrap();
         assert_eq!(value["results"].as_array().unwrap().len(), 2);
         assert!(seen.lock().unwrap().starts_with("x rss"));
+    }
+
+    #[tokio::test]
+    async fn read_page_refuses_internal_or_loopback_resolved_addresses() {
+        let search = WebSearchConnector::new(Engine::Bing, Some("http://127.0.0.1:9/".into()));
+        let options = sites(&["*"]);
+        for target in [
+            "http://127.0.0.1:8080/",
+            "http://169.254.169.254/latest/meta-data/",
+        ] {
+            let err = search
+                .call_tool_for("read_page", &json!({ "url": target }), Some(&options))
+                .await
+                .unwrap_err();
+            assert!(!err.is_empty(), "{target}");
+        }
     }
 
     #[tokio::test]

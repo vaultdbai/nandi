@@ -1,10 +1,14 @@
 //! Policy commands (`services::policies`).
 
 use crate::services::domain::policy::PolicySummary;
+use crate::services::managed_policy::{self, ManagedPolicyStatus};
 use crate::services::policies;
 use crate::services::policies::AgentPolicies;
 
 super::commands! {
+    /// The organization's managed policy status and effective settings
+    fn get_managed_policy_status(_state) -> ManagedPolicyStatus => Ok(managed_policy::status());
+
     /// The policies over an agent and what each changed, or why it can't run
     fn agent_policies(state, agent_id: String) -> AgentPolicies => policies::agent_policies(state.store(), &agent_id);
 

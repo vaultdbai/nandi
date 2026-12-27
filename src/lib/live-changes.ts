@@ -92,7 +92,7 @@ export const FILE_BACKED_KEYS: QueryKey[] = [
   gatewayQueryKeys.config,
   notesKeys.all,
   ['git'],
-  ['git-status'],
+  ['repo', 'git-status'],
   liveQueryKeys.recent,
 ]
 

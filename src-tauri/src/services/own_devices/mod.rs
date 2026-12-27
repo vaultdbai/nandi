@@ -418,6 +418,7 @@ impl OwnDevices {
     /// Opens a pairing for a device the person calls `name`: the QR code
     /// to show, valid for a few minutes and only once
     pub async fn start_pairing(&self, name: &str) -> Result<PairingView, String> {
+        crate::services::managed_policy::require_phone_pairing_allowed()?;
         let name = name.trim();
         let name = if name.is_empty() { "Phone" } else { name };
         if name.chars().count() > MAX_NAME_CHARS {

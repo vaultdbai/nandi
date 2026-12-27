@@ -8,14 +8,15 @@ A plain build from source works without any of this. It just leaves Outlook and 
 
 Each value is baked in at build time (`option_env!`). Leave one empty to leave that feature off.
 
-| Setting                      | Turns on                                                 | Get it from                                            |
-| ---------------------------- | -------------------------------------------------------- | ------------------------------------------------------ |
-| `NANDI_MICROSOFT_CLIENT_ID`  | Outlook mail, calendar and OneDrive                      | [Microsoft Entra](#outlook-microsoft-entra)            |
-| `NANDI_GOOGLE_CLIENT_ID`     | Gmail, Google Calendar and Drive                         | [Google Cloud](#gmail-calendar-and-drive-google-cloud) |
-| `NANDI_GOOGLE_CLIENT_SECRET` | The same; Google asks for it even from desktop apps      | The same Google client                                 |
-| `NANDI_GITHUB_CLIENT_ID`     | GitHub sign-in with your own app. Empty uses Nandi's own | [GitHub](#github-optional)                             |
-| `NANDI_DEFAULT_RELAY_URL`    | Your relay, offered on first run                         | Your `nandi-relay` server                              |
-| `NANDI_RELAY_JOIN_CODE`      | The code a fresh install joins your relay with           | Your relay's join code                                 |
+| Setting                      | Turns on                                                          | Get it from                                            |
+| ---------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------ |
+| `NANDI_MICROSOFT_CLIENT_ID`  | Outlook mail, calendar and OneDrive                               | [Microsoft Entra](#outlook-microsoft-entra)            |
+| `NANDI_GOOGLE_CLIENT_ID`     | Gmail, Google Calendar and Drive                                  | [Google Cloud](#gmail-calendar-and-drive-google-cloud) |
+| `NANDI_GOOGLE_CLIENT_SECRET` | The same; Google asks for it even from desktop apps               | The same Google client                                 |
+| `NANDI_GITHUB_CLIENT_ID`     | GitHub sign-in with your own app. Empty uses Nandi's own          | [GitHub](#github-optional)                             |
+| `NANDI_DEFAULT_RELAY_URL`    | Your relay, offered on first run                                  | Your `nandi-relay` server                              |
+| `NANDI_RELAY_JOIN_CODE`      | The code a fresh install joins your relay with                    | Your relay's join code                                 |
+| `NANDI_ORG_POLICY_PUBKEY`    | Pinned Ed25519 public key that verifies `managed-policy.yaml.sig` | `nandi keygen --key keyring:org-policy`                |
 
 The full list is `BUILD_ENV` in `src-tauri/build.rs`. Leave `NANDI_TRIAL_GATEWAY_URL` and `NANDI_PUBLIC_RELAY_URL` unset: they are VaultDB's.
 
@@ -110,3 +111,65 @@ Details: [github-auth.md](github-auth.md).
 ## Your Own Relay (Optional)
 
 Run `nandi-relay` for your team, then set `NANDI_DEFAULT_RELAY_URL` (for example `wss://relay.example.com/relay`) and `NANDI_RELAY_JOIN_CODE`. A fresh install offers to join it, and never joins without the person's yes. How the build's relay is used: [relay-defaults.md](relay-defaults.md). Nandi works fully without any relay.
+
+## Managed Policy Document (Admin-Forced)
+
+When `NANDI_ORG_POLICY_PUBKEY` is set in `.env.local`, every build fails closed unless an IT-signed `managed-policy.yaml` and `managed-policy.yaml.sig` sit in the OS-protected directory:
+
+| OS      | Location                                                            |
+| ------- | ------------------------------------------------------------------- |
+| Windows | `%ProgramData%\Nandi\managed-policy.yaml` (+ `.sig`)                |
+| macOS   | `/Library/Application Support/Nandi/managed-policy.yaml` (+ `.sig`) |
+| Linux   | `/etc/nandi/managed-policy.yaml` (+ `.sig`)                         |
+
+1. Create an org policy signing key once (keep it in your vault or OS keychain):
+
+   ```powershell
+   nandi keygen --key keyring:org-policy
+   ```
+
+2. Put the printed `ed25519:...` public key in `.env.local` as `NANDI_ORG_POLICY_PUBKEY`.
+3. Write `managed-policy.yaml`:
+
+   ```yaml
+   version: 1
+   org: Acme Corp
+   expires_at: '2027-12-31T00:00:00Z'
+   features:
+     companion: false
+     personal_notes: false
+   pilots:
+     visible_browser: false
+   approvals:
+     phone_pairing: deny
+     auto_approve: deny
+     delegation_automations: deny
+   models:
+     trial: false
+   registries:
+     public: false
+   secrets:
+     lock_box_phrase: optional
+     always_allow_signin: deny
+   dependencies:
+     install:
+       docker:
+         windows: https://portal.acme.example/docker-desktop
+         macos: https://portal.acme.example/mac/docker-desktop
+       wsl:
+         windows: https://portal.acme.example/wsl
+   rules:
+     tools:
+       ask: [shell, write_file]
+   ```
+
+4. Sign it (writes `managed-policy.yaml.sig` next to the file):
+
+   ```powershell
+   nandi sign --kind policy --file managed-policy.yaml --key keyring:org-policy
+   ```
+
+5. Deploy both `managed-policy.yaml` and `managed-policy.yaml.sig` read-only to standard users with Intune, Jamf, or SCCM alongside the `.msi`/`.exe`.
+6. Verify local audit logs at any time with `nandi audit verify`.
+
+Any missing, unsigned, tampered, or expired file blocks agent runs and explains why until IT fixes it. Admins can tighten or update the policy without rebuilding the installer.

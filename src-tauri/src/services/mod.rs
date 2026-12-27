@@ -48,6 +48,7 @@ pub mod llm_keys;
 pub mod llm_trial;
 pub mod lock_box;
 pub mod machine;
+pub mod managed_policy;
 pub mod marketplace;
 pub mod mascot;
 pub mod network;

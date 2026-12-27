@@ -300,12 +300,16 @@ pub fn gate_task(
         ..rules::Origin::default()
     };
     let all = rules::load(&conn).map_err(|e| e.to_string())?;
+    let auto_allowed = crate::services::managed_policy::require_auto_approve_allowed().is_ok();
     // (why, who decided)
     let rule = match task.group {
-        GroupSay::None => rules::matching(&all, &origin, IntakeAction::Run, screening.verdict)
-            .map(rules::describe)
-            .map(|rule| (rule.clone(), format!("auto-approve rule ({rule})"))),
-        GroupSay::Auto if screening.verdict == Verdict::Clean => Some((
+        GroupSay::None if auto_allowed => {
+            rules::matching(&all, &origin, IntakeAction::Run, screening.verdict)
+                .map(rules::describe)
+                .map(|rule| (rule.clone(), format!("auto-approve rule ({rule})")))
+        }
+        GroupSay::None => None,
+        GroupSay::Auto if auto_allowed && screening.verdict == Verdict::Clean => Some((
             "your groups' policies and your access level let it run".to_string(),
             GROUPS_DECIDED.to_string(),
         )),
@@ -478,15 +482,17 @@ pub async fn propose(state: &AppState, proposal: Proposal) -> Result<QueuedWork,
         instance_id: None,
     };
     let all = state.db().call(|conn| rules::load(conn)).await?;
-    if let Some(rule) = rules::matching(&all, &origin, item.action, item.screening.verdict) {
-        let rule = rules::describe(rule);
-        approve_as(state, item.id.clone(), Some(rule)).await?;
-        let id = item.id.clone();
-        return state
-            .db()
-            .call(move |conn| load(conn, &id))
-            .await?
-            .ok_or_else(|| "The item went missing".to_string());
+    if crate::services::managed_policy::require_auto_approve_allowed().is_ok() {
+        if let Some(rule) = rules::matching(&all, &origin, item.action, item.screening.verdict) {
+            let rule = rules::describe(rule);
+            approve_as(state, item.id.clone(), Some(rule)).await?;
+            let id = item.id.clone();
+            return state
+                .db()
+                .call(move |conn| load(conn, &id))
+                .await?
+                .ok_or_else(|| "The item went missing".to_string());
+        }
     }
     Ok(item)
 }
@@ -554,6 +560,7 @@ pub async fn get_rules(state: &AppState) -> Result<Vec<rules::AutoApproveRule>, 
 }
 
 pub async fn set_rules(state: &AppState, list: Vec<rules::AutoApproveRule>) -> Result<(), String> {
+    crate::services::managed_policy::require_auto_approve_allowed()?;
     rules::validate(&list)?;
     state.db().call(move |conn| rules::save(conn, &list)).await
 }
