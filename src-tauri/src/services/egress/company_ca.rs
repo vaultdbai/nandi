@@ -331,6 +331,15 @@ mod tests {
         }
         // Node adds to its own roots: it reads the mounted file, not the bundle
         assert!(env.iter().all(|v| !v.starts_with("NODE_EXTRA_CA_CERTS")));
+        // Nandi sets them, so an agent can't (`agent::TLS_ENV`)
+        for pair in env.iter().chain(&[format!("NODE_EXTRA_CA_CERTS={TARGET}")]) {
+            let (name, value) = pair.split_once('=').unwrap();
+            let mine = std::collections::BTreeMap::from([(name.to_string(), value.to_string())]);
+            assert!(
+                crate::services::domain::agent::container_env(mine).is_err(),
+                "{name}"
+            );
+        }
     }
 
     #[test]
