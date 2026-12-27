@@ -123,8 +123,6 @@ pub mod links {
     pub const VIRTUALIZATION: &str =
         "https://docs.docker.com/desktop/troubleshoot-and-support/troubleshoot/topics/#virtualization";
     pub const WSL_INSTALL: &str = "https://learn.microsoft.com/windows/wsl/install";
-    pub const PROXY: &str =
-        "https://docs.docker.com/desktop/settings-and-maintenance/settings/#proxies";
 }
 
 /// Docker's official install page for this distribution
@@ -613,6 +611,18 @@ fn disk(o: &Observations) -> MachineCheck {
     }
 }
 
+/// Nandi's images aren't here and the direct check failed: ready, they are
+/// downloaded the first time they're needed
+fn first_use(id: CheckId, cause: String) -> MachineCheck {
+    check(
+        id,
+        CheckState::Ok,
+        CheckReason::DownloadsOnFirstUse,
+        format!("Not downloaded yet. Nandi downloads it the first time it's needed. {cause}"),
+        vec![],
+    )
+}
+
 fn images(o: &Observations) -> MachineCheck {
     use CheckState::*;
     let id = CheckId::Images;
@@ -621,36 +631,20 @@ fn images(o: &Observations) -> MachineCheck {
         ImagesFinding::Reachable => {
             check(id, Ok, CheckReason::Reachable, "ghcr.io answers", vec![])
         }
-        ImagesFinding::Unreachable(e) => check(
+        // The direct check from here says nothing about Docker's own way to
+        // the registry: ready, downloaded on first use
+        ImagesFinding::Unreachable(e) | ImagesFinding::Certificate(e) => first_use(
             id,
-            Blocked,
-            CheckReason::Unreachable,
-            format!(
-                "Not downloaded yet. Nandi downloads it the first time it's needed, through \
-                 your computer's Docker. This check couldn't reach ghcr.io directly: {e}"
-            ),
-            vec![link(links::PROXY)],
+            format!("This check couldn't reach ghcr.io directly: {e}"),
         ),
-        ImagesFinding::Certificate(e) => check(
+        ImagesFinding::ProxyAuth => first_use(
             id,
-            Blocked,
-            CheckReason::Certificate,
-            e.clone(),
-            vec![link(links::PROXY)],
+            "This check couldn't reach ghcr.io directly: the proxy asked for a sign-in (407)"
+                .to_string(),
         ),
-        ImagesFinding::ProxyAuth => check(
+        ImagesFinding::Refused(status) => first_use(
             id,
-            Blocked,
-            CheckReason::ProxyAuth,
-            "The proxy asked for a sign-in (407)",
-            vec![link(links::PROXY)],
-        ),
-        ImagesFinding::Refused(status) => check(
-            id,
-            Blocked,
-            CheckReason::Refused,
-            format!("ghcr.io answered {status}"),
-            vec![],
+            format!("This check couldn't reach ghcr.io directly: it answered {status}"),
         ),
         ImagesFinding::NotChecked => {
             check(id, Unknown, CheckReason::NotChecked, "Not checked", vec![])
@@ -944,19 +938,19 @@ mod tests {
             ),
             (
                 ImagesFinding::Unreachable("timed out".into()),
-                (CheckState::Blocked, CheckReason::Unreachable),
+                (CheckState::Ok, CheckReason::DownloadsOnFirstUse),
             ),
             (
                 ImagesFinding::Certificate("invalid peer certificate".into()),
-                (CheckState::Blocked, CheckReason::Certificate),
+                (CheckState::Ok, CheckReason::DownloadsOnFirstUse),
             ),
             (
                 ImagesFinding::ProxyAuth,
-                (CheckState::Blocked, CheckReason::ProxyAuth),
+                (CheckState::Ok, CheckReason::DownloadsOnFirstUse),
             ),
             (
                 ImagesFinding::Refused(403),
-                (CheckState::Blocked, CheckReason::Refused),
+                (CheckState::Ok, CheckReason::DownloadsOnFirstUse),
             ),
             (
                 ImagesFinding::NotChecked,
@@ -973,6 +967,25 @@ mod tests {
             assert!(detail.contains("timed out"), "{detail}");
             assert!(!detail.contains("  "), "{detail}");
         }
+    }
+
+    /// An image that isn't downloaded yet never makes the computer "not
+    /// ready": Nandi downloads it on first use. A real problem still does.
+    #[test]
+    fn an_image_not_downloaded_yet_is_ready_but_docker_down_is_not() {
+        let mut o = windows();
+        o.images = ImagesFinding::Unreachable("timed out".into());
+        let ready = report(&o, String::new());
+        assert!(ready.ready && ready.docker_ready, "{ready:#?}");
+        let images = get(&ready, CheckId::Images);
+        assert_eq!(
+            (images.state, images.reason),
+            (CheckState::Ok, CheckReason::DownloadsOnFirstUse)
+        );
+        assert!(images.actions.is_empty());
+
+        o.engine_version = None;
+        assert!(!report(&o, String::new()).ready);
     }
 
     #[test]

@@ -203,19 +203,22 @@ export function stepsFor(
     case 'disk':
       return check.reason === 'lowDisk' ? [step('diskFree')] : []
     case 'images':
-      switch (check.reason) {
-        case 'unreachable':
-          return [step('imagesOnline'), step('imagesFirewall')]
-        case 'certificate':
-          return [step('imagesCertificate')]
-        case 'proxyAuth':
-          return [step('imagesProxyAuth')]
-        case 'refused':
-          return [step('imagesRefused')]
-        default:
-          return []
-      }
+      // Never blocked: not downloaded yet is ready (downloaded on first use)
+      return []
   }
+}
+
+/**
+ * The sentence shown in place of the core's English detail, when the core
+ * says what it means in a reason of its own (the detail stays as the
+ * tooltip). `null`: show the detail.
+ */
+export function detailKey(
+  check: MachineCheck
+): 'machine.reason.downloadsOnFirstUse' | null {
+  return check.reason === 'downloadsOnFirstUse'
+    ? 'machine.reason.downloadsOnFirstUse'
+    : null
 }
 
 /** Actions shown as buttons: Check again lives in the page header */

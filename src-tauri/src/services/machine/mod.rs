@@ -118,14 +118,10 @@ pub enum CheckReason {
     /// The runtime image is on this computer already
     Downloaded,
     Reachable,
-    /// No answer from ghcr.io (offline, firewall, proxy)
-    Unreachable,
-    /// A certificate Nandi doesn't trust (often a company proxy)
-    Certificate,
-    /// The proxy wants a sign-in
-    ProxyAuth,
-    /// The registry refused (a company policy)
-    Refused,
+    /// Not downloaded, and this check couldn't reach ghcr.io directly. Ready
+    /// all the same: Nandi downloads it on first use through the computer's
+    /// Docker (its proxy, sign-in and CA), and a pull that fails says so then
+    DownloadsOnFirstUse,
     /// Nandi couldn't tell
     NotChecked,
 }

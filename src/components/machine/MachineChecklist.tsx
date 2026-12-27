@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils'
 import { GetReadyCard, StartOnOpenQuestion } from './GetReadyCard'
 import {
   actionKey,
+  detailKey,
   rowActions,
   STATE_TONE,
   stepsFor,
@@ -79,6 +80,7 @@ function CheckRow({
   const tone = STATE_TONE[check.state]
   const steps = stepsFor(check, report)
   const actions = rowActions(check)
+  const reasonKey = detailKey(check)
   return (
     <li
       className="flex items-start gap-3 px-3 py-2.5"
@@ -104,9 +106,9 @@ function CheckRow({
         </div>
         <p
           className="text-xs break-words text-muted-foreground"
-          title={t('machine.detailTitle')}
+          title={reasonKey ? check.detail : t('machine.detailTitle')}
         >
-          {check.detail}
+          {reasonKey ? t(reasonKey) : check.detail}
         </p>
         {check.state !== 'ok' && (
           <>
