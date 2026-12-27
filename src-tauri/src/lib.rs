@@ -285,36 +285,32 @@ pub fn run() {
             } if label == "main" => {
                 #[cfg(desktop)]
                 {
-                    api.prevent_close();
-
-                    // Save window state before hiding
+                    // Save window state before hiding or quitting
                     use tauri_plugin_window_state::{AppHandleExt, StateFlags};
                     if let Err(e) = app_handle.save_window_state(StateFlags::all()) {
                         log::warn!("Failed to save window state: {e}");
                     }
 
+                    // No Dock to reopen it from: the companion is the way back.
+                    // Without it (turned off by the organization), closing quits,
+                    // as a normal desktop app does.
+                    #[cfg(not(target_os = "macos"))]
+                    if !desktop::companion::allowed() {
+                        log::info!("Main window closed with no companion: quitting");
+                        app_handle.exit(0);
+                        return;
+                    }
+                    api.prevent_close();
+
                     // Hide the window, not the app. app_handle.hide() calls NSApplication.hide()
                     // which sets system-level hidden state — showing an NSPanel while hidden
                     // causes macOS to unhide the entire app, including the main window.
-                    // No Dock to reopen it from: the companion is the way back.
-                    // Without it (turned off by the organization), minimize.
-                    #[cfg(not(target_os = "macos"))]
-                    let companion = desktop::companion::allowed();
-                    #[cfg(target_os = "macos")]
-                    let companion = true;
                     if let Some(window) = app_handle.get_webview_window("main") {
-                        if companion {
-                            let _ = window.hide();
-                            log::info!("Main window hidden");
-                        } else {
-                            let _ = window.minimize();
-                            log::info!("Main window minimized: no companion to come back from");
-                        }
+                        let _ = window.hide();
+                        log::info!("Main window hidden");
                     }
                     #[cfg(not(target_os = "macos"))]
-                    if companion {
-                        desktop::companion::show_after_main_closed(app_handle);
-                    }
+                    desktop::companion::show_after_main_closed(app_handle);
                 }
             }
 
