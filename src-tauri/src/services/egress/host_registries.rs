@@ -316,15 +316,27 @@ impl Detector {
                 return found.clone();
             }
         }
-        let detected = Arc::new(detect_with(&found, &env, home.as_deref(), &|path| {
-            match std::fs::read_to_string(path) {
-                Ok(text) => Read::Text(text),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Read::Missing,
-                Err(_) => Read::Unreadable,
-            }
-        }));
+        let detected = Arc::new(detect_with(&found, &env, home.as_deref(), &read_config));
         *cache = Some((stamp, detected.clone()));
         detected
+    }
+}
+
+/// The largest config file read. Real ones are a few hundred bytes.
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
+/// Reads one config file: a regular file only (never a pipe or device,
+/// which could block every proxy request) and at most [`MAX_CONFIG_BYTES`]
+fn read_config(path: &Path) -> Read {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Read::Missing,
+        Err(_) => Read::Unreadable,
+        Ok(meta) if !meta.is_file() || meta.len() > MAX_CONFIG_BYTES => Read::Unreadable,
+        Ok(_) => match std::fs::read_to_string(path) {
+            Ok(text) => Read::Text(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Read::Missing,
+            Err(_) => Read::Unreadable,
+        },
     }
 }
 
@@ -608,6 +620,22 @@ mod tests {
         assert_eq!(shown.registries[0].credential, FoundCredential::Used);
         assert!(shown.registries[0].in_effect);
         assert!(!shown.registries[0].url.contains('@'));
+    }
+
+    #[test]
+    fn only_small_regular_files_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(matches!(read_config(dir.path()), Read::Unreadable));
+        assert!(matches!(
+            read_config(&dir.path().join("none")),
+            Read::Missing
+        ));
+        let big = dir.path().join("big");
+        std::fs::write(&big, vec![b'#'; MAX_CONFIG_BYTES as usize + 1]).unwrap();
+        assert!(matches!(read_config(&big), Read::Unreadable));
+        let small = dir.path().join("npmrc");
+        std::fs::write(&small, "registry=https://a.example.com/\n").unwrap();
+        assert!(matches!(read_config(&small), Read::Text(_)));
     }
 
     #[test]
