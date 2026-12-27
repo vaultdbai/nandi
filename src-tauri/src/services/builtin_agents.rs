@@ -438,6 +438,7 @@ mod tests {
         "services/egress/sigv4.rs",
         "services/harness/acp.rs",
         "services/harness/codex.rs",
+        "services/managed_policy.rs",
         "services/network/mod.rs",
         // The Nandi page's view kind (`{ "kind": "nandi" }`), not the agent
         "services/help/tests.rs",

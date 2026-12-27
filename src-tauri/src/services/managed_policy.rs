@@ -61,7 +61,7 @@ pub fn default_path() -> PathBuf {
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        PathBuf::from("/etc/nandi").join(POLICY_FILE)
+        PathBuf::from("/etc").join("nandi").join(POLICY_FILE)
     }
 }
 
@@ -966,7 +966,7 @@ mod tests {
         let merged = blocked.merge_into(PolicySet::default());
         assert!(merged
             .blocking(&crate::services::domain::policy::Subject {
-                agent: "nandi",
+                agent: crate::services::builtin_agents::DEFAULT_AGENT,
                 tags: &[],
             })
             .is_some());
