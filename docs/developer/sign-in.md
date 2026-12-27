@@ -50,8 +50,17 @@ aren't in the image, and the SSO cache can't refresh read-only.
 
 Studio, chat, compaction, and native agents' turns go through `llm`. A
 `claude:` model goes through Claude Code's sign-in when it can sign in
-(`harness::claude_sdk::usable`), else the Anthropic key. With nothing else
+(`llm::claude_route::sign_in`), else the Anthropic key. With nothing else
 set up, every call uses Claude Code's sign-in (`llm_keys::usable_model`).
+
+Only the CLI route needs Claude Code and Node installed
+(`harness::claude_sdk::usable`). A direct route works with neither on the
+machine, and with no `~/.claude` folder (a key in the environment counts).
+`llm_keys::has_access` (model picker, fallback, Studio) and
+`claude_sign_in` (the Settings line, onboarding) ask `sign_in` too, so a
+Claude model is offered exactly when a call can go. A subscription with
+no Claude Code installed is not offered, and the no-model message says
+to add a key or install Claude Code and sign in.
 
 `llm::claude_route::choose` (pure) picks the way, in one place:
 

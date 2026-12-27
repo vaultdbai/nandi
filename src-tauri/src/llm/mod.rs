@@ -312,15 +312,13 @@ async fn dispatch(
     }
 
     // The team's or Claude Code's own sign-in before a pasted key
-    if provider == Provider::Anthropic && crate::services::harness::claude_sdk::usable() {
-        let (direct, net) = match claude_route::host() {
-            Some(host) => {
-                let setup = host.setup();
-                let net = claude_http::NetSettings::from_settings(&setup.own);
-                (claude_route::choose(&setup, model), net)
-            }
-            None => (ClaudeRoute::Cli, claude_http::NetSettings::default()),
-        };
+    // Only the CLI route needs Claude Code installed (`claude_route::sign_in`)
+    let sign_in = match provider {
+        Provider::Anthropic => claude_route::sign_in(model),
+        _ => None,
+    };
+    if let Some((direct, setup)) = sign_in {
+        let net = claude_http::NetSettings::from_settings(&setup.own);
         log::debug!("LLM {} goes by {}", request.model, direct.name());
         let (upstream, model) = match direct {
             ClaudeRoute::Cli => {
@@ -499,7 +497,8 @@ mod tests {
             (200, text_answer("again")),
         ])
         .await;
-        crate::services::harness::claude_sdk::set_usable_for_tests(true);
+        // No Claude Code and no Node on this machine: the direct route needs neither
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
         claude_route::set_host_for_tests(Some(std::sync::Arc::new(FakeHost {
             own: vec![
                 ("ANTHROPIC_BASE_URL", base),
@@ -538,7 +537,8 @@ mod tests {
         use crate::services::egress::model_proxy::{ModelApi, ModelUpstream, Secret, UpstreamAuth};
         use claude_http::tests::{fake_provider, text_answer};
         let (base, log) = fake_provider(vec![(200, text_answer("from bedrock"))]).await;
-        crate::services::harness::claude_sdk::set_usable_for_tests(true);
+        // No Claude Code and no Node on this machine: the direct route needs neither
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
         claude_route::set_host_for_tests(Some(std::sync::Arc::new(FakeHost {
             own: Vec::new(),
             team: Some(claude_route::TeamBedrock {
@@ -569,7 +569,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_bedrock_sign_in_reads_like_the_cli_route() {
-        crate::services::harness::claude_sdk::set_usable_for_tests(true);
+        // No Claude Code and no Node on this machine: the direct route needs neither
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
         claude_route::set_host_for_tests(Some(std::sync::Arc::new(FakeHost {
             own: vec![
                 ("CLAUDE_CODE_USE_BEDROCK", "1".into()),
@@ -589,6 +590,25 @@ mod tests {
         assert_eq!(error, "Claude Code: no AWS sign-in");
         claude_route::set_host_for_tests(None);
         crate::services::harness::claude_sdk::set_usable_for_tests(false);
+    }
+
+    #[tokio::test]
+    async fn a_subscription_without_claude_code_says_to_install_or_sign_in() {
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
+        // Claude Code's own login: only the CLI may use it, and it is absent
+        claude_route::set_host_for_tests(Some(std::sync::Arc::new(FakeHost {
+            own: vec![("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-secret".into())],
+            team: None,
+            bedrock: None,
+        })));
+
+        let error = complete(&Secrets::in_memory(), &ask(), None, CallSource::Proxy)
+            .await
+            .unwrap_err();
+
+        assert!(error.contains("install Claude Code"), "{error}");
+        assert!(!error.contains("sk-ant-oat01-secret"), "{error}");
+        claude_route::set_host_for_tests(None);
     }
 
     #[test]

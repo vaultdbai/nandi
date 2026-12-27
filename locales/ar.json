@@ -4193,7 +4193,7 @@
   "harness.auth.gateway": "بوابة فريقك",
   "harness.auth.apiKey": "مفتاح API",
   "harness.auth.none": "لا شيء بعد: سجّل الدخول على هذا الحاسوب",
-  "models.claudeSignIn": "تستخدم نماذج Claude {{method}} عبر Claude Code. لا حاجة إلى مفتاح Anthropic.",
+  "models.claudeSignIn": "تستخدم نماذج Claude {{method}}. لا حاجة إلى مفتاح Anthropic.",
   "models.useKeyInstead": "استخدم مفتاح API بدلًا من ذلك",
   "nav.notes": "ملاحظاتي",
   "notes.title": "ملاحظاتي",
