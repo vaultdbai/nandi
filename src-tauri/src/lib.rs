@@ -296,13 +296,25 @@ pub fn run() {
                     // Hide the window, not the app. app_handle.hide() calls NSApplication.hide()
                     // which sets system-level hidden state — showing an NSPanel while hidden
                     // causes macOS to unhide the entire app, including the main window.
-                    if let Some(window) = app_handle.get_webview_window("main") {
-                        let _ = window.hide();
-                        log::info!("Main window hidden");
-                    }
-                    // No Dock to reopen it from: the companion is the way back
+                    // No Dock to reopen it from: the companion is the way back.
+                    // Without it (turned off by the organization), minimize.
                     #[cfg(not(target_os = "macos"))]
-                    desktop::companion::show_after_main_closed(app_handle);
+                    let companion = desktop::companion::allowed();
+                    #[cfg(target_os = "macos")]
+                    let companion = true;
+                    if let Some(window) = app_handle.get_webview_window("main") {
+                        if companion {
+                            let _ = window.hide();
+                            log::info!("Main window hidden");
+                        } else {
+                            let _ = window.minimize();
+                            log::info!("Main window minimized: no companion to come back from");
+                        }
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    if companion {
+                        desktop::companion::show_after_main_closed(app_handle);
+                    }
                 }
             }
 

@@ -310,8 +310,11 @@ pub fn setup(app: &AppHandle) {
         _ => {}
     });
 
+    // Turned off by the organization: no hotkey to bring it up
     #[cfg(desktop)]
-    if let Err(e) = register_shortcut(app) {
+    if !allowed() {
+        log::info!("Companion shortcut not registered: turned off by your organization's policy");
+    } else if let Err(e) = register_shortcut(app) {
         // Another app (or another Nandi instance) may hold it: not fatal
         log::warn!("Companion shortcut not registered: {e}");
     }
@@ -326,7 +329,7 @@ pub fn setup(app: &AppHandle) {
                 }
                 // Only the bison: the main window waits behind it
                 let state = app.state::<AppState>();
-                if companion::starts_bison_only(&state).await.unwrap_or(false) {
+                if allowed() && companion::starts_bison_only(&state).await.unwrap_or(false) {
                     if let Some(main) = app.get_webview_window("main") {
                         let _ = main.hide();
                         log::info!("Started with only the bison");
@@ -363,6 +366,9 @@ fn register_shortcut(app: &AppHandle) -> Result<(), String> {
 /// The bison in its corner, on top, without taking focus from the app
 /// the user is in
 async fn show_bison(app: &AppHandle) {
+    if !allowed() {
+        return;
+    }
     let Ok(window) = window(app) else {
         return;
     };
@@ -438,8 +444,16 @@ fn margin(monitor: &tauri::Monitor) -> i32 {
     (EDGE_MARGIN * monitor.scale_factor()) as i32
 }
 
-/// Shows and focuses the card (it opens on focus), in its corner
+/// Whether the organization's policy lets the companion show
+pub fn allowed() -> bool {
+    crate::services::managed_policy::require_companion_allowed().is_ok()
+}
+
+/// Shows and focuses the card (it opens on focus), in its corner. Every
+/// way the companion appears (the hotkey, the command, startup, closing
+/// the main window) comes through here or [`show_bison`].
 async fn show(app: &AppHandle) -> Result<(), String> {
+    crate::services::managed_policy::require_companion_allowed()?;
     let window = window(app)?;
     if !window.is_visible().unwrap_or(false) {
         place(app, None).await;
@@ -478,7 +492,6 @@ async fn toggle(app: &AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub async fn toggle_companion_window(app: AppHandle) -> Result<(), String> {
-    crate::services::managed_policy::require_companion_allowed()?;
     toggle(&app).await
 }
 
@@ -588,6 +601,13 @@ mod tests {
     use super::*;
 
     const AREA: ((i32, i32), (u32, u32)) = ((0, 0), (1920, 1040));
+
+    #[test]
+    fn the_companion_follows_the_managed_policy() {
+        assert!(allowed());
+        let _managed = crate::services::managed_policy::managed_defaults_for_test();
+        assert!(!allowed());
+    }
 
     #[test]
     fn bottom_right_is_inside_the_work_area() {
