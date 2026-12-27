@@ -14,11 +14,14 @@
 //! When no key is pinned, the file is never read: Nandi is unmanaged
 //! whatever sits in that folder. Anyone can create a folder under
 //! ProgramData, so an unsigned file proves nothing about who wrote it.
+//!
+//! The file is read again only when it or its signature changes (or once a
+//! minute). While a read fails, the last good policy stands for [`GRACE`],
+//! so IT replacing the two files one after the other doesn't fail runs.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-#[cfg(test)]
-use std::sync::{LazyLock, RwLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -410,15 +413,6 @@ mod place {
     }
 }
 
-/// The database that keeps [`HIGHEST_VERSION_KEY`], set once at startup
-static VERSION_DB: OnceLock<Db> = OnceLock::new();
-
-/// Gives the loader the state database, where it keeps the highest policy
-/// version this computer used
-pub fn install(db: Db) {
-    let _ = VERSION_DB.set(db);
-}
-
 /// The highest policy version `db` recorded, 0 when none
 pub fn highest_version(db: &Db) -> u32 {
     db.conn()
@@ -442,53 +436,169 @@ pub fn record_version(db: &Db, version: u32) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Loads the policy from its OS location, refusing a version lower than
-/// the highest one recorded and recording a higher one
-fn load_installed() -> LoadedPolicy {
-    let db = VERSION_DB.get();
-    let rules = LoadRules {
-        pinned_key: pinned_pubkey(),
-        now: Utc::now(),
-        min_version: db.map_or(0, highest_version),
-        check_owner: true,
+/// How long the last good policy stands in while the file reads wrong, so
+/// IT writing the `.yaml` before the `.sig` doesn't fail live runs
+pub const GRACE: Duration = Duration::from_secs(30);
+
+/// A cached read is checked again after this even when the files look the
+/// same (an owner change doesn't touch the modified time)
+const RECHECK: Duration = Duration::from_secs(60);
+
+/// The policy file's and its signature's (modified time, size)
+type FileKey = [Option<(SystemTime, u64)>; 2];
+
+fn file_key(path: &Path) -> FileKey {
+    let stamp = |path: &Path| {
+        std::fs::metadata(path).ok().map(|meta| {
+            (
+                meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                meta.len(),
+            )
+        })
     };
-    let loaded = load_from(&default_path(), &rules);
-    if let (LoadedPolicy::Active { doc, .. }, Some(db)) = (&loaded, db) {
-        if let Err(e) = record_version(db, doc.version) {
-            log::warn!("Couldn't record the managed policy version: {e}");
+    [stamp(path), stamp(&signature_path(path))]
+}
+
+#[derive(Default)]
+struct Cache {
+    key: Option<FileKey>,
+    read_at: Option<Instant>,
+    fresh: Option<LoadedPolicy>,
+    last_good: Option<LoadedPolicy>,
+    failing_since: Option<Instant>,
+}
+
+/// The managed policy of one place on disk: read again only when the files
+/// change, and keeping the highest version it used in the state database
+pub struct PolicySource {
+    path: PathBuf,
+    pinned_key: Option<&'static str>,
+    check_owner: bool,
+    db: OnceLock<Db>,
+    cache: std::sync::Mutex<Cache>,
+    #[cfg(test)]
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl PolicySource {
+    pub fn new(path: PathBuf, pinned_key: Option<&'static str>, check_owner: bool) -> Self {
+        Self {
+            path,
+            pinned_key,
+            check_owner,
+            db: OnceLock::new(),
+            cache: std::sync::Mutex::new(Cache::default()),
+            #[cfg(test)]
+            reads: std::sync::atomic::AtomicUsize::new(0),
         }
     }
-    loaded
+
+    /// The policy as of `now` (`at` on the monotonic clock)
+    pub fn current_at(&self, now: DateTime<Utc>, at: Instant) -> LoadedPolicy {
+        if self.pinned_key.is_none() {
+            return LoadedPolicy::Unmanaged;
+        }
+        let key = file_key(&self.path);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let stale = cache.key != Some(key)
+            || cache
+                .read_at
+                .is_none_or(|read| at.saturating_duration_since(read) >= RECHECK)
+            || matches!(&cache.fresh, Some(LoadedPolicy::Active { doc, .. }) if doc.validate(now).is_err());
+        if stale {
+            cache.fresh = Some(self.read(now));
+            cache.key = Some(key);
+            cache.read_at = Some(at);
+        }
+        let fresh = cache.fresh.clone().unwrap_or(LoadedPolicy::Unmanaged);
+        match fresh {
+            LoadedPolicy::Active { .. } => {
+                cache.last_good = Some(fresh.clone());
+                cache.failing_since = None;
+                fresh
+            }
+            LoadedPolicy::Blocked { .. } => {
+                let since = *cache.failing_since.get_or_insert(at);
+                match &cache.last_good {
+                    Some(good) if at.saturating_duration_since(since) < GRACE => good.clone(),
+                    _ => fresh,
+                }
+            }
+            LoadedPolicy::Unmanaged => fresh,
+        }
+    }
+
+    /// Reads the files, refusing a version lower than the highest one
+    /// recorded and recording a higher one
+    fn read(&self, now: DateTime<Utc>) -> LoadedPolicy {
+        #[cfg(test)]
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let db = self.db.get();
+        let rules = LoadRules {
+            pinned_key: self.pinned_key,
+            now,
+            min_version: db.map_or(0, highest_version),
+            check_owner: self.check_owner,
+        };
+        let loaded = load_from(&self.path, &rules);
+        if let (LoadedPolicy::Active { doc, .. }, Some(db)) = (&loaded, db) {
+            if let Err(e) = record_version(db, doc.version) {
+                log::warn!("Couldn't record the managed policy version: {e}");
+            }
+        }
+        loaded
+    }
+}
+
+/// This computer's policy source: the OS location, the build's pinned key
+fn source() -> &'static PolicySource {
+    static SOURCE: OnceLock<PolicySource> = OnceLock::new();
+    SOURCE.get_or_init(|| PolicySource::new(default_path(), pinned_pubkey(), true))
+}
+
+/// Gives the loader the state database, where it keeps the highest policy
+/// version this computer used. Called once at startup.
+pub fn install(db: Db) {
+    let _ = source().db.set(db);
 }
 
 #[cfg(test)]
-static OVERRIDE: LazyLock<RwLock<Option<LoadedPolicy>>> = LazyLock::new(|| RwLock::new(None));
-
-/// Reads the current managed policy from the OS-protected location (or the
-/// test override inside unit tests). Read fresh so IT updates take effect
-/// immediately without restarting Nandi.
-pub fn current() -> LoadedPolicy {
-    #[cfg(test)]
-    if let Some(policy) = OVERRIDE.read().unwrap_or_else(|e| e.into_inner()).clone() {
-        return policy;
-    }
-    load_installed()
+thread_local! {
+    /// What `current()` returns in this test thread: unmanaged unless a
+    /// test sets it, and never the real file
+    static TEST_POLICY: std::cell::RefCell<LoadedPolicy> =
+        const { std::cell::RefCell::new(LoadedPolicy::Unmanaged) };
 }
 
-/// Replaces `current()` for the duration of a test (restored on drop)
+/// The managed policy in force now. Unit tests get their thread's own
+/// ([`set_for_test`]), unmanaged by default.
+pub fn current() -> LoadedPolicy {
+    #[cfg(test)]
+    {
+        TEST_POLICY.with(|policy| policy.borrow().clone())
+    }
+    #[cfg(not(test))]
+    {
+        source().current_at(Utc::now(), Instant::now())
+    }
+}
+
+/// Puts this test thread back to unmanaged when dropped
 #[cfg(test)]
 pub struct TestGuard;
 
 #[cfg(test)]
 impl Drop for TestGuard {
     fn drop(&mut self) {
-        *OVERRIDE.write().unwrap_or_else(|e| e.into_inner()) = None;
+        TEST_POLICY.with(|policy| *policy.borrow_mut() = LoadedPolicy::Unmanaged);
     }
 }
 
+/// Sets what `current()` returns in this test thread until the guard drops
 #[cfg(test)]
 pub fn set_for_test(policy: LoadedPolicy) -> TestGuard {
-    *OVERRIDE.write().unwrap_or_else(|e| e.into_inner()) = Some(policy);
+    TEST_POLICY.with(|current| *current.borrow_mut() = policy);
     TestGuard
 }
 
@@ -837,5 +947,123 @@ mod tests {
         assert!(require_always_allow_signin_allowed().is_err());
         assert!(require_public_registries_allowed().is_ok());
         assert_eq!(lock_box_phrase_mode(), PhraseMode::Optional);
+    }
+
+    #[test]
+    fn tests_are_unmanaged_unless_their_thread_says_otherwise() {
+        assert_eq!(current(), LoadedPolicy::Unmanaged);
+        let other = std::thread::spawn(|| {
+            let _guard = set_for_test(LoadedPolicy::Blocked {
+                reason: "elsewhere".into(),
+                path: PathBuf::from("x"),
+            });
+            current()
+        })
+        .join()
+        .unwrap();
+        assert!(matches!(other, LoadedPolicy::Blocked { .. }));
+        assert_eq!(current(), LoadedPolicy::Unmanaged);
+        assert!(require_auto_approve_allowed().is_ok());
+    }
+
+    fn source_at(dir: &Path) -> (PolicySource, String) {
+        let (secret, public) = signature::generate();
+        let key: &'static str = Box::leak(public.into_boxed_str());
+        (
+            PolicySource::new(dir.join(POLICY_FILE), Some(key), false),
+            secret,
+        )
+    }
+
+    fn reads(source: &PolicySource) -> usize {
+        source.reads.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[test]
+    fn an_unchanged_file_is_read_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, secret) = source_at(dir.path());
+        deploy(&source.path, &secret, VALID);
+        let start = Instant::now();
+        for step in 0..5 {
+            let at = start + Duration::from_secs(step);
+            assert!(matches!(
+                source.current_at(now(), at),
+                LoadedPolicy::Active { .. }
+            ));
+        }
+        assert_eq!(reads(&source), 1);
+        // Checked again after a while even when nothing seems to change
+        source.current_at(now(), start + RECHECK);
+        assert_eq!(reads(&source), 2);
+    }
+
+    #[test]
+    fn the_last_good_policy_stands_while_it_is_being_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, secret) = source_at(dir.path());
+        deploy(&source.path, &secret, VALID);
+        let start = Instant::now();
+        assert!(matches!(
+            source.current_at(now(), start),
+            LoadedPolicy::Active { .. }
+        ));
+        // IT wrote the new .yaml but not yet its .sig
+        std::fs::write(
+            &source.path,
+            b"version: 3\norg: Acme\nexpires_at: '2027-12-31T00:00:00Z'\n",
+        )
+        .unwrap();
+        let during = source.current_at(now(), start + Duration::from_secs(1));
+        assert!(matches!(during, LoadedPolicy::Active { ref doc, .. } if doc.version == 2));
+        let after = source.current_at(now(), start + Duration::from_secs(1) + GRACE);
+        assert!(reason(&after).contains("failed verification"));
+        // The .sig lands: the new policy is in force
+        deploy(
+            &source.path,
+            &secret,
+            b"version: 3\norg: Acme\nexpires_at: '2027-12-31T00:00:00Z'\n",
+        );
+        let landed = source.current_at(now(), start + Duration::from_secs(1) + GRACE + RECHECK);
+        assert!(matches!(landed, LoadedPolicy::Active { ref doc, .. } if doc.version == 3));
+    }
+
+    #[test]
+    fn a_source_refuses_a_version_lower_than_it_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, secret) = source_at(dir.path());
+        let db = Db::in_memory();
+        source.db.set(db.clone()).ok().unwrap();
+        deploy(&source.path, &secret, VALID);
+        let start = Instant::now();
+        assert!(matches!(
+            source.current_at(now(), start),
+            LoadedPolicy::Active { .. }
+        ));
+        assert_eq!(highest_version(&db), 2);
+        deploy(
+            &source.path,
+            &secret,
+            b"version: 1\norg: Acme\nexpires_at: '2027-12-31T00:00:00Z'\n",
+        );
+        // The last good one stands for the grace period, then the refusal
+        source.current_at(now(), start + RECHECK);
+        let rolled_back = source.current_at(now(), start + RECHECK + GRACE);
+        assert!(
+            reason(&rolled_back).contains("older than version 2"),
+            "{rolled_back:?}"
+        );
+    }
+
+    #[test]
+    fn an_unpinned_source_never_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = PolicySource::new(dir.path().join(POLICY_FILE), None, true);
+        std::fs::write(&source.path, "version: [bad").unwrap();
+        assert_eq!(
+            source.current_at(now(), Instant::now()),
+            LoadedPolicy::Unmanaged
+        );
+        assert_eq!(reads(&source), 0);
     }
 }
