@@ -46,6 +46,7 @@ use tokio::sync::mpsc;
 use super::acp::{AcpSessionUpdate, AcpUsage};
 use super::adapter::{spawn_piped, HarnessError, SpawnedHarness};
 use super::detection::{self, DetectEnv};
+use crate::services::host_load;
 
 /// The SDK version Nandi is tested with (also in
 /// `runtimes/claude-sdk/package.json`)
@@ -370,6 +371,7 @@ async fn spawn_bridge(
     let program = node.display().to_string();
     let mut command = tokio::process::Command::new(&program);
     command.arg(&script).current_dir(working_dir);
+    host_load::record_launch("llm-bridge");
     let mut process = spawn_piped(command, extra_env, &program, None)?;
     let (Some(mut stdin), Some(stdout)) = (process.child.stdin.take(), process.child.stdout.take())
     else {
@@ -437,6 +439,7 @@ pub async fn complete(
         .await
         .map_err(|e| format!("Could not create {}: {e}", cwd.display()))?;
     let sign_in = Readiness::check(&env).sign_in_env();
+    let spawn_started = Instant::now();
     let mut bridge = spawn_bridge(
         &env,
         &cwd,
@@ -451,6 +454,7 @@ pub async fn complete(
     )
     .await
     .map_err(|e| format!("Claude Code: {e}"))?;
+    host_load::note_spawn(spawn_started.elapsed());
     let read = async {
         let mut completion = Completion::default();
         while let Some(line) = bridge.lines.next_line().await.map_err(|e| e.to_string())? {

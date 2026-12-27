@@ -72,6 +72,13 @@ set up, every call uses Claude Code (`llm_keys::usable_model`).
 - Model names map to Claude Code aliases (`claude-opus-5` → `opus`), which
   resolve to what the user's plan or Bedrock offers.
 
+### Host load (corporate laptops)
+
+Endpoint security scans every process a laptop starts, so launches cost more than their size. `services/host_load.rs` measures them:
+
+- Each LLM audit entry (`llm` log) carries `route` (`cli` for the Claude Code bridge, `http` for a direct request) and, on `cli`, `spawn_ms` (time until the bridge is ready).
+- `record_launch(kind)` counts host process launches (`llm-bridge`, `harness-version`, `machine-probe`) and logs the counts once an hour at info level ("Host process launches in the last N min").
+
 ## The free tokens (trial)
 
 A new user can try Nandi before setting up a model: Nandi's trial

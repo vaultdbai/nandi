@@ -179,6 +179,7 @@ pub fn find_executable(names: &[&str], env: &DetectEnv) -> Option<PathBuf> {
 
 /// `<path> --version`, parsed to `x.y.z`
 pub async fn version_of(path: &Path) -> Result<Option<String>, String> {
+    crate::services::host_load::record_launch("harness-version");
     let mut command = tokio::process::Command::new(path);
     command
         .arg("--version")
