@@ -342,9 +342,10 @@ impl McpConnector {
                 }),
         );
         // The company CA for the registries; our image joins it with the
-        // system roots, so only it gets the bundle variables
+        // system roots when Nandi puts the join script first (a command is
+        // given: see `container_args`), so only then the bundle variables
         let company_ca = crate::services::egress::container_ca("/home/node");
-        if let Some(ca) = company_ca.as_ref().filter(|_| ours) {
+        if let Some(ca) = company_ca.as_ref().filter(|_| ours && command.is_some()) {
             env.extend(ca.bundle_env.iter().filter_map(|pair| {
                 let (name, value) = pair.split_once('=')?;
                 Some((name.to_string(), value.to_string()))
