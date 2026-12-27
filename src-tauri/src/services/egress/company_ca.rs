@@ -182,23 +182,48 @@ pub fn for_container(registries: &PackageRegistries, home: &str) -> Option<Conta
     }
 }
 
-/// Writes `ca`'s checked bytes to Nandi's own file, unless it holds them
-/// already. Replaced in one step, so a container never mounts half a file.
+/// Writes `ca`'s checked certificates to Nandi's own copy
+/// (`~/.nandi/local/company-ca/`), see [`write_copy_in`]
 fn write_copy(ca: &CompanyCa) -> Result<PathBuf, String> {
-    // Containers start in parallel: two writers on the one temporary file
-    // could rename half a file into place
+    let dir = crate::utils::nandi_config::local_dir()?.join("company-ca");
+    write_copy_in(&dir, &ca.pem, &|old| std::fs::remove_file(old))
+}
+
+/// Writes `pem` to `dir/<sha256 prefix>.pem`, once: a copy is named by its
+/// bytes and never replaced, because Windows refuses to replace a file a
+/// running container has bind-mounted (and a failed replace would block
+/// every new container). Written whole, then renamed into place, so a
+/// container never mounts half a file. Older copies are removed with
+/// `remove`, best effort: one still mounted stays until a later call.
+fn write_copy_in(
+    dir: &std::path::Path,
+    pem: &[u8],
+    remove: &dyn Fn(&std::path::Path) -> std::io::Result<()>,
+) -> Result<PathBuf, String> {
+    use sha2::Digest as _;
+
+    // Containers start in parallel: one writer at a time
     static WRITING: Mutex<()> = Mutex::new(());
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = crate::utils::nandi_config::local_dir()?.join("company-ca");
-    let path = dir.join("company-ca.pem");
-    if std::fs::read(&path).is_ok_and(|held| held == ca.pem) {
-        return Ok(path);
+    let digest = sha2::Sha256::digest(pem);
+    let name: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let path = dir.join(format!("{name}.pem"));
+    if !path.is_file() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("couldn't make {}: {e}", dir.display()))?;
+        let temporary = dir.join(format!("{name}.pem.new"));
+        std::fs::write(&temporary, pem)
+            .and_then(|()| std::fs::rename(&temporary, &path))
+            .map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't make {}: {e}", dir.display()))?;
-    let temporary = dir.join("company-ca.pem.new");
-    std::fs::write(&temporary, &ca.pem)
-        .and_then(|()| std::fs::rename(&temporary, &path))
-        .map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for old in entries.flatten().map(|entry| entry.path()) {
+            if old != path {
+                // Still mounted by a running container: tried again later
+                let _ = remove(&old);
+            }
+        }
+    }
     Ok(path)
 }
 
@@ -306,6 +331,33 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(&file, certificate()).unwrap();
         assert_ne!(current(&registries).unwrap().pem, first);
+    }
+
+    #[test]
+    fn each_ca_gets_its_own_copy_and_old_ones_go_when_they_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let remove = |old: &std::path::Path| std::fs::remove_file(old);
+        let first = write_copy_in(dir.path(), b"first", &remove).unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"first");
+        // The same CA: the same path, the file not written again
+        assert_eq!(write_copy_in(dir.path(), b"first", &remove).unwrap(), first);
+
+        // A new CA while the old copy is in use: a new path, and the failed
+        // removal doesn't stop it
+        let in_use = |_: &std::path::Path| Err(std::io::Error::other("in use"));
+        let second = write_copy_in(dir.path(), b"second", &in_use).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(std::fs::read(&second).unwrap(), b"second");
+        assert!(first.is_file(), "kept while in use");
+
+        // Later the old copy goes
+        assert_eq!(
+            write_copy_in(dir.path(), b"second", &remove).unwrap(),
+            second
+        );
+        assert!(!first.exists());
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1);
     }
 
     #[test]
