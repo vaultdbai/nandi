@@ -5,6 +5,13 @@
 //! a failed job, terminating a job and redeploying an ECS service wait for the
 //! user's approval.
 //!
+//! Three generic tools cover the rest of the AWS API. `whoami` says who the
+//! calls run as. `read` makes any read-only call (`describe-`, `list-`,
+//! `get-` and similar). `write` makes any call and always waits for the
+//! user's approval. Both take the API's own parameters as one JSON object
+//! passed with `--cli-input-json`, never as free CLI arguments, and refuse
+//! commands that act on the host or hand back a credential (`check_call`).
+//!
 //! The calls run on the host through the AWS CLI (`aws … --output json`)
 //! under the profile and region set in Setup, so whatever the profile uses
 //! (keys, SSO, a `credential_process`) works and refreshes on its own, and
@@ -42,6 +49,126 @@ const DEFAULT_COST_DAYS: i64 = 30;
 const MAX_MONTHLY_RANGE_MONTHS: u32 = 12;
 const MAX_DAILY_RANGE_MONTHS: u32 = 3;
 const MAX_REASON_CHARS: usize = 500;
+/// The longest service or operation name
+const MAX_NAME_CHARS: usize = 64;
+const MAX_QUERY_CHARS: usize = 1_000;
+/// The largest answer (serialized JSON) `read` and `write` hand back
+const MAX_RESULT_CHARS: usize = 200_000;
+
+/// Services that act on the host or are not API calls, with the operations
+/// refused (empty: the whole service)
+const HOST_COMMANDS: &[(&str, &[&str])] = &[
+    ("configure", &[]),
+    ("sso", &[]),
+    ("login", &[]),
+    ("logout", &[]),
+    ("history", &[]),
+    ("s3", &[]),
+    ("deploy", &[]),
+    ("cli-dev", &[]),
+    ("ec2-instance-connect", &[]),
+    ("ssm", &["start-session"]),
+    ("ecs", &["execute-command"]),
+    ("emr", &["ssh", "sock", "get", "put"]),
+    ("cloudformation", &["package"]),
+    ("eks", &["update-kubeconfig"]),
+    ("codecommit", &["credential-helper"]),
+];
+
+/// Calls that hand back a credential or a secret. A guard against the
+/// obvious leaks, not a complete list: the agent's AWS role is the real limit.
+const SECRET_COMMANDS: &[(&str, &[&str])] = &[
+    (
+        "secretsmanager",
+        &["get-secret-value", "batch-get-secret-value"],
+    ),
+    (
+        "sts",
+        &[
+            "get-session-token",
+            "get-federation-token",
+            "assume-role",
+            "assume-role-with-saml",
+            "assume-role-with-web-identity",
+            "assume-root",
+        ],
+    ),
+    ("ecr", &["get-login-password", "get-authorization-token"]),
+    (
+        "ecr-public",
+        &["get-login-password", "get-authorization-token"],
+    ),
+    ("codeartifact", &["get-authorization-token"]),
+    ("eks", &["get-token"]),
+    ("rds", &["generate-db-auth-token"]),
+    ("ec2", &["get-password-data"]),
+    (
+        "lightsail",
+        &[
+            "get-instance-access-details",
+            "get-relational-database-master-user-password",
+            "download-default-key-pair",
+        ],
+    ),
+    (
+        "cognito-identity",
+        &[
+            "get-credentials-for-identity",
+            "get-open-id-token",
+            "get-open-id-token-for-developer-identity",
+        ],
+    ),
+    ("sso", &["get-role-credentials"]),
+    (
+        "iam",
+        &[
+            "create-access-key",
+            "create-service-specific-credential",
+            "reset-service-specific-credential",
+        ],
+    ),
+    (
+        "kms",
+        &[
+            "decrypt",
+            "generate-data-key",
+            "generate-data-key-without-plaintext",
+            "generate-data-key-pair",
+            "generate-data-key-pair-without-plaintext",
+            "generate-mac",
+        ],
+    ),
+    (
+        "redshift",
+        &[
+            "get-cluster-credentials",
+            "get-cluster-credentials-with-iam",
+        ],
+    ),
+    ("redshift-serverless", &["get-credentials"]),
+    ("cloudfront", &["sign"]),
+];
+
+/// SSM parameter reads that return the secret when `WithDecryption` is true
+const SSM_PARAMETER_READS: &[&str] = &[
+    "get-parameter",
+    "get-parameters",
+    "get-parameters-by-path",
+    "get-parameter-history",
+];
+
+/// Operation prefixes `read` accepts, and the two exact names
+const READ_PREFIXES: &[&str] = &[
+    "describe-",
+    "list-",
+    "get-",
+    "batch-get-",
+    "head-",
+    "lookup-",
+    "search-",
+    "filter-",
+];
+const READ_NAMES: &[&str] = &["scan", "query"];
 
 /// Runs `aws <args> --output json` and returns the parsed JSON (tests fake it)
 pub trait AwsRunner: Send + Sync {
@@ -282,6 +409,143 @@ fn reason_text(args: &Value) -> Result<&str, String> {
     Ok(reason)
 }
 
+/// `^[a-z0-9][a-z0-9-]*$`, at most [`MAX_NAME_CHARS`]
+fn is_cli_name(name: &str) -> bool {
+    name.len() <= MAX_NAME_CHARS
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// `^[a-z]{2}(-[a-z]+)+-\d+$`, like `us-east-1`
+fn is_region(region: &str) -> bool {
+    let parts: Vec<&str> = region.split('-').collect();
+    let [first, middle @ .., last] = parts.as_slice() else {
+        return false;
+    };
+    !middle.is_empty()
+        && first.len() == 2
+        && first.chars().all(|c| c.is_ascii_lowercase())
+        && middle
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase()))
+        && !last.is_empty()
+        && last.chars().all(|c| c.is_ascii_digit())
+}
+
+fn listed(table: &[(&str, &[&str])], service: &str, operation: &str) -> bool {
+    table
+        .iter()
+        .any(|(s, ops)| *s == service && (ops.is_empty() || ops.contains(&operation)))
+}
+
+/// A string value anywhere in `value` that would make the CLI read a host file
+fn has_file_reference(value: &Value) -> bool {
+    match value {
+        Value::String(text) => {
+            let lower = text.trim_start().to_ascii_lowercase();
+            lower.starts_with("file://") || lower.starts_with("fileb://")
+        }
+        Value::Array(items) => items.iter().any(has_file_reference),
+        Value::Object(map) => map.values().any(has_file_reference),
+        _ => false,
+    }
+}
+
+/// A checked generic call
+struct AwsCall<'a> {
+    service: &'a str,
+    operation: &'a str,
+    params: Value,
+    region: Option<&'a str>,
+    query: Option<&'a str>,
+}
+
+impl AwsCall<'_> {
+    /// `[service, operation, --cli-input-json, <params>]` plus the options.
+    /// The parameters travel as one JSON value, so nothing the agent sends
+    /// can become a CLI option.
+    fn cli_args(&self) -> Vec<String> {
+        let mut args = owned(&[
+            self.service,
+            self.operation,
+            "--cli-input-json",
+            &self.params.to_string(),
+        ]);
+        if let Some(region) = self.region {
+            args.extend(owned(&["--region", region]));
+        }
+        if let Some(query) = self.query {
+            args.extend(owned(&["--query", query]));
+        }
+        args
+    }
+}
+
+/// The checks `read` and `write` share
+fn check_call(args: &Value) -> Result<AwsCall<'_>, String> {
+    let service = str_arg(args, "service")?;
+    let operation = str_arg(args, "operation")?;
+    if !is_cli_name(service) || !is_cli_name(operation) {
+        return Err(format!(
+            "'{service} {operation}' isn't a valid AWS service and operation: use lowercase \
+             names like 'ec2' and 'describe-instances'"
+        ));
+    }
+    if service == "s3" {
+        return Err("The 's3' commands work with files on this computer: use 's3api'".into());
+    }
+    if listed(HOST_COMMANDS, service, operation) {
+        return Err(format!(
+            "'aws {service} {operation}' acts on this computer or isn't an API call, so it isn't available"
+        ));
+    }
+    let params = match args.get("params") {
+        None | Some(Value::Null) => json!({}),
+        Some(p @ Value::Object(_)) => p.clone(),
+        Some(_) => return Err("'params' must be a JSON object".into()),
+    };
+    let decrypts = service == "ssm"
+        && SSM_PARAMETER_READS.contains(&operation)
+        && params["WithDecryption"].as_bool() == Some(true);
+    if listed(SECRET_COMMANDS, service, operation) || decrypts {
+        return Err(format!(
+            "'aws {service} {operation}' hands back a credential or a secret. Nandi never hands a secret to an agent"
+        ));
+    }
+    if has_file_reference(&params) {
+        return Err("'params' can't read files from this computer (file:// and fileb://)".into());
+    }
+    let region = opt_str(args, "region");
+    if let Some(region) = region {
+        if !is_region(region) {
+            return Err(format!("'{region}' isn't an AWS region like us-east-1"));
+        }
+    }
+    let query = opt_str(args, "query");
+    if query.is_some_and(|q| q.chars().count() > MAX_QUERY_CHARS) {
+        return Err(format!(
+            "The query must be at most {MAX_QUERY_CHARS} characters"
+        ));
+    }
+    Ok(AwsCall {
+        service,
+        operation,
+        params,
+        region,
+        query,
+    })
+}
+
+/// Whether `operation` only reads
+fn is_read_only(operation: &str) -> bool {
+    READ_PREFIXES.iter().any(|p| operation.starts_with(p)) || READ_NAMES.contains(&operation)
+}
+
 /// A `YYYY-MM-DD` date argument
 fn date_arg(args: &Value, key: &str) -> Result<Option<chrono::NaiveDate>, String> {
     opt_str(args, key)
@@ -514,6 +778,37 @@ impl AwsConnector {
                     "job_id": {"type": "string"},
                     "reason": {"type": "string", "description": "why, with the evidence"},
                 }, "required": ["job_id", "reason"]}),
+                true,
+            ),
+            tool(
+                "whoami",
+                "Who the AWS calls run as: the account, the ARN and the user ID.",
+                json!({"type": "object", "properties": {}}),
+                false,
+            ),
+            tool(
+                "read",
+                "Any read-only AWS API call (operations that describe, list, get, search or look up). Parameters go in `params` with the API's own names, for example {\"InstanceIds\": [\"i-1\"]}. Narrow big answers with `query` (JMESPath) or the API's paging and filter parameters.",
+                json!({"type": "object", "properties": {
+                    "service": {"type": "string", "description": "for example ec2"},
+                    "operation": {"type": "string", "description": "the CLI name, for example describe-instances"},
+                    "params": {"type": "object", "description": "the API's parameters, by their API names"},
+                    "region": {"type": "string", "description": "for example us-west-2; default: the Setup region"},
+                    "query": {"type": "string", "description": "a JMESPath expression that trims the answer"},
+                }, "required": ["service", "operation"]}),
+                false,
+            ),
+            tool(
+                "write",
+                "Any AWS API call, including ones that change things. Waits for the user's approval on every call; give the reason and the evidence. Same input as `read`, plus `reason`.",
+                json!({"type": "object", "properties": {
+                    "service": {"type": "string", "description": "for example ec2"},
+                    "operation": {"type": "string", "description": "the CLI name, for example stop-instances"},
+                    "params": {"type": "object", "description": "the API's parameters, by their API names"},
+                    "region": {"type": "string", "description": "for example us-west-2; default: the Setup region"},
+                    "query": {"type": "string", "description": "a JMESPath expression that trims the answer"},
+                    "reason": {"type": "string", "description": "why, with the evidence"},
+                }, "required": ["service", "operation", "reason"]}),
                 true,
             ),
         ]
@@ -1212,6 +1507,33 @@ impl AwsConnector {
         .await?;
         Ok(json!({"terminated": job_id, "reason": reason}))
     }
+
+    async fn whoami(&self) -> Result<Value, String> {
+        let out = self.aws(owned(&["sts", "get-caller-identity"])).await?;
+        Ok(json!({
+            "account": out["Account"],
+            "arn": out["Arn"],
+            "user_id": out["UserId"],
+        }))
+    }
+
+    /// `read` (`writes` false: read-only operations) and `write`
+    async fn generic(&self, args: &Value, writes: bool) -> Result<Value, String> {
+        let call = check_call(args)?;
+        if writes {
+            reason_text(args)?;
+        } else if !is_read_only(call.operation) {
+            return Err(format!(
+                "'{} {}' isn't a read-only operation: use the 'write' tool, which asks the user",
+                call.service, call.operation
+            ));
+        }
+        let out = self.aws(call.cli_args()).await?;
+        if out.to_string().chars().count() > MAX_RESULT_CHARS {
+            return Err("The answer was too large. Narrow it with `query` or the operation's paging and filter parameters".into());
+        }
+        Ok(out)
+    }
 }
 
 impl Connector for AwsConnector {
@@ -1242,6 +1564,9 @@ impl Connector for AwsConnector {
                 "lambda_list" => self.lambda_list(args).await,
                 "cloudformation_stacks" => self.cloudformation_stacks(args).await,
                 "batch_terminate" => self.batch_terminate(args).await,
+                "whoami" => self.whoami().await,
+                "read" => self.generic(args, false).await,
+                "write" => self.generic(args, true).await,
                 other => Err(format!("Unknown tool '{other}'")),
             }
         })
@@ -1362,7 +1687,7 @@ mod tests {
             .collect();
         assert_eq!(
             sensitive,
-            ["ecs_redeploy", "batch_restart", "batch_terminate"]
+            ["ecs_redeploy", "batch_restart", "batch_terminate", "write"]
         );
     }
 
@@ -1883,9 +2208,218 @@ mod tests {
         assert!(fake.calls().is_empty());
     }
 
+    fn call_args(service: &str, operation: &str, params: Value) -> Value {
+        json!({"service": service, "operation": operation, "params": params})
+    }
+
+    #[tokio::test]
+    async fn whoami_runs_get_caller_identity_and_maps_the_fields() {
+        let fake = Fake::with(&[(
+            "sts get-caller-identity",
+            json!({"Account": "123", "Arn": "arn:aws:iam::123:user/a", "UserId": "AID", "Extra": 1}),
+        )]);
+        let aws = AwsConnector::new(fake.clone());
+        let out = aws.call_tool("whoami", &json!({})).await.unwrap();
+        assert_eq!(
+            out,
+            json!({"account": "123", "arn": "arn:aws:iam::123:user/a", "user_id": "AID"})
+        );
+        assert_eq!(fake.calls(), [["sts", "get-caller-identity"]]);
+    }
+
+    #[tokio::test]
+    async fn read_builds_the_cli_input_json_call() {
+        let fake = Fake::with(&[("ec2 describe-instances", json!({"Reservations": []}))]);
+        let aws = AwsConnector::new(fake.clone());
+        let mut args = call_args("ec2", "describe-instances", json!({"InstanceIds": ["i-1"]}));
+        let out = aws.call_tool("read", &args).await.unwrap();
+        assert_eq!(out, json!({"Reservations": []}));
+        assert_eq!(
+            fake.calls()[0],
+            [
+                "ec2",
+                "describe-instances",
+                "--cli-input-json",
+                r#"{"InstanceIds":["i-1"]}"#
+            ]
+        );
+        args["region"] = json!("eu-west-1");
+        args["query"] = json!("Reservations[].Instances[].InstanceId");
+        aws.call_tool("read", &args).await.unwrap();
+        assert_eq!(
+            &fake.calls()[1][4..],
+            [
+                "--region",
+                "eu-west-1",
+                "--query",
+                "Reservations[].Instances[].InstanceId"
+            ]
+        );
+        // No params: an empty object
+        let bare = json!({"service": "ec2", "operation": "describe-instances"});
+        aws.call_tool("read", &bare).await.unwrap();
+        assert_eq!(fake.calls()[2][3], "{}");
+    }
+
+    #[test]
+    fn read_only_operations() {
+        for op in [
+            "describe-instances",
+            "list-buckets",
+            "get-caller-identity",
+            "batch-get-item",
+            "head-object",
+            "lookup-events",
+            "search-resources",
+            "filter-log-events",
+            "scan",
+            "query",
+        ] {
+            assert!(is_read_only(op), "{op}");
+        }
+        for op in [
+            "terminate-instances",
+            "put-item",
+            "delete-bucket",
+            "scans",
+            "queryx",
+        ] {
+            assert!(!is_read_only(op), "{op}");
+        }
+    }
+
+    #[tokio::test]
+    async fn read_refuses_a_change_without_calling_aws() {
+        let fake = Fake::with(&[]);
+        let aws = AwsConnector::new(fake.clone());
+        let err = aws
+            .call_tool("read", &call_args("ec2", "terminate-instances", json!({})))
+            .await
+            .unwrap_err();
+        assert!(err.contains("write"), "{err}");
+        assert!(fake.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn both_tools_refuse_what_the_checks_forbid() {
+        let decrypt = json!({"Name": "x", "WithDecryption": true});
+        let cases = [
+            call_args("EC2", "describe-instances", json!({})),
+            call_args("ec2", "describe instances", json!({})),
+            call_args("-ec2", "describe-x", json!({})),
+            call_args(&"a".repeat(65), "describe-x", json!({})),
+            call_args("s3", "ls", json!({})),
+            call_args("configure", "list", json!({})),
+            call_args("sso", "login", json!({})),
+            call_args("ssm", "start-session", json!({})),
+            call_args("ecs", "execute-command", json!({})),
+            call_args("eks", "update-kubeconfig", json!({})),
+            call_args("secretsmanager", "get-secret-value", json!({})),
+            call_args("sts", "assume-role", json!({})),
+            call_args("sts", "get-session-token", json!({})),
+            call_args("ecr", "get-login-password", json!({})),
+            call_args("kms", "decrypt", json!({})),
+            call_args("iam", "create-access-key", json!({})),
+            call_args("ec2", "get-password-data", json!({})),
+            call_args("ssm", "get-parameter", decrypt),
+            call_args(
+                "ec2",
+                "describe-instances",
+                json!({"a": {"b": ["FILE://etc/passwd"]}}),
+            ),
+            call_args("ec2", "describe-instances", json!({"a": "fileb://x"})),
+            call_args("ec2", "describe-instances", json!([1])),
+            json!({"service": "ec2", "operation": "describe-instances", "region": "mars"}),
+            json!({"service": "ec2", "operation": "describe-instances", "region": "us-east"}),
+            json!({"service": "ec2", "operation": "describe-instances", "query": "x".repeat(1001)}),
+        ];
+        for tool in ["read", "write"] {
+            for case in &cases {
+                let fake = Fake::with(&[]);
+                let aws = AwsConnector::new(fake.clone());
+                let mut args = case.clone();
+                args["reason"] = json!("checking");
+                assert!(aws.call_tool(tool, &args).await.is_err(), "{tool}: {case}");
+                assert!(fake.calls().is_empty(), "{tool}: {case}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_secret_message_and_the_s3_hint_are_clear() {
+        let aws = AwsConnector::new(Fake::with(&[]));
+        let secret = call_args("secretsmanager", "get-secret-value", json!({}));
+        let err = aws.call_tool("read", &secret).await.unwrap_err();
+        assert!(err.contains("never hands a secret"), "{err}");
+        let err = aws
+            .call_tool("read", &call_args("s3", "ls", json!({})))
+            .await
+            .unwrap_err();
+        assert!(err.contains("s3api"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn ssm_parameters_read_without_decryption_only() {
+        let fake = Fake::with(&[("ssm get-parameter", json!({"Parameter": {}}))]);
+        let aws = AwsConnector::new(fake.clone());
+        for ok in [
+            json!({"Name": "x"}),
+            json!({"Name": "x", "WithDecryption": false}),
+        ] {
+            aws.call_tool("read", &call_args("ssm", "get-parameter", ok))
+                .await
+                .unwrap();
+        }
+        assert_eq!(fake.calls().len(), 2);
+    }
+
+    #[test]
+    fn region_names() {
+        for ok in ["us-east-1", "eu-west-3", "ap-southeast-2", "us-gov-west-1"] {
+            assert!(is_region(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "us-east",
+            "useast1",
+            "US-east-1",
+            "us-east-x",
+            "u-east-1",
+            "us--1",
+        ] {
+            assert!(!is_region(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn write_needs_a_reason_and_runs_any_operation() {
+        let fake = Fake::with(&[("ec2 stop-instances", json!({"StoppingInstances": []}))]);
+        let aws = AwsConnector::new(fake.clone());
+        let mut args = call_args("ec2", "stop-instances", json!({"InstanceIds": ["i-1"]}));
+        assert!(aws.call_tool("write", &args).await.is_err());
+        assert!(fake.calls().is_empty());
+        args["reason"] = json!("runaway cost, see alarm");
+        aws.call_tool("write", &args).await.unwrap();
+        assert_eq!(
+            fake.calls()[0][..3],
+            ["ec2", "stop-instances", "--cli-input-json"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_oversize_answer_is_refused() {
+        let big = json!({"x": "a".repeat(MAX_RESULT_CHARS)});
+        let aws = AwsConnector::new(Fake::with(&[("ec2 describe-instances", big)]));
+        let err = aws
+            .call_tool("read", &call_args("ec2", "describe-instances", json!({})))
+            .await
+            .unwrap_err();
+        assert!(err.contains("too large") && err.contains("query"), "{err}");
+    }
+
     #[test]
     fn only_the_changing_tools_need_approval() {
-        let changing = ["batch_restart", "batch_terminate", "ecs_redeploy"];
+        let changing = ["batch_restart", "batch_terminate", "ecs_redeploy", "write"];
         for tool in AwsConnector::tool_defs() {
             let changes = changing.contains(&tool.name.as_str());
             assert_eq!(tool.sensitive, changes, "{}", tool.name);
