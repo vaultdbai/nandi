@@ -72,10 +72,42 @@ pub struct BuildRegistries {
 const PROXY_DOWN: &str =
     "Nandi's proxy isn't running, and a pip or npm registry is set in Settings. Restart Nandi (the proxy starts with it) before building, so nothing is fetched from the public registries.";
 
-/// Whether a build uses the registries: `Ok(false)` when none is set,
-/// `Err` (fail closed) when one is set and the proxy isn't running
-fn plan(registries: &PackageRegistries, proxy_running: bool) -> Result<bool, String> {
-    if registries.pip.is_none() && registries.npm.is_none() {
+/// The registry a build or install step fetches from. A step that needs
+/// pip never waits on npm and the other way round, so a half-set pair of
+/// registries leaves the other step as it was before 2.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Needs {
+    Pip,
+    Npm,
+    /// The registry test: either one
+    Either,
+}
+
+impl Needs {
+    /// What a session `purpose` fetches: the layer build runs pip, the
+    /// tool install runs npm
+    fn of(purpose: &str) -> Self {
+        match purpose {
+            "layer" => Self::Pip,
+            "tools" => Self::Npm,
+            _ => Self::Either,
+        }
+    }
+
+    fn met_by(self, registries: &PackageRegistries) -> bool {
+        match self {
+            Self::Pip => registries.pip.is_some(),
+            Self::Npm => registries.npm.is_some(),
+            Self::Either => registries.pip.is_some() || registries.npm.is_some(),
+        }
+    }
+}
+
+/// Whether a build uses the registries: `Ok(false)` when the registry the
+/// step `needs` is not set, `Err` (fail closed) when it is set and the
+/// proxy isn't running
+fn plan(registries: &PackageRegistries, needs: Needs, proxy_running: bool) -> Result<bool, String> {
+    if !needs.met_by(registries) {
         return Ok(false);
     }
     if proxy_running {
@@ -85,16 +117,16 @@ fn plan(registries: &PackageRegistries, proxy_running: bool) -> Result<bool, Str
     }
 }
 
-/// A session for `purpose` (`layer`, `tools`): `Ok(None)` when no pip or
-/// npm registry is set (build as before), an error when one is set and the
-/// proxy isn't running
+/// A session for `purpose` (`layer`, `tools`): `Ok(None)` when the pip or
+/// npm registry that step needs isn't set (build as before), an error when
+/// it is set and the proxy isn't running
 pub fn start(purpose: &str) -> Result<Option<BuildRegistries>, String> {
     let Some(read) = super::REGISTRIES.get() else {
         return Ok(None);
     };
     let registries = read();
     let server = super::SERVER.get();
-    if !plan(&registries, server.is_some())? {
+    if !plan(&registries, Needs::of(purpose), server.is_some())? {
         return Ok(None);
     }
     let Some(server) = server else {
@@ -220,6 +252,7 @@ mod tests {
             docker: None,
             pip: Some(upstream("https://art.example.com/api/pypi/pypi/simple")),
             npm: Some(upstream("https://art.example.com/api/npm/npm/")),
+            ..Default::default()
         }
     }
 
@@ -273,11 +306,67 @@ mod tests {
     }
 
     #[test]
-    fn a_registry_that_is_set_needs_the_proxy() {
-        let err = plan(&registries(), false).unwrap_err();
+    fn plan_truth_table() {
+        let both = registries();
+        let pip_only = PackageRegistries {
+            npm: None,
+            ..registries()
+        };
+        let npm_only = PackageRegistries {
+            pip: None,
+            ..registries()
+        };
+        let none = PackageRegistries::default();
+        for running in [true, false] {
+            let set = |on: bool| {
+                if !on {
+                    Ok(false)
+                } else if running {
+                    Ok(true)
+                } else {
+                    Err(())
+                }
+            };
+            let got = |r: &PackageRegistries, n| plan(r, n, running).map_err(|_| ());
+            assert_eq!(got(&both, Needs::Pip), set(true));
+            assert_eq!(got(&both, Needs::Npm), set(true));
+            assert_eq!(got(&pip_only, Needs::Pip), set(true));
+            assert_eq!(
+                got(&pip_only, Needs::Npm),
+                set(false),
+                "npm step, npm unset"
+            );
+            assert_eq!(
+                got(&npm_only, Needs::Pip),
+                set(false),
+                "pip step, pip unset"
+            );
+            assert_eq!(got(&npm_only, Needs::Npm), set(true));
+            assert_eq!(got(&pip_only, Needs::Either), set(true));
+            assert_eq!(got(&npm_only, Needs::Either), set(true));
+            assert_eq!(got(&none, Needs::Either), set(false));
+        }
+        let err = plan(&both, Needs::Pip, false).unwrap_err();
         assert!(err.contains("proxy isn't running"), "{err}");
-        assert_eq!(plan(&registries(), true), Ok(true));
-        assert_eq!(plan(&PackageRegistries::default(), false), Ok(false));
+    }
+
+    #[test]
+    fn purposes_name_their_registry() {
+        assert_eq!(Needs::of("layer"), Needs::Pip);
+        assert_eq!(Needs::of("tools"), Needs::Npm);
+        assert_eq!(Needs::of("test"), Needs::Either);
+    }
+
+    #[test]
+    fn layer_args_with_only_pip_set_keep_the_pip_index() {
+        let pip_only = PackageRegistries {
+            npm: None,
+            ..registries()
+        };
+        assert!(Needs::Pip.met_by(&pip_only) && !Needs::Npm.met_by(&pip_only));
+        let args = build_args("http://nandi:t@h:1", &pip_only);
+        assert_eq!(args["PIP_INDEX_URL"], "http://pip.nandi.internal/simple/");
+        assert!(!args.keys().any(|k| k.starts_with("NPM_")));
     }
 
     #[test]

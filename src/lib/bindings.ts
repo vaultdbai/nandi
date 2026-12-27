@@ -961,6 +961,28 @@ async testRegistry(kind: RegistryKind) : Promise<Result<RegistryTest, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * The pip, uv and npm registries this computer's own config names (`~/.npmrc`, `pip.conf`, `uv.toml`), and where each came from. Never a token. Settings above it is only an override
+ */
+async getHostRegistries() : Promise<Result<HostRegistriesFound, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_host_registries") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Moves the pip or npm login this computer's own config holds into a new Lock box entry bound to that registry's host, and sets Settings' override to use it. The host file is not edited. The token never reaches the screen: this takes the registry, not the token
+ */
+async moveHostRegistryToLockBox(kind: RegistryKind) : Promise<Result<MovedToLockBox, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("move_host_registry_to_lock_box", { kind }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getWorkflow(id: string) : Promise<Result<Workflow, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_workflow", { id }) };
@@ -6549,21 +6571,11 @@ export type CheckReason = "ready" | "notInstalled" |
  */
 "downloaded" | "reachable" | 
 /**
- * No answer from ghcr.io (offline, firewall, proxy)
+ * Not downloaded, and this check couldn't reach ghcr.io directly. Ready
+ * all the same: Nandi downloads it on first use through the computer's
+ * Docker (its proxy, sign-in and CA), and a pull that fails says so then
  */
-"unreachable" | 
-/**
- * A certificate Nandi doesn't trust (often a company proxy)
- */
-"certificate" | 
-/**
- * The proxy wants a sign-in
- */
-"proxyAuth" | 
-/**
- * The registry refused (a company policy)
- */
-"refused" | 
+"downloadsOnFirstUse" | 
 /**
  * Nandi couldn't tell
  */
@@ -7345,6 +7357,58 @@ agents: string[] }
  */
 export type ForkedAgent = { agent: AgentInfo; warnings: string[] }
 /**
+ * The CA as Settings shows it
+ */
+export type FoundCa = { 
+/**
+ * The file
+ */
+path: string; 
+/**
+ * Where the path was read: `~/.npmrc`, or Settings
+ */
+source: string; 
+/**
+ * Why it isn't used, when it isn't
+ */
+problem: string | null }
+/**
+ * Whether a login was found with a registry
+ */
+export type FoundCredential = 
+/**
+ * The file holds none: the registry is used without one
+ */
+"none" | 
+/**
+ * A token or login is used by Nandi's proxy only
+ */
+"used"
+/**
+ * One registry found on this computer, for Settings. Never the credential.
+ */
+export type FoundRegistry = { 
+/**
+ * `pip` or `npm`
+ */
+kind: string; 
+/**
+ * The URL, without user info
+ */
+url: string; 
+/**
+ * The file it came from, like `~/.npmrc`
+ */
+source: string; credential: FoundCredential; 
+/**
+ * Where the login came from, when there is one
+ */
+credentialSource: string | null; 
+/**
+ * Whether it is in effect: the Settings override isn't set
+ */
+inEffect: boolean }
+/**
  * A server in Claude Code's settings, as the Library lists it: names
  * only, never a value
  */
@@ -7961,6 +8025,22 @@ values: Partial<{ [key in string]: string }> }
  * Where a hold is
  */
 export type HoldStatus = "pending" | "approved" | "rejected" | "expired"
+/**
+ * What Settings shows about this computer's own registry config
+ */
+export type HostRegistriesFound = { registries: FoundRegistry[]; 
+/**
+ * `@scope` names found, for npm
+ */
+npmScopes: string[]; 
+/**
+ * Found but not used, or not readable, in words
+ */
+notes: string[]; 
+/**
+ * The company CA file in effect (slice 2.9i), and why it isn't used, if it isn't
+ */
+companyCa: FoundCa | null }
 export type HostRule = { 
 /**
  * `api.example.com`, `*.example.com` (subdomains only), or `*`; an
@@ -8863,6 +8943,10 @@ id: string; displayName: string;
  */
 provider: string }
 /**
+ * The Lock box entry "Move to Lock box" made, by name. Never the token.
+ */
+export type MovedToLockBox = { entry: string }
+/**
  * The notes folder and what's in it
  */
 export type MyNotes = { 
@@ -9107,7 +9191,13 @@ pip?: RegistryUpstream | null;
 /**
  * The npm registry, e.g. `https://artifactory.example.com/api/npm/npm/`
  */
-npm?: RegistryUpstream | null }
+npm?: RegistryUpstream | null; 
+/**
+ * The company CA file (PEM, certificates only) the registries' https
+ * certificates are signed by. Set only to override what this computer's
+ * own config names (`cafile`, `cert`, `SSL_CERT_FILE`).
+ */
+ca_file?: string | null }
 export type PackageTool = { name: string; description: string; access: GrantAccess }
 /**
  * What the Nandi's pairing QR code holds, for the phone

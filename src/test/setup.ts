@@ -182,6 +182,13 @@ vi.mock('@/lib/tauri-bindings', async importOriginal => {
       getBudgetSettings: ok({ runTokens: 5_000_000, treeTokens: 10_000_000 }),
       setBudgetSettings: ok(null),
       getPackageRegistries: ok({}),
+      getHostRegistries: ok({
+        registries: [],
+        npmScopes: [],
+        notes: [],
+        companyCa: null,
+      }),
+      moveHostRegistryToLockBox: ok({ entry: 'npm-registry.example.com' }),
       setPackageRegistries: ok(null),
       testRegistry: ok({ ok: true, message: 'ok' }),
       listPendingApprovals: ok([]),

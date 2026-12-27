@@ -32,6 +32,7 @@ $p = Get-CimInstance Win32_Processor | Select-Object -First 1; \
 
 /// Runs `program args` and decodes what it prints
 pub(super) async fn run(program: &str, args: &[&str], timeout: Duration) -> Cmd {
+    crate::services::host_load::record_launch("machine-probe");
     let mut command = tokio::process::Command::new(program);
     command
         .args(args)

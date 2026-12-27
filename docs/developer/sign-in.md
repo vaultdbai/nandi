@@ -49,9 +49,55 @@ aren't in the image, and the SSO cache can't refresh read-only.
 ## Nandi's own model calls
 
 Studio, chat, compaction, and native agents' turns go through `llm`. A
-`claude:` model goes through Claude Code when it can sign in
-(`harness::claude_sdk::usable`), else the Anthropic key. With nothing else
-set up, every call uses Claude Code (`llm_keys::usable_model`).
+`claude:` model goes through Claude Code's sign-in when it can sign in
+(`llm::claude_route::sign_in`), else the Anthropic key. With nothing else
+set up, every call uses Claude Code's sign-in (`llm_keys::usable_model`).
+
+Only the CLI route needs Claude Code and Node installed
+(`harness::claude_sdk::usable`). A direct route works with neither on the
+machine, and with no `~/.claude` folder (a key in the environment counts).
+`llm_keys::has_access` (model picker, fallback, Studio) and
+`claude_sign_in` (the Settings line, onboarding) ask `sign_in` too, so a
+Claude model is offered exactly when a call can go. A subscription with
+no Claude Code installed is not offered, and the no-model message says
+to add a key or install Claude Code and sign in.
+
+`llm::claude_route::choose` (pure) picks the way, in one place:
+
+| Claude Code is set up with                                    | Route                                                 |
+| ------------------------------------------------------------- | ----------------------------------------------------- |
+| The team's Bedrock choice (`.nandi/llm.yaml`), or its Bedrock | Direct HTTP to Bedrock `invoke`, SigV4 on the host    |
+| Foundry, a gateway token (`ANTHROPIC_AUTH_TOKEN`) or a key    | Direct HTTP to the Messages API with that credential  |
+| A Claude subscription sign-in, or Vertex                      | The `claude` CLI through the Agent SDK bridge (below) |
+
+- The direct route (`llm::claude_http`) starts no process, sends Nandi's
+  tools as real `tools` and reads `tool_use` blocks back, with real token
+  counts. The credential is added on the host by
+  `ModelUpstream::signed_post`, the same signing the egress model proxy
+  uses (`claude_code::configured_upstream`, `aws_auth::bedrock_upstream`).
+  It reaches no container. The text arrives in one piece, not streamed.
+- Nandi never sends a subscription token itself (owner, 2026-12-27):
+  `claude_http` refuses one, also one pasted into Claude Code's settings
+  as a key or gateway token (`sk-ant-oat…`); `choose` keeps the CLI for it.
+- Network: the system's proxy and trust store (reqwest), plus the
+  `HTTPS_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS` in Claude Code's
+  settings, as the CLI would follow them (`claude_http::NetSettings`).
+  Connect bound 15 s, whole call 300 s, no redirects. A stopped turn drops
+  the request.
+- The LLM audit entry records `route: "http"` or `"cli"`
+  (`host_load::note_route`).
+- Model names: Claude Code's `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`
+  when set. Bedrock needs an ID: the model when it is one, else that
+  default, else the team's `model` or `ANTHROPIC_MODEL`. With none, the
+  call keeps the CLI, which resolves its own aliases.
+- Errors read like the CLI's (`Claude Code: …`). A 401 or 403 says
+  "authentication failed", so a run's blocker reads it as a sign-in
+  problem.
+- Tests: `claude_route` (route per sign-in kind), `claude_http` (a fake
+  provider on loopback: tool round trip, Bedrock SigV4, errors) and
+  `llm::tests` (dispatch with a fake host).
+
+The CLI route:
 
 - `claude_sdk::complete` runs `runtimes/claude-sdk/bridge.mjs` under the
   user's Node. It uses the Claude Agent SDK
@@ -71,6 +117,16 @@ set up, every call uses Claude Code (`llm_keys::usable_model`).
   (`llm::claude_code`). Nandi runs them as it does for every provider.
 - Model names map to Claude Code aliases (`claude-opus-5` → `opus`), which
   resolve to what the user's plan or Bedrock offers.
+
+### Host load (corporate laptops)
+
+Endpoint security scans every process a laptop starts, so launches cost more than their size. `services/host_load.rs` measures them:
+
+- Each LLM audit entry (`llm` log) carries `route` (`cli` for the Claude Code bridge, `http` for a direct request) and, on `cli`, `spawn_ms` (time until the bridge is ready).
+- Detection (`harness::detection::VersionCache`) asks a CLI for `--version` only when its file's size or modified time changed, after 6 hours, or from the Detect button (`HarnessService::detect_now`). It runs at startup, every 30 minutes and on window focus (`health_monitor::window_focused`, at most once a minute).
+- Model calls through the bridge run at most 2 at a time (`claude_sdk::MAX_CONCURRENT_CALLS`); extra calls wait in order. The bridge's environment carries `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1` (`claude_sdk::QUIET_ENV`).
+- The machine checklist polls every 30 s while open and the window is in front (`useWindowActive`).
+- `record_launch(kind)` counts host process launches (`llm-bridge`, `harness-version`, `machine-probe`) and logs the counts once an hour at info level ("Host process launches in the last N min").
 
 ## The free tokens (trial)
 

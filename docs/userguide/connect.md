@@ -279,3 +279,5 @@ How it works: [Other services (MCP servers)](./userguide.md#tools-connectors-and
 | **Backups to S3**      | The **Personal Backup** pack and the S3 Backup connector                                                                                      | [S3 Backup](./userguide.md#tools-connectors-and-pilots)                                    |
 
 AWS and GitHub calls run on your computer, so their tokens never reach an agent's container.
+
+An agent can ask the AWS connector who it runs as, make read-only AWS calls (list, describe, get), and make any other call. Every call that is not read-only waits for your approval, and the agent must say why. Nandi refuses calls that would hand a secret or a login token to an agent, such as reading a Secrets Manager value.

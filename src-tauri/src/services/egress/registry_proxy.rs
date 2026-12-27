@@ -2,8 +2,9 @@
 //! added here and never in a container.
 //!
 //! A container gets `PIP_INDEX_URL=http://pip.nandi.internal/simple/` and
-//! `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/` ([`registry_env`]), with
-//! no credentials, and only when the registry is set (Settings › Package
+//! `NPM_CONFIG_REGISTRY=http://npm.nandi.internal/` ([`registry_env`]; uv's
+//! `UV_DEFAULT_INDEX` and yarn 2+'s `YARN_NPM_REGISTRY_SERVER` name the same
+//! hosts), with no credentials, and only when the registry is set (Settings › Package
 //! registries, `package_registries:` in settings.yaml). The environment is
 //! fixed when the container starts: restart an agent after changing the
 //! registries. pip and npm send those plain-HTTP requests to the
@@ -13,9 +14,14 @@
 //! user and password that way. For each request the proxy:
 //!
 //! 1. Checks the proxy token (407 without one).
-//! 2. Checks the agent opted in: the virtual host (`pip.nandi.internal`,
-//!    `npm.nandi.internal`) is a host of its own in its `network.allow`
-//!    (a `*` rule doesn't count). 403 with the reason otherwise.
+//! 2. Checks the agent uses the registry: the virtual host
+//!    (`pip.nandi.internal`, `npm.nandi.internal`) or the public host it
+//!    replaces (`pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`,
+//!    `registry.yarnpkg.com`)
+//!    is a host of its own in its `network.allow` (a `*` rule doesn't
+//!    count). Connectors always do. 403 with the reason otherwise. While a
+//!    registry is in effect the tunnel refuses the public hosts it replaces
+//!    ([`public_host_refusal`]), so nothing goes around it.
 //! 3. Takes GET and HEAD only: nothing is published through it.
 //! 4. Maps the path onto the configured registry and lets through only
 //!    package paths: pip's index pages and package files, npm package
@@ -51,7 +57,7 @@
 //! `*.nandi.internal` must never be in `NO_PROXY`: the request would go
 //! straight to a name that doesn't resolve.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -64,6 +70,7 @@ use reqwest::Url;
 use super::http_proxy::{client_builder, hide_key, redact_url, HOP_BY_HOP};
 use super::{error, record, tunnel, EgressKind, EgressLogEntry, ProxyContext};
 use crate::audit;
+use crate::services::domain::host_registries::{HostRegistries, HostUpstream};
 use crate::services::domain::settings::{PackageRegistries, RegistryUpstream};
 use crate::services::lock_box::ReleasedKey;
 
@@ -77,7 +84,7 @@ const ORIGIN_MOUNT: &str = "/.origin";
 /// pip's index on its virtual host
 const PIP_INDEX_MOUNT: &str = "/simple";
 /// A whole package download may take a while; a stall still ends it
-const TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub(super) const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// The largest JSON or HTML reply read whole (a big npm packument)
 const MAX_TEXT_BYTES: usize = 128 * 1024 * 1024;
 /// The largest other reply that isn't a package file, read whole to hide
@@ -137,6 +144,15 @@ impl Registry {
         }
     }
 
+    /// The public hosts the company registry replaces
+    fn public_hosts(self) -> &'static [&'static str] {
+        match self {
+            Self::Pip => &["pypi.org", "files.pythonhosted.org"],
+            // yarn 1's default is the same registry under another name
+            Self::Npm => &["registry.npmjs.org", "registry.yarnpkg.com"],
+        }
+    }
+
     fn upstream(self, registries: &PackageRegistries) -> Option<&RegistryUpstream> {
         match self {
             Self::Pip => registries.pip.as_ref(),
@@ -154,9 +170,18 @@ pub fn registry_env(registries: &PackageRegistries) -> Vec<String> {
         // pip ignores a plain-HTTP index unless its host is trusted. The
         // hop to the registry itself is https.
         env.push(format!("PIP_TRUSTED_HOST={PIP_HOST}"));
+        // uv and uvx ignore pip's variables. A plain-HTTP index needs no
+        // setting in uv.
+        env.push(format!(
+            "UV_DEFAULT_INDEX=http://{PIP_HOST}{PIP_INDEX_MOUNT}/"
+        ));
     }
     if registries.npm.is_some() {
         env.push(format!("NPM_CONFIG_REGISTRY=http://{NPM_HOST}/"));
+        // yarn 2+ ignores npm's variable, and refuses a plain-HTTP host
+        // unless it is whitelisted
+        env.push(format!("YARN_NPM_REGISTRY_SERVER=http://{NPM_HOST}"));
+        env.push(format!("YARN_UNSAFE_HTTP_WHITELIST={NPM_HOST}"));
     }
     env
 }
@@ -177,14 +202,42 @@ pub(super) fn registry_of(request: &Request<Body>) -> Option<Registry> {
     }
 }
 
-/// Whether the agent opted in to `registry`: its virtual host is one of the
-/// agent's own `network.allow` hosts
+/// Whether the agent uses `registry`: its virtual host is one of the
+/// agent's own `network.allow` hosts, or it allows a public host the company
+/// registry replaces (`pypi.org`, `registry.npmjs.org`). An agent that
+/// allowed the public registry gets the company's with no change. A `*` rule
+/// doesn't count: it names no registry.
 fn opted_in(capabilities: &super::Capabilities, registry: Registry) -> bool {
-    capabilities
-        .network
-        .allow
-        .iter()
-        .any(|rule| rule.host.eq_ignore_ascii_case(registry.host()))
+    capabilities.network.allow.iter().any(|rule| {
+        rule.host.eq_ignore_ascii_case(registry.host())
+            || registry
+                .public_hosts()
+                .iter()
+                .any(|public| rule.host.eq_ignore_ascii_case(public))
+    })
+}
+
+/// Why a tunnel to `host` is refused: a company registry is in effect for
+/// the tool that would use it, so Nandi sends that tool there and nowhere
+/// else. `None` for any other host, and for a public host whose registry
+/// isn't set.
+pub(super) fn public_host_refusal(registries: &PackageRegistries, host: &str) -> Option<String> {
+    // `pypi.org.` is the same host as `pypi.org`
+    let host = host.trim_end_matches('.');
+    [Registry::Pip, Registry::Npm]
+        .into_iter()
+        .find_map(|registry| {
+            let replaced = registry
+                .public_hosts()
+                .iter()
+                .any(|public| host.eq_ignore_ascii_case(public));
+            (replaced && registry.upstream(registries).is_some()).then(|| {
+                let label = registry.label();
+                format!(
+                    "this computer uses the company {label} registry; Nandi sends {label} there"
+                )
+            })
+        })
 }
 
 /// `text` with each `%XX` decoded (anything else kept as it is)
@@ -273,9 +326,22 @@ struct Mapping {
     /// `https://<host>`
     origin: String,
     host: Url,
+    /// Where this registry sits on the virtual host: `""`, or
+    /// `/.scope/<name>` for one npm scope's registry
+    mount: String,
 }
 
+/// Where a scope's registry sits on the npm virtual host
+const SCOPE_MOUNT: &str = "/.scope";
+
 impl Mapping {
+    /// The registry of one npm scope (`@name:registry`), on its own mount
+    fn scoped(name: &str, url: &str) -> Option<Self> {
+        let mut mapping = Self::new(Registry::Npm, &RegistryUpstream::from_host(url))?;
+        mapping.mount = format!("{SCOPE_MOUNT}/{name}");
+        Some(mapping)
+    }
+
     fn new(registry: Registry, upstream: &RegistryUpstream) -> Option<Self> {
         let index = upstream.url.trim().trim_end_matches('/').to_string();
         let host = Url::parse(&index).ok()?;
@@ -298,6 +364,7 @@ impl Mapping {
             parent,
             origin,
             host,
+            mount: String::new(),
         })
     }
 
@@ -315,6 +382,14 @@ impl Mapping {
         if !path.starts_with('/') || bare.contains("//") || !has_no_dot_segments(bare) {
             return Err(refuse());
         }
+        // A scope's registry is reached under its mount (a rewritten tarball
+        // URL), or by a package of that scope at the root; the rest is as
+        // for any
+        let path = match under(path, &self.mount).filter(|_| !self.mount.is_empty()) {
+            Some("") => return Err(refuse()),
+            Some(rest) => rest,
+            None => path,
+        };
         let (target, origin) = if let Some(rest) = under(path, ORIGIN_MOUNT) {
             (format!("{}{rest}", self.origin), true)
         } else {
@@ -376,7 +451,7 @@ impl Mapping {
     /// `text` with the registry's absolute URLs pointing at the virtual
     /// host: the most specific first, so each URL is mapped once
     fn rewrite(&self, text: &str) -> String {
-        let root = format!("http://{}", self.registry.host());
+        let root = format!("http://{}{}", self.registry.host(), self.mount);
         let mapped = match self.registry {
             Registry::Npm => replace_url(text, &self.index, &root),
             Registry::Pip => {
@@ -453,6 +528,128 @@ fn proxy_auth_required() -> Response {
     response
 }
 
+/// The Lock box login for a registry set in Settings: the normal release,
+/// kept for this agent and registry for a while
+async fn lock_box_login(
+    context: &ProxyContext,
+    identity: &str,
+    registry: Registry,
+    upstream: &RegistryUpstream,
+    mapping: &Mapping,
+    url: &Url,
+) -> Result<ReleasedKey, String> {
+    let Some(keys) = &context.keys else {
+        return Err("this proxy has no Lock box".to_string());
+    };
+    let kept_key: KeptKey = (
+        identity.to_string(),
+        registry,
+        upstream.entry.clone(),
+        mapping.index.clone(),
+    );
+    let reused = {
+        let mut kept = kept();
+        kept.retain(|_, k| k.until > Instant::now());
+        if keys.box_open() {
+            kept.get(&kept_key).map(|k| k.released.clone())
+        } else {
+            kept.clear();
+            None
+        }
+    };
+    if let Some(released) = reused {
+        return Ok(released);
+    }
+    let released = keys
+        .release_for_registry(identity, &upstream.entry, url)
+        .await?;
+    kept().insert(
+        kept_key,
+        Kept {
+            until: Instant::now() + RELEASE_TTL,
+            released: released.clone(),
+        },
+    );
+    Ok(released)
+}
+
+/// The registry this computer's own config names for `registry`, if it is
+/// still the one in effect (`url`): a login is only ever sent to the
+/// registry it was found for
+fn host_upstream<'a>(
+    host: &'a HostRegistries,
+    registry: Registry,
+    url: &str,
+) -> Option<&'a HostUpstream> {
+    let found = match registry {
+        Registry::Pip => host.pip.as_ref(),
+        Registry::Npm => host.npm.as_ref(),
+    }?;
+    (found.url.trim_end_matches('/') == url.trim_end_matches('/')).then_some(found)
+}
+
+/// The login a host file holds for `found`, ready to send, and the file it
+/// came from. Only over https: a login on a plain-HTTP registry is refused,
+/// with the reason. `Ok(None)` when the file holds no login: the registry is
+/// used without one.
+fn host_login(
+    found: Option<&HostUpstream>,
+    index: &str,
+) -> Result<Option<(ReleasedKey, String)>, String> {
+    let Some(credential) = found.and_then(|f| f.credential.as_ref()) else {
+        return Ok(None);
+    };
+    if !index.starts_with("https://") {
+        return Err(format!(
+            "The login in {} is only sent over https, and this registry is {}. Ask for an https address, or set the registry in Settings",
+            credential.source, index
+        ));
+    }
+    let (header_value, secrets) = credential.secret.wire();
+    Ok(Some((
+        ReleasedKey {
+            header: "authorization".to_string(),
+            header_value,
+            secrets,
+        },
+        credential.source.clone(),
+    )))
+}
+
+/// A scope's registry that a request names
+struct ScopeRoute<'a> {
+    /// The scope without its `@`
+    name: String,
+    upstream: &'a HostUpstream,
+}
+
+/// The scoped registry a request path is for: `/.scope/<name>/...` (what a
+/// scope's rewritten tarball URLs use), or a package of that scope
+/// (`/@scope%2fname`, `/@scope/name`)
+fn scope_route<'a>(
+    path: &str,
+    scopes: &'a BTreeMap<String, HostUpstream>,
+) -> Option<ScopeRoute<'a>> {
+    let bare = path.split(['?', '#']).next().unwrap_or_default();
+    let name = if let Some(rest) = bare
+        .strip_prefix(SCOPE_MOUNT)
+        .and_then(|r| r.strip_prefix('/'))
+    {
+        rest.split('/').next().unwrap_or_default().to_string()
+    } else {
+        let first = percent_decode(bare.strip_prefix('/')?.split('/').next()?);
+        // `@scope%2fname` decodes to `@scope/name`
+        let scope = first.split('/').next()?;
+        scope.strip_prefix('@')?.to_string()
+    };
+    if name.is_empty() {
+        return None;
+    }
+    scopes
+        .get(&format!("@{name}"))
+        .map(|upstream| ScopeRoute { name, upstream })
+}
+
 /// Whether a reply is text the proxy rewrites (JSON, HTML, XML, text)
 fn is_text(headers: &HeaderMap) -> bool {
     let encoded = headers
@@ -499,11 +696,14 @@ pub(super) async fn handle(
         registry.host(),
         { path.split('?').next().unwrap_or_default() }
     );
+    // Where a login found on this computer came from, once one is used: the
+    // log says "using ~/.npmrc", never the value
+    let used = Mutex::new(String::new());
     let entry = |allowed: bool, status: Option<u16>, error: Option<String>| EgressLogEntry {
         ts: audit::now_ms() as f64,
         agent_id: identity.clone(),
         kind: EgressKind::Fetch,
-        target: target.clone(),
+        target: format!("{target}{}", used.lock().unwrap_or_else(|e| e.into_inner())),
         allowed,
         status,
         duration_ms: Some(started.elapsed().as_secs_f64() * 1000.0),
@@ -517,8 +717,9 @@ pub(super) async fn handle(
     };
     if !opted_in(&capabilities, registry) {
         let message = format!(
-            "This agent doesn't use the {label} registry: add {} to its network.allow",
-            registry.host()
+            "This agent doesn't use the {label} registry: add {} (or {}) to its network.allow",
+            registry.host(),
+            registry.public_hosts()[0]
         );
         record(entry(false, Some(403), Some(message.clone()))).await;
         return error(StatusCode::FORBIDDEN, &message);
@@ -536,10 +737,21 @@ pub(super) async fn handle(
             &format!("No {label} registry is set in Settings › Package registries"),
         );
     };
-    let Some(mapping) = Mapping::new(registry, upstream) else {
+    // A registry found in this computer's own config: its logins and, for
+    // npm, one registry per scope
+    let host = (context.host)();
+    let from_host = upstream.found_on_host();
+    let scoped = (from_host && registry == Registry::Npm)
+        .then(|| scope_route(&path, &host.npm_scopes))
+        .flatten();
+    let mapping = match &scoped {
+        Some(route) => Mapping::scoped(&route.name, &route.upstream.url),
+        None => Mapping::new(registry, upstream),
+    };
+    let Some(mapping) = mapping else {
         return error(
             StatusCode::BAD_GATEWAY,
-            &format!("The {label} registry's URL in Settings isn't valid"),
+            &format!("The {label} registry's URL isn't valid"),
         );
     };
     let url = match mapping.upstream_url(&path) {
@@ -550,77 +762,73 @@ pub(super) async fn handle(
         }
     };
 
-    // The normal release, kept for this agent and registry for a while
-    let Some(keys) = &context.keys else {
-        let message = "this proxy has no Lock box".to_string();
-        record(entry(false, Some(403), Some(message.clone()))).await;
-        return error(StatusCode::FORBIDDEN, &message);
-    };
-    let kept_key: KeptKey = (
-        identity.clone(),
-        registry,
-        upstream.entry.clone(),
-        mapping.index.clone(),
-    );
-    let reused = {
-        let mut kept = kept();
-        kept.retain(|_, k| k.until > Instant::now());
-        if keys.box_open() {
-            kept.get(&kept_key).map(|k| k.released.clone())
-        } else {
-            kept.clear();
-            None
-        }
-    };
-    let released = match reused {
-        Some(released) => released,
-        None => match keys
-            .release_for_registry(&identity, &upstream.entry, &url)
-            .await
-        {
-            Ok(released) => {
-                kept().insert(
-                    kept_key,
-                    Kept {
-                        until: Instant::now() + RELEASE_TTL,
-                        released: released.clone(),
-                    },
-                );
-                released
+    let released = if from_host {
+        let found = match &scoped {
+            Some(route) => Some(route.upstream),
+            None => host_upstream(&host, registry, &upstream.url),
+        };
+        match host_login(found, &mapping.index) {
+            Ok(Some((released, source))) => {
+                *used.lock().unwrap_or_else(|e| e.into_inner()) = format!(" using {source}");
+                Some(released)
             }
+            Ok(None) => None,
             Err(message) => {
-                let message = format!("The {label} registry's token wasn't added: {message}");
                 record(entry(false, Some(403), Some(message.clone()))).await;
                 return error(StatusCode::FORBIDDEN, &message);
             }
-        },
+        }
+    } else {
+        Some(
+            match lock_box_login(&context, &identity, registry, upstream, &mapping, &url).await {
+                Ok(released) => released,
+                Err(message) => {
+                    let message = format!("The {label} registry's token wasn't added: {message}");
+                    record(entry(false, Some(403), Some(message.clone()))).await;
+                    return error(StatusCode::FORBIDDEN, &message);
+                }
+            },
+        )
     };
-    let Ok(mut auth) = HeaderValue::from_str(&released.header_value) else {
-        return error(
-            StatusCode::FORBIDDEN,
-            "the registry's entry can't go in a request header",
-        );
+    let auth = match released
+        .as_ref()
+        .map(|r| HeaderValue::from_str(&r.header_value))
+    {
+        None => None,
+        Some(Ok(mut auth)) => {
+            // Kept out of any debug output of the request
+            auth.set_sensitive(true);
+            Some(auth)
+        }
+        Some(Err(_)) => {
+            return error(
+                StatusCode::FORBIDDEN,
+                "the registry's login can't go in a request header",
+            );
+        }
     };
-    // Kept out of any debug output of the request
-    auth.set_sensitive(true);
     let mut secrets: Vec<&str> = released
-        .secrets
         .iter()
+        .flat_map(|r| r.secrets.iter())
         .map(String::as_str)
         .filter(|s| !s.is_empty())
         .collect();
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    let header_name = released.as_ref().map(|r| r.header.clone());
 
     let mut current = url.clone();
     let mut redirects = 0;
     let response = loop {
-        let mut outgoing = CLIENT.request(method.clone(), current.clone());
+        let mut outgoing = super::company_ca::client(&CLIENT, &registries)
+            .request(method.clone(), current.clone());
         for name in FORWARDED {
             for value in parts.headers.get_all(*name) {
                 outgoing = outgoing.header(*name, value.clone());
             }
         }
-        outgoing = outgoing.header(released.header.as_str(), auth.clone());
+        if let (Some(name), Some(auth)) = (&header_name, &auth) {
+            outgoing = outgoing.header(name.as_str(), auth.clone());
+        }
         let response = match outgoing.send().await {
             Ok(response) => response,
             Err(e) => {
@@ -923,6 +1131,7 @@ mod tests {
                 url: format!("http://127.0.0.1:{registry}/npm/"),
                 entry: ENTRY.into(),
             }),
+            ..Default::default()
         };
         let context = ProxyContext {
             registries: Arc::new(move || configured.clone()),
@@ -1253,6 +1462,95 @@ mod tests {
         assert_eq!(response.status(), 200);
     }
 
+    #[test]
+    fn opted_in_truth_table() {
+        let caps = |hosts: &[&str]| allow_hosts(hosts);
+        for (hosts, pip, npm) in [
+            (vec![PIP_HOST], true, false),
+            (vec![NPM_HOST], false, true),
+            (vec!["pypi.org"], true, false),
+            (vec!["files.pythonhosted.org"], true, false),
+            (vec!["PyPI.org"], true, false),
+            (vec!["registry.npmjs.org"], false, true),
+            (vec!["pypi.org", "registry.npmjs.org"], true, true),
+            // A `*` rule names no registry
+            (vec!["*"], false, false),
+            (vec!["example.com", "*.pythonhosted.org"], false, false),
+            (vec![], false, false),
+        ] {
+            assert_eq!(
+                opted_in(&caps(&hosts), Registry::Pip),
+                pip,
+                "pip: {hosts:?}"
+            );
+            assert_eq!(
+                opted_in(&caps(&hosts), Registry::Npm),
+                npm,
+                "npm: {hosts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_connectors_capabilities_reach_both_virtual_hosts() {
+        // What every stdio connector may reach (`connector_hosts`) starts with
+        // the public package hosts
+        let caps = allow_hosts(super::super::PACKAGE_REGISTRIES);
+        assert!(opted_in(&caps, Registry::Pip));
+        assert!(opted_in(&caps, Registry::Npm));
+    }
+
+    #[test]
+    fn public_hosts_are_refused_only_for_a_registry_that_is_set() {
+        let set = |pip: bool, npm: bool| {
+            let upstream = |on: bool| {
+                on.then(|| RegistryUpstream {
+                    url: "https://art.example.com/x".into(),
+                    entry: ENTRY.into(),
+                })
+            };
+            PackageRegistries {
+                docker: None,
+                pip: upstream(pip),
+                npm: upstream(npm),
+                ..Default::default()
+            }
+        };
+        let pip = public_host_refusal(&set(true, false), "pypi.org").unwrap();
+        assert!(
+            pip.contains("company pip registry") && pip.contains("Nandi sends pip there"),
+            "{pip}"
+        );
+        assert!(public_host_refusal(&set(true, false), "FILES.pythonhosted.org").is_some());
+        assert!(public_host_refusal(&set(true, false), "pypi.org.").is_some());
+        assert!(public_host_refusal(&set(false, true), "registry.yarnpkg.com").is_some());
+        assert!(public_host_refusal(&set(false, true), "registry.npmjs.org..").is_some());
+        assert!(public_host_refusal(&set(true, false), "registry.npmjs.org").is_none());
+        let npm = public_host_refusal(&set(false, true), "registry.npmjs.org").unwrap();
+        assert!(npm.contains("company npm registry"), "{npm}");
+        assert!(public_host_refusal(&set(false, true), "pypi.org").is_none());
+        assert!(public_host_refusal(&set(true, true), "example.com").is_none());
+        assert!(public_host_refusal(&PackageRegistries::default(), "pypi.org").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_allows_the_public_host_uses_the_company_registry() {
+        let (registry, seen) = start_registry(1).await;
+        let proxy = start_proxy_for(registry, &["pypi.org", "registry.npmjs.org"]).await;
+        assert_eq!(
+            proxy
+                .get("http://npm.nandi.internal/left-pad")
+                .await
+                .status(),
+            200
+        );
+        assert!(!seen.lock().unwrap().is_empty());
+        let response = proxy
+            .get("http://pip.nandi.internal/simple/requests/")
+            .await;
+        assert_eq!(response.status(), 200);
+    }
+
     #[tokio::test]
     async fn one_release_serves_a_whole_install() {
         let (registry, seen) = start_registry(1).await;
@@ -1281,6 +1579,7 @@ mod tests {
                 url: "https://artifactory.example.com/api/npm/npm/".into(),
                 entry: ENTRY.into(),
             }),
+            ..Default::default()
         };
         let env = super::super::proxy_env_with("proxy-tok", &configured);
         for expected in [
@@ -1290,11 +1589,22 @@ mod tests {
         ] {
             assert!(env.contains(&expected.to_string()), "{expected}: {env:?}");
         }
+        for expected in [
+            "UV_DEFAULT_INDEX=http://pip.nandi.internal/simple/",
+            "YARN_NPM_REGISTRY_SERVER=http://npm.nandi.internal",
+            "YARN_UNSAFE_HTTP_WHITELIST=npm.nandi.internal",
+        ] {
+            assert!(env.contains(&expected.to_string()), "{expected}: {env:?}");
+        }
         let registry_vars: Vec<&String> = env
             .iter()
-            .filter(|v| v.starts_with("PIP_") || v.starts_with("NPM_"))
+            .filter(|v| {
+                ["PIP_", "NPM_", "UV_", "YARN_"]
+                    .iter()
+                    .any(|prefix| v.starts_with(prefix))
+            })
             .collect();
-        assert_eq!(registry_vars.len(), 3, "{registry_vars:?}");
+        assert_eq!(registry_vars.len(), 6, "{registry_vars:?}");
         for var in &registry_vars {
             for leak in ["proxy-tok", "@", ENTRY, "artifactory.example.com", "https"] {
                 assert!(!var.contains(leak), "{var} holds {leak}");
@@ -1311,11 +1621,31 @@ mod tests {
 
         let none = super::super::proxy_env_with("proxy-tok", &PackageRegistries::default());
         assert!(
-            !none
+            !none.iter().any(|v| ["PIP_", "NPM_", "UV_", "YARN_"]
                 .iter()
-                .any(|v| v.starts_with("PIP_") || v.starts_with("NPM_")),
+                .any(|prefix| v.starts_with(prefix))),
             "{none:?}"
         );
+
+        // Each registry brings only its own variables
+        let pip_only = super::super::proxy_env_with(
+            "proxy-tok",
+            &PackageRegistries {
+                npm: None,
+                ..configured.clone()
+            },
+        );
+        assert!(pip_only.iter().any(|v| v.starts_with("UV_DEFAULT_INDEX=")));
+        assert!(!pip_only.iter().any(|v| v.starts_with("YARN_")));
+        let npm_only = super::super::proxy_env_with(
+            "proxy-tok",
+            &PackageRegistries {
+                pip: None,
+                ..configured
+            },
+        );
+        assert!(npm_only.iter().any(|v| v.starts_with("YARN_")));
+        assert!(!npm_only.iter().any(|v| v.starts_with("UV_")));
     }
 
     fn mapping(registry: Registry, url: &str) -> Mapping {
@@ -1414,5 +1744,343 @@ mod tests {
         ] {
             assert!(npm.upstream_url(path).is_err(), "{path}");
         }
+    }
+
+    // ---- registries found in the host's own config ----------------------
+
+    use crate::services::domain::host_registries::{HostCredential, HostSecret};
+
+    const HOST_TOKEN: &str = "host-file-token-0a1b2c3d";
+
+    fn host_upstream_at(url: &str, secret: Option<HostSecret>) -> HostUpstream {
+        HostUpstream {
+            url: url.to_string(),
+            credential: secret.map(|secret| HostCredential {
+                secret,
+                source: "~/.npmrc".into(),
+                always_auth: false,
+            }),
+            source: "~/.npmrc".into(),
+        }
+    }
+
+    /// A registry that wants no login: records `<path> <authorization>`
+    async fn start_open_registry() -> (u16, Seen) {
+        let seen: Seen = Arc::default();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let me = format!("http://127.0.0.1:{port}");
+        let kept = seen.clone();
+        let app = Router::new().fallback(any(
+            move |method: Method, uri: axum::http::Uri, headers: HeaderMap| {
+                let (kept, me) = (kept.clone(), me.clone());
+                async move {
+                    let path = uri.path().to_string();
+                    seen_by(&kept, &headers, &format!("{method} {path}"));
+                    let json = [(header::CONTENT_TYPE, "application/json")];
+                    match path.as_str() {
+                        "/npm/left-pad" => (
+                            json,
+                            serde_json::json!({ "versions": { "1.0.0": { "dist": {
+                                "tarball": format!("{me}/npm/left-pad/-/left-pad-1.0.0.tgz")
+                            } } } })
+                            .to_string(),
+                        )
+                            .into_response(),
+                        "/scoped/@acme%2fwidget" => (
+                            json,
+                            serde_json::json!({ "versions": { "1.0.0": { "dist": {
+                                "tarball": format!("{me}/scoped/@acme/widget/-/widget-1.0.0.tgz")
+                            } } } })
+                            .to_string(),
+                        )
+                            .into_response(),
+                        "/scoped/@acme/widget/-/widget-1.0.0.tgz" => (
+                            [(header::CONTENT_TYPE, "application/octet-stream")],
+                            vec![0x1fu8, 0x8b],
+                        )
+                            .into_response(),
+                        _ => StatusCode::NOT_FOUND.into_response(),
+                    }
+                }
+            },
+        ));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (port, seen)
+    }
+
+    /// The real proxy with `registries` in effect and `host` as this
+    /// computer's own config. No Lock box releases anything.
+    async fn start_host_proxy(registries: PackageRegistries, host: HostRegistries) -> Proxy {
+        let tokens = ProxyTokens::default();
+        let token = tokens.issue(&format!("writer-{}", uuid::Uuid::new_v4()));
+        let releases = Arc::new(Registries::default());
+        let host = Arc::new(host);
+        let context = ProxyContext {
+            registries: Arc::new(move || registries.clone()),
+            host: Arc::new(move || host.clone()),
+            ..context_with_keys(tokens, allow_hosts(&[PIP_HOST, NPM_HOST]), releases.clone())
+        };
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { super::super::serve(listener, Router::new(), context).await });
+        Proxy {
+            port,
+            token,
+            releases,
+        }
+    }
+
+    fn effective_npm(url: &str) -> PackageRegistries {
+        PackageRegistries {
+            npm: Some(RegistryUpstream::from_host(url)),
+            ..PackageRegistries::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_host_registry_without_a_login_is_used_without_one_and_without_the_lock_box() {
+        let (port, seen) = start_open_registry().await;
+        let url = format!("http://127.0.0.1:{port}/npm/");
+        let host = HostRegistries {
+            npm: Some(host_upstream_at(&url, None)),
+            ..HostRegistries::default()
+        };
+        let proxy = start_host_proxy(effective_npm(&url), host).await;
+        let response = proxy.get("http://npm.nandi.internal/left-pad").await;
+        assert_eq!(response.status(), 200);
+        let body = response.text().await.unwrap();
+        assert!(
+            body.contains("http://npm.nandi.internal/left-pad/-/left-pad-1.0.0.tgz"),
+            "{body}"
+        );
+        assert_eq!(seen.lock().unwrap().as_slice(), ["GET /npm/left-pad -"]);
+        assert!(proxy.releases().is_empty(), "the Lock box wasn't asked");
+    }
+
+    #[tokio::test]
+    async fn a_login_found_in_a_file_is_never_sent_over_plain_http() {
+        let (port, seen) = start_open_registry().await;
+        let url = format!("http://127.0.0.1:{port}/npm/");
+        let host = HostRegistries {
+            npm: Some(host_upstream_at(
+                &url,
+                Some(HostSecret::Token(HOST_TOKEN.into())),
+            )),
+            ..HostRegistries::default()
+        };
+        let proxy = start_host_proxy(effective_npm(&url), host).await;
+        let response = proxy.get("http://npm.nandi.internal/left-pad").await;
+        assert_eq!(response.status(), 403);
+        let message = response.text().await.unwrap();
+        assert!(message.contains("only sent over https"), "{message}");
+        assert!(message.contains("~/.npmrc"), "names the file: {message}");
+        assert!(!message.contains(HOST_TOKEN), "{message}");
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "nothing reached the registry"
+        );
+    }
+
+    #[test]
+    fn a_host_login_is_sent_only_over_https_and_only_to_its_own_registry() {
+        let token = HostSecret::Token(HOST_TOKEN.into());
+        let found = host_upstream_at("https://art.example.com/api/npm/npm/", Some(token));
+        let (released, source) = host_login(Some(&found), "https://art.example.com/api/npm/npm")
+            .unwrap()
+            .unwrap();
+        assert_eq!(released.header, "authorization");
+        assert_eq!(released.header_value, format!("Bearer {HOST_TOKEN}"));
+        assert_eq!(released.secrets, [HOST_TOKEN]);
+        assert_eq!(source, "~/.npmrc");
+        assert!(
+            !format!("{released:?}").contains(HOST_TOKEN),
+            "Debug hides it"
+        );
+
+        // No login in the file: used without one
+        let open = host_upstream_at("https://art.example.com/", None);
+        assert!(host_login(Some(&open), "https://art.example.com")
+            .unwrap()
+            .is_none());
+        assert!(host_login(None, "https://art.example.com")
+            .unwrap()
+            .is_none());
+        // Plain http
+        assert!(host_login(Some(&found), "http://art.example.com").is_err());
+
+        // The login belongs to the registry it was found for
+        let host = HostRegistries {
+            npm: Some(found),
+            ..HostRegistries::default()
+        };
+        assert!(
+            host_upstream(&host, Registry::Npm, "https://art.example.com/api/npm/npm").is_some()
+        );
+        assert!(host_upstream(&host, Registry::Npm, "https://evil.example.com/").is_none());
+        assert!(
+            host_upstream(&host, Registry::Pip, "https://art.example.com/api/npm/npm/").is_none()
+        );
+    }
+
+    #[test]
+    fn a_basic_login_hides_every_form() {
+        let found = host_upstream_at(
+            "https://art.example.com/simple",
+            Some(HostSecret::Basic {
+                user: "alice".into(),
+                password: HOST_TOKEN.into(),
+            }),
+        );
+        let (released, _) = host_login(Some(&found), "https://art.example.com/simple")
+            .unwrap()
+            .unwrap();
+        assert!(released.header_value.starts_with("Basic "));
+        assert!(released.secrets.contains(&HOST_TOKEN.to_string()));
+        assert!(released.secrets.contains(&format!("alice:{HOST_TOKEN}")));
+        assert_eq!(released.secrets.len(), 3);
+    }
+
+    fn scopes() -> BTreeMap<String, HostUpstream> {
+        BTreeMap::from([(
+            "@acme".to_string(),
+            host_upstream_at("https://acme.example.com/api/npm/acme/", None),
+        )])
+    }
+
+    #[test]
+    fn scoped_packages_route_to_their_scopes_registry() {
+        let scopes = scopes();
+        for path in [
+            "/@acme%2fwidget",
+            "/@acme%2Fwidget",
+            "/%40acme%2fwidget",
+            "/@acme/widget",
+            "/@acme/widget/-/widget-1.0.0.tgz",
+            "/.scope/acme/@acme/widget/-/widget-1.0.0.tgz",
+            "/.scope/acme/@acme%2fwidget?write=true",
+        ] {
+            let route = scope_route(path, &scopes).unwrap_or_else(|| panic!("{path}"));
+            assert_eq!(route.name, "acme", "{path}");
+        }
+        for path in [
+            "/left-pad",
+            "/@other%2fwidget",
+            "/.scope/other/x",
+            "/.scope/",
+            "/",
+        ] {
+            assert!(scope_route(path, &scopes).is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_scopes_urls_are_rewritten_to_its_mount_and_mapped_back() {
+        let acme = Mapping::scoped("acme", "https://acme.example.com/api/npm/acme/").unwrap();
+        let text = r#"{"tarball":"https://acme.example.com/api/npm/acme/@acme/widget/-/widget-1.0.0.tgz"}"#;
+        assert_eq!(
+            acme.rewrite(text),
+            r#"{"tarball":"http://npm.nandi.internal/.scope/acme/@acme/widget/-/widget-1.0.0.tgz"}"#
+        );
+        // The mount maps back onto the scope's registry, with its own login
+        let url = acme
+            .upstream_url("/.scope/acme/@acme/widget/-/widget-1.0.0.tgz")
+            .unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://acme.example.com/api/npm/acme/@acme/widget/-/widget-1.0.0.tgz"
+        );
+        // A package of the scope by its plain path
+        assert_eq!(
+            acme.upstream_url("/@acme%2fwidget").unwrap().as_str(),
+            "https://acme.example.com/api/npm/acme/@acme%2fwidget"
+        );
+        for path in [
+            "/.scope/acme",
+            "/.scope/acme/",
+            "/.scope/acme/-/whoami",
+            "/.scope/acme/../x",
+            "/.scope/acme/.origin/api/security/apiKey",
+        ] {
+            assert!(acme.upstream_url(path).is_err(), "{path}");
+        }
+        // The default registry never serves a scope's mount
+        let default = mapping(Registry::Npm, "https://reg.example.com/npm/");
+        assert!(default.upstream_url("/.scope/acme/@acme/widget").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_scoped_package_goes_to_its_scopes_registry_and_its_tarball_stays_there() {
+        let (default_port, default_seen) = start_open_registry().await;
+        let (scope_port, scope_seen) = start_open_registry().await;
+        let default_url = format!("http://127.0.0.1:{default_port}/npm/");
+        let scope_url = format!("http://127.0.0.1:{scope_port}/scoped/");
+        let host = HostRegistries {
+            npm: Some(host_upstream_at(&default_url, None)),
+            npm_scopes: BTreeMap::from([("@acme".to_string(), host_upstream_at(&scope_url, None))]),
+            ..HostRegistries::default()
+        };
+        let proxy = start_host_proxy(effective_npm(&default_url), host).await;
+
+        let response = proxy.get("http://npm.nandi.internal/@acme%2fwidget").await;
+        assert_eq!(response.status(), 200);
+        let body = response.text().await.unwrap();
+        assert!(
+            body.contains("http://npm.nandi.internal/.scope/acme/@acme/widget/-/widget-1.0.0.tgz"),
+            "{body}"
+        );
+        let response = proxy
+            .get("http://npm.nandi.internal/.scope/acme/@acme/widget/-/widget-1.0.0.tgz")
+            .await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            scope_seen.lock().unwrap().as_slice(),
+            [
+                "GET /scoped/@acme%2fwidget -".to_string(),
+                "GET /scoped/@acme/widget/-/widget-1.0.0.tgz -".to_string()
+            ]
+        );
+        assert!(
+            default_seen.lock().unwrap().is_empty(),
+            "the default registry saw nothing"
+        );
+
+        // Everything else still goes to the default registry
+        assert_eq!(
+            proxy
+                .get("http://npm.nandi.internal/left-pad")
+                .await
+                .status(),
+            200
+        );
+        assert_eq!(default_seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_override_in_settings_is_one_upstream_for_every_package() {
+        let (default_port, _default_seen) = start_open_registry().await;
+        let (scope_port, scope_seen) = start_open_registry().await;
+        // The override names a Lock box entry, so the host's scopes don't apply
+        let configured = PackageRegistries {
+            npm: Some(RegistryUpstream {
+                url: format!("http://127.0.0.1:{default_port}/npm/"),
+                entry: ENTRY.into(),
+            }),
+            ..PackageRegistries::default()
+        };
+        let host = HostRegistries {
+            npm_scopes: BTreeMap::from([(
+                "@acme".to_string(),
+                host_upstream_at(&format!("http://127.0.0.1:{scope_port}/scoped/"), None),
+            )]),
+            ..HostRegistries::default()
+        };
+        let proxy = start_host_proxy(configured, host).await;
+        let _ = proxy.get("http://npm.nandi.internal/@acme%2fwidget").await;
+        assert!(scope_seen.lock().unwrap().is_empty());
     }
 }

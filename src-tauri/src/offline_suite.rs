@@ -443,7 +443,8 @@ async fn with_no_relay_the_computer_checklist_answers() {
     assert!(report["dockerReady"].is_boolean(), "{report}");
     let images = checks.iter().find(|c| c["id"] == "images").unwrap();
     assert!(
-        ["downloaded", "unreachable"].contains(&images["reason"].as_str().unwrap()),
+        ["downloaded", "downloadsOnFirstUse", "unreachable"]
+            .contains(&images["reason"].as_str().unwrap()),
         "{images}"
     );
 }

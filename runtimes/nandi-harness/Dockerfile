@@ -3,9 +3,9 @@
 # Nandi's own runs here: the CLI's model writes files and runs commands with
 # the CLI's built-in tools, inside this container.
 #
-# Published to ghcr.io/vaultdbai/nandi-harness:sandbox-6 by
+# Published to ghcr.io/vaultdbai/nandi-harness:sandbox-7 by
 # .github/workflows/images.yml; the app pulls it. A local build tags the
-# same name: docker build -t ghcr.io/vaultdbai/nandi-harness:sandbox-6 runtimes/nandi-harness
+# same name: docker build -t ghcr.io/vaultdbai/nandi-harness:sandbox-7 runtimes/nandi-harness
 #
 # Claude Code is NOT in this image: Anthropic's licence doesn't clearly allow
 # redistributing it, nor the Claude Agent SDK that its ACP adapter depends
@@ -16,13 +16,13 @@
 # /opt/nandi-tools/claude-code, whose bin is on PATH.
 # See docs/developer/harness-container.md.
 #
-# Nandi runs `docker run -i --rm --init ... ghcr.io/vaultdbai/nandi-harness:sandbox-6 <acp command>`
+# Nandi runs `docker run -i --rm --init ... ghcr.io/vaultdbai/nandi-harness:sandbox-7 <acp command>`
 # with the agent's workdir mounted at /agent/workdir and credentials as
 # environment variables of that one process.
 FROM node:22.20.0-bookworm-slim
 
 # Checked by the app before it starts a container (runtime.rs SANDBOX_VERSION)
-LABEL org.nandi.sandbox="6"
+LABEL org.nandi.sandbox="7"
 
 # Versions Nandi is tested with (keep in step with services/harness/*.rs).
 # Claude Code's are in claude-code/package-lock.json
@@ -64,10 +64,10 @@ RUN mkdir -p /agent/workdir /opt/nandi-tools/claude-code \
     && chown -R node:node /agent/workdir /home/node /opt/nandi-tools
 # Outside the home tmpfs; the entrypoint copies it into ~/.codex
 COPY codex-config.toml /opt/nandi/codex-config.toml
-COPY entrypoint.sh install-tools.sh relay.mjs /opt/nandi/
+COPY entrypoint.sh install-tools.sh relay.mjs company-ca.sh /opt/nandi/
 # What install-tools.sh installs, pinned with integrity hashes
 COPY claude-code/package.json claude-code/package-lock.json /opt/nandi/claude-code/
-RUN chmod 0555 /opt/nandi/entrypoint.sh /opt/nandi/install-tools.sh
+RUN chmod 0555 /opt/nandi/entrypoint.sh /opt/nandi/install-tools.sh /opt/nandi/company-ca.sh
 
 USER node
 WORKDIR /agent/workdir

@@ -306,6 +306,17 @@ pub fn run() {
                 }
             }
 
+            // Back in front: look for CLIs installed or signed in meanwhile
+            RunEvent::WindowEvent {
+                label,
+                event: WindowEvent::Focused(true),
+                ..
+            } if label == "main" => {
+                if let Some(state) = app_handle.try_state::<services::AppState>() {
+                    services::harness::health_monitor::window_focused(state.harnesses());
+                }
+            }
+
             // macOS: Dock icon clicked — reopen the main window if it was hidden
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => {

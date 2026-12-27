@@ -46,6 +46,7 @@ use tokio::sync::mpsc;
 use super::acp::{AcpSessionUpdate, AcpUsage};
 use super::adapter::{spawn_piped, HarnessError, SpawnedHarness};
 use super::detection::{self, DetectEnv};
+use crate::services::host_load;
 
 /// The SDK version Nandi is tested with (also in
 /// `runtimes/claude-sdk/package.json`)
@@ -64,6 +65,42 @@ const COMPLETE_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long `usable()` trusts its last look at the machine
 #[cfg_attr(test, allow(dead_code))]
 const READINESS_TTL: Duration = Duration::from_secs(30);
+/// Model calls running at once. Each is a Node bridge plus a `claude`
+/// process (250 to 400 MB); more wait their turn, in order
+const MAX_CONCURRENT_CALLS: usize = 2;
+/// Claude Code's switches for a call that only needs the model: no
+/// auto-updater, and none of the non-essential traffic (telemetry, error
+/// reporting, release notes, update and availability checks). Names from
+/// code.claude.com/docs/en/env-vars. `DISABLE_UPDATES` is left alone: it
+/// would also block the user's own `claude update`.
+const QUIET_ENV: [(&str, &str); 2] = [
+    ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+    ("DISABLE_AUTOUPDATER", "1"),
+];
+
+static CALL_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_CONCURRENT_CALLS);
+
+/// Waits for a free call slot (first come, first served); dropping the
+/// permit frees it
+async fn call_slot(slots: &tokio::sync::Semaphore) -> tokio::sync::SemaphorePermit<'_> {
+    slots
+        .acquire()
+        .await
+        .expect("the call slots are never closed")
+}
+
+/// The environment of a bridge: the sign-in's, then the quiet switches
+fn bridge_env(sign_in: &[(String, String)]) -> Vec<(String, String)> {
+    sign_in
+        .iter()
+        .cloned()
+        .chain(
+            QUIET_ENV
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string())),
+        )
+        .collect()
+}
 
 // ---------------------------------------------------------------------------
 // Readiness
@@ -348,11 +385,11 @@ struct Bridge {
 
 async fn spawn_bridge(
     env: &DetectEnv,
+    readiness: Readiness,
     working_dir: &Path,
     extra_env: &[(String, String)],
     config: BridgeConfig<'_>,
 ) -> Result<Bridge, HarnessError> {
-    let readiness = Readiness::check(env);
     if let Some(problem) = readiness.problem() {
         return Err(problem);
     }
@@ -370,7 +407,8 @@ async fn spawn_bridge(
     let program = node.display().to_string();
     let mut command = tokio::process::Command::new(&program);
     command.arg(&script).current_dir(working_dir);
-    let mut process = spawn_piped(command, extra_env, &program, None)?;
+    host_load::record_launch("llm-bridge");
+    let mut process = spawn_piped(command, &bridge_env(extra_env), &program, None)?;
     let (Some(mut stdin), Some(stdout)) = (process.child.stdin.take(), process.child.stdout.take())
     else {
         return Err(HarnessError::Spawn("no stdio".to_string()));
@@ -430,15 +468,20 @@ pub async fn complete(
     model: Option<&str>,
     text: Option<mpsc::Sender<String>>,
 ) -> Result<Completion, String> {
+    let _slot = call_slot(&CALL_SLOTS).await;
     let env = DetectEnv::current();
     // An empty folder: Claude Code finds no project there
     let cwd = bridge_dir()?.join("scratch");
     tokio::fs::create_dir_all(&cwd)
         .await
         .map_err(|e| format!("Could not create {}: {e}", cwd.display()))?;
-    let sign_in = Readiness::check(&env).sign_in_env();
+    // One look at the machine per call (cached for `READINESS_TTL`)
+    let readiness = readiness();
+    let sign_in = readiness.sign_in_env();
+    let spawn_started = Instant::now();
     let mut bridge = spawn_bridge(
         &env,
+        readiness,
         &cwd,
         &sign_in,
         BridgeConfig {
@@ -451,6 +494,7 @@ pub async fn complete(
     )
     .await
     .map_err(|e| format!("Claude Code: {e}"))?;
+    host_load::note_spawn(spawn_started.elapsed());
     let read = async {
         let mut completion = Completion::default();
         while let Some(line) = bridge.lines.next_line().await.map_err(|e| e.to_string())? {
@@ -811,6 +855,56 @@ mod tests {
             streamed.push_str(&delta);
         }
         assert_eq!(streamed, completion.text);
+    }
+
+    #[test]
+    fn the_bridge_gets_the_quiet_switches_after_the_sign_in() {
+        let env = bridge_env(&[("AWS_PROFILE".to_string(), "team".to_string())]);
+        assert_eq!(env[0], ("AWS_PROFILE".to_string(), "team".to_string()));
+        for name in [
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+            "DISABLE_AUTOUPDATER",
+        ] {
+            assert!(
+                env.contains(&(name.to_string(), "1".to_string())),
+                "{name} missing"
+            );
+        }
+        assert!(!env.iter().any(|(k, _)| k == "DISABLE_UPDATES"));
+    }
+
+    #[tokio::test]
+    async fn no_more_than_the_slots_run_at_once_and_the_rest_wait_in_order() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let slots = Arc::new(tokio::sync::Semaphore::new(2));
+        let running = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(Mutex::new(Vec::new()));
+        let mut tasks = Vec::new();
+        for id in 0..5 {
+            // Each waits in line before the next is spawned
+            let (slots, running, peak, started) = (
+                slots.clone(),
+                running.clone(),
+                peak.clone(),
+                started.clone(),
+            );
+            tasks.push(tokio::spawn(async move {
+                let _slot = call_slot(&slots).await;
+                started.lock().unwrap().push(id);
+                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                running.fetch_sub(1, Ordering::SeqCst);
+            }));
+            tokio::task::yield_now().await;
+        }
+        for task in tasks {
+            task.await.unwrap();
+        }
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        assert_eq!(*started.lock().unwrap(), vec![0, 1, 2, 3, 4]);
     }
 
     #[test]

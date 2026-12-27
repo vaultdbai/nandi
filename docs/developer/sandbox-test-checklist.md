@@ -7,10 +7,10 @@ Each check says what to do, what you should see, and where the code is. Tick it 
 ## Before you start
 
 1. Docker Desktop running (`docker version` answers). If it returns "Internal Server Error", restart Docker Desktop.
-2. Get both sandbox images: Nandi pulls them on first use (or **Download now** in Settings › Models & runtimes; to test unpublished changes, `docker build -t ghcr.io/vaultdbai/nandi-runtime:sandbox-6 runtimes/nandi-runtime` and `docker build -t ghcr.io/vaultdbai/nandi-harness:sandbox-6 runtimes/nandi-harness`). Both must carry `org.nandi.sandbox=6`:
+2. Get both sandbox images: Nandi pulls them on first use (or **Download now** in Settings › Models & runtimes; to test unpublished changes, `docker build -t ghcr.io/vaultdbai/nandi-runtime:sandbox-7 runtimes/nandi-runtime` and `docker build -t ghcr.io/vaultdbai/nandi-harness:sandbox-7 runtimes/nandi-harness`). Both must carry `org.nandi.sandbox=6`:
 
    ```powershell
-   docker image inspect ghcr.io/vaultdbai/nandi-runtime:sandbox-6 ghcr.io/vaultdbai/nandi-harness:sandbox-6 --format "{{json .Config.Labels}}"
+   docker image inspect ghcr.io/vaultdbai/nandi-runtime:sandbox-7 ghcr.io/vaultdbai/nandi-harness:sandbox-7 --format "{{json .Config.Labels}}"
    ```
 
 3. For the coding-agent checks: an Anthropic, OpenAI or Gemini key in Settings, and an agent with `runtime: claude-code` (or `codex`, `gemini-cli`).
@@ -19,7 +19,7 @@ Each check says what to do, what you should see, and where the code is. Tick it 
 
 | #   | Do                                                                                                                                       | Expect                                                                                                                                                                                    | Code                                   |
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| 1.1 | Tag an old image over the new one (`docker tag <old id> ghcr.io/vaultdbai/nandi-runtime:sandbox-6`), open Settings › Models & runtimes   | "From an older Nandi (ghcr.io/vaultdbai/nandi-runtime:sandbox-6). Nandi downloads the current one the next time an agent needs it."; running a native agent with tools downloads it first | `images::ensure`, `SandboxImagePanel`  |
+| 1.1 | Tag an old image over the new one (`docker tag <old id> ghcr.io/vaultdbai/nandi-runtime:sandbox-7`), open Settings › Models & runtimes   | "From an older Nandi (ghcr.io/vaultdbai/nandi-runtime:sandbox-7). Nandi downloads the current one the next time an agent needs it."; running a native agent with tools downloads it first | `images::ensure`, `SandboxImagePanel`  |
 | 1.2 | Run a native agent with `shell`; ask it to run `id; touch /usr/x; touch /tmp/x && echo tmp-ok`                                           | `uid=1000` (your own uid on a Linux engine); `/usr/x` fails (read-only file system); `tmp-ok`                                                                                             | `runtime::container_config`            |
 | 1.3 | `docker inspect nandi-agent-<tag>-<id> --format "{{.HostConfig.ReadonlyRootfs}} {{.Config.User}} {{.HostConfig.CapDrop}}"` while it runs | `true 1000:1000 [ALL]` (`<uid>:<gid>` of your user on a Linux engine)                                                                                                                     | same                                   |
 | 1.4 | Run a Claude Code agent; ask it to run `id; touch /usr/x`                                                                                | `uid=1000(node)` (your own uid on a Linux engine); `/usr/x` fails                                                                                                                         | `harness/adapter.rs` `docker_args`     |

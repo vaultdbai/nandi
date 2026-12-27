@@ -515,8 +515,22 @@ impl HarnessService {
 
     /// Re-runs detection; emits `harness://health_changed` for every
     /// harness whose health changed, then `harness://detected`
+    ///
+    /// An executable that did not change keeps its known version (no
+    /// `--version` process); see `detection::VersionCache`.
     pub async fn detect(&self) -> Result<Vec<Detection>, String> {
         let detected = self.detector.detect_all().await?;
+        self.report(detected)
+    }
+
+    /// `detect`, asking every executable for its version again (the Detect
+    /// button)
+    pub async fn detect_now(&self) -> Result<Vec<Detection>, String> {
+        let detected = self.detector.detect_all_fresh().await?;
+        self.report(detected)
+    }
+
+    fn report(&self, detected: Vec<Detection>) -> Result<Vec<Detection>, String> {
         claude_sdk::invalidate();
         let mut reported = self.reported.lock().unwrap_or_else(|e| e.into_inner());
         for detection in &detected {
@@ -827,6 +841,11 @@ pub fn start(state: &AppState) {
             aws_region: repo.aws_region,
         })
     }));
+    // Nandi's own Claude calls: direct HTTP where Claude Code's setup allows
+    crate::llm::claude_route::set_host(Arc::new(crate::llm::claude_route::AppClaudeHost::new(
+        state.store().clone(),
+        state.aws_auth().clone(),
+    )));
     let db = state.db().clone();
     let background = state.harnesses().clone();
     state.runtime().spawn(async move {
@@ -865,7 +884,7 @@ pub async fn list_harnesses(state: &AppState) -> Result<Vec<HarnessInfo>, String
 
 pub async fn detect_harnesses(state: &AppState) -> Result<Vec<HarnessInfo>, String> {
     let service = state.harnesses();
-    let detected = service.detect().await?;
+    let detected = service.detect_now().await?;
     let mut infos = service.infos(detected).await?;
     infos
         .iter_mut()

@@ -48,6 +48,7 @@ describe('package registries form', () => {
       docker: null,
       pip: null,
       npm: null,
+      ca_file: null,
     })
     const pip = {
       ...empty,
@@ -67,6 +68,16 @@ describe('package registries form', () => {
     expect(registriesFrom({ ...pip, pipEntry: '' })).toBeNull()
     expect(changed(pip, {})).toBe(true)
     expect(changed(empty, {})).toBe(false)
+  })
+
+  it('keeps the company CA file through a save', () => {
+    const saved = { ca_file: '/etc/ssl/company-ca.pem' }
+    const draft = draftFrom(saved)
+    expect(draft.caFile).toBe('/etc/ssl/company-ca.pem')
+    expect(registriesFrom(draft)?.ca_file).toBe('/etc/ssl/company-ca.pem')
+    expect(changed(draft, saved)).toBe(false)
+    expect(changed({ ...draft, caFile: ' ' }, saved)).toBe(true)
+    expect(registriesFrom({ ...draft, caFile: ' ' })?.ca_file).toBeNull()
   })
 
   it('offers keys and tokens, those allowed for registries first', () => {

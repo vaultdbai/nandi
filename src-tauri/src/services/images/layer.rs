@@ -40,7 +40,6 @@ use futures_util::StreamExt;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use specta::Type;
-use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::runtime::{image_is_current, SANDBOX_LABEL, SANDBOX_VERSION};
 use crate::services::events::{self, NandiEvent};
@@ -97,6 +96,11 @@ pub enum LayerProblem {
         reference: String,
         detail: String,
     },
+    /// The pull failed some other way (the network, a certificate, Docker
+    /// itself): the message names the image and the next step
+    PullFailed {
+        message: String,
+    },
     /// Built for another OS or CPU than this machine's Docker runs
     WrongPlatform {
         reference: String,
@@ -126,6 +130,7 @@ impl LayerProblem {
     pub fn message(&self) -> String {
         match self {
             Self::Docker(detail) => detail.clone(),
+            Self::PullFailed { message } => message.clone(),
             Self::NotFound { reference, detail } => format!(
                 "Couldn't download {reference} ({detail}). Check the name and tag in the agent's \
                  Settings › Image. If it's on a private registry, sign in on this computer with \
@@ -324,26 +329,19 @@ fn layer_labels(base: &str, base_id: &str) -> HashMap<String, String> {
     ])
 }
 
-/// A failed pull, by what the registry said
+/// A failed pull, by what Docker said (`pull::classify`). A name to check
+/// and a sign-in keep the agent's own advice; the rest say what the pull
+/// said, naming the image.
 fn pull_problem(reference: &str, detail: &str) -> LayerProblem {
-    let text = detail.to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    let (reference, detail) = (reference.to_string(), detail.trim().to_string());
-    // Docker Hub answers a name that doesn't exist with "pull access
-    // denied ... repository does not exist or may require 'docker login'".
-    // The not-found words cover both: check the name, or sign in.
-    if has(&["does not exist"]) {
-        LayerProblem::NotFound { reference, detail }
-    } else if has(&[
-        "unauthorized",
-        "authentication required",
-        "denied",
-        "no basic auth",
-        "403 forbidden",
-    ]) {
-        LayerProblem::NotSignedIn { reference, detail }
-    } else {
-        LayerProblem::NotFound { reference, detail }
+    use super::pull::{PullFailure, PullProblem};
+    let failure = PullFailure::new(reference, detail);
+    let (reference, detail) = (reference.to_string(), failure.detail.clone());
+    match failure.problem {
+        PullProblem::NotFound => LayerProblem::NotFound { reference, detail },
+        PullProblem::NotSignedIn => LayerProblem::NotSignedIn { reference, detail },
+        _ => LayerProblem::PullFailed {
+            message: failure.message(),
+        },
     }
 }
 
@@ -551,40 +549,7 @@ impl ImageService for DockerImages {
     /// passed as one argument, after `--`.
     async fn pull(&self, reference: &str) -> Result<(), String> {
         self.line(&format!("Downloading {reference}…"));
-        let mut child = docker_command()
-            .args(["pull", "--", reference])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("docker: {e}"))?;
-        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
-        let out = async {
-            if let Some(stdout) = stdout {
-                let mut lines = BufReader::new(stdout).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    self.line(&line);
-                }
-            }
-        };
-        let err = async {
-            let mut text = String::new();
-            if let Some(stderr) = stderr {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    self.line(&line);
-                    text = line;
-                }
-            }
-            text
-        };
-        let (_, last_error, status) = tokio::join!(out, err, child.wait());
-        let status = status.map_err(|e| format!("docker: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(last_error.trim().to_string())
-        }
+        super::pull::run(reference, |line| self.line(line)).await
     }
 
     async fn build(

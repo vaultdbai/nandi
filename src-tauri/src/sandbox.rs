@@ -529,7 +529,7 @@ fn bollard_mount(mount: &SandboxMount) -> Mount {
 mod tests {
     use super::*;
 
-    const IMAGE: &str = "ghcr.io/vaultdbai/nandi-runtime:sandbox-6";
+    const IMAGE: &str = "ghcr.io/vaultdbai/nandi-runtime:sandbox-7";
 
     fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
         args.windows(2)

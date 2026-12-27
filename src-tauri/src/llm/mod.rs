@@ -8,9 +8,12 @@
 //! Model strings look like `deepseek:deepseek-flash`, `claude:claude-sonnet-5`,
 //! `gpt:gpt-5`, or `ollama:llama3.2`.
 //!
-//! `claude:` models go through Claude Code when it can sign in (the team's
-//! Bedrock choice or Claude Code's own login: `claude_code`, through the
-//! Claude Agent SDK), else the Anthropic key. Keys come last.
+//! `claude:` models go through Claude Code's sign-in when it can sign in,
+//! else the Anthropic key. Keys come last. `claude_route` picks the way:
+//! direct HTTP (`claude_http`, with real tool calls and no process) when
+//! the team chose Bedrock or Claude Code is set up with Bedrock, Foundry, a
+//! gateway token or a key; the `claude` CLI (`claude_code`, through the
+//! Claude Agent SDK) for a Claude subscription sign-in and Vertex.
 //!
 //! With nothing of the user's own, `deepseek:` calls run on the free trial
 //! (`services::llm_trial`): Nandi's gateway, which holds the key and counts
@@ -19,6 +22,8 @@
 
 mod anthropic;
 pub mod claude_code;
+mod claude_http;
+pub mod claude_route;
 pub(crate) mod deepseek;
 #[cfg(test)]
 pub(crate) use deepseek::BASE_URL_OVERRIDE as DEEPSEEK_BASE_URL_OVERRIDE;
@@ -34,7 +39,8 @@ use tokio::sync::mpsc;
 
 use crate::audit::{self, AuditLog};
 use crate::services::secrets::Secrets;
-use crate::services::{llm_keys, llm_trial};
+use crate::services::{host_load, llm_keys, llm_trial};
+use claude_route::ClaudeRoute;
 
 /// Generous: tool-heavy turns on large models can take minutes.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
@@ -201,6 +207,11 @@ struct LlmAuditEntry<'a> {
     duration_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     cost_usd: Option<f64>,
+    /// `http` or `cli` (the `claude` bridge)
+    route: &'static str,
+    /// Time to start the bridge, on the `cli` route
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spawn_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'a str>,
 }
@@ -242,7 +253,7 @@ pub async fn stream(
         Ok(_) => request,
         Err(e) => return Err(e),
     };
-    let result = dispatch(secrets, request, text).await;
+    let (result, note) = host_load::scope(dispatch(secrets, request, text)).await;
 
     let (status, usage, cost_usd, error) = match &result {
         Ok(response) => ("ok", response.usage, response.cost_usd, None),
@@ -260,6 +271,8 @@ pub async fn stream(
             output_tokens: usage.output_tokens,
             duration_ms: started.elapsed().as_millis() as u64,
             cost_usd,
+            route: note.route,
+            spawn_ms: note.spawn_ms,
             error,
         },
     )
@@ -267,8 +280,9 @@ pub async fn stream(
 
     match &result {
         Ok(r) => log::debug!(
-            "LLM {} ok: {} in / {} out tokens, {} tool calls",
+            "LLM {} ok via {}: {} in / {} out tokens, {} tool calls",
             request.model,
+            note.route,
             r.usage.input_tokens,
             r.usage.output_tokens,
             r.tool_calls.len()
@@ -298,8 +312,41 @@ async fn dispatch(
     }
 
     // The team's or Claude Code's own sign-in before a pasted key
-    if provider == Provider::Anthropic && crate::services::harness::claude_sdk::usable() {
-        return own_model(secrets, claude_code::stream(model, request, text).await);
+    // Only the CLI route needs Claude Code installed (`claude_route::sign_in`)
+    let sign_in = match provider {
+        Provider::Anthropic => claude_route::sign_in(model),
+        _ => None,
+    };
+    if let Some((direct, setup)) = sign_in {
+        let net = claude_http::NetSettings::from_settings(&setup.own);
+        log::debug!("LLM {} goes by {}", request.model, direct.name());
+        let (upstream, model) = match direct {
+            ClaudeRoute::Cli => {
+                host_load::note_route("cli");
+                return own_model(secrets, claude_code::stream(model, request, text).await);
+            }
+            ClaudeRoute::Messages { upstream, model } => (upstream, model),
+            ClaudeRoute::Bedrock {
+                aws_profile,
+                aws_region,
+                model_id,
+            } => {
+                let host = claude_route::host().ok_or("Claude Code: no Bedrock sign-in")?;
+                let upstream = host
+                    .bedrock_upstream(aws_profile, aws_region)
+                    .await
+                    .map_err(|e| format!("Claude Code: {e}"))?;
+                (upstream, model_id)
+            }
+        };
+        host_load::note_route("http");
+        let response = own_model(
+            secrets,
+            claude_http::ClaudeHttp::new(&claude_http::client_for(&net)?)
+                .complete(&upstream, &model, request, max_tokens)
+                .await,
+        )?;
+        return Ok(send_whole_text(response, text).await);
     }
 
     let response = own_model(
@@ -317,11 +364,15 @@ async fn dispatch(
             Provider::DeepSeek => unreachable!("handled above"),
         },
     )?;
-    // Non-streaming providers deliver their text in one piece
+    Ok(send_whole_text(response, text).await)
+}
+
+/// Non-streaming providers deliver their text in one piece
+async fn send_whole_text(response: LlmResponse, text: Option<mpsc::Sender<String>>) -> LlmResponse {
     if let Some(text) = text.filter(|_| !response.content.is_empty()) {
         let _ = text.send(response.content.clone()).await;
     }
-    Ok(response)
+    response
 }
 
 /// A call on the user's own model (not the trial): once one works, an
@@ -388,6 +439,176 @@ mod tests {
             parse_model("ollama:llama3.2:3b").unwrap(),
             (Provider::Ollama, "llama3.2:3b")
         );
+    }
+
+    /// A host with these Claude Code settings, the team's Bedrock choice,
+    /// and a Bedrock upstream at `bedrock` (a fake provider)
+    struct FakeHost {
+        own: Vec<(&'static str, String)>,
+        team: Option<claude_route::TeamBedrock>,
+        bedrock: Option<crate::services::egress::model_proxy::ModelUpstream>,
+    }
+
+    impl claude_route::ClaudeHost for FakeHost {
+        fn setup(&self) -> claude_route::ClaudeSetup {
+            claude_route::ClaudeSetup {
+                team: self.team.clone(),
+                own: self
+                    .own
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect(),
+            }
+        }
+
+        fn bedrock_upstream(
+            &self,
+            _profile: Option<String>,
+            _region: Option<String>,
+        ) -> futures_util::future::BoxFuture<
+            'static,
+            Result<crate::services::egress::model_proxy::ModelUpstream, String>,
+        > {
+            let upstream = self
+                .bedrock
+                .clone()
+                .ok_or_else(|| "no AWS sign-in".to_string());
+            Box::pin(std::future::ready(upstream))
+        }
+    }
+
+    fn ask() -> LlmRequest {
+        LlmRequest {
+            model: "claude:claude-sonnet-5".into(),
+            system: None,
+            messages: vec![Message::User {
+                content: "hi".into(),
+            }],
+            tools: Vec::new(),
+            max_tokens: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn claude_codes_key_setup_goes_over_http_not_the_cli() {
+        use claude_http::tests::{fake_provider, text_answer};
+        let (base, log) = fake_provider(vec![
+            (200, text_answer("hello")),
+            (200, text_answer("again")),
+        ])
+        .await;
+        // No Claude Code and no Node on this machine: the direct route needs neither
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
+        claude_route::set_host_for_tests(Some(std::sync::Arc::new(FakeHost {
+            own: vec![
+                ("ANTHROPIC_BASE_URL", base),
+                ("ANTHROPIC_API_KEY", "sk-ant-from-claude-code".into()),
+            ],
+            team: None,
+            bedrock: None,
+        })));
+        let (tx, mut rx) = mpsc::channel(4);
+
+        let response = stream(
+            &Secrets::in_memory(),
+            &ask(),
+            None,
+            CallSource::Orchestrator,
+            Some(tx),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(response.content, "hello");
+        assert_eq!(response.usage.input_tokens, 30);
+        assert_eq!(rx.recv().await.as_deref(), Some("hello"));
+        let seen = log.lock().unwrap()[0].clone();
+        assert_eq!(seen.header("x-api-key"), Some("sk-ant-from-claude-code"));
+        // The audit entry records the HTTP route
+        let (again, note) = host_load::scope(dispatch(&Secrets::in_memory(), &ask(), None)).await;
+        assert_eq!(again.unwrap().content, "again");
+        assert_eq!(note.route, "http");
+        claude_route::set_host_for_tests(None);
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
+    }
+
+    #[tokio::test]
+    async fn the_teams_bedrock_goes_over_http_signed_by_the_host() {
+        use crate::services::egress::model_proxy::{ModelApi, ModelUpstream, Secret, UpstreamAuth};
+        use claude_http::tests::{fake_provider, text_answer};
+        let (base, log) = fake_provider(vec![(200, text_answer("from bedrock"))]).await;
+        // No Claude Code and no Node on this machine: the direct route needs neither
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
+        claude_route::set_host_for_tests(Some(std::sync::Arc::new(FakeHost {
+            own: Vec::new(),
+            team: Some(claude_route::TeamBedrock {
+                model: Some("us.anthropic.claude-sonnet-5-v1:0".into()),
+                ..Default::default()
+            }),
+            bedrock: Some(ModelUpstream {
+                api: ModelApi::Bedrock,
+                base_url: base,
+                auth: UpstreamAuth::Bearer(Secret::new("bedrock-api-key")),
+            }),
+        })));
+
+        let response = complete(&Secrets::in_memory(), &ask(), None, CallSource::Proxy)
+            .await
+            .unwrap();
+
+        assert_eq!(response.content, "from bedrock");
+        let seen = log.lock().unwrap()[0].clone();
+        assert_eq!(
+            seen.path,
+            "/model/us.anthropic.claude-sonnet-5-v1%3A0/invoke"
+        );
+        assert_eq!(seen.header("authorization"), Some("Bearer bedrock-api-key"));
+        claude_route::set_host_for_tests(None);
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
+    }
+
+    #[tokio::test]
+    async fn a_failed_bedrock_sign_in_reads_like_the_cli_route() {
+        // No Claude Code and no Node on this machine: the direct route needs neither
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
+        claude_route::set_host_for_tests(Some(std::sync::Arc::new(FakeHost {
+            own: vec![
+                ("CLAUDE_CODE_USE_BEDROCK", "1".into()),
+                (
+                    "ANTHROPIC_MODEL",
+                    "us.anthropic.claude-sonnet-5-v1:0".into(),
+                ),
+            ],
+            team: None,
+            bedrock: None,
+        })));
+
+        let error = complete(&Secrets::in_memory(), &ask(), None, CallSource::Proxy)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, "Claude Code: no AWS sign-in");
+        claude_route::set_host_for_tests(None);
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
+    }
+
+    #[tokio::test]
+    async fn a_subscription_without_claude_code_says_to_install_or_sign_in() {
+        crate::services::harness::claude_sdk::set_usable_for_tests(false);
+        // Claude Code's own login: only the CLI may use it, and it is absent
+        claude_route::set_host_for_tests(Some(std::sync::Arc::new(FakeHost {
+            own: vec![("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-secret".into())],
+            team: None,
+            bedrock: None,
+        })));
+
+        let error = complete(&Secrets::in_memory(), &ask(), None, CallSource::Proxy)
+            .await
+            .unwrap_err();
+
+        assert!(error.contains("install Claude Code"), "{error}");
+        assert!(!error.contains("sk-ant-oat01-secret"), "{error}");
+        claude_route::set_host_for_tests(None);
     }
 
     #[test]

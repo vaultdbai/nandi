@@ -32,6 +32,7 @@
 //! image's download size, read from its registry before the pull.
 
 pub mod layer;
+pub mod pull;
 pub mod registry;
 pub mod tools;
 
@@ -39,7 +40,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use bollard::query_parameters::{BuildImageOptionsBuilder, CreateImageOptionsBuilder};
+use bollard::query_parameters::BuildImageOptionsBuilder;
 use bollard::Docker;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -77,12 +78,6 @@ impl SandboxImage {
         }
     }
 
-    /// [`Self::tag`] as the repository and the tag to pull
-    pub fn pull_ref(self) -> (&'static str, &'static str) {
-        let name = self.tag();
-        name.rsplit_once(':').unwrap_or((name, "latest"))
-    }
-
     /// The build context: each file's path in the context and its bytes
     fn context(self) -> &'static [(&'static str, &'static [u8])] {
         match self {
@@ -107,6 +102,10 @@ impl SandboxImage {
                     "relay.mjs",
                     include_bytes!("../../../../runtimes/nandi-harness/relay.mjs"),
                 ),
+                (
+                    "company-ca.sh",
+                    include_bytes!("../../../../runtimes/nandi-harness/company-ca.sh"),
+                ),
                 ("claude-code/package.json", tools::CLAUDE_CODE_PACKAGE),
                 ("claude-code/package-lock.json", tools::CLAUDE_CODE_LOCK),
             ],
@@ -127,6 +126,10 @@ impl SandboxImage {
                     "relay.py",
                     include_bytes!("../../../../runtimes/nandi-runtime/relay.py"),
                 ),
+                (
+                    "company-ca.sh",
+                    include_bytes!("../../../../runtimes/nandi-runtime/company-ca.sh"),
+                ),
             ],
             Self::Connectors => &[
                 (
@@ -136,6 +139,10 @@ impl SandboxImage {
                 (
                     "relay.mjs",
                     include_bytes!("../../../../runtimes/nandi-connectors/relay.mjs"),
+                ),
+                (
+                    "company-ca.sh",
+                    include_bytes!("../../../../runtimes/nandi-connectors/company-ca.sh"),
                 ),
             ],
         }
@@ -493,69 +500,11 @@ pub(crate) async fn docker() -> Result<Docker, String> {
     Ok(docker)
 }
 
-/// What a failed download says: what went wrong, and to try again
-fn download_failed(image: SandboxImage, error: &str) -> String {
-    format!(
-        "Couldn't download {} ({error}). Check that this computer is online and can reach \
-         ghcr.io, then try again.",
-        image.tag()
-    )
-}
-
-/// Bytes per layer while a pull runs, summed into [`PullProgress`]
-#[derive(Debug, Default)]
-struct LayerBytes {
-    /// layer id → (downloaded, size)
-    layers: HashMap<String, (u64, Option<u64>)>,
-}
-
-impl LayerBytes {
-    /// Takes one pull message; whether the downloaded bytes moved
-    fn update(
-        &mut self,
-        id: Option<&str>,
-        status: Option<&str>,
-        current: Option<i64>,
-        total: Option<i64>,
-    ) -> bool {
-        let (Some(id), Some(status)) = (id.filter(|id| !id.is_empty()), status) else {
-            return false;
-        };
-        let size = total.filter(|t| *t > 0).map(|t| t as u64);
-        let entry = self.layers.entry(id.to_string()).or_insert((0, None));
-        if size.is_some() && status == "Downloading" {
-            entry.1 = size;
-        }
-        let before = entry.0;
-        match status {
-            "Downloading" => entry.0 = current.unwrap_or(0).max(0) as u64,
-            // Done (or not needed): all of it
-            "Download complete" | "Pull complete" | "Already exists" => {
-                if let Some(size) = entry.1 {
-                    entry.0 = size;
-                }
-            }
-            _ => {}
-        }
-        entry.0 != before
-    }
-
-    /// `total`: the registry's size, else the sizes seen so far
-    fn progress(&self, total: Option<u64>) -> PullProgress {
-        let done = self.layers.values().map(|(done, _)| done).sum();
-        let seen: u64 = self.layers.values().filter_map(|(_, size)| *size).sum();
-        PullProgress {
-            done_bytes: done,
-            total_bytes: total.or((seen > 0).then_some(seen)).map(|t| t.max(done)),
-        }
-    }
-}
-
-/// `docker pull` of the pinned image: one line per layer change, and the
-/// bytes received
+/// `docker pull` of the pinned image, through the host's Docker so the
+/// person's own sign-in, proxy and CA apply: one line per output line, and
+/// the share of layers received
 async fn download(image: SandboxImage, reporter: &mut Reporter) -> Result<(), String> {
-    let docker = docker().await?;
-    let (repository, tag) = image.pull_ref();
+    docker().await?;
     let total = registry::download_size(image.tag()).await;
     reporter.line(&match total {
         Some(bytes) => format!(
@@ -565,42 +514,18 @@ async fn download(image: SandboxImage, reporter: &mut Reporter) -> Result<(), St
         ),
         None => format!("Downloading {}…", image.tag()),
     });
-    let options = CreateImageOptionsBuilder::new()
-        .from_image(repository)
-        .tag(tag)
-        .build();
-    let mut layers = LayerBytes::default();
-    let mut stream = docker.create_image(Some(options), None, None);
-    while let Some(item) = stream.next().await {
-        let info = item.map_err(|e| download_failed(image, &e.to_string()))?;
-        let (current, size) = info
-            .progress_detail
-            .as_ref()
-            .map(|p| (p.current, p.total))
-            .unwrap_or_default();
-        if layers.update(info.id.as_deref(), info.status.as_deref(), current, size) {
+    let mut layers = pull::LayerTally::default();
+    pull::pull(image.tag(), |line| {
+        if layers.update(line) {
             reporter.progress(layers.progress(total), false);
         }
-        if let Some(line) = pull_line(info.id.as_deref(), info.status.as_deref()) {
-            reporter.line(&line);
-        }
-    }
+        reporter.line(line);
+    })
+    .await
+    .map_err(|failure| failure.message())?;
     reporter.progress(layers.progress(total), true);
     reporter.line(&format!("Downloaded {}.", image.tag()));
     Ok(())
-}
-
-/// A pull's progress as a line: `<layer>: <status>`. The byte counters of
-/// "Downloading" and "Extracting" are left out (they go in the progress).
-fn pull_line(id: Option<&str>, status: Option<&str>) -> Option<String> {
-    let status = status?.trim();
-    if status.is_empty() || status == "Downloading" || status == "Extracting" {
-        return None;
-    }
-    Some(match id.filter(|id| !id.is_empty()) {
-        Some(id) => format!("{id}: {status}"),
-        None => status.to_string(),
-    })
 }
 
 /// The company's pip and npm registries for a build or install, when they
@@ -699,17 +624,24 @@ mod tests {
                 "entrypoint.sh",
                 "install-tools.sh",
                 "relay.mjs",
+                "company-ca.sh",
                 "claude-code/package.json",
                 "claude-code/package-lock.json"
             ]
         );
         assert_eq!(
             names(&context_tar(SandboxImage::Runtime).unwrap()),
-            ["Dockerfile", "requirements.txt", "app.py", "relay.py"]
+            [
+                "Dockerfile",
+                "requirements.txt",
+                "app.py",
+                "relay.py",
+                "company-ca.sh"
+            ]
         );
         assert_eq!(
             names(&context_tar(SandboxImage::Connectors).unwrap()),
-            ["Dockerfile", "relay.mjs"]
+            ["Dockerfile", "relay.mjs", "company-ca.sh"]
         );
     }
 
@@ -772,15 +704,15 @@ mod tests {
     fn tags_match_what_runs_them() {
         assert_eq!(
             SandboxImage::Harness.tag(),
-            "ghcr.io/vaultdbai/nandi-harness:sandbox-6"
+            "ghcr.io/vaultdbai/nandi-harness:sandbox-7"
         );
         assert_eq!(
             SandboxImage::Runtime.tag(),
-            "ghcr.io/vaultdbai/nandi-runtime:sandbox-6"
+            "ghcr.io/vaultdbai/nandi-runtime:sandbox-7"
         );
         assert_eq!(
             SandboxImage::Connectors.tag(),
-            "ghcr.io/vaultdbai/nandi-connectors:sandbox-6"
+            "ghcr.io/vaultdbai/nandi-connectors:sandbox-7"
         );
     }
 
@@ -794,7 +726,7 @@ mod tests {
             SandboxImage::Runtime,
             SandboxImage::Connectors,
         ] {
-            let (repository, tag) = image.pull_ref();
+            let (repository, tag) = image.tag().rsplit_once(':').unwrap();
             assert_eq!(tag, pinned, "{image:?}");
             assert!(
                 repository.starts_with("ghcr.io/vaultdbai/nandi-"),
@@ -808,53 +740,6 @@ mod tests {
             );
             assert!(dockerfile.contains(&label), "{image:?} lacks {label}");
         }
-    }
-
-    #[test]
-    fn pull_lines_leave_the_byte_counters_to_the_progress() {
-        assert_eq!(
-            pull_line(Some("a1b2"), Some("Pull complete")).as_deref(),
-            Some("a1b2: Pull complete")
-        );
-        assert_eq!(
-            pull_line(None, Some("Status: Downloaded newer image")).as_deref(),
-            Some("Status: Downloaded newer image")
-        );
-        assert_eq!(pull_line(Some("a1b2"), Some("Downloading")), None);
-        assert_eq!(pull_line(Some("a1b2"), Some("Extracting")), None);
-        assert_eq!(pull_line(Some("a1b2"), Some("  ")), None);
-        assert_eq!(pull_line(Some("a1b2"), None), None);
-    }
-
-    #[test]
-    fn progress_sums_the_layers_against_the_registry_size() {
-        let mut layers = LayerBytes::default();
-        assert!(layers.update(Some("a"), Some("Downloading"), Some(10), Some(100)));
-        assert!(layers.update(Some("b"), Some("Downloading"), Some(5), Some(50)));
-        assert!(!layers.update(Some("c"), Some("Waiting"), None, None));
-        // The registry's size wins; without it, the layers seen so far
-        assert_eq!(
-            layers.progress(Some(400)),
-            PullProgress {
-                done_bytes: 15,
-                total_bytes: Some(400)
-            }
-        );
-        assert_eq!(layers.progress(None).total_bytes, Some(150));
-        // A finished layer counts in full; one already here too
-        assert!(layers.update(Some("a"), Some("Download complete"), None, None));
-        assert!(!layers.update(Some("d"), Some("Already exists"), None, None));
-        assert_eq!(layers.progress(Some(400)).done_bytes, 105);
-        // No id: a status line, not a layer
-        assert!(!layers.update(None, Some("Downloading"), Some(1), Some(2)));
-    }
-
-    #[test]
-    fn a_failed_download_says_to_try_again_never_to_build() {
-        let message = download_failed(SandboxImage::Runtime, "no such host");
-        assert!(message.contains("no such host"), "{message}");
-        assert!(message.contains("try again"), "{message}");
-        assert!(!message.contains("Build"), "{message}");
     }
 
     /// Tauri accepts only these characters in an event name

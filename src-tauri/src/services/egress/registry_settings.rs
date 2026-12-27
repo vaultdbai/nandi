@@ -25,6 +25,9 @@ pub async fn save_settings(state: &AppState, registries: PackageRegistries) -> R
     use crate::services::repos::SingletonRepository;
 
     let registries = registries.validated().map_err(|e| e.to_string())?;
+    if let Some(path) = &registries.ca_file {
+        super::company_ca::check_settings_file(path)?;
+    }
     for (label, upstream) in [("pip", &registries.pip), ("npm", &registries.npm)] {
         let Some(upstream) = upstream else {
             continue;
@@ -46,6 +49,138 @@ pub async fn save_settings(state: &AppState, registries: PackageRegistries) -> R
     })
     .await
     .map_err(|e| format!("Settings write failed: {e}"))?
+}
+
+/// The Lock box entry "Move to Lock box" made, by name. Never the token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedToLockBox {
+    pub entry: String,
+}
+
+/// Moves the login this computer's own config holds for the pip or npm
+/// registry into the Lock box ("Move to Lock box" in Settings): a new entry
+/// bound to the registry's host and open to Package registries, which
+/// Settings' override then names. The host file is never edited. The token is
+/// read here on the host and goes only into the entry: the caller names the
+/// registry, never the token.
+pub async fn move_to_lock_box(
+    state: &AppState,
+    kind: RegistryKind,
+) -> Result<MovedToLockBox, String> {
+    move_to_lock_box_from(state, kind, &super::host_registries::DETECTOR.detect()).await
+}
+
+/// [`move_to_lock_box`] for what `found` holds
+pub(crate) async fn move_to_lock_box_from(
+    state: &AppState,
+    kind: RegistryKind,
+    found: &crate::services::domain::host_registries::HostRegistries,
+) -> Result<MovedToLockBox, String> {
+    use crate::services::domain::host_registries::HostSecret;
+    use crate::services::domain::lock_box::{
+        EntryKind, KeyAuth, KeyHeader, KeyRules, LockLevel, REGISTRIES_AGENT,
+    };
+    use crate::services::lock_box::entries::{add_entry, delete_entry, NewEntry};
+
+    let mut registries = settings(state);
+    let (label, upstream, set) = match kind {
+        RegistryKind::Pip => ("pip", found.pip.as_ref(), &mut registries.pip),
+        RegistryKind::Npm => ("npm", found.npm.as_ref(), &mut registries.npm),
+        RegistryKind::Docker => {
+            return Err(
+                "Docker uses your own `docker login`. There is no token for Nandi to move."
+                    .to_string(),
+            )
+        }
+    };
+    if set.is_some() {
+        return Err(format!(
+            "The {label} registry is set in Settings already. Change its Lock box entry there."
+        ));
+    }
+    let upstream = upstream
+        .ok_or_else(|| format!("No {label} registry was found on this computer's config."))?;
+    let credential = upstream.credential.as_ref().ok_or_else(|| {
+        format!(
+            "The {label} registry on this computer holds no token, so there is nothing to move."
+        )
+    })?;
+    let url = Url::parse(&upstream.url).map_err(|e| format!("The {label} URL: {e}"))?;
+    let host = url
+        .host_str()
+        .filter(|_| url.scheme() == "https" && url.port().is_none())
+        .ok_or_else(|| {
+            format!(
+                "The Lock box serves registries over https on the default port only. Ask IT for an https address for {}.",
+                upstream.url
+            )
+        })?
+        .to_ascii_lowercase();
+
+    let mut rules = KeyRules::plain(match credential.secret {
+        HostSecret::Token(_) => EntryKind::Token,
+        HostSecret::Basic { .. } => EntryKind::Login,
+    });
+    rules.hosts = vec![host.clone()];
+    rules.agents = vec![REGISTRIES_AGENT.to_string()];
+    // A package download has no task to ask in
+    rules.lock = LockLevel::Open;
+    let (value, username) = match &credential.secret {
+        HostSecret::Token(token) => {
+            rules.header = Some(KeyHeader {
+                name: "authorization".to_string(),
+                prefix: "Bearer ".to_string(),
+            });
+            (token.clone(), None)
+        }
+        HostSecret::Basic { user, password } => {
+            rules.auth = KeyAuth::Basic;
+            (password.clone(), Some(user.clone()))
+        }
+    };
+    let base = format!("{label}-{host}");
+    let mut moved = None;
+    for number in 1..=9 {
+        let name = if number == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{number}")
+        };
+        let new = NewEntry {
+            kind: rules.kind,
+            name: Some(name.clone()),
+            title: Some(format!("{label} registry {host}")),
+            username: username.clone(),
+            value: value.clone(),
+            url: username.is_some().then(|| upstream.url.clone()),
+            notes: Some(format!("Moved from {} by Nandi", credential.source)),
+            rules: rules.clone(),
+        };
+        match add_entry(state, new).await {
+            Ok(id) => {
+                moved = Some((name, id));
+                break;
+            }
+            // Taken: try the next name
+            Err(e) if e.starts_with("There is already an entry named") => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let (name, id) = moved.ok_or_else(|| {
+        format!("The Lock box already holds entries named {base}. Rename one, then try again.")
+    })?;
+
+    *set = Some(crate::services::domain::settings::RegistryUpstream {
+        url: upstream.url.clone(),
+        entry: name.clone(),
+    });
+    if let Err(e) = save_settings(state, registries).await {
+        // No half-done move: the entry goes, the host file was never touched
+        let _ = delete_entry(state, id).await;
+        return Err(e);
+    }
+    Ok(MovedToLockBox { entry: name })
 }
 
 /// Which registry Settings' Test button checks
@@ -317,5 +452,248 @@ mod tests {
         assert!(registry_reply("pip", 401, "")
             .message
             .contains("refused the Lock box entry"));
+    }
+
+    // --- Move to Lock box ---
+
+    use crate::services::domain::host_registries::{
+        HostCredential, HostRegistries, HostSecret, HostUpstream,
+    };
+    use crate::services::lock_box::tests::{open_the_box, state_with_agent};
+
+    const HOST_TOKEN: &str = "npm-token-from-the-file-0123456789";
+
+    fn host_with(secret: Option<HostSecret>, url: &str) -> HostRegistries {
+        let upstream = HostUpstream {
+            url: url.to_string(),
+            credential: secret.map(|secret| HostCredential {
+                secret,
+                source: "~/.npmrc".to_string(),
+                always_auth: false,
+            }),
+            source: "~/.npmrc".to_string(),
+        };
+        HostRegistries {
+            npm: Some(upstream.clone()),
+            pip: Some(upstream),
+            ..Default::default()
+        }
+    }
+
+    async fn entries(state: &AppState) -> Vec<crate::services::lock_box::entries::EntryView> {
+        crate::services::lock_box::entries::list(state)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_host_token_moves_into_a_lock_box_entry_the_proxy_can_use() {
+        use crate::services::domain::lock_box::{EntryKind, LockLevel, REGISTRIES_AGENT};
+        let state = state_with_agent();
+        open_the_box(&state).await;
+        let url = "https://artifactory.example.com/api/npm/npm/";
+        let found = host_with(Some(HostSecret::Token(HOST_TOKEN.to_string())), url);
+
+        let moved = move_to_lock_box_from(&state, RegistryKind::Npm, &found)
+            .await
+            .unwrap();
+        assert_eq!(moved.entry, "npm-artifactory.example.com");
+        // Nothing about the token goes back to the screen
+        let shown = serde_json::to_string(&moved).unwrap();
+        assert!(!shown.contains(HOST_TOKEN), "{shown}");
+
+        // Settings now names the entry, for npm only
+        let set = settings(&state);
+        let npm = set.npm.unwrap();
+        assert_eq!(npm.url, url);
+        assert_eq!(npm.entry, moved.entry);
+        assert!(set.pip.is_none());
+
+        // The entry is bound to the registry's host, for the registries only,
+        // and never asks (a download has no task to ask in)
+        let all = entries(&state).await;
+        let entry = all
+            .iter()
+            .find(|e| e.name.as_deref() == Some("npm-artifactory.example.com"))
+            .unwrap();
+        assert_eq!(entry.kind, EntryKind::Token);
+        assert_eq!(entry.rules.hosts, vec!["artifactory.example.com"]);
+        assert_eq!(entry.rules.agents, vec![REGISTRIES_AGENT]);
+        assert_eq!(entry.rules.lock, LockLevel::Open);
+
+        // The proxy's release gets the token from the box
+        let released = crate::services::lock_box::release_for_registry(
+            &state,
+            "writer",
+            &moved.entry,
+            &Url::parse(url).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(released.header_value, format!("Bearer {HOST_TOKEN}"));
+        state.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_host_login_moves_as_an_http_basic_login() {
+        use crate::services::domain::lock_box::{EntryKind, KeyAuth};
+        let state = state_with_agent();
+        open_the_box(&state).await;
+        let url = "https://artifactory.example.com/api/pypi/pypi/simple";
+        let secret = HostSecret::Basic {
+            user: "alice".to_string(),
+            password: "s3cret-password-9f2".to_string(),
+        };
+        let found = host_with(Some(secret), url);
+
+        let moved = move_to_lock_box_from(&state, RegistryKind::Pip, &found)
+            .await
+            .unwrap();
+        assert_eq!(moved.entry, "pip-artifactory.example.com");
+        assert_eq!(settings(&state).pip.unwrap().entry, moved.entry);
+        let all = entries(&state).await;
+        let entry = all
+            .iter()
+            .find(|e| e.name.as_deref() == Some(moved.entry.as_str()))
+            .unwrap();
+        assert_eq!(entry.kind, EntryKind::Login);
+        assert_eq!(entry.rules.auth, KeyAuth::Basic);
+        let released = crate::services::lock_box::release_for_registry(
+            &state,
+            "writer",
+            &moved.entry,
+            &Url::parse(url).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert!(released.header_value.starts_with("Basic "));
+        state.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_taken_name_gets_the_next_one() {
+        let state = state_with_agent();
+        open_the_box(&state).await;
+        let url = "https://artifactory.example.com/api/npm/npm/";
+        let found = host_with(Some(HostSecret::Token(HOST_TOKEN.to_string())), url);
+        let first = move_to_lock_box_from(&state, RegistryKind::Npm, &found)
+            .await
+            .unwrap();
+        // Settings' override is cleared, as if the person removed it
+        save_settings(&state, PackageRegistries::default())
+            .await
+            .unwrap();
+        let second = move_to_lock_box_from(&state, RegistryKind::Npm, &found)
+            .await
+            .unwrap();
+        assert_eq!(first.entry, "npm-artifactory.example.com");
+        assert_eq!(second.entry, "npm-artifactory.example.com-2");
+        state.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_move_that_cannot_happen_says_why_and_changes_nothing() {
+        let state = state_with_agent();
+        let url = "https://artifactory.example.com/api/npm/npm/";
+        let token = || Some(HostSecret::Token(HOST_TOKEN.to_string()));
+
+        // A box that isn't set up takes no entry, and nothing is saved
+        let found = host_with(token(), url);
+        let locked = move_to_lock_box_from(&state, RegistryKind::Npm, &found)
+            .await
+            .unwrap_err();
+        assert!(!locked.is_empty());
+        assert!(settings(&state).is_empty());
+        assert!(entries(&state).await.is_empty());
+
+        open_the_box(&state).await;
+        // Docker has no token to move
+        let docker = move_to_lock_box_from(&state, RegistryKind::Docker, &found)
+            .await
+            .unwrap_err();
+        assert!(docker.contains("docker login"), "{docker}");
+        // No login in the file
+        let bare = host_with(None, url);
+        let none = move_to_lock_box_from(&state, RegistryKind::Npm, &bare)
+            .await
+            .unwrap_err();
+        assert!(none.contains("no token"), "{none}");
+        // Nothing found at all
+        let nothing = move_to_lock_box_from(&state, RegistryKind::Npm, &HostRegistries::default())
+            .await
+            .unwrap_err();
+        assert!(nothing.contains("No npm registry"), "{nothing}");
+        // The Lock box serves https on the default port only
+        for bad in [
+            "http://artifactory.example.com/npm/",
+            "https://artifactory.example.com:8443/npm/",
+        ] {
+            let found = host_with(token(), bad);
+            let refused = move_to_lock_box_from(&state, RegistryKind::Npm, &found)
+                .await
+                .unwrap_err();
+            assert!(refused.contains("https"), "{bad}: {refused}");
+        }
+        assert!(settings(&state).is_empty());
+        assert!(entries(&state).await.is_empty());
+
+        // Settings names a registry already: the person changes it there
+        move_to_lock_box_from(&state, RegistryKind::Npm, &found)
+            .await
+            .unwrap();
+        let again = move_to_lock_box_from(&state, RegistryKind::Npm, &found)
+            .await
+            .unwrap_err();
+        assert!(again.contains("set in Settings already"), "{again}");
+        assert_eq!(entries(&state).await.len(), 1);
+        state.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_ca_file_with_a_private_key_is_not_saved() {
+        let state = state_with_agent();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ca-with-key.pem");
+        std::fs::write(
+            &file,
+            "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        let registries = PackageRegistries {
+            ca_file: Some(file.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let refused = save_settings(&state, registries).await.unwrap_err();
+        assert!(refused.contains("isn't a certificate file"), "{refused}");
+        assert!(settings(&state).is_empty());
+        state.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_refused_ca_file_says_nothing_of_its_contents() {
+        let state = state_with_agent();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("not-a-ca.pem");
+        std::fs::write(
+            &file,
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n\
+             -----BEGIN SECRET NOTE-----\nAAAA\n-----END SECRET NOTE-----\n",
+        )
+        .unwrap();
+        let path = |p: &std::path::Path| PackageRegistries {
+            ca_file: Some(p.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let refused = save_settings(&state, path(&file)).await.unwrap_err();
+        for leaked in ["OPENSSH", "SECRET", "NOTE", "private key", "block"] {
+            assert!(!refused.contains(leaked), "{leaked}: {refused}");
+        }
+        // A file that isn't there, or isn't a file: only "couldn't read"
+        for unreadable in [dir.path().join("none.pem"), dir.path().to_path_buf()] {
+            let refused = save_settings(&state, path(&unreadable)).await.unwrap_err();
+            assert!(refused.contains("couldn't read"), "{refused}");
+        }
+        assert!(settings(&state).is_empty());
+        state.shutdown();
     }
 }

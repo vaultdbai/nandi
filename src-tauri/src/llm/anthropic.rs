@@ -23,7 +23,7 @@ pub async fn complete(
     parse_response(&send_json("Anthropic", http).await?)
 }
 
-fn request_body(model: &str, request: &LlmRequest, max_tokens: u32) -> Value {
+pub(super) fn request_body(model: &str, request: &LlmRequest, max_tokens: u32) -> Value {
     let mut body = json!({
         "model": model,
         "max_tokens": max_tokens,
@@ -106,7 +106,7 @@ fn messages(history: &[Message]) -> Vec<Value> {
         .collect()
 }
 
-fn parse_response(body: &Value) -> Result<LlmResponse, String> {
+pub(super) fn parse_response(body: &Value) -> Result<LlmResponse, String> {
     let blocks = body["content"]
         .as_array()
         .ok_or("Anthropic response has no content")?;
@@ -116,7 +116,9 @@ fn parse_response(body: &Value) -> Result<LlmResponse, String> {
         usage: Usage {
             input_tokens: body["usage"]["input_tokens"].as_u64().unwrap_or(0) as u32,
             output_tokens: body["usage"]["output_tokens"].as_u64().unwrap_or(0) as u32,
-            cache_hit_tokens: 0,
+            cache_hit_tokens: body["usage"]["cache_read_input_tokens"]
+                .as_u64()
+                .unwrap_or(0) as u32,
         },
         ..Default::default()
     };
