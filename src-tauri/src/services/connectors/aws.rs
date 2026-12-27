@@ -102,7 +102,6 @@ const SECRET_COMMANDS: &[(&str, &[&str])] = &[
     ("codeartifact", &["get-authorization-token"]),
     ("eks", &["get-token"]),
     ("rds", &["generate-db-auth-token"]),
-    ("ec2", &["get-password-data"]),
     (
         "lightsail",
         &[
@@ -148,15 +147,79 @@ const SECRET_COMMANDS: &[(&str, &[&str])] = &[
     ),
     ("redshift-serverless", &["get-credentials"]),
     ("cloudfront", &["sign"]),
+    ("ec2", &["get-password-data", "create-key-pair"]),
+    ("lightsail", &["create-key-pair"]),
+    (
+        "dsql",
+        &[
+            "generate-db-connect-auth-token",
+            "generate-db-connect-admin-auth-token",
+        ],
+    ),
+    (
+        "cognito-idp",
+        &[
+            "initiate-auth",
+            "admin-initiate-auth",
+            "respond-to-auth-challenge",
+            "admin-respond-to-auth-challenge",
+            "get-tokens-from-refresh-token",
+        ],
+    ),
+    ("sso-oidc", &["create-token", "create-token-with-iam"]),
+    ("iot", &["create-keys-and-certificate"]),
+    (
+        "gamelift",
+        &[
+            "get-instance-access",
+            "get-compute-access",
+            "get-compute-auth-token",
+        ],
+    ),
+    ("connect", &["get-federation-token"]),
+    ("emr", &["get-cluster-session-credentials"]),
+    (
+        "sagemaker",
+        &[
+            "create-presigned-domain-url",
+            "create-presigned-notebook-instance-url",
+        ],
+    ),
 ];
 
-/// SSM parameter reads that return the secret when `WithDecryption` is true
-const SSM_PARAMETER_READS: &[&str] = &[
-    "get-parameter",
-    "get-parameters",
-    "get-parameters-by-path",
-    "get-parameter-history",
+/// Calls that hand back a secret depending on one parameter: the service,
+/// the operations, the parameter, and the value that keeps the secret back
+/// (a missing parameter counts as `false`, the API's default)
+const SECRET_SWITCHES: &[(&str, &[&str], &str, bool)] = &[
+    (
+        "ssm",
+        &[
+            "get-parameter",
+            "get-parameters",
+            "get-parameters-by-path",
+            "get-parameter-history",
+        ],
+        "WithDecryption",
+        false,
+    ),
+    (
+        "glue",
+        &["get-connection", "get-connections"],
+        "HidePassword",
+        true,
+    ),
+    ("apigateway", &["get-api-key"], "includeValue", false),
+    ("apigateway", &["get-api-keys"], "includeValues", false),
 ];
+
+/// Whether the parameters switch a secret on (see [`SECRET_SWITCHES`])
+fn reveals_secret(service: &str, operation: &str, params: &Value) -> bool {
+    SECRET_SWITCHES.iter().any(|(s, ops, param, safe)| {
+        *s == service
+            && ops.contains(&operation)
+            && params[*param].as_bool().unwrap_or(false) != *safe
+    })
+}
 
 /// Operation prefixes `read` accepts, and the two exact names
 const READ_PREFIXES: &[&str] = &[
@@ -510,10 +573,7 @@ fn check_call(args: &Value) -> Result<AwsCall<'_>, String> {
         Some(p @ Value::Object(_)) => p.clone(),
         Some(_) => return Err("'params' must be a JSON object".into()),
     };
-    let decrypts = service == "ssm"
-        && SSM_PARAMETER_READS.contains(&operation)
-        && params["WithDecryption"].as_bool() == Some(true);
-    if listed(SECRET_COMMANDS, service, operation) || decrypts {
+    if listed(SECRET_COMMANDS, service, operation) || reveals_secret(service, operation, &params) {
         return Err(format!(
             "'aws {service} {operation}' hands back a credential or a secret. Nandi never hands a secret to an agent"
         ));
@@ -2325,6 +2385,12 @@ mod tests {
             call_args("iam", "create-access-key", json!({})),
             call_args("ec2", "get-password-data", json!({})),
             call_args("ssm", "get-parameter", decrypt),
+            call_args("ec2", "create-key-pair", json!({"KeyName": "k"})),
+            call_args("dsql", "generate-db-connect-admin-auth-token", json!({})),
+            call_args("cognito-idp", "admin-initiate-auth", json!({})),
+            call_args("glue", "get-connection", json!({"Name": "db"})),
+            call_args("glue", "get-connections", json!({"HidePassword": false})),
+            call_args("apigateway", "get-api-keys", json!({"includeValues": true})),
             call_args(
                 "ec2",
                 "describe-instances",
@@ -2374,6 +2440,58 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(fake.calls().len(), 2);
+    }
+
+    #[test]
+    fn secret_switches_refuse_only_the_revealing_value() {
+        let cases = [
+            ("ssm", "get-parameters", json!({"Names": ["x"]}), false),
+            (
+                "ssm",
+                "get-parameters-by-path",
+                json!({"WithDecryption": true}),
+                true,
+            ),
+            (
+                "glue",
+                "get-connection",
+                json!({"HidePassword": true}),
+                false,
+            ),
+            ("glue", "get-connection", json!({}), true),
+            (
+                "glue",
+                "get-connections",
+                json!({"HidePassword": false}),
+                true,
+            ),
+            ("apigateway", "get-api-key", json!({}), false),
+            (
+                "apigateway",
+                "get-api-key",
+                json!({"includeValue": true}),
+                true,
+            ),
+            (
+                "apigateway",
+                "get-api-keys",
+                json!({"includeValues": true}),
+                true,
+            ),
+            (
+                "ec2",
+                "describe-instances",
+                json!({"WithDecryption": true}),
+                false,
+            ),
+        ];
+        for (service, operation, params, reveals) in cases {
+            assert_eq!(
+                reveals_secret(service, operation, &params),
+                reveals,
+                "{service} {operation} {params}"
+            );
+        }
     }
 
     #[test]
