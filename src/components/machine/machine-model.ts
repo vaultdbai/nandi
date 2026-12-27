@@ -17,8 +17,12 @@ import type {
 } from '@/lib/bindings'
 import type en from '../../../locales/en.json'
 
-/** The checklist re-checks this often while it's open */
-export const MACHINE_POLL_MS = 10_000
+/**
+ * The checklist re-checks this often while it's open and the window is in
+ * front. A check with Docker down starts processes, which a corporate
+ * laptop scans.
+ */
+export const MACHINE_POLL_MS = 30_000
 
 type Keys = keyof typeof en
 /** The steps' i18n keys, under `machine.step.` */
