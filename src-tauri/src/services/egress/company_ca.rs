@@ -45,6 +45,19 @@ pub struct CompanyCa {
 /// Reads and checks the CA file at `path` (a full path: the finder and
 /// Settings give no `~`)
 pub fn load(path: &str) -> Result<CompanyCa, String> {
+    let pem = read(path)?;
+    // Only the checked certificates go on, never the file's own bytes
+    let pem = company_ca::check_pem(&pem)
+        .map_err(|why| format!("The CA file {path} can't be used. {why}"))?;
+    Ok(CompanyCa {
+        path: path.to_string(),
+        pem,
+    })
+}
+
+/// The bytes of the file at `path`: a regular file, at most one byte past
+/// [`company_ca::MAX_BYTES`], so a huge file isn't loaded
+fn read(path: &str) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
 
     let file = std::path::Path::new(path);
@@ -53,7 +66,6 @@ pub fn load(path: &str) -> Result<CompanyCa, String> {
     if !metadata.is_file() {
         return Err(format!("The CA file {path} isn't a file"));
     }
-    // At most one byte past the limit, so a huge file isn't loaded
     let mut pem = Vec::new();
     std::fs::File::open(file)
         .and_then(|f| {
@@ -61,12 +73,22 @@ pub fn load(path: &str) -> Result<CompanyCa, String> {
                 .read_to_end(&mut pem)
         })
         .map_err(|e| format!("Nandi can't read the CA file {path}: {e}"))?;
-    // Only the checked certificates go on, never the file's own bytes
-    let pem = company_ca::check_pem(&pem)
-        .map_err(|why| format!("The CA file {path} can't be used. {why}"))?;
-    Ok(CompanyCa {
-        path: path.to_string(),
-        pem,
+    Ok(pem)
+}
+
+/// Checks a CA file named in Settings before it is saved. The caller may be
+/// the web client, which names any path on this computer, so the answer
+/// says only "couldn't read" or "isn't a certificate file": nothing of the
+/// file's contents (a block's label, a private key in it). The details go
+/// to the host's log.
+pub fn check_settings_file(path: &str) -> Result<(), String> {
+    let pem = read(path).map_err(|why| {
+        log::warn!("Settings' company CA refused: {why}");
+        format!("Nandi couldn't read the CA file {path}.")
+    })?;
+    company_ca::check_pem(&pem).map(drop).map_err(|why| {
+        log::warn!("Settings' company CA refused: {path}: {why}");
+        format!("The CA file {path} isn't a certificate file (PEM, certificates only).")
     })
 }
 

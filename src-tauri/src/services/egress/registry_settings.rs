@@ -26,7 +26,7 @@ pub async fn save_settings(state: &AppState, registries: PackageRegistries) -> R
 
     let registries = registries.validated().map_err(|e| e.to_string())?;
     if let Some(path) = &registries.ca_file {
-        super::company_ca::load(path)?;
+        super::company_ca::check_settings_file(path)?;
     }
     for (label, upstream) in [("pip", &registries.pip), ("npm", &registries.npm)] {
         let Some(upstream) = upstream else {
@@ -664,7 +664,35 @@ mod tests {
             ..Default::default()
         };
         let refused = save_settings(&state, registries).await.unwrap_err();
-        assert!(refused.contains("private key"), "{refused}");
+        assert!(refused.contains("isn't a certificate file"), "{refused}");
+        assert!(settings(&state).is_empty());
+        state.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_refused_ca_file_says_nothing_of_its_contents() {
+        let state = state_with_agent();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("not-a-ca.pem");
+        std::fs::write(
+            &file,
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n\
+             -----BEGIN SECRET NOTE-----\nAAAA\n-----END SECRET NOTE-----\n",
+        )
+        .unwrap();
+        let path = |p: &std::path::Path| PackageRegistries {
+            ca_file: Some(p.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let refused = save_settings(&state, path(&file)).await.unwrap_err();
+        for leaked in ["OPENSSH", "SECRET", "NOTE", "private key", "block"] {
+            assert!(!refused.contains(leaked), "{leaked}: {refused}");
+        }
+        // A file that isn't there, or isn't a file: only "couldn't read"
+        for unreadable in [dir.path().join("none.pem"), dir.path().to_path_buf()] {
+            let refused = save_settings(&state, path(&unreadable)).await.unwrap_err();
+            assert!(refused.contains("couldn't read"), "{refused}");
+        }
         assert!(settings(&state).is_empty());
         state.shutdown();
     }
