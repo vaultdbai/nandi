@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
 
+use crate::services::domain::site_pattern;
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
@@ -91,8 +93,9 @@ pub struct NetworkCapabilities {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct HostRule {
-    /// `api.example.com`, `*.example.com` (subdomains only), or `*`; an
-    /// optional `:port` allows a non-default port
+    /// `api.example.com`, `*.example.com` (the name and every name under it)
+    /// or `*`. No `:port`: any port on those hosts (`*` alone: the default
+    /// port only); with `:port`: that port only
     pub host: String,
     /// Empty means any method
     #[serde(default)]
@@ -218,26 +221,24 @@ impl Capabilities {
     /// is reached (`address::reachable`).
     pub fn names_address(&self, ip: std::net::IpAddr, port: Option<u16>) -> bool {
         let literal = ip.to_string();
-        self.matching_rules(&literal, port)
-            .any(|rule| split_port(&rule.host).0 == literal)
+        self.network
+            .allow
+            .iter()
+            .any(|rule| site_pattern::names_exactly(&rule.host, &literal, port))
     }
 
+    /// The rules covering `host:port` (`site_pattern::rule_covers`: one
+    /// definition of a site pattern for every place a site is authorised)
     fn matching_rules<'a>(
         &'a self,
         host: &str,
         port: Option<u16>,
     ) -> impl Iterator<Item = &'a HostRule> + 'a {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
-        self.network.allow.iter().filter(move |rule| {
-            let (pattern, rule_port) = split_port(&rule.host);
-            let port_ok = rule_port.and_then(|p| p.parse().ok()) == port;
-            port_ok
-                && (pattern == "*"
-                    || pattern == host
-                    || pattern
-                        .strip_prefix("*.")
-                        .is_some_and(|domain| host.ends_with(&format!(".{domain}"))))
-        })
+        self.network
+            .allow
+            .iter()
+            .filter(move |rule| site_pattern::rule_covers(&rule.host, &host, port))
     }
 
     /// Whether the agent may call `service:action` on `resource` (an ARN).
@@ -510,14 +511,6 @@ fn is_aws_host(host: &str) -> bool {
         .any(|suffix| host.ends_with(suffix))
 }
 
-/// `host[:port]` → `(host, port)`
-fn split_port(host: &str) -> (&str, Option<&str>) {
-    match host.rsplit_once(':') {
-        Some((name, port)) => (name, Some(port)),
-        None => (host, None),
-    }
-}
-
 /// `*` matches any run of characters (including `/`), like IAM ARNs.
 fn glob_match(pattern: &str, text: &str) -> bool {
     let mut parts = pattern.split('*');
@@ -591,22 +584,100 @@ network:
         assert!(caps.allows_request("api.github.com", None, "GET"));
         assert!(caps.allows_request("API.GITHUB.COM.", None, "get"));
         assert!(!caps.allows_request("api.github.com", None, "POST"));
-        assert!(!caps.allows_request("api.github.com", Some(8443), "GET"));
+        // A rule with no port covers any port
+        assert!(caps.allows_request("api.github.com", Some(8443), "GET"));
         assert!(!caps.allows_request("github.com", None, "GET"));
 
         assert!(caps.allows_request("a.b.example.com", None, "DELETE"));
-        assert!(!caps.allows_request("example.com", None, "GET"));
         assert!(!caps.allows_request("evilexample.com", None, "GET"));
 
+        // A rule with a port covers only that port
         assert!(caps.allows_request("localhost", Some(8080), "GET"));
         assert!(!caps.allows_request("localhost", None, "GET"));
+        assert!(!caps.allows_request("localhost", Some(9090), "GET"));
+    }
+
+    /// One definition of a site pattern: the name, every name under it, any
+    /// port when the rule names none
+    #[test]
+    fn a_wildcard_covers_the_name_every_depth_and_any_port() {
+        let caps = parse("network:\n  allow:\n    - host: '*.google.com'\n");
+        for (host, port, expect) in [
+            ("google.com", None, true),
+            ("a.google.com", None, true),
+            ("a.b.c.google.com", None, true),
+            ("a.google.com", Some(8443), true),
+            ("google.com", Some(8080), true),
+            ("evilgoogle.com", None, false),
+            ("google.com.evil.com", None, false),
+            // A wildcard never reaches this computer or its network
+            ("localhost", None, false),
+            ("127.0.0.1", None, false),
+            ("10.0.0.5", Some(8080), false),
+        ] {
+            assert_eq!(caps.allows_request(host, port, "GET"), expect, "{host}");
+        }
+        assert!(caps.allows_tunnel("google.com", 443));
+        assert!(caps.allows_tunnel("a.b.google.com", 8443));
+        assert!(!caps.allows_tunnel("evilgoogle.com", 443));
+    }
+
+    /// Bare `*` stays on the default port unless it names one
+    #[test]
+    fn a_bare_star_covers_only_the_default_port() {
+        let caps = parse("network:\n  allow:\n    - host: '*'\n");
+        assert!(caps.allows_request("example.com", None, "GET"));
+        assert!(!caps.allows_request("example.com", Some(8443), "GET"));
+        assert!(caps.allows_tunnel("example.com", 443));
+        assert!(!caps.allows_tunnel("example.com", 8443));
+        let named = parse("network:\n  allow:\n    - host: '*:8443'\n");
+        assert!(named.allows_request("example.com", Some(8443), "GET"));
+        assert!(!named.allows_request("example.com", None, "GET"));
+    }
+
+    /// An internal address is reached only by a rule naming it, on its exact
+    /// port: no wildcard, no port left out
+    #[test]
+    fn an_address_is_named_with_its_exact_port() {
+        use std::net::IpAddr;
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        let caps =
+            parse("network:\n  allow:\n    - host: '127.0.0.1'\n    - host: '10.0.0.5:8080'\n");
+        assert!(caps.names_address(loopback, None));
+        assert!(!caps.names_address(loopback, Some(8080)));
+        let ten: IpAddr = "10.0.0.5".parse().unwrap();
+        assert!(caps.names_address(ten, Some(8080)));
+        assert!(!caps.names_address(ten, None));
+        let wild = parse("network:\n  allow:\n    - host: '*'\n    - host: '*.0.0.1'\n");
+        assert!(!wild.names_address(loopback, None));
+        assert!(!wild.names_address(ten, None));
+    }
+
+    /// A pasted address is reduced to its host and port
+    #[test]
+    fn a_pasted_address_is_reduced_to_its_host() {
+        let caps = parse(
+            "network:\n  allow:\n    - host: 'https://Foo.Google.com:8443/path?q=1'\n    - host: 'https://*.example.org/x'\n",
+        );
+        assert_eq!(caps.network.allow[0].host, "foo.google.com:8443");
+        assert_eq!(caps.network.allow[1].host, "*.example.org");
+        assert!(caps.allows_request("foo.google.com", Some(8443), "GET"));
+        assert!(caps.allows_request("example.org", Some(8080), "GET"));
+        for bad in ["a.*.example.com", "*example.com", "**.x.com", "a.com:http"] {
+            let yaml = format!("network:\n  allow:\n    - host: '{bad}'\n");
+            let caps: Capabilities = serde_yaml::from_str(&yaml).unwrap();
+            assert!(caps.validate().is_err(), "{bad}");
+        }
     }
 
     #[test]
     fn tunnels_need_unrestricted_methods() {
         let caps = parse(SAMPLE);
         assert!(caps.allows_tunnel("www.example.com", 443));
-        assert!(!caps.allows_tunnel("www.example.com", 22));
+        // A rule with a port allows a tunnel to that port only
+        assert!(caps.allows_tunnel("localhost", 8080));
+        assert!(!caps.allows_tunnel("localhost", 9090));
+        assert!(!caps.allows_tunnel("localhost", 443));
         assert!(
             !caps.allows_tunnel("api.github.com", 443),
             "method-limited hosts go through /fetch"

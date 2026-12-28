@@ -6,8 +6,8 @@
 //! ```text
 //! browser_fill_login {site} ─▶ the page's address, read by Nandi
 //!   ─▶ login(agent, site, page):
-//!        a site name (exact, no `*.`)?                    no ─▶ refused
-//!        the page is that site, https on 443 (`page_is_site`)? no ─▶ refused, recorded
+//!        a site name (a host, or `*.` and its names)?     no ─▶ refused
+//!        the page is that site, https (`page_is_site`)?   no ─▶ refused, recorded
 //!        the box unlocked?                                no ─▶ refused, recorded
 //!        one password saved for the site?                 no ─▶ refused
 //!        "Always allow <agent> to sign in to <site>"?   yes ─▶ go on
@@ -23,7 +23,7 @@ use specta::Type;
 
 use super::{approvals, keychain_entry, store, RECORD_KIND};
 use crate::db;
-use crate::services::domain::lock_box::{normalize_bound_host, page_is_site};
+use crate::services::domain::lock_box::{host_matches, normalize_bound_host, page_is_site};
 use crate::services::domain::lock_box_vault::{self as crypto, SealedKind};
 use crate::services::inbox::audit::{self, Decided};
 use crate::services::pilots::fill_login::{Login, SignIn};
@@ -46,15 +46,15 @@ pub struct SignInView {
     pub granted_at: i64,
 }
 
-/// The site as kept: an exact host, never `*.`
+/// The site as kept: a host or a `*.` pattern (the shared site rules, so a
+/// pasted address is reduced and a public suffix is refused)
 fn site_name(site: &str) -> Result<String, String> {
-    match normalize_bound_host(site) {
-        Ok(site) if !site.starts_with("*.") => Ok(site),
-        _ => Err(format!(
-            "'{}' isn't a site name, like github.com",
+    normalize_bound_host(site).map_err(|_| {
+        format!(
+            "'{}' isn't a site name, like github.com or *.github.com",
             site.trim()
-        )),
-    }
+        )
+    })
 }
 
 /// Every sign-in always allowed
@@ -187,7 +187,12 @@ pub async fn login(
         .call(|conn| store::logins(conn))
         .await?
         .into_iter()
-        .filter(|row| row.site() == Some(site.as_str()))
+        .filter(|row| {
+            // The login's own site, or a `*.` login covering the host asked for
+            row.site().is_some_and(|saved| {
+                saved == site || (!site.starts_with("*.") && host_matches(saved, &site))
+            })
+        })
         .collect();
     let row = match saved.as_slice() {
         [row] => row.clone(),
@@ -207,6 +212,8 @@ pub async fn login(
             ))
         }
     };
+    // From here the login's own site (a `*.` pattern, maybe) is the site
+    let site = row.site().unwrap_or(&site).to_string();
     let (a, s) = (agent.to_string(), site.clone());
     let always = state
         .db()

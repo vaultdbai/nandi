@@ -361,6 +361,15 @@ async fn an_open_key_is_released_only_on_its_sites() {
     assert_eq!(released.header, "authorization");
     assert_eq!(released.header_value, format!("Bearer {VALUE}"));
     assert!(!format!("{released:?}").contains(VALUE));
+    // Any port is the same site
+    assert!(release(
+        &state,
+        AGENT,
+        "github",
+        &url("https://api.github.com:8443/")
+    )
+    .await
+    .is_ok());
 
     for wrong in [
         "https://api.github.com.evil.com/",
@@ -368,8 +377,8 @@ async fn an_open_key_is_released_only_on_its_sites() {
         "https://evil.com/api.github.com",
         "https://xn--pi-github-6ve.com/",
         "https://аpi.github.com/",
-        "https://api.github.com:8443/",
         "http://api.github.com/",
+        "http://api.github.com:8443/",
         "https://user:pw@api.github.com/",
         "https://140.82.112.6/",
         "https://uploads.github.com/",
@@ -408,7 +417,7 @@ async fn an_open_key_is_released_only_on_its_sites() {
 }
 
 #[tokio::test]
-async fn a_subdomain_rule_covers_its_subdomains_only() {
+async fn a_wildcard_rule_covers_the_name_and_everything_under_it() {
     let state = state_with_agent();
     add_key(
         &state,
@@ -416,13 +425,18 @@ async fn a_subdomain_rule_covers_its_subdomains_only() {
         rules(&["*.corp.example.com"], LockLevel::Open),
     )
     .await;
-    assert!(
-        release(&state, AGENT, "corp", &url("https://api.corp.example.com/"))
-            .await
-            .is_ok()
-    );
-    for wrong in [
+    for ok in [
+        "https://api.corp.example.com/",
         "https://corp.example.com/",
+        "https://a.b.corp.example.com:8443/",
+    ] {
+        assert!(
+            release(&state, AGENT, "corp", &url(ok)).await.is_ok(),
+            "{ok}"
+        );
+    }
+    for wrong in [
+        "http://corp.example.com/",
         "https://evilcorp.example.com/",
         "https://api.corp.example.com.evil.com/",
     ] {
@@ -1522,7 +1536,7 @@ async fn basic_auth_is_refused_for_another_host() {
         "https://api.github.com.evil.example/",
         "https://x.api.github.com/",
         "http://api.github.com/",
-        "https://api.github.com:8443/",
+        "http://api.github.com:8443/",
         "https://user:pw@api.github.com/",
         "https://140.82.112.6/",
     ] {

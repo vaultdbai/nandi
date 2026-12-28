@@ -15,8 +15,9 @@
 //! (any site when it lists none) and the call either uses a control whose
 //! name says one of its `controls` (whole words, any case), or is one of
 //! its `kinds` as the browser counts them (`submit`, `pay`, ...), unless the
-//! page's own name for the control says one of its `except` phrases. A site `linkedin.com` covers its
-//! subdomains too; `host:port` names one port.
+//! page's own name for the control says one of its `except` phrases. A site `linkedin.com` (or
+//! `*.linkedin.com`) covers its subdomains too, like every site pattern
+//! (`site_pattern`); `host:port` names one port.
 //!
 //! Pure: what the call and the page say comes from the browser pilot
 //! (`pilots::browser`), which also asks the page for the control's own name.
@@ -24,7 +25,7 @@
 use serde::Deserialize;
 
 use super::capability::{split_port, PILOT_ALLOWS};
-use super::{DomainError, DomainResult};
+use super::{site_pattern, DomainError, DomainResult};
 
 /// `browser:` in a policy
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -97,9 +98,14 @@ impl ControlRule {
         let controls = words(self.controls);
         let kinds = words(self.kinds);
         let except = words(self.except);
+        // A site covers its subdomains, so `*.` is only a way to write it;
+        // a pasted address is reduced to its host
         let sites: Vec<String> = words(self.sites)
             .into_iter()
-            .map(|s| s.trim_start_matches("*.").to_string())
+            .map(|s| {
+                let host = site_pattern::host_and_port(&s);
+                host.trim_start_matches("*.").to_string()
+            })
             .collect();
         if controls.is_empty() && kinds.is_empty() {
             return Err(invalid(
@@ -142,14 +148,9 @@ impl ControlRule {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
         self.sites.is_empty()
             || self.sites.iter().any(|site| {
-                let (name, site_port) = split_port(site);
-                let same_port =
-                    site_port.is_none_or(|p| port.map(|q| q.to_string()) == Some(p.to_string()));
-                same_port
-                    && (host == name
-                        || host
-                            .strip_suffix(name)
-                            .is_some_and(|rest| rest.ends_with('.')))
+                // The shared rule: the name and everything under it; no
+                // port, any port
+                site_pattern::rule_covers(&format!("*.{site}"), &host, port)
             })
     }
 
@@ -236,11 +237,16 @@ mod tests {
         for bad in [
             "refuse: [{ sites: [x.com] }]",
             "refuse: [{ kinds: [teleport] }]",
-            "refuse: [{ controls: [post], sites: ['https://x.com/'] }]",
+            "refuse: [{ controls: [post], sites: ['x com'] }]",
+            "refuse: [{ controls: [post], sites: ['a.*.x.com'] }]",
             "refuse: [{ controls: [post], nope: 1 }]",
         ] {
             assert!(rules(bad).is_err(), "{bad}");
         }
+        // A pasted address is reduced to its host
+        let pasted =
+            rules("refuse: [{ controls: [post], sites: ['https://X.com:8443/a?b'] }]").unwrap();
+        assert_eq!(pasted.refuse[0].sites, ["x.com:8443"]);
     }
 
     #[test]

@@ -426,7 +426,9 @@ impl RunSpec {
     }
 }
 
-/// `example.com`, `*.example.com`, optionally with a port
+/// `example.com`, `*.example.com`, optionally with a port: a site pattern
+/// (`site_pattern`: the name and every name under it; no port, any port).
+/// What people type is reduced first ([`super::site_pattern::host_and_port`]).
 pub fn valid_host(host: &str) -> bool {
     let (name, port) = match host.rsplit_once(':') {
         Some((name, port)) => (name, Some(port)),
@@ -538,7 +540,7 @@ impl ConnectorPackage {
             hosts: front
                 .hosts
                 .into_iter()
-                .map(|h| h.trim().to_ascii_lowercase())
+                .map(|h| super::site_pattern::host_and_port(&h).to_ascii_lowercase())
                 .collect(),
             tools: front
                 .tools

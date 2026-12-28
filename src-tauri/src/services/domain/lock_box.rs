@@ -6,7 +6,7 @@
 //!
 //! | Rule        | What it allows                                                        |
 //! | ----------- | --------------------------------------------------------------------- |
-//! | Bound sites | `https` to a host it names exactly, or `*.example.com` (subdomains)   |
+//! | Bound sites | `https` to a host it names, or `*.example.com` (it and its subdomains) |
 //! | Agents      | Only the agents the person picked                                     |
 //! | Lock level  | Open, Ask each time (the default) or Locked (an OS unlock for a time) |
 //! | Header      | The one request header the proxy puts it in (`authorization`, ...)    |
@@ -14,10 +14,13 @@
 //! A key with no bound site is never released. A destination is compared
 //! as the URL parser leaves it (lowercase, punycode for an international
 //! name), so a lookalike never matches by accident: no suffix, prefix or
-//! "contains" match, no port other than 443, no trailing dot, no IP.
+//! "contains" match (a `*.` rule covers whole labels only), no trailing dot,
+//! no IP, no credentials in the URL. Any port is fine; bound sites carry none.
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+
+use super::site_pattern;
 
 /// Longest key name, in characters
 pub const MAX_NAME_CHARS: usize = 64;
@@ -283,7 +286,7 @@ impl KeyRules {
                 if self.kind != EntryKind::Login {
                     return Err("HTTP basic is only for a login".to_string());
                 }
-                if hosts.len() != 1 || hosts[0].starts_with("*.") {
+                if hosts.len() != 1 {
                     return Err(
                         "HTTP basic needs the one https site of the login: type its address"
                             .to_string(),
@@ -364,13 +367,14 @@ pub fn is_public_suffix(name: &str) -> bool {
 
 /// A site a key may be bound to, as kept: lowercase ASCII (an
 /// international name in punycode, as a URL carries it), no scheme, port,
-/// path or trailing dot. `*.example.com` covers the subdomains of
-/// `example.com` (not `example.com` itself); nothing broader is accepted.
+/// path or trailing dot. A pasted address is reduced to its host.
+/// `*.example.com` covers `example.com` itself and every name under it
+/// (`site_pattern`); nothing broader is accepted.
 pub fn normalize_bound_host(raw: &str) -> Result<String, String> {
-    let text = raw.trim();
+    let text = site_pattern::without_port(site_pattern::host_and_port(raw));
     let refuse = || {
         format!(
-            "'{text}' isn't a site a key can be bound to: write a name like api.github.com, or *.example.com for its subdomains"
+            "'{text}' isn't a site a key can be bound to: write a name like api.github.com, or *.example.com for the name and every name under it"
         )
     };
     if text.is_empty()
@@ -405,19 +409,11 @@ pub fn normalize_bound_host(raw: &str) -> Result<String, String> {
 }
 
 /// Whether the bound host `bound` (as [`normalize_bound_host`] keeps it)
-/// covers the destination `host` (as the URL parser leaves it). Exact, or
-/// one or more whole labels in front of a `*.` rule's name.
+/// covers the destination `host` (as the URL parser leaves it): the shared
+/// site pattern ([`site_pattern::covers`]), and only ever a name, never an IP
+/// address.
 pub fn host_matches(bound: &str, host: &str) -> bool {
-    if !is_domain(host) {
-        return false;
-    }
-    match bound.strip_prefix("*.") {
-        Some(base) => host
-            .strip_suffix(base)
-            .and_then(|front| front.strip_suffix('.'))
-            .is_some_and(|front| front.split('.').all(is_label)),
-        None => bound == host,
-    }
+    is_domain(host) && site_pattern::covers(bound, host)
 }
 
 /// Why a key isn't released to a destination
@@ -425,20 +421,16 @@ pub fn host_matches(bound: &str, host: &str) -> bool {
 pub enum Destination {
     /// The host the key goes to, and the bound host that covers it
     Bound { host: String, bound: String },
-    /// Not `https` on its default port, carries a user name, or isn't a name
+    /// Not `https`, carries a user name, or isn't a name
     NotHttps,
     /// No bound host covers it (a key with none covers nothing)
     NotBound(String),
 }
 
-/// Where a request to `url` stands against `rules`: only `https`, on 443,
-/// without credentials in the URL, to a name one bound host covers
+/// Where a request to `url` stands against `rules`: only `https`, on any
+/// port, without credentials in the URL, to a name one bound host covers
 pub fn destination(rules: &KeyRules, url: &reqwest::Url) -> Destination {
-    if url.scheme() != "https"
-        || url.port().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
         return Destination::NotHttps;
     }
     // `None` for an IP address
@@ -454,14 +446,12 @@ pub fn destination(rules: &KeyRules, url: &reqwest::Url) -> Destination {
     }
 }
 
-/// Whether a page at `url` is the saved password's `site` (an exact host,
-/// as [`normalize_bound_host`] keeps it): `https` on its default port, no
-/// user info, and the very same name. The rule a key's release follows,
-/// with no `*.` cover: a password fills only on its own site.
+/// Whether a page at `url` is the saved password's `site` (a host or a
+/// `*.` pattern, as [`normalize_bound_host`] keeps it): `https` on any
+/// port, no user info, and a name the site covers. The rule a key's release
+/// follows: a password fills only on its own site.
 pub fn page_is_site(site: &str, url: &reqwest::Url) -> bool {
-    !site.starts_with("*.")
-        && url.scheme() == "https"
-        && url.port().is_none()
+    url.scheme() == "https"
         && url.username().is_empty()
         && url.password().is_none()
         && url.domain().is_some_and(|host| host_matches(site, host))
@@ -508,10 +498,13 @@ mod tests {
         let kept = basic_login(&["API.github.com"]).validated().unwrap();
         assert_eq!(kept.hosts, ["api.github.com"]);
         assert!(kept.header.is_none());
-        let refused: [&[&str]; 3] = [&[], &["*.example.com"], &["a.example.com", "b.example.com"]];
+        let refused: [&[&str]; 2] = [&[], &["a.example.com", "b.example.com"]];
         for bad in refused {
             assert!(basic_login(bad).validated().is_err(), "{bad:?}");
         }
+        // A `*.` site is the one site of the login too
+        let wildcard = basic_login(&["*.example.com"]).validated().unwrap();
+        assert_eq!(wildcard.hosts, ["*.example.com"]);
     }
 
     /// A URL the parser refuses never reaches a key
@@ -536,9 +529,13 @@ mod tests {
             "xn--bcher-kva.de",
             &page("https://bücher.de/")
         ));
+        // Any port is the same site
+        assert!(page_is_site(
+            "github.com",
+            &page("https://github.com:8443/login")
+        ));
         for wrong in [
             "http://github.com/login",
-            "https://github.com:8443/login",
             "https://user@github.com/",
             "https://github.com.evil.com/",
             "https://evilgithub.com/",
@@ -548,11 +545,23 @@ mod tests {
         ] {
             assert!(!page_is_site("github.com", &page(wrong)), "{wrong}");
         }
-        // No subdomain cover, even if one were saved that way
-        assert!(!page_is_site(
-            "*.github.com",
-            &page("https://a.github.com/")
-        ));
+        // A `*.` site covers the name, and every name under it
+        for ok in [
+            "https://github.com/",
+            "https://a.github.com/",
+            "https://a.b.github.com:8443/",
+        ] {
+            assert!(page_is_site("*.github.com", &page(ok)), "{ok}");
+        }
+        for wrong in [
+            "http://a.github.com/",
+            "https://evilgithub.com/",
+            "https://a.github.com.evil.com/",
+            "https://u@a.github.com/",
+            "https://140.82.112.4/",
+        ] {
+            assert!(!page_is_site("*.github.com", &page(wrong)), "{wrong}");
+        }
     }
 
     #[test]
@@ -584,10 +593,11 @@ mod tests {
             "*.com",
             "com",
             "api.github.com.",
-            "api.github.com:443",
-            "https://api.github.com",
-            "api.github.com/path",
             "user@api.github.com",
+            "https://u:pw@/path",
+            "**.example.com",
+            "*.*.example.com",
+            "api.github.com:",
             "a.*.example.com",
             "*example.com",
             "127.0.0.1",
@@ -598,6 +608,24 @@ mod tests {
         ] {
             assert!(normalize_bound_host(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A pasted address is reduced to its host; the Lock box drops the port
+    #[test]
+    fn a_pasted_address_is_reduced_to_the_site() {
+        for (pasted, kept) in [
+            ("https://api.github.com", "api.github.com"),
+            ("https://Foo.Google.com:8443/path?q=1#x", "foo.google.com"),
+            ("api.github.com:443", "api.github.com"),
+            ("api.github.com/path", "api.github.com"),
+            ("https://user:pw@api.github.com/", "api.github.com"),
+            ("https://*.google.com/search", "*.google.com"),
+            ("*.google.com:8443", "*.google.com"),
+        ] {
+            assert_eq!(normalize_bound_host(pasted).unwrap(), kept, "{pasted}");
+        }
+        // The guard on public suffixes holds for a pasted address too
+        assert!(normalize_bound_host("https://*.co.uk/").is_err());
     }
 
     #[test]
@@ -662,12 +690,14 @@ mod tests {
     }
 
     #[test]
-    fn only_https_on_its_port_without_credentials() {
+    fn only_https_without_credentials_on_any_port() {
         let rules = rules(&["api.github.com"]);
+        for ok in ["https://api.github.com:8443/", "https://api.github.com:80/"] {
+            assert!(matches!(to(&rules, ok), Destination::Bound { .. }), "{ok}");
+        }
         for url in [
             "http://api.github.com/",
-            "https://api.github.com:8443/",
-            "https://api.github.com:80/",
+            "http://api.github.com:8443/",
             "https://user:pw@api.github.com/",
             "https://user@api.github.com/",
             "https://140.82.112.6/",
@@ -691,7 +721,7 @@ mod tests {
         for url in [
             "http://registry.example.com/npm/",
             "http://registry.example.com:80/npm/",
-            "https://registry.example.com:8443/npm/",
+            "http://registry.example.com:8443/npm/",
             "http://127.0.0.1:4873/npm/",
         ] {
             assert_eq!(to(&rules, url), Destination::NotHttps, "{url}");
@@ -705,12 +735,18 @@ mod tests {
     #[test]
     fn a_subdomain_rule_covers_whole_labels_only() {
         let rules = rules(&["*.example.com"]);
-        for ok in ["https://a.example.com/", "https://a.b.example.com/"] {
+        for ok in [
+            "https://example.com/",
+            "https://a.example.com/",
+            "https://a.b.c.example.com/",
+            "https://a.example.com:8443/",
+        ] {
             assert!(matches!(to(&rules, ok), Destination::Bound { .. }), "{ok}");
         }
         for bad in [
-            "https://example.com/",
+            "http://a.example.com/",
             "https://evilexample.com/",
+            "https://140.82.112.4/",
             "https://a.example.com.evil.com/",
             "https://example.com.evil.com/",
             "https://a-example.com/",

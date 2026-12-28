@@ -73,15 +73,17 @@ network:
   allow:
     - host: api.github.com
       methods: [GET] # omit for any method
-    - host: '*.example.com' # subdomains only
-    - host: 'localhost:8080' # non-default port
+    - host: '*.example.com' # example.com and every name under it, any port
+    - host: 'localhost:8080' # that port only
 ```
+
+Site patterns have one definition, `services/domain/site_pattern.rs`, used by every place a site is authorised (`network.allow`, the Lock box's sites, a login's site, always-allowed sign-ins, the browser pilot's sites). `*.example.com` covers `example.com` and any number of names in front of it, never `evilexample.com`. A rule with no port covers any port; with a port, only that port. Exceptions: bare `*` covers only the default port unless it names one, and `Capabilities::names_address` (the only way an internal or loopback address is reached) matches the address and port exactly. A wildcard never reaches localhost or an internal address (`address::reachable` refuses them unless a rule names the address). A pasted address (`https://foo.example.com:8443/x`) is reduced to its host (and port, for `network.allow`) when saved.
 
 - `host: '*'` allows any site (still through the proxy, still audited).
 - Users set the hosts on the agent page (Settings › Internet access: none, a list, or any site; `NetworkAccess.tsx`) or with **Allow** on a blocked request in Settings › Internet access (`useAllowSite`). Both save through `repo_save_agent`, which edits hosts only: each kept host keeps its `methods`.
 - Omitting `methods` allows any method; omitting `resources` allows any resource of the listed actions.
 - `ListObjects` is authorized by IAM's `s3:ListBucket` on the **bucket** ARN, so list both `arn:aws:s3:::bucket` and `arn:aws:s3:::bucket/*`.
-- **Tunnels can't see methods** inside TLS, so `CONNECT` is allowed only for hosts whose rule has no `methods` limit. Method-limited hosts must use `/fetch`. Tunnels go to port 443 unless the rule names a port. `keys` agents can also tunnel to AWS endpoints (`*.amazonaws.com`, `*.amazonaws.com.cn`, `*.api.aws`); proxy-mode agents never can (see Proxy mode).
+- **Tunnels can't see methods** inside TLS, so `CONNECT` is allowed only for hosts whose rule has no `methods` limit. Method-limited hosts must use `/fetch`. A rule with no port allows a tunnel to any port; with a port, to that port only (`tunnel_port` maps 443 to the default). `keys` agents can also tunnel to AWS endpoints (`*.amazonaws.com`, `*.amazonaws.com.cn`, `*.api.aws`); proxy-mode agents never can (see Proxy mode).
 - Parsed capabilities are stored in `agent_state.capabilities` (on start and snapshot) and returned as `AgentSnapshot.capabilities` for the Permissions panel.
 
 ## AWS sessions

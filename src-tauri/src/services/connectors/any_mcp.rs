@@ -34,6 +34,7 @@ use crate::services::domain::mcp_server::{
     self, CommandPlan, DiscoveredTool, FoundServer, FoundTransport, ImportOrigin, SecretSlot,
     VersionWanted,
 };
+use crate::services::domain::site_pattern;
 use crate::services::domain::ConnectorId;
 use crate::services::secrets::Secrets;
 use crate::services::AppState;
@@ -228,7 +229,7 @@ async fn plan(input: &McpServerInput, indexes: &PackageIndexes) -> Result<Planne
     let mut hosts: Vec<String> = input
         .hosts
         .iter()
-        .map(|h| h.trim().to_ascii_lowercase())
+        .map(|h| site_pattern::host_and_port(h).to_ascii_lowercase())
         .filter(|h| !h.is_empty())
         .collect();
     let mut pinned_from = None;

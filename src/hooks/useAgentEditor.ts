@@ -12,6 +12,7 @@ import { agentsQueryKeys } from '@/hooks/useAgents'
 import { DEFAULT_AGENT } from '@/lib/bindings'
 import { client } from '@/lib/client'
 import { logger } from '@/lib/logger'
+import { hostAndPort } from '@/lib/site-pattern'
 import type {
   AgentDefinitionInput,
   AgentInfo,
@@ -278,9 +279,12 @@ const MAX_PROMPT_CHARS = 200_000
 
 const HOST_NAME = /^(\*|(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*)$/
 
-/** `api.example.com`, `*.example.com`, or `*`, with an optional `:port` */
+/**
+ * `api.example.com`, `*.example.com` (the name and every name under it), or
+ * `*`, with an optional `:port`. A pasted address is reduced to its host.
+ */
 export function isValidHost(host: string): boolean {
-  const normalized = host.trim().replace(/\.$/, '').toLowerCase()
+  const normalized = hostAndPort(host).replace(/\.$/, '').toLowerCase()
   const colon = normalized.lastIndexOf(':')
   const name = colon === -1 ? normalized : normalized.slice(0, colon)
   const port = colon === -1 ? null : normalized.slice(colon + 1)

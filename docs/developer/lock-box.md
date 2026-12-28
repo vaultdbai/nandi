@@ -39,7 +39,7 @@ POST /fetch { url, key } ─▶ proxy token ─▶ network.allow ─▶ not an i
   ─▶ lock_box::release(agent, key, url):
        known key?                               no ─▶ refused
        agent on its list?                       no ─▶ refused, recorded
-       https, port 443, no user info, a name,
+       https, any port, no user info, a name,
        covered by a bound host?                 no ─▶ refused, recorded
        a header to put it in?                   no ─▶ refused
        the box set up and unlocked?             no ─▶ refused ("unlock the Lock box"), recorded
@@ -105,8 +105,8 @@ The phone's item lives in memory (`LockBoxState`), not in `approvals`. `own_devi
 `browser_fill_login {site}` ([pilots.md](./pilots.md)), both browser pilots. The agent names the site; Nandi reads the page's address and asks `lock_box::sign_in::login`:
 
 ```text
-a site name (exact, never *.)?                          no ─▶ refused
-the page is that site: https, port 443, the same name   no ─▶ refused, recorded
+a site name (a host, or a *. pattern)?                  no ─▶ refused
+the page is that site: https, any port, a name it covers no ─▶ refused, recorded
 (`domain::lock_box::page_is_site`, the key's matching)
 the box unlocked?                                       no ─▶ refused, recorded
 one password saved for the site?                        no ─▶ refused
@@ -122,7 +122,7 @@ The fill is one function in the page (`fill_login::script`): it checks the page 
 
 ## Passwords
 
-A password is a site (its exact host, kept like a key's bound site), a username and a password. The site is plain in `lock_box_passwords`, so the list shows it while the box is locked. The username is sealed in the same row and shown only while unlocked. The password is sealed in the keychain entry `nandi.lockbox.login.<32 hex>`. Only [browser sign-in](#browser-sign-in) uses it.
+A password is a site (its host or a `*.` pattern, kept like a key's bound site), a username and a password. The site is plain in `lock_box_passwords`, so the list shows it while the box is locked. The username is sealed in the same row and shown only while unlocked. The password is sealed in the keychain entry `nandi.lockbox.login.<32 hex>`. Only [browser sign-in](#browser-sign-in) uses it.
 
 **CSV import** (`passwords::preview_import`, then `import`): the file is read on the host into memory (10 MiB at most), never copied or logged. Columns are found by header, ignoring case:
 
@@ -137,15 +137,15 @@ That reads Chrome, Edge, Firefox, Bitwarden and 1Password exports. A row without
 
 ## Host matching
 
-`normalize_bound_host` keeps a site as lowercase ASCII (punycode for an international name, as a URL carries it), with no scheme, port, path, user info or trailing dot. `*.example.com` covers one or more whole labels before `example.com`, never `example.com` itself. `*`, `*.com` and IPs are refused.
+`normalize_bound_host` keeps a site as lowercase ASCII (punycode for an international name, as a URL carries it), with no scheme, port, path, user info or trailing dot (a pasted address is reduced to its host first and the port dropped). `*.example.com` covers `example.com` and any number of whole labels before it (`site_pattern::covers`, shared with `network.allow`), never `evilexample.com`. `*`, `*.com` and IPs are refused. A key is released over `https` to any port, never with credentials in the URL, never to an IP. A login's site (and so an always-allowed sign-in and HTTP basic) may be a `*.` pattern too, with the same public-suffix guard.
 
 A `*.<base>` rule is also refused when `<base>` is itself a public suffix (`*.co.uk`, `*.com.au`, `*.github.io`, `*.s3.amazonaws.com`): every name under it belongs to someone else. The check uses the [`psl`](https://crates.io/crates/psl) crate, pinned with `=` in `Cargo.toml`. It compiles Mozilla's Public Suffix List (ICANN and private sections) into the binary, so it needs no file or network at run time, and it follows the list closely. `publicsuffix` reads the list at run time instead, which would mean shipping and updating a data file. Update the pin on purpose, with the domain tests. Exact hosts are not checked against the list: binding `myorg.github.io` is fine.
 
-| ✅ Bound `api.github.com` matches | ❌ Never matches                                                        |
-| --------------------------------- | ----------------------------------------------------------------------- |
-| `https://api.github.com/user`     | `api.github.com.evil.com`, `api-github.com`, `x.api.github.com`         |
-| `https://API.GitHub.com/`         | `http://api.github.com`, `:8443`, `user@api.github.com`, `140.82.112.6` |
-| `https://api.github.com:443/`     | `api.github.com.` (trailing dot), Cyrillic `аpi.github.com` (punycode)  |
+| ✅ Bound `api.github.com` matches | ❌ Never matches                                                       |
+| --------------------------------- | ---------------------------------------------------------------------- |
+| `https://api.github.com/user`     | `api.github.com.evil.com`, `api-github.com`, `x.api.github.com`        |
+| `https://API.GitHub.com/`         | `http://api.github.com`, `user@api.github.com`, `140.82.112.6`         |
+| `https://api.github.com:8443/`    | `api.github.com.` (trailing dot), Cyrillic `аpi.github.com` (punycode) |
 
 The URL parser lowercases and punycode-encodes the destination first; matching is exact string comparison after that, never "contains" or "ends with" without a label boundary.
 

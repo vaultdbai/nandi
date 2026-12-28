@@ -1114,7 +1114,7 @@ network:
   allow:
     - host: api.github.com
       methods: [GET] # read-only
-    - host: '*.example.com' # subdomains only
+    - host: '*.example.com' # example.com and every name under it, any port
 ```
 
 - The container runs as a non-root user with every Linux capability dropped, no privilege escalation, and memory and process limits.
@@ -1133,7 +1133,7 @@ network:
 Without the password or the phrase, what is in the box is noise, even to a quantum computer: each value is sealed with a 256-bit key that only your password or phrase opens. What still breaks it: a weak password, or malware on your computer while the box is unlocked.
 
 - **Add a key.** Give it a name (`github`), type its value once, and set its rules. The value is sealed into your system keychain. Nandi never shows it again; to change it, delete the key and add it again.
-- **Sites.** The hosts it may go to, one per line: `api.github.com`, or `*.example.com` for the subdomains of `example.com`. Nothing else matches: not `api.github.com.evil.com`, not `api-github.com`, not a lookalike with a foreign letter, not plain `http`, another port or an IP address. A wildcard over a shared ending, like `*.co.uk` or `*.github.io`, is refused. A key with no site is never used. The agent also needs the site in its Internet access.
+- **Sites.** The hosts it may go to, one per line: `api.github.com`, or `*.example.com` for `example.com` and every name under it. A pasted web address is cut down to its site, and the port is dropped (a key goes to any port). Nothing else matches: not `api.github.com.evil.com`, not `api-github.com`, not a lookalike with a foreign letter, not plain `http` or an IP address. A wildcard over a shared ending, like `*.co.uk` or `*.github.io`, is refused. A key with no site is never used. The agent also needs the site in its Internet access.
 - **Agents.** Only the agents you tick may use it. Untick one and its next call is refused.
 - **How Nandi adds it.** `Authorization: Bearer <key>`, `x-api-key: <key>`, or another header you name.
 - **Lock.** How each use is allowed:

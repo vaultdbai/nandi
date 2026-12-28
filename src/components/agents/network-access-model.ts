@@ -3,6 +3,7 @@
  * no internet, only some sites, or any site (`*`). Pure helpers, so
  * they're testable without React.
  */
+import { hostAndPort } from '@/lib/site-pattern'
 import type { EgressLogEntry } from '@/lib/tauri-bindings'
 
 /** The host rule that matches every site */
@@ -16,9 +17,12 @@ export function accessMode(sites: string[]): AccessMode {
   return listed.length > 0 ? 'some' : 'none'
 }
 
-/** `API.Example.com.` → `api.example.com`, as the backend stores it */
+/**
+ * `API.Example.com.` → `api.example.com`, as the backend stores it. A pasted
+ * address (`https://Example.com:8443/x`) is reduced to `example.com:8443`.
+ */
 export function normalizeSite(site: string): string {
-  return site.trim().replace(/\.$/, '').toLowerCase()
+  return hostAndPort(site).replace(/\.$/, '').toLowerCase()
 }
 
 /** `sites` plus `site`, unless it's there already or every site is allowed */

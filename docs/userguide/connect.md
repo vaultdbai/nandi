@@ -31,7 +31,7 @@ Both go through Nandi's internet proxy, so the agent can open only the sites you
 
 1. Open **Library › Tools**. On the **Browser** or **Browser (headless)** card, press **Install**. A browser needs no Start: the agent's first use turns it on.
 2. Open the agent, then **Settings › Pilots**, and switch on the browser. Nandi lists the pilot in the agent's agent.md and allows it for the agent, with all its capabilities. What each action asks is still set on **Permissions**. An agent that came with a pack is read-only here: it lists its own pilots. A pilot that isn't installed shows **Install** on the same row.
-3. Open **Settings › Internet access** on the agent. Choose **Only these sites** and add the sites it may open, such as `www.example.com`. `*.example.com` covers subdomains but not `example.com` itself.
+3. Open **Settings › Internet access** on the agent. Choose **Only these sites** and add the sites it may open, such as `www.example.com`. `*.example.com` covers `example.com` itself and every name under it, on any port. A site with a port, like `localhost:8080`, covers only that port. You can paste a whole web address: it is cut down to its site.
 4. Ask the agent to open a page.
 
 **Let the agent ask instead.** In a chat, an agent that needs a pilot it doesn't have can ask. A card says "Let Writer use the Browser (headless) pilot?" with its reason. If the browser isn't installed, the agent offers a setup card with **Install** first. **Approve** gives it the pilot from its next step. **Reject** changes nothing. It never asks in runs that started on their own (triggers, the email check) or from your phone.
