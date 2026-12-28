@@ -214,12 +214,29 @@ impl Capabilities {
     }
 
     /// Whether a rule names `ip` itself for `port` (`None`: the default
-    /// port), not by a name or a wildcard. The only way an internal address
-    /// is reached (`address::reachable`).
+    /// port), not by a name or a wildcard. The only way this computer is
+    /// reached (`address::reachable`).
     pub fn names_address(&self, ip: std::net::IpAddr, port: Option<u16>) -> bool {
         let literal = ip.to_string();
         self.matching_rules(&literal, port)
             .any(|rule| split_port(&rule.host).0 == literal)
+    }
+
+    /// Whether a rule that allows this use names `host` exactly, not by a
+    /// `*` wildcard: `method` for a request, `None` for a tunnel (a rule
+    /// without a `methods` limit). An exact name also reaches the private
+    /// network addresses it resolves to (`address::reachable`).
+    pub fn names_host_exactly(&self, host: &str, port: Option<u16>, method: Option<&str>) -> bool {
+        let name = host.trim_end_matches('.').to_ascii_lowercase();
+        self.matching_rules(host, port)
+            .filter(|rule| split_port(&rule.host).0 == name)
+            .any(|rule| match method {
+                Some(method) => {
+                    rule.methods.is_empty()
+                        || rule.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+                }
+                None => rule.methods.is_empty(),
+            })
     }
 
     fn matching_rules<'a>(
@@ -600,6 +617,22 @@ network:
 
         assert!(caps.allows_request("localhost", Some(8080), "GET"));
         assert!(!caps.allows_request("localhost", None, "GET"));
+    }
+
+    #[test]
+    fn exact_names_are_told_from_wildcards() {
+        let caps = parse(SAMPLE);
+        assert!(caps.names_host_exactly("API.GitHub.com.", None, Some("GET")));
+        // Its rule allows GET only: not a POST, not a tunnel
+        assert!(!caps.names_host_exactly("api.github.com", None, Some("POST")));
+        assert!(!caps.names_host_exactly("api.github.com", None, None));
+        assert!(caps.names_host_exactly("localhost", Some(8080), None));
+        assert!(!caps.names_host_exactly("localhost", None, None));
+        // Allowed, but only by `*.example.com`
+        assert!(caps.allows_request("wiki.example.com", None, "GET"));
+        assert!(!caps.names_host_exactly("wiki.example.com", None, Some("GET")));
+        let any = parse("network:\n  allow:\n    - host: \"*\"\n");
+        assert!(!any.names_host_exactly("wiki.corp.local", None, Some("GET")));
     }
 
     #[test]

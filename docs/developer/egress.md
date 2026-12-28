@@ -58,6 +58,17 @@ where the key would go (`services/egress/model_proxy.rs`):
 - **Capabilities are re-read per request** from the agent's agent.md, so edits apply immediately. Anything not listed is denied.
 - **Secrets never leave the host or reach the logs.** The long-term AWS key stays in the keychain (`nandi.aws.access_key`, `nandi.aws.secret_key`, `nandi.aws.region`). `Debug` output redacts it, and so does the status UI (`AKIA…WXYZ`). Audit entries drop URL query strings and userinfo.
 - **Redirects are returned, not followed**, so a redirect can't lead outside the allowlist.
+- **Resolved once, judged, pinned** (`address.rs`, for `CONNECT`, `/fetch` and web search's `read_page`). After the allowlist, the host's name is resolved on the host and each address judged; the connection goes only to the addresses kept, never resolving again:
+
+  | Address (`domain/net_guard.rs`)                          | Reached when                                                  |
+  | -------------------------------------------------------- | ------------------------------------------------------------- |
+  | Public                                                   | the rules allow the host                                      |
+  | Private network: RFC 1918, CGNAT, IPv6 unique-local      | a rule names the host exactly (`wiki.corp.example`) or the IP |
+  | This computer: loopback, unspecified                     | a rule names the IP and port (`127.0.0.1:8080`)               |
+  | Never reachable: link-local (169.254.169.254), multicast | a rule names the IP                                           |
+
+  ✅ `wiki.corp.example` → `10.1.2.3`: reached. ❌ `*.corp.example` or `*` → `10.1.2.3`: refused, "Add the exact name … or name the IP". A wildcard also matches names like `10-0-0-1.nip.io` that point anywhere, so only an exact name stands for "this internal site". An exact rule counts only when it allows the use: the request's method for `/fetch`, no `methods` limit for a tunnel (`Capabilities::names_host_exactly`).
+
 - `aws`, `fetch`, and `tunnel` requests (allowed or denied) are appended to `~/.nandi/local/logs/egress.log`. LLM calls keep going to `llm.log`.
 
 ## agent.md capabilities

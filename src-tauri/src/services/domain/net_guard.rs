@@ -26,7 +26,8 @@ pub enum Reach {
 }
 
 /// Any internal address: this computer, a private network, or one never
-/// reached. The egress proxy refuses these unless a rule names the IP
+/// reached. The egress proxy refuses these unless a rule names the IP, or
+/// (a private network only) names the host exactly (`egress::address`)
 pub fn is_internal(ip: IpAddr) -> bool {
     is_this_computer(ip) || never_reachable(ip) || is_private(ip)
 }
@@ -121,15 +122,6 @@ fn is_local_name(host: &str) -> bool {
 pub fn names_this_computer(host: &str) -> bool {
     match host_ip(host) {
         Some(ip) => is_this_computer(ip),
-        None => is_local_name(host),
-    }
-}
-
-/// A URL host that is internal by its text alone: a local name or an
-/// internal IP literal
-pub fn names_internal(host: &str) -> bool {
-    match host_ip(host) {
-        Some(ip) => is_internal(ip),
         None => is_local_name(host),
     }
 }

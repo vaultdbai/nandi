@@ -60,15 +60,19 @@ const PAGE: &str = r#"<!doctype html>
 
 type Seen = Arc<Mutex<Option<(String, String)>>>;
 
-/// A TLS listener with a self-signed certificate for 127.0.0.1
-struct TlsListener {
+/// A TLS listener on 127.0.0.1 with a self-signed certificate for `names`
+/// (`web_search`'s tests use it too)
+pub(crate) struct TlsListener {
     tcp: tokio::net::TcpListener,
     tls: tokio_rustls::TlsAcceptor,
+    /// The certificate, DER, for a client to trust
+    pub(crate) cert: Vec<u8>,
 }
 
 impl TlsListener {
-    async fn bind() -> Self {
-        let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
+    pub(crate) async fn bind(names: &[&str]) -> Self {
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        let made = rcgen::generate_simple_self_signed(names).unwrap();
         let key = rustls_pki_types::PrivateKeyDer::Pkcs8(
             rustls_pki_types::PrivatePkcs8KeyDer::from(made.key_pair.serialize_der()),
         );
@@ -83,6 +87,7 @@ impl TlsListener {
         Self {
             tcp: tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(),
             tls: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
+            cert: made.cert.der().to_vec(),
         }
     }
 }
@@ -128,7 +133,7 @@ async fn sign_in_server() -> (u16, Seen) {
                 },
             ),
         );
-    let listener = TlsListener::bind().await;
+    let listener = TlsListener::bind(&["127.0.0.1"]).await;
     let port = axum::serve::Listener::local_addr(&listener).unwrap().port();
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;

@@ -589,7 +589,7 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 ### CP-25 — Web search on the agent's allowed sites, without a key
 
 - **What:** The built-in `web_search` connector needs no account or API key. `web_search__search` asks the search engine's own results page directly (Bing's RSS results; `config.engine: duckduckgo` for DuckDuckGo's HTML page), adds `site:` terms for the agent's allowed sites (`(site:a OR site:b)`, first 10), and drops any result outside them. `web_search__read_page` reads a page on one of those sites as plain text (title, text up to 20,000 characters, `truncated`). The sites are the agent's `network.allow` as its policies leave it, set by Nandi on every call, so the agent's own agent.md can't widen them. `*` searches and reads any site.
-- **Where:** `src-tauri/src/services/connectors/web_search.rs` (`WebSearchConnector`, `Sites`, `Engine`), `connectors.rs` (`with_allowed_sites`), `orchestrator/run_connectors.rs` (`connector_call`), `catalog.rs` (`WEB_SEARCH`). Agent page → Settings → Internet access for the sites.
+- **Where:** `src-tauri/src/services/connectors/web_search.rs` (`WebSearchConnector`, `Sites`, `Engine`, `Login`), `egress/address.rs` (`pick`), `lock_box/mod.rs` (`site_login`, `release`), `connectors.rs` (`with_allowed_sites`, `ToolCaller`), `orchestrator/run_connectors.rs` (`connector_call`), `catalog.rs` (`WEB_SEARCH`). Agent page → Settings → Internet access for the sites.
 - **Preconditions:** Web search installed and started (Library → Tools). An agent with `connectors: [web_search]` and a model key.
 - **Steps:**
   1. Give the agent `docs.rs` and `*.rust-lang.org` in its Internet access.
@@ -603,8 +603,9 @@ Covers the Library page and the marketplace behind it (registries, install, cons
   - Step 4: refused with "example.com isn't one of this agent's allowed sites…".
   - Step 5: "This agent has no allowed sites…".
 - **Edge / negative cases:**
-  - This computer's own addresses (`localhost`, `127.0.0.1`, private and link-local ranges, `.local`) are never read, even with `*`.
-  - A redirect to a site outside the list fails the read.
+  - A read resolves the name once and connects only to the checked addresses, by the egress proxy's rule (`egress/address.rs`): a site named exactly (`wiki.corp.example`, a `.local` name too) is read on the private network address it points to; a wildcard (`*.corp.example`, `*`) is refused there ("… an internal address. Add the exact name …"). This computer (`localhost`, `127.0.0.1`) is read only when the sites name its IP and port (`127.0.0.1:8080`); link-local and cloud metadata never.
+  - Every redirect is judged the same way, hop by hop; one to a site outside the list, or to an internal address the rules don't reach, fails the read.
+  - On https, a site with a saved **Login** set up for HTTP basic and allowed for this agent is read signed in (the Lock box's own release, recorded there). The login goes on the first request only, never across a redirect, never on http, never for an agent not on its list; the password, `user:pass` and the base64 read `[key hidden]` in the text. With the Lock box locked the page is read without it and the result's `note` says so. Two equally specific logins for the site refuse the read, naming both.
   - Only http and https pages can be read.
   - An unknown `config.engine` (e.g. `google`) fails Start with "Unknown search engine…".
   - A rate-limited engine says to try again later.

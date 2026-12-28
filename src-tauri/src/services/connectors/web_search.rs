@@ -5,14 +5,22 @@
 //! - `search` asks the search engine's own results page (Bing's RSS
 //!   results by default, or DuckDuckGo's HTML page), limited to the
 //!   agent's sites with `site:`, and drops any result outside them
-//! - `read_page` fetches a page on one of those sites as plain text;
-//!   every redirect must stay on them, and this computer's own addresses
-//!   are never fetched
+//! - `read_page` fetches a page on one of those sites as plain text, by
+//!   the egress proxy's rules: the name is resolved once, judged
+//!   (`egress::address`: an exact site name reaches the private network
+//!   address it resolves to, a wildcard doesn't, this computer only by its
+//!   IP) and the request goes to those addresses only. Every redirect is
+//!   judged the same way, hop by hop
+//! - on https, a site with a saved HTTP basic login in the Lock box that
+//!   the agent may use is read signed in ([`Login`]): released by the Lock
+//!   box's own rules, sent on the first request only (never across a
+//!   redirect), and hidden in what comes back as `/fetch` hides it
 //!
 //! The agent's sites arrive as its connector options' `allowed_sites`,
 //! which Nandi sets on every call ([`ALLOWED_SITES`]); an agent's own
 //! agent.md can't widen them.
 
+use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -20,8 +28,10 @@ use futures_util::future::BoxFuture;
 use regex::Regex;
 use serde_json::{json, Value};
 
-use super::{Connector, ToolDef};
+use super::{Connector, ToolCaller, ToolDef};
+use crate::services::egress::address;
 use crate::services::egress::capabilities::{Capabilities, HostRule, NetworkCapabilities};
+use crate::services::lock_box::ReleasedKey;
 
 /// The options key Nandi fills with the agent's allowed sites
 pub const ALLOWED_SITES: &str = "allowed_sites";
@@ -79,6 +89,71 @@ impl Engine {
 pub struct WebSearchConnector {
     engine: Engine,
     endpoint: String,
+    net: Network,
+}
+
+/// How `read_page` finds a host and reaches it. Tests answer names
+/// themselves and send every checked request to their own https server.
+#[derive(Clone, Default)]
+struct Network {
+    /// Names and the addresses they resolve to, instead of DNS
+    #[cfg(test)]
+    names: std::collections::HashMap<String, Vec<std::net::IpAddr>>,
+    /// Where a request goes once its addresses passed the checks
+    #[cfg(test)]
+    dial: Option<SocketAddr>,
+    /// The test server's certificate, trusted
+    #[cfg(test)]
+    root: Option<reqwest::Certificate>,
+}
+
+impl Network {
+    async fn resolve(&self, host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+        #[cfg(test)]
+        if let Some(ips) = self.names.get(host) {
+            return Ok(ips.iter().map(|ip| SocketAddr::new(*ip, port)).collect());
+        }
+        address::resolve(host, port).await
+    }
+
+    /// A client for one request to `url`, pinned to `addrs` (checked) so
+    /// the name is never resolved again; redirects come back unfollowed
+    fn client_for(
+        &self,
+        url: &reqwest::Url,
+        addrs: &[SocketAddr],
+    ) -> Result<reqwest::Client, String> {
+        #[cfg(test)]
+        let dialed: Vec<SocketAddr> = self.dial.into_iter().collect();
+        #[cfg(test)]
+        let addrs: &[SocketAddr] = if dialed.is_empty() { addrs } else { &dialed };
+        let mut builder = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .timeout(TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            // A proxy would resolve the name again, past the checks
+            .no_proxy();
+        if let Some(name) = url.domain() {
+            builder = builder.resolve_to_addrs(name, addrs);
+        }
+        #[cfg(test)]
+        if let Some(root) = &self.root {
+            builder = builder.tls_certs_only([root.clone()]);
+        }
+        builder
+            .build()
+            .map_err(|e| format!("Could not set up the request: {e}"))
+    }
+}
+
+/// What a page read does about the site's saved login
+enum Login {
+    /// No login for this site, or not over https
+    None,
+    /// Released by the Lock box for this request
+    Use(ReleasedKey),
+    /// One exists but wasn't used: why, for the agent
+    NotUsed(String),
 }
 
 /// One search result.
@@ -110,6 +185,7 @@ impl WebSearchConnector {
         Self {
             engine,
             endpoint: endpoint.unwrap_or_else(|| engine.endpoint().to_string()),
+            net: Network::default(),
         }
     }
 
@@ -193,35 +269,61 @@ impl WebSearchConnector {
         Ok(json!({ "results": results }))
     }
 
-    async fn read_page(&self, args: &Value, sites: &Sites) -> Result<Value, String> {
-        let url = reqwest::Url::parse(string_arg(args, "url")?)
+    async fn read_page(
+        &self,
+        args: &Value,
+        sites: &Sites,
+        caller: Option<&ToolCaller>,
+    ) -> Result<Value, String> {
+        let asked = reqwest::Url::parse(string_arg(args, "url")?)
             .map_err(|_| "'url' must be a full web address (https://…)".to_string())?;
-        sites.check_url(&url)?;
-        let redirects = sites.clone();
-        let client = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(TIMEOUT)
-            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if attempt.previous().len() >= MAX_REDIRECTS {
-                    attempt.error("too many redirects")
-                } else if redirects.check_url(attempt.url()).is_err() {
-                    attempt.error("redirected to a site this agent may not reach")
-                } else {
-                    attempt.follow()
+        let mut url = asked.clone();
+        let mut login = Login::None;
+        let mut hops = 0;
+        let response = loop {
+            let addrs = self
+                .reachable(sites, &url)
+                .await
+                .map_err(|why| match hops {
+                    0 => why,
+                    _ => format!("{asked} redirected to {url}: {why}"),
+                })?;
+            let mut request = self.net.client_for(&url, &addrs)?.get(url.clone());
+            if hops == 0 {
+                // Only once the site and its addresses passed
+                login = Self::login(caller, &url).await?;
+                if let Login::Use(key) = &login {
+                    let mut value = reqwest::header::HeaderValue::from_str(&key.header_value)
+                        .map_err(|_| "The saved login can't go in a request header".to_string())?;
+                    value.set_sensitive(true);
+                    request = request.header(key.header.as_str(), value);
                 }
-            }))
-            .build()
-            .map_err(|e| format!("Could not set up the request: {e}"))?;
-        let response = client
-            .get(url.clone())
-            .send()
-            .await
-            .map_err(|e| format!("Could not read {url}: {}", e.without_url()))?;
+            }
+            let response = request
+                .send()
+                .await
+                .map_err(|e| format!("Could not read {url}: {}", why(e)))?;
+            if !response.status().is_redirection() {
+                break response;
+            }
+            // Followed by hand: each hop is judged and pinned like the
+            // first, and the login never goes along
+            hops += 1;
+            if hops > MAX_REDIRECTS {
+                return Err(format!("{asked} redirected too many times"));
+            }
+            let next = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|location| url.join(location).ok())
+                .ok_or_else(|| format!("{url} redirected without a valid address"))?;
+            url = next;
+        };
         let status = response.status();
         if !status.is_success() {
             return Err(format!("{url} answered {status}"));
         }
-        let final_url = response.url().to_string();
         let is_html = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -237,9 +339,92 @@ impl WebSearchConnector {
         } else {
             (String::new(), raw.trim().to_string())
         };
+        // The login out of what the site sent back, before any cut
+        let secrets = match &login {
+            Login::Use(key) => crate::services::egress::wire_secrets(Some(key)),
+            _ => Vec::new(),
+        };
+        let hide = |text: String| crate::services::egress::hide_in_text(text, &secrets);
+        let (title, text) = (hide(title), hide(text));
         let truncated = text.chars().count() > MAX_PAGE_CHARS;
         let text: String = text.chars().take(MAX_PAGE_CHARS).collect();
-        Ok(json!({ "url": final_url, "title": title, "text": text, "truncated": truncated }))
+        let mut page = json!({
+            "url": hide(url.to_string()),
+            "title": title,
+            "text": text,
+            "truncated": truncated,
+        });
+        if let Login::NotUsed(note) = login {
+            page["note"] = Value::String(note);
+        }
+        Ok(page)
+    }
+
+    /// The addresses `url` may be read at: on the agent's sites, its name
+    /// resolved once and judged as the egress proxy judges it
+    /// (`address::pick`)
+    async fn reachable(
+        &self,
+        sites: &Sites,
+        url: &reqwest::Url,
+    ) -> Result<Vec<SocketAddr>, String> {
+        sites.check_url(url)?;
+        let host = url.host_str().unwrap_or_default();
+        let port = url.port_or_known_default().unwrap_or(443);
+        let resolved = self.net.resolve(host, port).await?;
+        let named = address::Named {
+            exactly: sites
+                .rules
+                .names_host_exactly(host, url.port(), Some("GET")),
+            ip: |ip| sites.rules.names_address(ip, url.port()),
+        };
+        address::pick(host, &resolved, named)
+    }
+
+    /// The saved HTTP basic login `caller` reads `url` with: only over
+    /// https on its default port, and only what the Lock box's own rules
+    /// release (the agent, the site, the lock level, recorded there)
+    async fn login(caller: Option<&ToolCaller>, url: &reqwest::Url) -> Result<Login, String> {
+        let Some((agent, logins)) =
+            caller.and_then(|c| c.logins.as_ref().map(|l| (c.agent_id.as_str(), l)))
+        else {
+            return Ok(Login::None);
+        };
+        if url.scheme() != "https" || url.port().is_some() {
+            return Ok(Login::None);
+        }
+        let Some(name) = logins.site_login(agent, url).await? else {
+            return Ok(Login::None);
+        };
+        let host = url.host_str().unwrap_or_default();
+        if !logins.box_open() {
+            return Ok(Login::NotUsed(format!(
+                "A saved login for {host} ('{name}') is in the Lock box, but the Lock box is locked, so the page was read without it. Ask the person to unlock the Lock box in Settings to read it signed in"
+            )));
+        }
+        Ok(match logins.release(agent, &name, url).await {
+            Ok(key) => Login::Use(key),
+            Err(why) => Login::NotUsed(format!("The page was read without its saved login: {why}")),
+        })
+    }
+}
+
+impl WebSearchConnector {
+    fn call<'a>(
+        &'a self,
+        name: &'a str,
+        args: &'a Value,
+        options: Option<&'a serde_yaml::Value>,
+        caller: Option<&'a ToolCaller>,
+    ) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            let sites = Sites::from_options(options);
+            match name {
+                "search" => self.search(args, &sites).await,
+                "read_page" => self.read_page(args, &sites, caller).await,
+                other => Err(format!("Unknown tool '{other}'")),
+            }
+        })
     }
 }
 
@@ -263,14 +448,17 @@ impl Connector for WebSearchConnector {
         args: &'a Value,
         options: Option<&'a serde_yaml::Value>,
     ) -> BoxFuture<'a, Result<Value, String>> {
-        Box::pin(async move {
-            let sites = Sites::from_options(options);
-            match name {
-                "search" => self.search(args, &sites).await,
-                "read_page" => self.read_page(args, &sites).await,
-                other => Err(format!("Unknown tool '{other}'")),
-            }
-        })
+        self.call(name, args, options, None)
+    }
+
+    fn call_tool_as<'a>(
+        &'a self,
+        name: &'a str,
+        args: &'a Value,
+        options: Option<&'a serde_yaml::Value>,
+        caller: &'a ToolCaller,
+    ) -> BoxFuture<'a, Result<Value, String>> {
+        self.call(name, args, options, Some(caller))
     }
 
     /// Needs no key; doesn't search (that would cost the engine a query)
@@ -339,7 +527,8 @@ impl Sites {
     }
 
     /// Whether `url` is on an allowed site, by the egress rules (host,
-    /// `*.domain`, port), and not one of this computer's own addresses
+    /// `*.domain`, port). Where its name points is judged after it
+    /// resolves (`WebSearchConnector::reachable`)
     fn check_url(&self, url: &reqwest::Url) -> Result<(), String> {
         if self.rules().is_empty() {
             return Err(no_sites());
@@ -347,12 +536,9 @@ impl Sites {
         if !matches!(url.scheme(), "http" | "https") {
             return Err("Only http and https pages can be read".to_string());
         }
-        let host = url.host_str().unwrap_or_default();
-        if is_local(url) {
-            return Err(format!(
-                "{host} is on this computer or its network, which agents can't read"
-            ));
-        }
+        let Some(host) = url.host_str().filter(|h| !h.is_empty()) else {
+            return Err(format!("{url} names no site"));
+        };
         // `None` for the scheme's default port, as the rules expect
         if self.rules.allows_request(host, url.port(), "GET") {
             Ok(())
@@ -364,24 +550,22 @@ impl Sites {
     }
 }
 
+/// A failed request's reason with its causes (a TLS or connect error
+/// hides under "error sending request"), without the URL
+fn why(error: reqwest::Error) -> String {
+    let error = error.without_url();
+    let mut text = error.to_string();
+    let mut cause = std::error::Error::source(&error);
+    while let Some(inner) = cause {
+        text.push_str(&format!(": {inner}"));
+        cause = inner.source();
+    }
+    text
+}
+
 fn no_sites() -> String {
     "This agent has no allowed sites. Add the sites it may search to its Internet access settings"
         .to_string()
-}
-
-/// A local name, a `.local` name or an internal IP
-/// (`net_guard::is_internal`): the host's own services and its networks must
-/// never be reachable through `read_page`. It fetches from the host and
-/// checks the URL text only, so a `.local` name (an MCP server may use one,
-/// checked after it resolves) stays refused here
-fn is_local(url: &reqwest::Url) -> bool {
-    url.host_str().is_none_or(|host| {
-        crate::services::domain::net_guard::names_internal(host)
-            || host
-                .trim_end_matches('.')
-                .to_ascii_lowercase()
-                .ends_with(".local")
-    })
 }
 
 fn string_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -630,7 +814,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reads_pages_only_on_allowed_public_sites() {
+    async fn reads_pages_only_on_allowed_sites_it_may_reach() {
         let error = read("https://evil.example/", &["docs.rs"])
             .await
             .unwrap_err();
@@ -638,20 +822,293 @@ mod tests {
             error.contains("isn't one of this agent's allowed sites"),
             "{error}"
         );
-        for local in [
-            "http://127.0.0.1:11435/api",
-            "http://localhost/",
-            "http://192.168.1.10/",
-            "http://[::1]/",
-            "http://printer.local/",
-            "https://mcp.corp.local/",
-            "https://MCP.Corp.LOCAL./",
+        // A wildcard reaches nothing internal; this computer needs its IP
+        for (local, says) in [
+            ("http://127.0.0.1/api", "this computer"),
+            ("http://[::1]/", "this computer"),
+            ("http://192.168.1.10/", "exact name"),
+            ("http://169.254.169.254/latest/meta-data/", "link-local"),
         ] {
             let error = read(local, &["*"]).await.unwrap_err();
-            assert!(error.contains("on this computer"), "{local}: {error}");
+            assert!(error.contains(says), "{local}: {error}");
         }
         let error = read("file:///etc/passwd", &["*"]).await.unwrap_err();
         assert!(error.contains("http"), "{error}");
+    }
+
+    // --- Where a name points, and the site's saved login --------------------
+
+    use crate::services::lock_box::tests as lock_box;
+
+    const WIKI: &str = "wiki.corp.test";
+    const OTHER: &str = "other.corp.test";
+
+    /// Every request the test site got: its Host, and its Authorization
+    type Seen = Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
+    /// An https site on 127.0.0.1 for [`WIKI`] and [`OTHER`]: `/` echoes
+    /// what a careless site would (the login's forms), `/away` and
+    /// `/home` redirect to the other host and to its own, `/inside` to
+    /// `evil.corp.test`
+    async fn site() -> (SocketAddr, reqwest::Certificate, Seen) {
+        use axum::http::{header, HeaderMap};
+        let seen: Seen = Arc::default();
+        let kept = seen.clone();
+        let echo = move |headers: HeaderMap| {
+            let kept = kept.clone();
+            async move {
+                let value = |name| {
+                    headers
+                        .get(name)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string)
+                };
+                let auth = value(header::AUTHORIZATION);
+                kept.lock()
+                    .unwrap()
+                    .push((value(header::HOST).unwrap_or_default(), auth.clone()));
+                let pair = format!("{}:{}", lock_box::BASIC_USER, lock_box::BASIC_PASSWORD);
+                axum::response::Html(format!(
+                    "<html><head><title>Wiki {}</title></head><body><p>auth {}</p><p>pair {pair}</p><p>password {}</p></body></html>",
+                    lock_box::BASIC_PASSWORD,
+                    auth.unwrap_or_default(),
+                    lock_box::BASIC_PASSWORD,
+                ))
+            }
+        };
+        let redirect = |to: &'static str| {
+            let kept = seen.clone();
+            move |headers: HeaderMap| {
+                let kept = kept.clone();
+                async move {
+                    let value = |name| {
+                        headers
+                            .get(name)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string)
+                    };
+                    kept.lock().unwrap().push((
+                        value(header::HOST).unwrap_or_default(),
+                        value(header::AUTHORIZATION),
+                    ));
+                    axum::response::Redirect::to(to)
+                }
+            }
+        };
+        let app = Router::new()
+            .route("/", get(echo))
+            .route("/away", get(redirect("https://other.corp.test/")))
+            .route("/home", get(redirect("https://wiki.corp.test/")))
+            .route("/inside", get(redirect("https://evil.corp.test/")));
+        let listener = crate::fill_login_check::TlsListener::bind(&[WIKI, OTHER]).await;
+        let addr = axum::serve::Listener::local_addr(&listener).unwrap();
+        let cert = reqwest::Certificate::from_der(&listener.cert).unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        (addr, cert, seen)
+    }
+
+    /// A reader whose names resolve as `names` says, and whose checked
+    /// requests all go to `dial` (trusting `root`)
+    fn reader(
+        names: &[(&str, &str)],
+        dial: Option<(SocketAddr, reqwest::Certificate)>,
+    ) -> WebSearchConnector {
+        let mut reader = WebSearchConnector::new(Engine::Bing, None);
+        reader.net.names = names
+            .iter()
+            .map(|(name, ip)| (name.to_string(), vec![ip.parse().unwrap()]))
+            .collect();
+        if let Some((addr, root)) = dial {
+            reader.net.dial = Some(addr);
+            reader.net.root = Some(root);
+        }
+        reader
+    }
+
+    async fn read_as(
+        reader: &WebSearchConnector,
+        url: &str,
+        hosts: &[&str],
+        caller: &ToolCaller,
+    ) -> Result<Value, String> {
+        reader
+            .call_tool_as(
+                "read_page",
+                &json!({ "url": url }),
+                Some(&sites(hosts)),
+                caller,
+            )
+            .await
+    }
+
+    /// `agent` with the real Lock box of `state`
+    fn caller(state: &crate::services::AppState, agent: &str) -> ToolCaller {
+        ToolCaller {
+            agent_id: agent.to_string(),
+            logins: Some(Arc::new(crate::services::lock_box::Releaser(state.clone()))),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_exact_site_name_is_read_on_the_private_network() {
+        let (addr, root, seen) = site().await;
+        let nobody = ToolCaller::agent("writer");
+        let at = |ip: &'static str| reader(&[(WIKI, ip)], Some((addr, root.clone())));
+
+        let page = read_as(&at("10.1.2.3"), "https://wiki.corp.test/", &[WIKI], &nobody)
+            .await
+            .unwrap();
+        assert!(
+            page["title"].as_str().unwrap().starts_with("Wiki"),
+            "{page}"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        // A wildcard, and this computer or cloud metadata behind the name
+        for (ip, rule, says) in [
+            ("10.1.2.3", "*.corp.test", "exact name"),
+            ("127.0.0.1", WIKI, "this computer"),
+            ("169.254.169.254", WIKI, "link-local"),
+        ] {
+            let error = read_as(&at(ip), "https://wiki.corp.test/", &[rule], &nobody)
+                .await
+                .unwrap_err();
+            assert!(error.contains(says), "{ip} by {rule}: {error}");
+        }
+        // A `.local` name is judged by where it points, not by its text
+        let local = reader(&[("mcp.corp.local", "127.0.0.1")], None);
+        let error = read_as(
+            &local,
+            "https://mcp.corp.local/",
+            &["mcp.corp.local"],
+            &nobody,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("this computer"), "{error}");
+        assert_eq!(seen.lock().unwrap().len(), 1, "no refused read went out");
+    }
+
+    #[tokio::test]
+    async fn an_ip_rule_still_reads_this_computer() {
+        let router = Router::new().route(
+            "/search",
+            get(|| async { axum::response::Html("<p>local page</p>") }),
+        );
+        let url = serve(router).await;
+        let port = reqwest::Url::parse(&url).unwrap().port().unwrap();
+        let page = read(&url, &[&format!("127.0.0.1:{port}")]).await.unwrap();
+        assert_eq!(page["text"], "local page");
+    }
+
+    #[tokio::test]
+    async fn every_redirect_is_judged_where_it_points() {
+        let (addr, root, seen) = site().await;
+        let reader = reader(
+            &[(WIKI, "10.1.2.3"), ("evil.corp.test", "10.9.9.9")],
+            Some((addr, root)),
+        );
+        let error = read_as(
+            &reader,
+            "https://wiki.corp.test/inside",
+            &[WIKI, "*.corp.test"],
+            &ToolCaller::agent("writer"),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("redirected to"), "{error}");
+        assert!(error.contains("exact name"), "{error}");
+        assert_eq!(seen.lock().unwrap().len(), 1, "only the first hop went out");
+    }
+
+    #[tokio::test]
+    async fn a_saved_basic_login_goes_only_to_its_site_for_its_agents() {
+        let state = lock_box::state_with_agent();
+        lock_box::add_basic_login(
+            &state,
+            "wiki",
+            WIKI,
+            crate::services::domain::lock_box::LockLevel::Open,
+        )
+        .await;
+        let (addr, root, seen) = site().await;
+        let reader = reader(
+            &[(WIKI, "10.1.2.3"), (OTHER, "10.1.2.4")],
+            Some((addr, root)),
+        );
+        let both = [WIKI, OTHER];
+        let sent = format!("Basic {}", lock_box::basic_base64());
+        let take = || std::mem::take(&mut *seen.lock().unwrap());
+
+        // Its agent: signed in, and the login out of what came back
+        let page = read_as(
+            &reader,
+            "https://wiki.corp.test/",
+            &both,
+            &caller(&state, lock_box::AGENT),
+        )
+        .await
+        .unwrap();
+        assert_eq!(take(), [(WIKI.to_string(), Some(sent.clone()))]);
+        let text = page.to_string();
+        let pair = format!("{}:{}", lock_box::BASIC_USER, lock_box::BASIC_PASSWORD);
+        for secret in [lock_box::BASIC_PASSWORD, &lock_box::basic_base64(), &pair] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+        assert!(text.contains("[key hidden]"), "{text}");
+
+        // An agent the login isn't for: read without it, nothing said
+        let page = read_as(
+            &reader,
+            "https://wiki.corp.test/",
+            &both,
+            &caller(&state, "reviewer"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(take(), [(WIKI.to_string(), None)]);
+        assert!(page.get("note").is_none(), "{page}");
+
+        // Never across a redirect, to another host or its own
+        for (path, then) in [("/away", OTHER), ("/home", WIKI)] {
+            read_as(
+                &reader,
+                &format!("https://wiki.corp.test{path}"),
+                &both,
+                &caller(&state, lock_box::AGENT),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                take(),
+                [
+                    (WIKI.to_string(), Some(sent.clone())),
+                    (then.to_string(), None)
+                ],
+                "{path}"
+            );
+        }
+
+        // Never over http
+        let http = reqwest::Url::parse("http://wiki.corp.test/").unwrap();
+        let login = WebSearchConnector::login(Some(&caller(&state, lock_box::AGENT)), &http)
+            .await
+            .unwrap();
+        assert!(matches!(login, Login::None));
+
+        // A locked box: read without it, and the agent is told
+        state.lock_box().close_box();
+        let page = read_as(
+            &reader,
+            "https://wiki.corp.test/",
+            &both,
+            &caller(&state, lock_box::AGENT),
+        )
+        .await
+        .unwrap();
+        assert_eq!(take(), [(WIKI.to_string(), None)]);
+        let note = page["note"].as_str().unwrap_or_default();
+        assert!(note.contains("Lock box is locked"), "{page}");
     }
 
     #[test]

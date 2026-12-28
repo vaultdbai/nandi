@@ -1134,6 +1134,28 @@ async fn locked(
     }
 }
 
+/// The HTTP basic login `agent`'s page read at `url` uses, by name: a
+/// login set up for HTTP basic, allowed for `agent`, whose bound host
+/// covers `url` (https on 443). The most specific one wins
+/// (`rules::most_specific_login`). Reads no secret, so it works while the
+/// box is locked; the login itself goes out only through [`release`].
+pub async fn site_login(
+    state: &AppState,
+    agent: &str,
+    url: &Url,
+) -> Result<Option<String>, String> {
+    let logins: Vec<(String, String)> = rows(state)
+        .await?
+        .iter()
+        .filter(|row| is_basic_login(row) && row.rules.allows_agent(agent))
+        .filter_map(|row| match rules::destination(&row.rules, url) {
+            Destination::Bound { bound, .. } => Some((row.key_name().to_string(), bound)),
+            _ => None,
+        })
+        .collect();
+    rules::most_specific_login(url.host_str().unwrap_or_default(), &logins)
+}
+
 /// The egress proxy's way to the Lock box
 pub struct Releaser(pub AppState);
 
@@ -1154,5 +1176,9 @@ impl crate::services::egress::KeyRelease for Releaser {
 
     fn box_open(&self) -> bool {
         self.0.lock_box().box_key().is_some()
+    }
+
+    async fn site_login(&self, agent: &str, url: &Url) -> Result<Option<String>, String> {
+        site_login(&self.0, agent, url).await
     }
 }

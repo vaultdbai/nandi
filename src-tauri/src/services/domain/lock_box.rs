@@ -467,9 +467,56 @@ pub fn page_is_site(site: &str, url: &reqwest::Url) -> bool {
         && url.domain().is_some_and(|host| host_matches(site, host))
 }
 
+/// Which of `logins` (name, the bound host that covers the site) a request
+/// uses: the most specific bound host, the exact name over any `*.`, a
+/// longer `*.` over a shorter one. `None` without any; an error names the
+/// ones that tie, so the person keeps one.
+pub fn most_specific_login(
+    host: &str,
+    logins: &[(String, String)],
+) -> Result<Option<String>, String> {
+    // (exact, length): the higher, the more specific
+    let rank = |bound: &str| (!bound.starts_with("*."), bound.len());
+    let Some(best) = logins.iter().map(|(_, bound)| rank(bound)).max() else {
+        return Ok(None);
+    };
+    let tied: Vec<&str> = logins
+        .iter()
+        .filter(|(_, bound)| rank(bound) == best)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    match tied.as_slice() {
+        [one] => Ok(Some(one.to_string())),
+        _ => Err(format!(
+            "Several saved logins in the Lock box cover {host}: {}. Keep one for this site, or bind one to the exact name",
+            tied.join(", ")
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_most_specific_saved_login_wins() {
+        let login = |name: &str, bound: &str| (name.to_string(), bound.to_string());
+        let host = "wiki.corp.example";
+        assert_eq!(most_specific_login(host, &[]), Ok(None));
+        let exact_and_wild = [
+            login("corp", "*.corp.example"),
+            login("wiki", "wiki.corp.example"),
+        ];
+        assert_eq!(
+            most_specific_login(host, &exact_and_wild),
+            Ok(Some("wiki".into()))
+        );
+        let nested = [login("all", "*.example"), login("corp", "*.corp.example")];
+        assert_eq!(most_specific_login(host, &nested), Ok(Some("corp".into())));
+        let tie = [login("a", "*.corp.example"), login("b", "*.corp.example")];
+        let error = most_specific_login(host, &tie).unwrap_err();
+        assert!(error.contains("a, b"), "{error}");
+    }
 
     fn rules(hosts: &[&str]) -> KeyRules {
         KeyRules {

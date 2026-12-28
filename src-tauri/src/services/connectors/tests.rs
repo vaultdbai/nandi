@@ -402,7 +402,7 @@ Work.
     .unwrap();
     registry
         .call_agent_tool_placed(
-            "desk",
+            &super::ToolCaller::agent("desk"),
             &declared_connectors(&agent),
             &declared_options(&agent),
             on_host,

@@ -95,6 +95,27 @@ pub(super) fn hide_key(bytes: Vec<u8>, secret: &str) -> Vec<u8> {
     out
 }
 
+/// Every form a released key takes on the wire, the longest first, so
+/// `user:pass` goes whole before its password does
+pub(crate) fn wire_secrets(released: Option<&crate::services::lock_box::ReleasedKey>) -> Vec<&str> {
+    let mut secrets: Vec<&str> = released
+        .map(|k| k.secrets.iter().map(String::as_str))
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    secrets
+}
+
+/// `text` with every one of `secrets` ([`wire_secrets`]) replaced by
+/// [`KEY_HIDDEN`]
+pub(crate) fn hide_in_text(text: String, secrets: &[&str]) -> String {
+    secrets
+        .iter()
+        .fold(text, |text, secret| text.replace(secret, KEY_HIDDEN))
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FetchResponse {
@@ -215,7 +236,10 @@ async fn handle_fetch(
         return error(StatusCode::FORBIDDEN, &message);
     }
     let port = url.port_or_known_default().unwrap_or(443);
-    let named = |ip| capabilities.names_address(ip, url.port());
+    let named = address::Named {
+        exactly: capabilities.names_host_exactly(&host, url.port(), Some(method.as_str())),
+        ip: |ip| capabilities.names_address(ip, url.port()),
+    };
     let addrs = match address::reachable(&host, port, named).await {
         Ok(addrs) => addrs,
         Err(message) => {
@@ -289,25 +313,14 @@ async fn handle_fetch(
         }
     };
     let status = response.status().as_u16();
-    // The longest first, so `user:pass` goes whole before its password does
-    let mut secrets: Vec<&str> = released
-        .as_ref()
-        .map(|k| k.secrets.iter().map(String::as_str))
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .collect();
-    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    let secrets = wire_secrets(released.as_ref());
     let headers: BTreeMap<String, String> = response
         .headers()
         .iter()
         .filter(|(name, _)| !HOP_BY_HOP.contains(&name.as_str()))
         .filter_map(|(name, value)| {
             let value = value.to_str().ok()?.to_string();
-            let value = secrets
-                .iter()
-                .fold(value, |value, secret| value.replace(secret, KEY_HIDDEN));
-            Some((name.to_string(), value))
+            Some((name.to_string(), hide_in_text(value, &secrets)))
         })
         .collect();
     let bytes = match read_limited(response).await {

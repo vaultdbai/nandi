@@ -98,9 +98,17 @@ pub(super) async fn connector_call(
         .map(|skill| skill.capabilities.network.allow)
         .unwrap_or_default();
     let options = connectors::with_allowed_sites(options, &connectors.declared, &allow);
+    // The Lock box, for the basic login of a site a page read goes to
+    let caller = connectors::ToolCaller {
+        agent_id: ctx.agent_id.clone(),
+        logins: super::llm_step::app_state(deps).map(|app| {
+            Arc::new(crate::services::lock_box::Releaser(app))
+                as Arc<dyn crate::services::egress::KeyRelease>
+        }),
+    };
     registry
         .call_agent_tool_placed(
-            &ctx.agent_id,
+            &caller,
             &connectors.declared,
             &options,
             &connectors.on_host,
