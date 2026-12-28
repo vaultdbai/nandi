@@ -459,6 +459,7 @@
   "agentConsole.toolCall.label.nandi_save_artifactPlain": "حفظ المسودة",
   "agentConsole.toolCall.done": "تم",
   "agentConsole.toolCall.failed": "فشل",
+  "agentConsole.toolCall.noReason": "فشل دون ذكر السبب.",
   "agentConsole.toolCall.arguments": "المعاملات",
   "agentConsole.toolCall.result": "النتيجة",
   "agentConsole.step.starting": "جارٍ البدء…",

@@ -13,10 +13,14 @@ export type ChatItem =
 
 /**
  * A step: a tool call that isn't the plan card, nor another agent's work
- * (that reads like a person in the chat)
+ * (that reads like a person in the chat), nor a failure (the person sees
+ * what went wrong without opening anything)
  */
 const isStep = (message: UiMessage): boolean =>
-  message.kind === 'toolCall' && !isPlanCard(message) && !isDelegation(message)
+  message.kind === 'toolCall' &&
+  !(message.status === 'done' && message.isError) &&
+  !isPlanCard(message) &&
+  !isDelegation(message)
 
 /** Messages as shown, with each run of steps folded into one item */
 export function foldSteps(messages: readonly UiMessage[]): ChatItem[] {

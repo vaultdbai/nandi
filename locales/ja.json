@@ -459,6 +459,7 @@
   "agentConsole.toolCall.label.nandi_save_artifactPlain": "下書きを保存",
   "agentConsole.toolCall.done": "完了",
   "agentConsole.toolCall.failed": "失敗",
+  "agentConsole.toolCall.noReason": "理由なしで失敗しました。",
   "agentConsole.toolCall.arguments": "引数",
   "agentConsole.toolCall.result": "結果",
   "agentConsole.step.starting": "開始しています…",

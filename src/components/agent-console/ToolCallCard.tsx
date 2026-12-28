@@ -10,13 +10,44 @@ import { toolLabel } from './tool-label'
 
 type ToolCallMessage = Extract<ChatMessage, { kind: 'toolCall' }>
 
-/** A collapsible record of one tool call: arguments, then result. */
+/**
+ * A collapsible record of one tool call: arguments, then result. A failed
+ * call shows its reason without being opened.
+ */
 export function ToolCallCard({ message }: { message: ToolCallMessage }) {
   const { t } = useTranslation()
   const running = message.status === 'running'
+  const failure =
+    !running && message.isError
+      ? message.result?.trim() || t('agentConsole.toolCall.noReason')
+      : null
 
   return (
-    <details className="group rounded-lg border bg-muted/20 text-sm">
+    <div className="rounded-lg border bg-muted/20 text-sm">
+      <ToolCallDetails message={message} running={running} />
+      {failure !== null && (
+        <p
+          role="alert"
+          dir="auto"
+          className="line-clamp-4 border-t px-3 py-2 text-xs whitespace-pre-wrap break-words text-destructive select-text"
+        >
+          {failure}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function ToolCallDetails({
+  message,
+  running,
+}: {
+  message: ToolCallMessage
+  running: boolean
+}) {
+  const { t } = useTranslation()
+  return (
+    <details className="group">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 select-none">
         <ChevronRight
           aria-hidden

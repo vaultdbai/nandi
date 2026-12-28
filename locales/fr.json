@@ -459,6 +459,7 @@
   "agentConsole.toolCall.label.nandi_save_artifactPlain": "Enregistrer le brouillon",
   "agentConsole.toolCall.done": "Terminé",
   "agentConsole.toolCall.failed": "Échec",
+  "agentConsole.toolCall.noReason": "Échec sans raison donnée.",
   "agentConsole.toolCall.arguments": "Arguments",
   "agentConsole.toolCall.result": "Résultat",
   "agentConsole.step.starting": "Démarrage…",

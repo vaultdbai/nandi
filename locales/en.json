@@ -459,6 +459,7 @@
   "agentConsole.toolCall.label.nandi_save_artifactPlain": "Save the draft",
   "agentConsole.toolCall.done": "Done",
   "agentConsole.toolCall.failed": "Failed",
+  "agentConsole.toolCall.noReason": "It failed without saying why.",
   "agentConsole.toolCall.arguments": "Arguments",
   "agentConsole.toolCall.result": "Result",
   "agentConsole.step.starting": "Starting…",

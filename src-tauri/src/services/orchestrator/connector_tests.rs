@@ -283,3 +283,29 @@ async fn a_connector_that_cant_start_warns_the_agent() {
     assert!(recorder.names().contains(&"agent://warning"));
     state.shutdown();
 }
+
+/// A call that can't run at all (here: an agent that can't be read) is the
+/// call's error, with the reason, never a run that stops with it spinning
+#[tokio::test]
+async fn a_call_that_cant_run_is_an_error_result_with_the_reason() {
+    let state = AppState::for_tests(vec![]);
+    let call = PlannedCall {
+        id: "t1".into(),
+        tool: "write_file".into(),
+        args: json!({"path": "/agent/folders/notes/a.md", "content": "x"}),
+        requires_approval: true,
+    };
+    let ctx = context("ghost");
+    let reason = execute_tool(&deps(&state), &ctx, &call).await.unwrap_err();
+    let outcome = run_in_container(&deps(&state), &ctx, &call).await;
+    assert!(outcome.is_error);
+    assert!(
+        outcome
+            .result
+            .starts_with("Tool 'write_file' couldn't run: ")
+            && outcome.result.ends_with(&reason),
+        "{}",
+        outcome.result
+    );
+    state.shutdown();
+}

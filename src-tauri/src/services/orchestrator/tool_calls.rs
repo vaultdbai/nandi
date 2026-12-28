@@ -402,7 +402,7 @@ pub(super) async fn run_call(
             }
             canned.execute(call)
         }
-        Engine::Llm => execute_tool(deps, ctx, call).await?,
+        Engine::Llm => run_in_container(deps, ctx, call).await,
     };
     // A page that didn't open because the proxy refused hosts it needed:
     // the card to allow them comes now, in this call, and the call runs
@@ -534,6 +534,24 @@ fn screenshot_call(
     call.args["filename"] = serde_json::Value::from(name.clone());
     call.args["type"] = serde_json::Value::from("png");
     Some((call, name))
+}
+
+/// [`execute_tool`], with a failure to run it at all (the runtime didn't
+/// start, the tool server broke or timed out, the agent can't be read) as
+/// the call's error result. Never a run that stops with the call still
+/// spinning: the model reads why and can work around it, and the tool card
+/// shows the same reason.
+pub(super) async fn run_in_container(
+    deps: &RunDeps,
+    ctx: &RunContext,
+    call: &PlannedCall,
+) -> ToolOutcome {
+    execute_tool(deps, ctx, call)
+        .await
+        .unwrap_or_else(|reason| ToolOutcome {
+            result: format!("Tool '{}' couldn't run: {reason}", call.tool),
+            is_error: true,
+        })
 }
 
 /// Executes a model-requested tool in the agent's container.

@@ -145,7 +145,12 @@ pub fn build(rows: &[MessageRow], approvals: &HashMap<String, ApprovalStatus>) -
                 for call in &meta.planned_calls {
                     let (content, is_error) = match results.get(call.id.as_str()) {
                         Some(meta) => (
-                            truncate(meta.result.as_deref().unwrap_or("(no output)")),
+                            truncate(match meta.result.as_deref() {
+                                Some(text) if !text.trim().is_empty() => text,
+                                // A failure always reads as one
+                                _ if meta.is_error => "The tool failed without saying why",
+                                _ => "(no output)",
+                            }),
                             meta.is_error,
                         ),
                         None => match approvals.get(&call.id) {

@@ -459,6 +459,7 @@
   "agentConsole.toolCall.label.nandi_save_artifactPlain": "Guardar el borrador",
   "agentConsole.toolCall.done": "Listo",
   "agentConsole.toolCall.failed": "Falló",
+  "agentConsole.toolCall.noReason": "Falló sin decir por qué.",
   "agentConsole.toolCall.arguments": "Argumentos",
   "agentConsole.toolCall.result": "Resultado",
   "agentConsole.step.starting": "Iniciando…",

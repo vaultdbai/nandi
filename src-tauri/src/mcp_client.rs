@@ -32,6 +32,8 @@ pub fn call_timeout(shell_timeout_s: Option<u32>) -> Duration {
 }
 /// Tool output beyond this is truncated before it reaches the model.
 const MAX_RESULT_CHARS: usize = 100_000;
+/// What a failed call says when the server gave no text
+const NO_REASON: &str = "The tool failed without saying why. Check the input, or try another way.";
 
 pub struct McpSession {
     service: RunningService<RoleClient, ()>,
@@ -149,6 +151,12 @@ fn outcome_from_result(result: &Value) -> ToolOutcome {
             })
             .unwrap_or_default(),
     };
+    // A failure always says so: the model and the tool card get a reason
+    let content = if is_error && content.trim().is_empty() {
+        NO_REASON.to_string()
+    } else {
+        content
+    };
     ToolOutcome {
         content: truncate(content),
         is_error,
@@ -196,6 +204,19 @@ mod tests {
         let outcome = outcome_from_result(&result);
         assert!(outcome.is_error);
         assert_eq!(outcome.content, "Path is outside /agent/workdir");
+    }
+
+    #[test]
+    fn a_failure_without_text_still_gives_a_reason() {
+        for result in [
+            json!({"content": [], "isError": true}),
+            json!({"content": [{"type": "text", "text": "  "}], "isError": true}),
+            json!({"isError": true, "structuredContent": {"result": false}}),
+        ] {
+            let outcome = outcome_from_result(&result);
+            assert!(outcome.is_error);
+            assert_eq!(outcome.content, NO_REASON, "{result}");
+        }
     }
 
     #[test]

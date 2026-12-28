@@ -10,7 +10,14 @@ const said = (id: string): UiMessage => ({
   content: id,
 })
 
-const call = (id: string, tool = 'fs_read'): UiMessage => ({
+const call = (
+  id: string,
+  tool = 'fs_read',
+  outcome: { result: string | null; isError: boolean } = {
+    result: null,
+    isError: false,
+  }
+): UiMessage => ({
   kind: 'toolCall',
   id,
   runId: 'r1',
@@ -18,8 +25,7 @@ const call = (id: string, tool = 'fs_read'): UiMessage => ({
   tool,
   args: {},
   status: 'done',
-  result: null,
-  isError: false,
+  ...outcome,
 })
 
 describe('foldSteps', () => {
@@ -45,6 +51,22 @@ describe('foldSteps', () => {
   it('keeps the work of another agent out of the steps', () => {
     const items = foldSteps([call('t1'), call('d1', 'delegate_to_agent')])
     expect(items.map(item => item.kind)).toEqual(['steps', 'message'])
+  })
+
+  it('keeps a failed call out of the steps, in full', () => {
+    const failed = call('t2', 'write_file', {
+      result: 'Path is outside your folders',
+      isError: true,
+    })
+    const items = foldSteps([call('t1'), failed, call('t3')])
+    expect(
+      items.map(item =>
+        item.kind === 'steps'
+          ? item.messages.map(m => m.id).join('+')
+          : item.message.id
+      )
+    ).toEqual(['t1', 't2', 't3'])
+    expect(items[1]).toMatchObject({ kind: 'message' })
   })
 
   it('leaves a chat with no steps as it is', () => {
