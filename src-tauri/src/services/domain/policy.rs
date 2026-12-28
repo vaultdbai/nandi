@@ -688,6 +688,11 @@ pub struct Effective {
     pub denied_tools: BTreeMap<String, String>,
     pub approval: Vec<String>,
     pub network: Vec<HostRule>,
+    /// Every applying policy's `network.allow`, one list per policy. A
+    /// request is allowed only when an agent rule covers it and, in each
+    /// list, a rule covers it too (`egress::capabilities`): a ceiling limits
+    /// every request, ports included, whatever the intersection above kept.
+    pub network_ceilings: Vec<Vec<HostRule>>,
     pub aws: Option<AwsPolicy>,
     /// Every applying `models.allow`, with its policy; a model must match
     /// all of them
@@ -841,6 +846,7 @@ fn apply(out: &mut Effective, policy: &Policy, request: &Request) {
     }
 
     if let Some(network) = &rules.network {
+        out.network_ceilings.push(network.allow.clone());
         let mut kept = Vec::new();
         for rule in std::mem::take(&mut out.network) {
             match network

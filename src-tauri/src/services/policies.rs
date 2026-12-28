@@ -105,6 +105,7 @@ pub fn network_ceiling(store: &RepoStore, id: &str) -> Result<Capabilities, Stri
                     methods: rule.methods,
                 })
                 .collect(),
+            ..Default::default()
         },
     })
 }
@@ -276,6 +277,20 @@ fn apply(mut skill: SkillConfig, effective: &Effective) -> SkillConfig {
                 .map(|rule| HostRule {
                     host: rule.host.clone(),
                     methods: rule.methods.clone(),
+                })
+                .collect(),
+            // What every policy allows limits each request, ports included
+            ceilings: effective
+                .network_ceilings
+                .iter()
+                .map(|ceiling| {
+                    ceiling
+                        .iter()
+                        .map(|rule| HostRule {
+                            host: rule.host.clone(),
+                            methods: rule.methods.clone(),
+                        })
+                        .collect()
                 })
                 .collect(),
         },

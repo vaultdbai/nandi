@@ -394,7 +394,10 @@ fn session_hosts(agent_id: &str) -> Option<Vec<capabilities::HostRule>> {
 fn session_capabilities(identity: &str) -> Option<Capabilities> {
     session_hosts(identity).map(|allow| Capabilities {
         aws: None,
-        network: capabilities::NetworkCapabilities { allow },
+        network: capabilities::NetworkCapabilities {
+            allow,
+            ..Default::default()
+        },
     })
 }
 
@@ -448,6 +451,7 @@ fn connector_capabilities(
                     methods: Vec::new(),
                 })
                 .collect(),
+            ..Default::default()
         },
     })
 }
@@ -1038,6 +1042,7 @@ pub(crate) mod tests {
                         methods: vec![],
                     })
                     .collect(),
+                ..Default::default()
             },
             ..Default::default()
         }

@@ -293,7 +293,10 @@ impl Sites {
             .unwrap_or_default();
         Self {
             rules: Arc::new(Capabilities {
-                network: NetworkCapabilities { allow },
+                network: NetworkCapabilities {
+                    allow,
+                    ..Default::default()
+                },
                 ..Capabilities::default()
             }),
         }
