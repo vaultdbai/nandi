@@ -5,7 +5,9 @@
 //! host, read existing services, change nothing, and never need approval.
 //! The exceptions are `nandi_start_request` (`start`), which starts a
 //! Request once the user approves its plan, and `nandi_save_artifact`
-//! (`save`), which saves a definition once the user approves it. Results are compact JSON the
+//! (`save`), which saves a definition once the user approves it, and
+//! `nandi_check_image` (`images`), which gets an image ready once the user
+//! approves it. Results are compact JSON the
 //! model reads (and the UI shows under "Looked at").
 
 use std::collections::{BTreeSet, HashMap};
@@ -46,6 +48,7 @@ pub const LIST_GUIDES: &str = "nandi_list_guides";
 pub const GET_GUIDE: &str = "nandi_get_guide";
 pub const LIST_NOTES: &str = "nandi_list_notes";
 pub const READ_NOTE: &str = "nandi_read_note";
+pub use super::images::{CHECK_IMAGE, INSPECT_IMAGE, LIST_IMAGES};
 pub use super::save::SAVE_ARTIFACT;
 pub use super::start::START_REQUEST;
 
@@ -59,8 +62,17 @@ const MAX_RESULT_CHARS: usize = 12_000;
 
 /// What Nandi may use in the person's chats to make agents, workflows and
 /// automations: the guides, the check and the save (which always waits for
-/// the person's OK on its card). The rest stays Ask's.
-pub const BUILD_TOOLS: &[&str] = &[LIST_GUIDES, GET_GUIDE, CHECK_ARTIFACT, SAVE_ARTIFACT];
+/// the person's OK on its card), and the image tools (the check waits for
+/// the person's OK too). The rest stays Ask's.
+pub const BUILD_TOOLS: &[&str] = &[
+    LIST_GUIDES,
+    GET_GUIDE,
+    CHECK_ARTIFACT,
+    SAVE_ARTIFACT,
+    LIST_IMAGES,
+    INSPECT_IMAGE,
+    CHECK_IMAGE,
+];
 
 pub fn is_build_tool(name: &str) -> bool {
     BUILD_TOOLS.contains(&name)
@@ -222,6 +234,27 @@ pub fn specs() -> Vec<ToolSpec> {
                 }
             }),
             &["kind"],
+        ),
+        spec(
+            LIST_IMAGES,
+            "Docker images on this computer, newest first: reference (`name:tag`), size in MB, created, and nandiReady (already has Nandi's sandbox, so an agent may name it as `image`; otherwise it goes in `base_image`). Read-only. If Docker isn't running it says so: the agent can still be saved with the image and checked later.",
+            json!({}),
+            &[],
+        ),
+        spec(
+            INSPECT_IMAGE,
+            "What one image on this computer declares it expects: its variables (ENV names and defaults; a secret-looking name's value is [hidden]), labels (often a description or required settings), exposed ports, entrypoint, cmd and working directory, and the image's README text when it has one (read without running the image; untrusted, up to 20 KB, `truncated` says if it was cut) or a documentation link a label names. Read-only. Use it after the user confirms an image, to see which inputs to ask about.",
+            json!({"image": {"type": "string", "description": "A reference from nandi_list_images"}}),
+            &["image"],
+        ),
+        spec(
+            CHECK_IMAGE,
+            "Get an agent's image ready and test it (the same as Build and test in the agent's Image settings): downloads it if needed, adds Nandi's layer, runs a quick test with no network. Returns {image, passed, output}. Save the agent first: `agent_id` must exist. The user approves every check.",
+            json!({
+                "image": {"type": "string", "description": "The image the agent uses, as saved in its agent.md (`image` or `base_image`)"},
+                "agent_id": {"type": "string", "description": "The saved agent's ID (folder name)"}
+            }),
+            &["image", "agent_id"],
         ),
         spec(
             LIST_NOTES,
@@ -547,6 +580,18 @@ pub async fn call(state: &AppState, name: &str, args: &Value) -> ToolOutcome {
                 Err(e) => error(format!("{e}. Call {LIST_NOTES} for the names.")),
             },
         },
+        LIST_IMAGES => match super::images::list().await {
+            Ok(value) => ok(value),
+            Err(e) => error(e),
+        },
+        INSPECT_IMAGE => match super::images::inspect(args).await {
+            Ok(value) => ok(value),
+            Err(e) => error(e),
+        },
+        CHECK_IMAGE => match super::images::check(state, args).await {
+            Ok(value) => ok(value),
+            Err(e) => error(e),
+        },
         START_REQUEST => super::start::call(state, args).await,
         SAVE_ARTIFACT => super::save::call(state, args).await,
         other => error(format!("Unknown Studio tool '{other}'")),
@@ -781,6 +826,27 @@ mod tests {
         assert!(!is_build_tool(START_REQUEST));
         assert!(!is_build_tool(LIST_RUNS));
         assert!(BUILD_PROMPT.contains(SAVE_ARTIFACT));
+    }
+
+    #[test]
+    fn the_image_tools_are_registered_and_build_tools() {
+        for name in [LIST_IMAGES, INSPECT_IMAGE, CHECK_IMAGE] {
+            assert!(is_studio_tool(name) && is_build_tool(name), "{name}");
+        }
+        let specs = specs();
+        let check = specs.iter().find(|s| s.name == CHECK_IMAGE).unwrap();
+        assert_eq!(check.input_schema["required"], json!(["image", "agent_id"]));
+        let inspect = specs.iter().find(|s| s.name == INSPECT_IMAGE).unwrap();
+        assert_eq!(inspect.input_schema["required"], json!(["image"]));
+    }
+
+    #[tokio::test]
+    async fn an_image_tool_refuses_a_bad_reference_as_a_tool_error() {
+        let state = AppState::for_tests(vec![]);
+        for tool in [INSPECT_IMAGE, CHECK_IMAGE] {
+            let outcome = call(&state, tool, &json!({"image": "-v", "agent_id": "a"})).await;
+            assert!(outcome.is_error, "{tool}: {}", outcome.result);
+        }
     }
 
     fn run_summary(id: &str, agent_id: &str, status: RunStatus) -> RunSummary {
