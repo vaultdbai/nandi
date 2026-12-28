@@ -4,7 +4,7 @@
 //! The agent calls `browser_hand_over` (a tool Nandi adds to the `browser`
 //! pilot) once the page is ready. That call always waits for the person:
 //!
-//! 1. Asking: an Inbox item "Your turn: review and post" with the draft and
+//! 1. Asking: an Inbox item "Your turn in the browser" with the draft and
 //!    the site, and Nandi brings the browser window to the front
 //!    ([`bring_forward`]). It waits up to [`TTL_MS`] (a day), not an hour
 //!    like other approvals.

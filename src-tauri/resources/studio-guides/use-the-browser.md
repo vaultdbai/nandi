@@ -38,6 +38,8 @@ Before a run changes anything (clicking, typing, submitting, starting work, writ
 
 When a person must make the final click (posting on a social site, sending a form the agent may not submit), the agent fills the page and calls `pilot_browser__browser_hand_over` with `site`, a one-line `summary` and the `draft` it typed. Only the visible Browser has it. Nandi brings the window forward and asks the user; they press the button themselves and answer Done, Skip or Changed it (with the final text), which is the call's result. Tell the agent to record that answer.
 
+The same tool is how an agent gets unstuck. When a page wants something the agent doesn't have (a sign-in box the browser shows, a value only the user knows), it never guesses: it hands over with a `summary` saying exactly what to type, waits for Done, reads the page again and carries on. Put this in every browser agent's procedure, and tell it to note what the site needed so the next run plans the hand-over up front. The headless browser can't hand over: the agent asks in the chat instead.
+
 A policy can refuse controls outright (`browser: { refuse: [{ controls: [post], sites: [linkedin.com], say: ... }] }`): the agent is told why and should hand over instead of looking for another way.
 
 ## Writing the instructions

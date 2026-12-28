@@ -38,7 +38,7 @@ describe('HandOverCard', () => {
     )
     expect(screen.getByTestId('hand-over-card')).toBeInTheDocument()
     expect(
-      screen.getByText('Social Manager · Your turn: review and post')
+      screen.getByText('Social Manager · Your turn in the browser')
     ).toBeInTheDocument()
     expect(screen.getByText(/Launch post for Acme/)).toBeInTheDocument()
     expect(screen.getByText(/on LinkedIn/)).toBeInTheDocument()
@@ -50,7 +50,7 @@ describe('HandOverCard', () => {
   it('answers Done and Skip', async () => {
     const user = userEvent.setup()
     render(<ApprovalRequestCard message={handOver()} onDecide={vi.fn()} />)
-    await user.click(screen.getByRole('button', { name: /Done, I posted it/ }))
+    await user.click(screen.getByRole('button', { name: /^Done$/ }))
     await waitFor(() =>
       expect(commands.answerHandOver).toHaveBeenCalledWith('ap1', {
         outcome: 'done',

@@ -81,6 +81,8 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
 
 1. Allow an agent the browser and a few sites. Ask it to research something across several pages.
 2. **Expected:** you approve once (or press **Always allow**), not on every click.
+3. Ask it to open an internal site that shows the browser's own username and password box (basic auth), or a form that needs a value you haven't given it.
+4. **Expected:** it doesn't guess. Nandi brings the browser forward and the Inbox says "Your turn in the browser" with exactly what to type. You sign in or fill it in and press **Done**; the agent reads the page again and carries on. **Skip** makes it stop and say what's left.
 
 ### 10. Child chats and "where am I"
 

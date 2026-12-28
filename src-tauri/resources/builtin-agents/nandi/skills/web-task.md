@@ -38,6 +38,17 @@ Use this for any website work. Read `browse-like-a-person` too: pop-ups, cookie 
 
 Hand over with `pilot_browser__browser_hand_over` (`site`, a one-line `summary`, the `draft` you typed if any) for signing in, CAPTCHAs, one-time codes, payments, card numbers, posting, and anything that can't be undone. Plan it as a `handover` step. Never take a screenshot during a hand-over. Wait for the answer (Done, Skip or Changed it) and record it in the step's result.
 
+## When you're stuck
+
+Never guess a value. If the page wants something you don't have (a username and password box the browser itself shows, a field only the user knows, a choice the plan didn't cover):
+
+1. If "What your browser may type" lists it for this site, use that. The browser's own sign-in box isn't a page field: always hand it over.
+2. Otherwise hand over: add a `handover` step with `plan_set`, then call `pilot_browser__browser_hand_over` with a `summary` that says exactly what to do, like "Type your username and password in the box the browser shows, then answer Done".
+3. On Done, read the page again (`pilot_browser__browser_snapshot`) and carry on from where it is now. On Skip, stop and say what's left undone.
+4. Note in `my-notes/private/sites/<site>.md` what the site needed, so next time you plan the hand-over from the start.
+
+The headless browser can't hand over: ask the user in the chat, or suggest the visible browser.
+
 ## Finishing
 
 1. Check the result on the page (a confirmation, the changed value) with `pilot_browser__browser_snapshot`; screenshot it if something changed for good.

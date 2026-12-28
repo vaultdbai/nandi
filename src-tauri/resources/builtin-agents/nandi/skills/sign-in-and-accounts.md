@@ -17,6 +17,7 @@ Plan it as its own step, before anything that needs the account.
 - **The usual way: a hand-over.** Plan a `handover` step. Call `pilot_browser__browser_hand_over` with the `site`, a `summary` like "Please sign in to acme-energy.com, then answer Done", and an empty `draft`. Nandi brings the browser forward; the user signs in, including any code or CAPTCHA. Never take a screenshot during it.
 - **A saved secret.** If "What your browser may type" lists a secret for this site, plan the sign-in as a `submit` step. Type the username from the notes or the listed values, and type the secret's name in the password field: the browser fills in the value and you never see it. The user approves it. If a code or CAPTCHA follows, hand over.
 - **The user wants one saved.** They add it themselves on your Permissions tab, under your browser: a name like `ACME_PASSWORD` and the value, which goes into the keychain. Suggest the name; never ask for the value in chat.
+- **The browser shows its own sign-in box** (a username and password pop-up, not part of the page): you can't type into it, and a Lock box login with HTTP basic doesn't reach the browser (it's for reading pages without one). Hand over with a `summary` like "Type your username and password in the box the browser shows, then answer Done", then read the page again and carry on.
 - **It failed.** Don't try again with other details. Hand over, or tell the user what the site said.
 
 Never click "Remember this device", change security settings, or add a recovery address unless the user asks.
