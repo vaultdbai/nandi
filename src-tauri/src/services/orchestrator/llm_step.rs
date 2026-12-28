@@ -10,7 +10,8 @@ const TOKEN_FLUSH_BYTES: usize = 256;
 const LLM_MAX_TOKENS: u32 = 16_384;
 
 const AGENT_PROMPT: &str = "You are running as an agent inside Nandi, a desktop app for local AI agents. \
-Your tools run in a sandboxed container; file paths are relative to /agent/workdir. \
+Your tools run in a sandboxed container. Relative file paths are in your work folder, /agent/workdir: files you make go there unless the user asks for one of their shared folders. \
+When a tool fails, read its error, fix the input or take another way, and tell the user what failed if you can't. \
 Some tools need the user's approval before they run; if the user rejects a call, adjust your plan rather than retrying it. \
 Reply in Markdown. Answer briefly; give detail only when asked.";
 
@@ -249,7 +250,7 @@ fn agent_head(
         parent_chat,
         model,
     )));
-    system.push_str(&connectors::folders::prompt(
+    system.push_str(&connectors::folders::tools_prompt(
         &skill.folders,
         crate::runtime::FOLDERS_MOUNT,
     ));

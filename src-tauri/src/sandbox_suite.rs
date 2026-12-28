@@ -1428,6 +1428,109 @@ async fn the_native_tool_server_is_confined() {
     .await;
 }
 
+/// RT-06b: the file tools reach the agent's shared folders at the paths its
+/// prompt names (`/agent/folders/<id>`), within each mount's own access, and
+/// every refusal says what to use instead. Needs the runtime image built
+/// from this tree (`docker build -t ghcr.io/vaultdbai/nandi-runtime:sandbox-7
+/// runtimes/nandi-runtime`) until the images workflow publishes it.
+#[tokio::test]
+#[ignore = "needs Docker and the sandbox images (pnpm run test:sandbox)"]
+async fn the_file_tools_reach_shared_folders_and_say_why_they_refuse() {
+    use crate::mcp_client::{call_timeout, McpSession};
+    use serde_json::json;
+
+    with_relay(|proxy| async move {
+        let home = tempfile::tempdir().unwrap();
+        let agent_dir = home.path().join("agent");
+        let (out, docs) = (home.path().join("out"), home.path().join("docs"));
+        for dir in [&agent_dir, &out, &docs] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(agent_dir.join("agent.md"), "# e2e").unwrap();
+        std::fs::write(docs.join("plan.md"), "the plan").unwrap();
+        let folder = |id: &str, path: &Path, access| SharedFolder {
+            id: id.into(),
+            path: path.display().to_string(),
+            access,
+        };
+        let skill = skill(
+            "sandbox-e2e-folders",
+            &agent_dir,
+            vec![
+                folder("out", &out, Access::Write),
+                folder("docs", &docs, Access::Read),
+            ],
+        );
+        workdir_of(&skill.id);
+        let egress = EgressState::new(Secrets::in_memory());
+        let token = proxy.tokens.issue(&skill.id);
+        let container = runtime::start_container(&skill, &token, &egress)
+            .await
+            .unwrap();
+        let _remove = Remove(vec![container.container_id.clone()]);
+        let mcp = McpSession::connect(&container.container_id, call_timeout(None))
+            .await
+            .unwrap();
+        let call = |name: &'static str, args: Value| {
+            let mcp = &mcp;
+            async move { mcp.call_tool(name, &args).await.unwrap() }
+        };
+
+        // A writable shared folder, by its container path
+        let wrote = call(
+            "write_file",
+            json!({"path": "/agent/folders/out/report.md", "content": "done"}),
+        )
+        .await;
+        assert!(!wrote.is_error, "{wrote:?}");
+        assert_eq!(
+            std::fs::read_to_string(out.join("report.md")).unwrap(),
+            "done"
+        );
+        // A read-only one reads, and refuses a write by saying so
+        let read = call("read_file", json!({"path": "/agent/folders/docs/plan.md"})).await;
+        assert!(read.content.contains("the plan"), "{read:?}");
+        let refused = call(
+            "write_file",
+            json!({"path": "/agent/folders/docs/x.md", "content": "x"}),
+        )
+        .await;
+        assert!(refused.is_error, "{refused:?}");
+        assert!(
+            refused.content.contains("docs is shared read-only"),
+            "{refused:?}"
+        );
+        assert!(!docs.join("x.md").exists());
+        // Relative paths still land in the work folder
+        let rel = call("write_file", json!({"path": "notes/a.md", "content": "w"})).await;
+        assert!(!rel.is_error, "{rel:?}");
+        let listed = call("list_dir", json!({"path": "/agent/folders"})).await;
+        assert!(
+            listed.content.contains("out/") && listed.content.contains("docs/"),
+            "{listed:?}"
+        );
+
+        // Outside every root, or out of a folder by `..`: refused, naming
+        // the roots and the folders there are
+        for path in [
+            "/etc/x",
+            "/agent/skill/agent.md",
+            "/agent/folders/out/../../skill/agent.md",
+            "/agent/folders/nope/a.md",
+        ] {
+            let outcome = call("write_file", json!({"path": path, "content": "x"})).await;
+            assert!(outcome.is_error, "{path}: {outcome:?}");
+            assert!(
+                outcome.content.contains("/agent/workdir")
+                    && outcome.content.contains("/agent/folders/out"),
+                "{path}: {outcome:?}"
+            );
+        }
+        mcp.close().await;
+    })
+    .await;
+}
+
 // ---------------------------------------------------------------------------
 // Package registries (Settings › Package registries, `registry_proxy`)
 //

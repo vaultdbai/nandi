@@ -2,8 +2,11 @@
 //! `write_file`, `list_dir`), but on the host folders the user shared
 //! (`folders`). Each agent sees only the folders its agent.md names, at
 //! the access it was given (`folders::granted`). Paths are
-//! `<folder>/<path inside it>` and can't leave the folder, not even
-//! through a symlink; with one folder, the folder can be left out.
+//! `<folder>/<path inside it>` (or the container's
+//! `/agent/folders/<folder>/…`, which names the same folder) and can't
+//! leave the folder, not even through a symlink; with one folder, the
+//! folder can be left out. A work folder path (`/agent/workdir/…`) is
+//! refused with the right tools to use.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -91,7 +94,7 @@ impl FilesystemConnector {
     }
 
     pub fn tool_defs() -> Vec<ToolDef> {
-        let path = json!({"type": "string", "description": "<folder>/<path inside it>, e.g. docs/notes.md. With one folder, the folder can be left out."});
+        let path = json!({"type": "string", "description": "<folder>/<path inside it>, e.g. docs/notes.md (the container path /agent/folders/docs/notes.md works too). With one folder, the folder can be left out. Not for your work folder: use read_file, write_file and list_dir there."});
         vec![
             ToolDef {
                 name: "read_file".into(),
@@ -203,6 +206,19 @@ impl FilesystemConnector {
 /// The folder a tool path names, and the path inside it
 fn locate<'a>(roots: &'a [Root], path: &'a str) -> Result<(&'a Root, &'a str), String> {
     let path = path.trim_start_matches(['/', '\\']);
+    // The same folder as the container sees it (`/agent/folders/<id>/…`)
+    let mount = crate::runtime::FOLDERS_MOUNT.trim_start_matches('/');
+    let path = path
+        .strip_prefix(mount)
+        .and_then(|rest| rest.strip_prefix(['/', '\\']))
+        .unwrap_or(path);
+    // The work folder is the container's, never one of these
+    if path.split(['/', '\\']).take(2).eq(["agent", "workdir"]) {
+        return Err(format!(
+            "'{path}' is in your work folder: use read_file, write_file or list_dir for it. These tools reach only the folders shared with you: {}",
+            folder_list(roots)
+        ));
+    }
     let (first, rest) = match path.find(['/', '\\']) {
         Some(at) => (&path[..at], &path[at + 1..]),
         None => (path, ""),
@@ -214,13 +230,18 @@ fn locate<'a>(roots: &'a [Root], path: &'a str) -> Result<(&'a Root, &'a str), S
         [only] => Ok((only, path)),
         _ => Err(format!(
             "Start the path with one of your folders: {}",
-            roots
-                .iter()
-                .map(|r| format!("{}/", r.id))
-                .collect::<Vec<_>>()
-                .join(", ")
+            folder_list(roots)
         )),
     }
+}
+
+/// `docs/, reports/`
+fn folder_list(roots: &[Root]) -> String {
+    roots
+        .iter()
+        .map(|r| format!("{}/", r.id))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl Root {
@@ -467,6 +488,45 @@ mod tests {
         let top = call_shared(&fs, "list_dir", json!({})).await.unwrap();
         assert_eq!(top, json!("shared/ (write)"));
         fs.health_check().await.unwrap();
+    }
+
+    /// The model reads folder paths in its prompt as the container sees
+    /// them; they name the same folder here, never a subfolder of it
+    #[tokio::test]
+    async fn container_paths_name_the_same_folder() {
+        let (dir, fs) = connector();
+        let wrote = call_shared(
+            &fs,
+            "write_file",
+            json!({"path": "/agent/folders/shared/todo.md", "content": "hi"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(wrote["path"], "shared/todo.md");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("todo.md")).unwrap(),
+            "hi"
+        );
+        assert!(!dir.path().join("agent").exists());
+        let read = call_shared(
+            &fs,
+            "read_file",
+            json!({"path": "/agent/folders/shared/todo.md"}),
+        )
+        .await;
+        assert_eq!(read.unwrap(), json!("hi"));
+
+        // The work folder isn't one of these, even with one folder shared
+        for path in ["/agent/workdir/out.md", "agent/workdir/out.md"] {
+            let error = call_shared(&fs, "write_file", json!({"path": path, "content": "x"}))
+                .await
+                .unwrap_err();
+            assert!(
+                error.contains("work folder") && error.contains("shared/"),
+                "{error}"
+            );
+        }
+        assert!(!dir.path().join("agent").exists());
     }
 
     #[tokio::test]

@@ -293,7 +293,7 @@ Each agent works on **one request at a time**. Send another while it's busy and 
 
 ### What the agent sees
 
-Inside its container, the agent's folder is mounted read-only at `/agent/skill` and its working folder (`~/.nandi/local/work/<agent-id>` on your machine) read-write at `/agent/workdir`. File paths in its tools are relative to that working folder. Nothing else on your disk is visible to it.
+Inside its container, the agent's folder is mounted read-only at `/agent/skill` and its working folder (`~/.nandi/local/work/<agent-id>` on your machine) read-write at `/agent/workdir`. File paths in its tools are relative to that working folder, so files it makes land there. Folders you share with it appear at `/agent/folders/<name>`, read-only unless you shared them for writing, and its file tools reach them too. Nothing else on your disk is visible to it. When a tool fails, the chat shows why on the tool's card.
 
 ---
 

@@ -127,6 +127,18 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
    - With a Claude subscription sign-in, at most two `claude` processes run at once.
    - While minimised, no `docker`, `claude --version` or PowerShell processes keep appearing.
 
+### 16. Writing files: work folder, shared folders, My notes
+
+Before this step, get the new runtime image: `docker pull ghcr.io/vaultdbai/nandi-runtime:sandbox-7` (the one from step 2's day may be older).
+
+1. Give an agent two folders: one **Read and write**, one **Read only**. In its chat ask, one at a time: "Write hello.md in your work folder", "Write hello.md in <the writable folder>", "Write hello.md in <the read-only folder>". Approve the writes.
+2. In a chat with Nandi, say "Remember: I prefer short answers".
+3. **Expected:**
+   - The work folder file is in `~/.nandi/local/work/<agent-id>/`, and the writable folder's file is in that folder on disk.
+   - The read-only write fails, and the chat shows the reason on the tool card without opening it ("… is shared read-only with this agent"). The agent says it couldn't write there and offers another place.
+   - Nandi's note shows on **My notes**.
+   - Any tool that fails shows its reason in red in the chat, never only "Failed" or nothing.
+
 ## Reporting
 
 | Step | Result | Note |
@@ -146,5 +158,6 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
 | 13   |        |      |
 | 14   |        |      |
 | 15   |        |      |
+| 16   |        |      |
 
 Never paste tokens, passwords or AWS keys into the notes. Redact company names and hosts if the report leaves the company.

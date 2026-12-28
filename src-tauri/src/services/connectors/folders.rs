@@ -287,6 +287,22 @@ pub fn prompt(folders: &[SharedFolder], mount: &str) -> String {
     )
 }
 
+/// [`prompt`] for an agent of Nandi's own (the native engine), which has
+/// both routes to its folders: the `filesystem` connector's tools on the
+/// host and the container's file tools. Says which path form each takes,
+/// so a path the model copies from here works. Empty without folders.
+pub fn tools_prompt(folders: &[SharedFolder], mount: &str) -> String {
+    let Some(first) = folders.first() else {
+        return String::new();
+    };
+    format!(
+        "{}\nWith `filesystem__read_file`, `filesystem__write_file` and `filesystem__list_dir`, name a file by its folder: `{}/notes.md`. In `shell`, `read_file`, `write_file` and `list_dir`, use the full path above: `{mount}/{}/notes.md`.",
+        prompt(folders, mount),
+        first.id,
+        first.id
+    )
+}
+
 /// Folder IDs an agent names that aren't on the list
 pub fn unknown(folders: &[SharedFolder], grants: &[FolderGrant]) -> Vec<String> {
     grants
@@ -339,6 +355,17 @@ mod tests {
         let text = prompt(&folders, "/agent/folders");
         assert!(text.contains("`/agent/folders/docs` (read only)"));
         assert!(text.contains("`/agent/folders/reports` (read and write)"));
+    }
+
+    #[test]
+    fn the_native_prompt_gives_each_tool_its_path_form() {
+        assert_eq!(tools_prompt(&[], "/m"), "");
+        let folders = shared_folders(&decl(LIST)).unwrap();
+        let text = tools_prompt(&folders, "/agent/folders");
+        assert!(text.starts_with(&prompt(&folders, "/agent/folders")));
+        assert!(text.contains("`filesystem__write_file`"), "{text}");
+        assert!(text.contains("`docs/notes.md`"), "{text}");
+        assert!(text.contains("`/agent/folders/docs/notes.md`"), "{text}");
     }
 
     #[test]
