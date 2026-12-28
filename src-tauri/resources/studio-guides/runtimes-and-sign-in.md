@@ -30,5 +30,5 @@ Nandi ships with free tokens on DeepSeek Flash: 100,000 per computer, so a new u
 
 1. Call `nandi_list_models` to see what this Nandi can call now.
 2. For a corporate user, suggest their company sign-in before a key.
-3. If nothing works, say exactly where to fix it: Settings › Models, or Settings › Runtimes for CLI runtimes. For AWS, Settings › Cloud credentials signs in (Log in) and sets up new profiles: **Add SSO profile** signs in to the company's access portal and picks the account and role, **Add access keys** saves keys. The user doesn't need a terminal.
+3. If nothing works, say exactly where to fix it: Settings › Models, or Settings › Runtimes for CLI runtimes. For AWS, Settings › Cloud credentials signs in (Log in) and sets up new profiles: **Add SSO profile** signs in to the company's access portal and picks the account and role, **Add access keys** saves keys. The user doesn't need a terminal. For the company's own login command, read the learn-a-command guide.
 4. Before showing an agent with a CLI runtime, run `nandi_check_artifact`.

@@ -7,6 +7,7 @@ pub mod artifact_loader;
 pub mod artifact_saver;
 pub mod connector;
 pub mod guides;
+pub mod images;
 pub mod prompt;
 pub mod save;
 pub mod start;

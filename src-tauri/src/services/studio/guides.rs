@@ -27,6 +27,7 @@ const SOURCES: &[&str] = &[
     include_str!("../../../resources/studio-guides/network-and-delegation.md"),
     include_str!("../../../resources/studio-guides/companion-and-appearance.md"),
     include_str!("../../../resources/studio-guides/use-the-browser.md"),
+    include_str!("../../../resources/studio-guides/learn-a-command.md"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +179,30 @@ mod tests {
                 panic!("{} names a model: {}", guide.id, found.as_str());
             }
         }
+    }
+
+    #[test]
+    fn the_image_step_names_the_image_tools_and_the_secret_rule() {
+        let body = &get("build-an-agent").unwrap().body;
+        for tool in [
+            super::super::tools::LIST_IMAGES,
+            super::super::tools::INSPECT_IMAGE,
+            super::super::tools::CHECK_IMAGE,
+        ] {
+            assert!(body.contains(tool), "build-an-agent never names {tool}");
+        }
+        assert!(body.contains("Lock box") && body.contains("never AWS keys"));
+    }
+
+    #[test]
+    fn learn_a_command_is_listed_and_keeps_the_host_rule() {
+        let guide = get("learn-a-command").expect("listed");
+        assert!(index_lines().contains("`learn-a-command`"));
+        assert!(guide
+            .body
+            .contains("Nandi has no way to run a host command"));
+        assert!(guide.body.contains("Lock box"));
+        assert!(guide.body.contains("~/.aws/config"));
     }
 
     #[test]

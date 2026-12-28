@@ -384,10 +384,13 @@ pub(super) async fn drive_run(
         if agent_id == STUDIO_AGENT_ID {
             studio::start::gate(app_state(deps).as_ref(), &mut meta.planned_calls).await;
             studio::save::gate(&mut meta.planned_calls);
+            studio::images::gate(&mut meta.planned_calls);
         } else {
-            // Nandi saving a definition in a chat waits too
+            // Nandi saving a definition in a chat waits too, and so does
+            // getting an image ready
             if agent_id == DEFAULT_AGENT {
                 studio::save::gate(&mut meta.planned_calls);
+                studio::images::gate(&mut meta.planned_calls);
             }
             // A proposed playbook always waits for the user
             playbooks::gate(&deps.store, agent_id, &mut meta.planned_calls);

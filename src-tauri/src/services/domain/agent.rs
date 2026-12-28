@@ -304,7 +304,7 @@ const SECRET_ENV_PARTS: &[&str] = &[
 /// Whether a name looks like it holds a secret: a secret part, `KEY` at the
 /// end, or `TOKEN` or `SECRET` anywhere (`GITHUBTOKEN`). Words that only
 /// contain them, like `TOKENIZERS_PARALLELISM`, are not secrets.
-fn secret_like_name(upper: &str) -> bool {
+pub(crate) fn secret_like_name(upper: &str) -> bool {
     let name = upper.replace("TOKENIZ", "");
     name.split('_').any(|part| SECRET_ENV_PARTS.contains(&part))
         || name.ends_with("KEY")
@@ -314,7 +314,7 @@ fn secret_like_name(upper: &str) -> bool {
 
 /// Whether a value looks like a secret whatever its name: a well-known key
 /// prefix, a private key, or a URL with a password (`://user:pass@host`)
-fn secret_like_value(value: &str) -> bool {
+pub(crate) fn secret_like_value(value: &str) -> bool {
     let value = value.trim();
     let aws_id = (value.starts_with("AKIA") || value.starts_with("ASIA"))
         && value.len() == 20

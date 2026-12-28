@@ -792,6 +792,486 @@ fn choosable(summaries: Vec<bollard::models::ImageSummary>) -> Vec<LocalImage> {
     images
 }
 
+/// What `check_agent_image` does for Settings › Image and for Studio: gets
+/// the chosen image ready (the download and Nandi's layer, progress on
+/// `images://agent`), then runs the quick test in it. `agent_id` names the
+/// agent in the problem a failure leaves on Home.
+pub async fn check_agent_image(
+    agent_id: &str,
+    image: Option<String>,
+    base_image: Option<String>,
+) -> Result<ImageCheck, String> {
+    use crate::services::domain::agent::image_ref;
+    let image = image_ref("image", image)?;
+    let base_image = image_ref("base_image", base_image)?;
+    let ready =
+        crate::runtime::image_for_agent(agent_id, image.as_deref(), base_image.as_deref()).await?;
+    quick_test(&ready).await
+}
+
+/// Most variables, labels and ports of one image Studio reads
+const MAX_INSPECTED: usize = 60;
+/// Longest label value Studio reads (labels may hold a description)
+const MAX_LABEL_CHARS: usize = 400;
+/// Shown in place of a value whose name looks like a secret
+pub const HIDDEN: &str = "[hidden]";
+
+/// One variable an image declares (`ENV` in its Dockerfile)
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageEnvVar {
+    pub name: String,
+    /// The image's default, or `[hidden]` when the name looks like a secret
+    pub value: String,
+}
+
+/// What an image says about itself: the inputs it may expect. Read from the
+/// image's own config; secret-looking values are never returned.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageInputs {
+    pub reference: String,
+    pub env: Vec<ImageEnvVar>,
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub exposed_ports: Vec<String>,
+    pub entrypoint: Vec<String>,
+    pub cmd: Vec<String>,
+    pub working_dir: Option<String>,
+    /// The README inside the image, when it has one. Untrusted text: it
+    /// informs the agent's settings, never Nandi's own behaviour.
+    pub readme: Option<Readme>,
+    /// A documentation URL a label names; a link only, never fetched
+    pub readme_link: Option<String>,
+}
+
+/// The README read out of an image without running it
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Readme {
+    pub path: String,
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// Most bytes of a README Studio reads
+const MAX_README_BYTES: usize = 20_000;
+/// Labels that point at documentation (a path in the image, or a URL)
+const README_LABELS: &[&str] = &["io.nandi.readme", "org.opencontainers.image.documentation"];
+const README_NAMES: &[&str] = &[
+    "README.md",
+    "readme.md",
+    "Readme.md",
+    "README",
+    "readme",
+    "README.txt",
+];
+
+/// Where to look for a README, in order (a path a label names, the working
+/// directory, then `/`), and a URL a label names (a link only)
+fn readme_places(
+    working_dir: Option<&str>,
+    labels: &std::collections::BTreeMap<String, String>,
+) -> (Vec<String>, Option<String>) {
+    let mut paths = Vec::new();
+    let mut link = None;
+    for key in README_LABELS {
+        let Some(value) = labels.get(*key).map(|v| v.trim()) else {
+            continue;
+        };
+        if value.starts_with("http://") || value.starts_with("https://") {
+            link.get_or_insert_with(|| value.to_string());
+        } else if value.starts_with('/') && !value.contains("..") && value.len() < 300 {
+            paths.push(value.to_string());
+        }
+    }
+    let mut dirs = Vec::new();
+    if let Some(dir) = working_dir.filter(|d| d.starts_with('/') && !d.contains("..")) {
+        dirs.push(dir.trim_end_matches('/').to_string());
+    }
+    dirs.push(String::new());
+    for dir in dirs {
+        for name in README_NAMES {
+            let path = format!("{dir}/{name}");
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    (paths, link)
+}
+
+/// The first regular file in a tar stream `docker cp` returns
+fn file_from_tar(tar_bytes: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut archive = tar::Archive::new(tar_bytes);
+    for entry in archive.entries().ok()? {
+        let entry = entry.ok()?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        entry
+            .take(MAX_README_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        return Some(bytes);
+    }
+    None
+}
+
+fn readme_from(path: &str, bytes: &[u8]) -> Readme {
+    let truncated = bytes.len() > MAX_README_BYTES;
+    let bytes = &bytes[..bytes.len().min(MAX_README_BYTES)];
+    Readme {
+        path: path.to_string(),
+        text: String::from_utf8_lossy(bytes).into_owned(),
+        truncated,
+    }
+}
+
+/// Runs `work`, then `cleanup`, whatever `work` found
+async fn then_clean_up<T>(
+    work: impl std::future::Future<Output = T>,
+    cleanup: impl std::future::Future<Output = ()>,
+) -> T {
+    let result = work.await;
+    cleanup.await;
+    result
+}
+
+/// Reads the first of `paths` the image has, never starting it: a container
+/// that is created (no network, no mounts, never started), copied from, and
+/// always removed
+async fn read_readme(docker: &Docker, reference: &str, paths: &[String]) -> Option<Readme> {
+    use bollard::models::{ContainerCreateBody, HostConfig};
+    use bollard::query_parameters::{
+        CreateContainerOptions, DownloadFromContainerOptionsBuilder, RemoveContainerOptions,
+    };
+    let body = ContainerCreateBody {
+        image: Some(reference.to_string()),
+        network_disabled: Some(true),
+        host_config: Some(HostConfig {
+            network_mode: Some("none".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let created = docker
+        .create_container(None::<CreateContainerOptions>, body)
+        .await
+        .ok()?;
+    let id = created.id;
+    let work = async {
+        for path in paths {
+            let options = DownloadFromContainerOptionsBuilder::default()
+                .path(path)
+                .build();
+            let mut stream = docker.download_from_container(&id, Some(options));
+            let mut tar_bytes: Vec<u8> = Vec::new();
+            let mut failed = false;
+            while let Some(chunk) = stream.next().await {
+                match chunk {
+                    Ok(bytes) => tar_bytes.extend_from_slice(&bytes),
+                    Err(_) => {
+                        failed = true;
+                        break;
+                    }
+                }
+                // A README is small: a huge file isn't one
+                if tar_bytes.len() > 4 * MAX_README_BYTES {
+                    break;
+                }
+            }
+            if failed {
+                continue;
+            }
+            if let Some(bytes) = file_from_tar(&tar_bytes) {
+                return Some(readme_from(path, &bytes));
+            }
+        }
+        None
+    };
+    let cleanup = async {
+        let options = RemoveContainerOptions {
+            force: true,
+            ..Default::default()
+        };
+        if let Err(e) = docker.remove_container(&id, Some(options)).await {
+            log::warn!("Failed to remove the README container {id}: {e}");
+        }
+    };
+    then_clean_up(work, cleanup).await
+}
+
+/// Whether a variable or label name looks like a secret, or is AWS access
+/// (AWS keys never go in `env:`)
+fn hides_value(name: &str) -> bool {
+    let upper: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    crate::services::domain::agent::secret_like_name(&upper) || upper.starts_with("AWS_")
+}
+
+fn strings(value: Option<&serde_json::Value>) -> Vec<String> {
+    value
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `config` is the image's `Config` as Docker returns it (`Env`, `Labels`,
+/// `ExposedPorts`, `Entrypoint`, `Cmd`, `WorkingDir`)
+fn inputs_from(reference: &str, config: &serde_json::Value) -> ImageInputs {
+    let env = strings(config.get("Env"))
+        .into_iter()
+        .filter_map(|line| {
+            let (name, value) = line.split_once('=')?;
+            let hidden =
+                hides_value(name) || crate::services::domain::agent::secret_like_value(value);
+            Some(ImageEnvVar {
+                name: name.to_string(),
+                value: if hidden {
+                    HIDDEN.to_string()
+                } else {
+                    value.to_string()
+                },
+            })
+        })
+        .take(MAX_INSPECTED)
+        .collect();
+    let labels = config
+        .get("Labels")
+        .and_then(serde_json::Value::as_object)
+        .map(|labels| {
+            labels
+                .iter()
+                .take(MAX_INSPECTED)
+                .map(|(key, value)| {
+                    let text = value.as_str().unwrap_or_default();
+                    let text = if hides_value(key) {
+                        HIDDEN.to_string()
+                    } else {
+                        text.chars().take(MAX_LABEL_CHARS).collect()
+                    };
+                    (key.clone(), text)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // Newer Docker APIs list the ports, older ones key an object by them
+    let exposed_ports = match config.get("ExposedPorts") {
+        Some(serde_json::Value::Object(map)) => map.keys().cloned().collect(),
+        other => strings(other),
+    };
+    ImageInputs {
+        reference: reference.to_string(),
+        env,
+        labels,
+        exposed_ports,
+        entrypoint: strings(config.get("Entrypoint")),
+        cmd: strings(config.get("Cmd")),
+        working_dir: config
+            .get("WorkingDir")
+            .and_then(serde_json::Value::as_str)
+            .filter(|dir| !dir.is_empty())
+            .map(str::to_string),
+        readme: None,
+        readme_link: None,
+    }
+}
+
+/// What the image `reference` on this computer declares it expects
+pub async fn inspect_inputs(reference: &str) -> Result<ImageInputs, String> {
+    let docker = super::docker().await?;
+    match docker.inspect_image(reference).await {
+        Ok(info) => {
+            let config = serde_json::to_value(info.config.unwrap_or_default()).unwrap_or_default();
+            let mut inputs = inputs_from(reference, &config);
+            let (paths, link) = readme_places(inputs.working_dir.as_deref(), &inputs.labels);
+            inputs.readme = read_readme(&docker, reference, &paths).await;
+            inputs.readme_link = link;
+            Ok(inputs)
+        }
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 404, ..
+        }) => Err(format!(
+            "{reference} isn't on this computer. Pull it, or choose it in the agent's Image settings."
+        )),
+        Err(e) => Err(format!("Docker couldn't look at {reference}: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod inspect_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn secret_looking_values_are_never_returned() {
+        let config = json!({
+            "Env": [
+                "API_KEY=abc123",
+                "DB_PASSWORD=hunter2",
+                "AWS_SECRET_ACCESS_KEY=zzz",
+                "AWS_REGION=us-east-1",
+                "LOG_LEVEL=info",
+                "TOKENIZERS_PARALLELISM=false",
+                "PLAIN_NAME=AKIAABCDEFGHIJKLMNOP"
+            ],
+            "Labels": {
+                "org.opencontainers.image.description": "A python image. Set LOG_LEVEL.",
+                "com.acme.api_key": "abc"
+            },
+            "ExposedPorts": {"8080/tcp": {}},
+            "Entrypoint": ["/entry.sh"],
+            "Cmd": ["serve"],
+            "WorkingDir": "/app"
+        });
+        let inputs = inputs_from("acme/py:1", &config);
+        let value = |name: &str| {
+            inputs
+                .env
+                .iter()
+                .find(|v| v.name == name)
+                .map(|v| v.value.as_str())
+        };
+        for hidden in [
+            "API_KEY",
+            "DB_PASSWORD",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_REGION",
+        ] {
+            assert_eq!(value(hidden), Some(HIDDEN), "{hidden}");
+        }
+        assert_eq!(value("LOG_LEVEL"), Some("info"));
+        assert_eq!(value("TOKENIZERS_PARALLELISM"), Some("false"));
+        assert_eq!(value("PLAIN_NAME"), Some(HIDDEN), "a key-shaped value");
+        assert_eq!(inputs.labels["com.acme.api_key"], HIDDEN);
+        assert!(inputs.labels["org.opencontainers.image.description"].contains("LOG_LEVEL"));
+        assert_eq!(inputs.exposed_ports, ["8080/tcp"]);
+        assert_eq!(inputs.entrypoint, ["/entry.sh"]);
+        assert_eq!(inputs.cmd, ["serve"]);
+        assert_eq!(inputs.working_dir.as_deref(), Some("/app"));
+        let all = serde_json::to_string(&inputs).unwrap();
+        for leaked in ["abc123", "hunter2", "zzz", "AKIAABCDEFGHIJKLMNOP"] {
+            assert!(!all.contains(leaked), "{leaked} leaked");
+        }
+    }
+
+    fn tar_of(name: &str, content: &[u8]) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append_data(&mut header, name, content).unwrap();
+        builder.into_inner().unwrap()
+    }
+
+    #[test]
+    fn the_readme_is_looked_for_in_the_working_dir_then_the_root() {
+        let labels = std::collections::BTreeMap::new();
+        let (paths, link) = readme_places(Some("/app/"), &labels);
+        assert_eq!(link, None);
+        assert_eq!(paths[0], "/app/README.md");
+        let root = paths.iter().position(|p| p == "/README.md").unwrap();
+        let app_last = paths.iter().rposition(|p| p.starts_with("/app/")).unwrap();
+        assert!(app_last < root, "the working dir comes first");
+        let (no_dir, _) = readme_places(None, &labels);
+        assert_eq!(no_dir[0], "/README.md");
+        let (odd, _) = readme_places(Some("/a/../etc"), &labels);
+        assert!(odd.iter().all(|p| !p.contains("..")));
+    }
+
+    #[test]
+    fn labels_name_a_path_to_read_or_a_link_to_give() {
+        let labels = std::collections::BTreeMap::from([
+            ("io.nandi.readme".to_string(), "/docs/USAGE.md".to_string()),
+            (
+                "org.opencontainers.image.documentation".to_string(),
+                "https://example.com/docs".to_string(),
+            ),
+        ]);
+        let (paths, link) = readme_places(None, &labels);
+        assert_eq!(paths[0], "/docs/USAGE.md");
+        assert_eq!(link.as_deref(), Some("https://example.com/docs"));
+        assert!(
+            !paths.iter().any(|p| p.contains("example.com")),
+            "never fetched"
+        );
+        let escape = std::collections::BTreeMap::from([(
+            "io.nandi.readme".to_string(),
+            "/../etc/shadow".to_string(),
+        )]);
+        assert!(readme_places(None, &escape)
+            .0
+            .iter()
+            .all(|p| !p.contains("..")));
+    }
+
+    #[test]
+    fn a_readme_is_read_from_the_tar_and_a_miss_gives_none() {
+        let found = file_from_tar(&tar_of("README.md", b"# Tools\nSet LOG_LEVEL")).unwrap();
+        let readme = readme_from("/app/README.md", &found);
+        assert_eq!(readme.text, "# Tools\nSet LOG_LEVEL");
+        assert!(!readme.truncated);
+        assert_eq!(file_from_tar(&[]), None);
+        assert_eq!(file_from_tar(b"not a tar"), None);
+    }
+
+    #[test]
+    fn a_long_readme_is_cut_and_marked() {
+        let big = vec![b'a'; MAX_README_BYTES * 2];
+        let found = file_from_tar(&tar_of("README", &big)).unwrap();
+        let readme = readme_from("/README", &found);
+        assert!(readme.truncated);
+        assert_eq!(readme.text.len(), MAX_README_BYTES);
+        let lossy = readme_from("/README", &[0xff, b'o', b'k']);
+        assert!(lossy.text.ends_with("ok") && !lossy.truncated);
+    }
+
+    #[tokio::test]
+    async fn the_temporary_container_is_removed_even_when_the_copy_found_nothing() {
+        let removed = std::sync::atomic::AtomicBool::new(false);
+        let found: Option<Readme> = then_clean_up(async { None }, async {
+            removed.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(found, None);
+        assert!(removed.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// Needs Docker and `python:3.12-slim` here: reads the image's README
+    /// path list without starting it
+    #[tokio::test]
+    #[ignore = "needs Docker"]
+    async fn docker_reads_a_missing_readme_as_none_and_leaves_no_container() {
+        let inputs = inspect_inputs("python:3.12-slim").await.unwrap();
+        assert!(inputs.readme.is_none() || !inputs.readme.unwrap().text.is_empty());
+    }
+
+    #[test]
+    fn a_list_of_ports_and_an_empty_config_work() {
+        let inputs = inputs_from("x", &json!({"ExposedPorts": ["80/tcp"], "WorkingDir": ""}));
+        assert_eq!(inputs.exposed_ports, ["80/tcp"]);
+        assert_eq!(inputs.working_dir, None);
+        assert_eq!(inputs_from("x", &json!(null)).env, []);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;

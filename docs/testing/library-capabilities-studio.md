@@ -926,6 +926,18 @@ Covers the Library page and the marketplace behind it (registries, install, cons
 - **Needs relay:** no
 - **Status:** Shipped
 
+### AI-04b — Chat sets an agent's image, asks for its inputs, and gets it ready
+
+- **What:** Asking for an agent on a Docker image ends with the agent saved on that image, its inputs asked for, and the image ready and tested, without Settings › Image. Nandi lists facts and runs the check; the model picks up to three candidates and the user confirms one by name. `nandi_list_images` (images on this computer), `nandi_inspect_image` (variables, labels, ports, start command; values of secret-looking names are `[hidden]`) and `nandi_check_image` (the same as **Build and test**; waits for the user's OK; the agent must be saved first). A command or login tool the user wants the agent to use is placed by the `learn-a-command` guide, never run on the host.
+- **Where:** `services/studio/images.rs` (`images::gate`), `services/images/layer.rs` (`check_agent_image`, `inspect_inputs`), `resources/studio-guides/build-an-agent.md` (Image step), `learn-a-command.md`.
+- **Preconditions:** Docker running; an image on this computer (`python:3.12-slim`); model key.
+- **Steps:** 1. In Ask, say "make me an agent that uses our python image". 2. It lists matching images and asks you to confirm one. 3. Confirm; it names the inputs the image seems to expect and asks which to set. 4. Approve the save. 5. Approve the image check. 6. Build a test image with a `README.md` in its working directory (usage, tools, variables, ports, sites) and ask for an agent on it: Studio proposes the settings from the README in one go (procedure, `env`, `network`, `ports`, timeout, folders) and shows them before saving. With no README it says so in one line and suggests adding one. 7. Say "make an agent that uses the team's ML image" when no image matches. 8. Say "use our company AWS login command for this agent".
+- **Expected:** 2: up to three names, never a silent choice. 3: plain values go in `env:`; a key or password name is sent to the Lock box. 5: one approval card, then a one-line result (passed, or the reason and what to do). 6: it says nothing matched and asks for the full name. 7: it gives the `~/.aws/config` profile text for you to add and says it can't run the command for the agent.
+- **Edge / negative cases:** Docker stopped → it says so, the agent is still saved. Check before the agent is saved → refused. A reference starting with `-` → refused. Declining the check → nothing downloads. `AWS_*` and secret-looking variable values never appear in the chat.
+- **Automation:** Covered by: Rust `studio/images.rs` (4), `studio/tools.rs` (`the_image_tools_are_registered_and_build_tools`), `images/layer.rs` (`secret_looking_values_are_never_returned`), `studio/guides.rs` (3) | Layer: unit | Gap: live model and Docker.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ### AI-05 — Artifact editor: open, forms, raw file, validation
 
 - **What:** Right pane tabs Capability, Agent, Workflow, Policy (incl. NANDI.md as "gateway"), Tool (read-only catalog with Disabled badges). Choose an existing artifact or enter a New ID → Create (capability/policy/NANDI.md load as starter templates). Field forms edit the raw file line by line (comments survive); a raw file editor; live validation ("Valid: this will save as it is." / "Not valid yet, so it can't be saved:" with warnings such as unknown tools, model without key, missing agents); "Unsaved" badge.
