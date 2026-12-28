@@ -295,6 +295,26 @@ pub struct ToolDef {
     pub sensitive: bool,
 }
 
+/// Who a connector tool call is for
+#[derive(Clone)]
+pub struct ToolCaller {
+    pub agent_id: String,
+    /// The Lock box, for the HTTP basic login of a site the agent reads
+    /// (`web_search`); `None` where there is none (tests)
+    pub logins: Option<Arc<dyn crate::services::egress::KeyRelease>>,
+}
+
+impl ToolCaller {
+    /// An agent's call without the Lock box
+    #[cfg(test)]
+    pub fn agent(agent_id: &str) -> Self {
+        Self {
+            agent_id: agent_id.to_string(),
+            logins: None,
+        }
+    }
+}
+
 /// A running connector: an MCP server (in-process or external) that the
 /// registry can list tools from, call, and health-check.
 pub trait Connector: Send + Sync {
@@ -324,6 +344,19 @@ pub trait Connector: Send + Sync {
     ) -> BoxFuture<'a, Result<Value, String>> {
         let _ = options;
         self.call_tool(name, args)
+    }
+
+    /// `call_tool_for` knowing who calls: web search's `read_page` uses
+    /// the caller's saved site logins. Most connectors don't need to know.
+    fn call_tool_as<'a>(
+        &'a self,
+        name: &'a str,
+        args: &'a Value,
+        options: Option<&'a serde_yaml::Value>,
+        caller: &'a ToolCaller,
+    ) -> BoxFuture<'a, Result<Value, String>> {
+        let _ = caller;
+        self.call_tool_for(name, args, options)
     }
 
     fn health_check(&self) -> BoxFuture<'_, Result<(), String>>;
@@ -735,7 +768,8 @@ impl ConnectorRegistry {
         name: &str,
         args: &Value,
     ) -> Option<ToolOutcome> {
-        self.call_agent_tool_placed(agent_id, declared, options, &[], name, args)
+        let caller = ToolCaller::agent(agent_id);
+        self.call_agent_tool_placed(&caller, declared, options, &[], name, args)
             .await
     }
 
@@ -743,13 +777,14 @@ impl ConnectorRegistry {
     /// `on_host` connectors run on the host
     pub async fn call_agent_tool_placed(
         &self,
-        agent_id: &str,
+        caller: &ToolCaller,
         declared: &[String],
         options: &HashMap<String, serde_yaml::Value>,
         on_host: &[String],
         name: &str,
         args: &Value,
     ) -> Option<ToolOutcome> {
+        let agent_id = caller.agent_id.as_str();
         let (connector_id, tool) = parse_prefixed(name, declared)?;
         let unavailable = |reason: String| ToolOutcome {
             result: format!("Tool '{name}' is not available: {reason}"),
@@ -777,7 +812,7 @@ impl ConnectorRegistry {
         let started = Instant::now();
         let call = running
             .connector
-            .call_tool_for(&tool, args, options.get(&connector_id));
+            .call_tool_as(&tool, args, options.get(&connector_id), caller);
         let result = tokio::time::timeout(CALL_TIMEOUT, call)
             .await
             .unwrap_or_else(|_| Err(format!("Tool '{name}' timed out")));

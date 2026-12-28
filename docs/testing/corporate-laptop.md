@@ -127,6 +127,24 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
    - With a Claude subscription sign-in, at most two `claude` processes run at once.
    - While minimised, no `docker`, `claude --version` or PowerShell processes keep appearing.
 
+### 16. Internal sites by name (retest)
+
+Use an internal site whose name points to an office address (`10.x`, `172.16-31.x`, `192.168.x`), like `wiki.corp.example`.
+
+1. In the agent's allowed sites, add the exact name only (`wiki.corp.example`), not its IP. Ask the agent to read a page on it.
+2. Replace the rule with a wildcard (`*.corp.example`) and ask again.
+3. Put the exact name back. Save a **Login** for the site with **Use for HTTP basic auth by agents** on, allowed for this agent. Ask the agent to read a page that needs the login.
+4. Lock the Lock box and ask again.
+5. Ask a second agent, not on the login's list, with the same allowed site.
+6. Ask the first agent to read `http://localhost:<port>` or a name that points to `127.0.0.1`.
+7. **Expected:**
+   - Step 1 works without adding the IP.
+   - Step 2 is refused: "… an internal address. Add the exact name … or name the IP in network.allow".
+   - Step 3 gets in. The password never shows in the chat, even if the site prints it back. The decision log shows the login used for that agent and site.
+   - Step 4 reads the page without the login and says a saved login exists but the Lock box is locked.
+   - Step 5 reads without the login and says nothing about it.
+   - Step 6 is refused unless the allowed sites name `127.0.0.1:<port>` itself.
+
 ## Reporting
 
 | Step | Result | Note |
@@ -146,5 +164,6 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
 | 13   |        |      |
 | 14   |        |      |
 | 15   |        |      |
+| 16   |        |      |
 
 Never paste tokens, passwords or AWS keys into the notes. Redact company names and hosts if the report leaves the company.

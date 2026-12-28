@@ -35,7 +35,7 @@ The rules stay on this computer with the value, so they are not in the gold copy
 ## A release
 
 ```text
-POST /fetch { url, key } ─▶ proxy token ─▶ network.allow ─▶ not an internal address
+POST /fetch { url, key } ─▶ proxy token ─▶ network.allow ─▶ resolved and judged (egress/address.rs)
   ─▶ lock_box::release(agent, key, url):
        known key?                               no ─▶ refused
        agent on its list?                       no ─▶ refused, recorded
@@ -53,6 +53,24 @@ POST /fetch { url, key } ─▶ proxy token ─▶ network.allow ─▶ not an i
   ─▶ the agent's headers of that name dropped, the key's header added (sensitive)
   ─▶ sent with no redirects followed ─▶ the value replaced by `[key hidden]` in the reply
 ```
+
+### A page read with the site's login
+
+`web_search__read_page` runs on the host, so the agent never names a key: the site picks it. `connector_call` hands the connector a `ToolCaller` (the agent and `Releaser`), and the release is the same `lock_box::release` as above.
+
+```text
+read_page(url) ─▶ allowed site ─▶ resolved and judged (egress/address.rs), pinned
+  ─▶ https on 443? no ─▶ read without a login
+  ─▶ lock_box::site_login(agent, url): HTTP basic logins on the agent's list whose bound host covers url
+       none ─▶ read without a login
+       two equally specific ─▶ refused, naming them (exact name beats *.)
+  ─▶ box locked? ─▶ read without it, the result's `note` says a login exists
+  ─▶ lock_box::release(agent, name, url) ─▶ refused ─▶ read without it, `note` says why
+  ─▶ Authorization on the first request only; every redirect judged again, never with the login
+  ─▶ `wire_secrets` replaced by `[key hidden]` in the title, text and url (`egress::hide_in_text`)
+```
+
+An Ask login's card has to be answered within the connector call's 60 seconds (`connectors::CALL_TIMEOUT`).
 
 ## The box's own lock
 

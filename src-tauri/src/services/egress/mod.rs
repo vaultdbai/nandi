@@ -24,7 +24,7 @@
 //! may reach its package registries and `config.network`. AWS, fetch,
 //! and tunnel requests are audited to `~/.nandi/local/logs/egress.log`.
 
-mod address;
+pub(crate) mod address;
 mod aws_credentials;
 pub mod aws_helper;
 mod aws_proxy;
@@ -44,6 +44,10 @@ pub mod relay;
 pub mod reset;
 pub mod sigv4;
 mod tunnel;
+
+/// How a page read on the host (`connectors::web_search`) hides a
+/// released login, as `/fetch` does
+pub(crate) use http_proxy::{hide_in_text, wire_secrets};
 
 use std::convert::Infallible;
 use std::io::{Read, Seek, SeekFrom};
@@ -605,6 +609,16 @@ pub trait KeyRelease: Send + Sync {
     /// (`registry_proxy`) is dropped as soon as the person locks it
     fn box_open(&self) -> bool {
         true
+    }
+
+    /// The HTTP basic login, by name, that `agent`'s page read at `url`
+    /// (`connectors::web_search`) uses: a login set up for HTTP basic,
+    /// allowed for `agent`, bound to `url`'s site. The most specific site
+    /// wins; an error names the logins that tie. Read without opening the
+    /// box, so a locked box can still say a login exists.
+    async fn site_login(&self, agent: &str, url: &reqwest::Url) -> Result<Option<String>, String> {
+        let _ = (agent, url);
+        Ok(None)
     }
 }
 
