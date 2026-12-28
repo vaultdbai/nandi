@@ -88,16 +88,16 @@ export function CompanionCollapsed({
         onExpand()
       }}
       className={cn(
-        'relative flex h-28 w-44 cursor-grab touch-none items-center justify-center rounded-2xl transition-transform outline-none select-none hover:scale-105 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:cursor-grabbing'
+        'relative flex h-16 w-24 cursor-grab touch-none items-center justify-center rounded-2xl transition-transform outline-none select-none hover:scale-105 focus-visible:ring-[3px] focus-visible:ring-ring/50 active:cursor-grabbing'
       )}
     >
-      <CompanionBison className="flex h-28 w-44 items-center drop-shadow-[0_3px_6px_rgb(0_0_0/0.45)]" />
+      <CompanionBison className="flex h-16 w-24 items-center drop-shadow-[0_2px_4px_rgb(0_0_0/0.45)]" />
       {orb.badge !== null && (
         <span
           aria-hidden
           data-testid="orb-badge"
           className={cn(
-            'absolute end-1 top-1 flex min-w-7 items-center justify-center rounded-full border-2 border-background px-1.5 py-0.5 text-sm font-semibold shadow',
+            'absolute end-0 top-0 flex min-w-5 items-center justify-center rounded-full border-2 border-background px-1 text-xs font-semibold shadow',
             BADGE_COLORS[orb.state]
           )}
         >

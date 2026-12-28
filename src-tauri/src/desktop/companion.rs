@@ -65,8 +65,9 @@ pub const COLLAPSE_EVENT: &str = "companion://collapse";
 /// pressing the bison to drag it doesn't)
 pub const EXPAND_EVENT: &str = "companion://expand";
 
-/// The bison's window, logical pixels (`COLLAPSED_SIZE` in companion-window.ts)
-const COLLAPSED_SIZE: (f64, f64) = (192.0, 128.0);
+/// The bison's window, logical pixels: `CompanionCollapsed`'s button (96 by
+/// 64) with room for its hover growth and shadow
+const COLLAPSED_SIZE: (f64, f64) = (104.0, 72.0);
 /// The card's window (`EXPANDED_SIZE`)
 const EXPANDED_SIZE: (f64, f64) = (420.0, 640.0);
 /// A drag has ended when the window hasn't moved for this long
