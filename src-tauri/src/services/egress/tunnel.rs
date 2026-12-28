@@ -96,10 +96,16 @@ pub(super) async fn handle_connect(context: ProxyContext, mut request: Request<B
     }
 
     // Resolved once and checked: the tunnel goes to these addresses only
-    let named = |ip| {
-        capabilities
+    let rule_port = Capabilities::tunnel_port(port);
+    let named = address::Named {
+        exactly: capabilities
             .as_ref()
-            .is_some_and(|caps| caps.names_address(ip, Capabilities::tunnel_port(port)))
+            .is_some_and(|caps| caps.names_host_exactly(&host, rule_port, None)),
+        ip: |ip| {
+            capabilities
+                .as_ref()
+                .is_some_and(|caps| caps.names_address(ip, rule_port))
+        },
     };
     let addrs = match address::reachable(&host, port, named).await {
         Ok(addrs) => addrs,
