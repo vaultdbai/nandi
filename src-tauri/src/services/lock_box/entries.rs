@@ -33,6 +33,7 @@ use crate::db;
 use crate::services::domain::lock_box::{self as rules, EntryKind, KeyAuth, KeyRules};
 use crate::services::domain::lock_box_vault::{self as crypto, BoxKey, SealedKind};
 use crate::services::domain::password_csv::{self, CsvLogin, ParsedCsv, Skipped};
+use crate::services::domain::site_pattern;
 use crate::services::inbox::audit::{self, Decided};
 use crate::services::AppState;
 
@@ -273,17 +274,27 @@ fn optional(text: Option<&str>, max: usize, what: &str) -> Result<Option<String>
 }
 
 /// A login's address as kept, and the one site it is bound to. `github.com`
-/// and `https://github.com/login` both mean `github.com`.
+/// and `https://github.com:8443/login` both mean `github.com`; `*.github.com`
+/// is the name and every name under it.
 fn login_site(address: &str) -> Result<(String, String), String> {
     let text = address.trim();
+    let refused = || {
+        "Type the site's address, like https://github.com: a login needs an https site".to_string()
+    };
+    if text.contains("://") && !text.to_ascii_lowercase().starts_with("https://") {
+        return Err(refused());
+    }
+    let host = site_pattern::without_port(site_pattern::host_and_port(text));
+    if host.starts_with("*.") {
+        let site = rules::normalize_bound_host(host).map_err(|_| refused())?;
+        return Ok((format!("https://{}", &site[2..]), site));
+    }
+    let site = password_csv::site_of(&format!("https://{host}")).map_err(|_| refused())?;
     let address = if text.contains("://") {
         text.to_string()
     } else {
         format!("https://{text}")
     };
-    let site = password_csv::site_of(&address).map_err(|_| {
-        "Type the site's address, like https://github.com: a login needs an https site".to_string()
-    })?;
     Ok((address, site))
 }
 

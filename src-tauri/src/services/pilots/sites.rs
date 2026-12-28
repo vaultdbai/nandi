@@ -145,6 +145,7 @@ pub fn covers(hosts: &[String], host: &str) -> bool {
         aws: None,
         network: crate::services::egress::capabilities::NetworkCapabilities {
             allow: rules(hosts),
+            ..Default::default()
         },
     };
     caps.allows_tunnel(host, 443)

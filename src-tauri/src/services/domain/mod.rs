@@ -46,6 +46,7 @@ pub mod policy;
 pub mod repo;
 pub mod retro;
 pub mod settings;
+pub mod site_pattern;
 pub mod todo;
 pub mod trackers;
 pub mod trigger;

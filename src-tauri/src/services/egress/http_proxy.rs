@@ -496,7 +496,7 @@ mod tests {
 
         for url in [
             "https://evil.example.org/x",
-            "https://api.example.com:8443/x",
+            "https://api.example.com.evil.org/x",
         ] {
             let response = request(Some(&token), serde_json::json!({ "url": url }))
                 .await

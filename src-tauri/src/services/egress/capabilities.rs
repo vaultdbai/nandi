@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
 
+use crate::services::domain::site_pattern;
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
@@ -86,13 +88,30 @@ pub struct AwsServiceGrant {
 pub struct NetworkCapabilities {
     #[serde(default)]
     pub allow: Vec<HostRule>,
+    /// What each policy over the agent allows, one list per policy (none:
+    /// no ceiling). Set from the policies, never from agent.md. A request
+    /// needs a rule in `allow` and a rule in every one of these lists.
+    #[serde(skip)]
+    pub ceilings: Vec<Vec<HostRule>>,
+}
+
+/// What a request does, for a policy ceiling's `methods`
+#[derive(Clone, Copy)]
+enum Call<'a> {
+    /// A method in a fetch
+    Method(&'a str),
+    /// A tunnel: methods can't be seen, so only an unlimited rule covers it
+    Tunnel,
+    /// Reaching an address a rule names (the methods are checked per fetch)
+    Address,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct HostRule {
-    /// `api.example.com`, `*.example.com` (subdomains only), or `*`; an
-    /// optional `:port` allows a non-default port
+    /// `api.example.com`, `*.example.com` (the name and every name under it)
+    /// or `*`. No `:port`: any port on those hosts (`*` alone: the default
+    /// port only); with `:port`: that port only
     pub host: String,
     /// Empty means any method
     #[serde(default)]
@@ -135,6 +154,7 @@ impl From<&crate::services::domain::CapabilitySet> for Capabilities {
                         methods: rule.methods.clone(),
                     })
                     .collect(),
+                ceilings: Vec::new(),
             },
         }
     }
@@ -186,6 +206,26 @@ impl Capabilities {
     pub fn allows_request(&self, host: &str, port: Option<u16>, method: &str) -> bool {
         self.matching_rules(host, port).any(|rule| {
             rule.methods.is_empty() || rule.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
+        }) && self.ceilings_allow(host, port, Call::Method(method))
+    }
+
+    /// Whether every policy's network ceiling covers a request, by the same
+    /// site pattern as the agent's own rules: a bare `*` ceiling covers the
+    /// default port only, for an address too.
+    fn ceilings_allow(&self, host: &str, port: Option<u16>, call: Call<'_>) -> bool {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        self.network.ceilings.iter().all(|ceiling| {
+            ceiling.iter().any(|rule| {
+                let methods_ok = match call {
+                    Call::Method(m) => {
+                        rule.methods.is_empty()
+                            || rule.methods.iter().any(|r| r.eq_ignore_ascii_case(m))
+                    }
+                    Call::Tunnel => rule.methods.is_empty(),
+                    Call::Address => true,
+                };
+                methods_ok && site_pattern::rule_covers(&rule.host, &host, port)
+            })
         })
     }
 
@@ -206,6 +246,7 @@ impl Capabilities {
         }
         self.matching_rules(host, port)
             .any(|rule| rule.methods.is_empty())
+            && self.ceilings_allow(host, port, Call::Tunnel)
     }
 
     /// A tunnel's port as rules name it: `None` for 443, which they leave out
@@ -218,43 +259,49 @@ impl Capabilities {
     /// reached (`address::reachable`).
     pub fn names_address(&self, ip: std::net::IpAddr, port: Option<u16>) -> bool {
         let literal = ip.to_string();
-        self.matching_rules(&literal, port)
-            .any(|rule| split_port(&rule.host).0 == literal)
+        self.network
+            .allow
+            .iter()
+            .any(|rule| site_pattern::names_exactly(&rule.host, &literal, port))
+            && self.ceilings_allow(&literal, port, Call::Address)
     }
 
     /// Whether a rule that allows this use names `host` exactly, not by a
     /// `*` wildcard: `method` for a request, `None` for a tunnel (a rule
     /// without a `methods` limit). An exact name also reaches the private
-    /// network addresses it resolves to (`address::reachable`).
+    /// network addresses it resolves to (`address::reachable`), so every
+    /// policy's ceiling must cover it too.
     pub fn names_host_exactly(&self, host: &str, port: Option<u16>, method: Option<&str>) -> bool {
         let name = host.trim_end_matches('.').to_ascii_lowercase();
-        self.matching_rules(host, port)
-            .filter(|rule| split_port(&rule.host).0 == name)
+        let named = self
+            .matching_rules(host, port)
+            .filter(|rule| site_pattern::without_port(&rule.host) == name)
             .any(|rule| match method {
                 Some(method) => {
                     rule.methods.is_empty()
                         || rule.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
                 }
                 None => rule.methods.is_empty(),
-            })
+            });
+        let call = match method {
+            Some(method) => Call::Method(method),
+            None => Call::Tunnel,
+        };
+        named && self.ceilings_allow(host, port, call)
     }
 
+    /// The rules covering `host:port` (`site_pattern::rule_covers`: one
+    /// definition of a site pattern for every place a site is authorised)
     fn matching_rules<'a>(
         &'a self,
         host: &str,
         port: Option<u16>,
     ) -> impl Iterator<Item = &'a HostRule> + 'a {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
-        self.network.allow.iter().filter(move |rule| {
-            let (pattern, rule_port) = split_port(&rule.host);
-            let port_ok = rule_port.and_then(|p| p.parse().ok()) == port;
-            port_ok
-                && (pattern == "*"
-                    || pattern == host
-                    || pattern
-                        .strip_prefix("*.")
-                        .is_some_and(|domain| host.ends_with(&format!(".{domain}"))))
-        })
+        self.network
+            .allow
+            .iter()
+            .filter(move |rule| site_pattern::rule_covers(&rule.host, &host, port))
     }
 
     /// Whether the agent may call `service:action` on `resource` (an ARN).
@@ -527,14 +574,6 @@ fn is_aws_host(host: &str) -> bool {
         .any(|suffix| host.ends_with(suffix))
 }
 
-/// `host[:port]` → `(host, port)`
-fn split_port(host: &str) -> (&str, Option<&str>) {
-    match host.rsplit_once(':') {
-        Some((name, port)) => (name, Some(port)),
-        None => (host, None),
-    }
-}
-
 /// `*` matches any run of characters (including `/`), like IAM ARNs.
 fn glob_match(pattern: &str, text: &str) -> bool {
     let mut parts = pattern.split('*');
@@ -608,15 +647,190 @@ network:
         assert!(caps.allows_request("api.github.com", None, "GET"));
         assert!(caps.allows_request("API.GITHUB.COM.", None, "get"));
         assert!(!caps.allows_request("api.github.com", None, "POST"));
-        assert!(!caps.allows_request("api.github.com", Some(8443), "GET"));
+        // A rule with no port covers any port
+        assert!(caps.allows_request("api.github.com", Some(8443), "GET"));
         assert!(!caps.allows_request("github.com", None, "GET"));
 
         assert!(caps.allows_request("a.b.example.com", None, "DELETE"));
-        assert!(!caps.allows_request("example.com", None, "GET"));
         assert!(!caps.allows_request("evilexample.com", None, "GET"));
 
+        // A rule with a port covers only that port
         assert!(caps.allows_request("localhost", Some(8080), "GET"));
         assert!(!caps.allows_request("localhost", None, "GET"));
+        assert!(!caps.allows_request("localhost", Some(9090), "GET"));
+    }
+
+    /// One definition of a site pattern: the name, every name under it, any
+    /// port when the rule names none
+    #[test]
+    fn a_wildcard_covers_the_name_every_depth_and_any_port() {
+        let caps = parse("network:\n  allow:\n    - host: '*.google.com'\n");
+        for (host, port, expect) in [
+            ("google.com", None, true),
+            ("a.google.com", None, true),
+            ("a.b.c.google.com", None, true),
+            ("a.google.com", Some(8443), true),
+            ("google.com", Some(8080), true),
+            ("evilgoogle.com", None, false),
+            ("google.com.evil.com", None, false),
+            // A wildcard never reaches this computer or its network
+            ("localhost", None, false),
+            ("127.0.0.1", None, false),
+            ("10.0.0.5", Some(8080), false),
+        ] {
+            assert_eq!(caps.allows_request(host, port, "GET"), expect, "{host}");
+        }
+        assert!(caps.allows_tunnel("google.com", 443));
+        assert!(caps.allows_tunnel("a.b.google.com", 8443));
+        assert!(!caps.allows_tunnel("evilgoogle.com", 443));
+    }
+
+    /// Bare `*` stays on the default port unless it names one
+    #[test]
+    fn a_bare_star_covers_only_the_default_port() {
+        let caps = parse("network:\n  allow:\n    - host: '*'\n");
+        assert!(caps.allows_request("example.com", None, "GET"));
+        assert!(!caps.allows_request("example.com", Some(8443), "GET"));
+        assert!(caps.allows_tunnel("example.com", 443));
+        assert!(!caps.allows_tunnel("example.com", 8443));
+        let named = parse("network:\n  allow:\n    - host: '*:8443'\n");
+        assert!(named.allows_request("example.com", Some(8443), "GET"));
+        assert!(!named.allows_request("example.com", None, "GET"));
+    }
+
+    /// An internal address is reached only by a rule naming it, on its exact
+    /// port: no wildcard, no port left out
+    #[test]
+    fn an_address_is_named_with_its_exact_port() {
+        use std::net::IpAddr;
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        let caps =
+            parse("network:\n  allow:\n    - host: '127.0.0.1'\n    - host: '10.0.0.5:8080'\n");
+        assert!(caps.names_address(loopback, None));
+        assert!(!caps.names_address(loopback, Some(8080)));
+        let ten: IpAddr = "10.0.0.5".parse().unwrap();
+        assert!(caps.names_address(ten, Some(8080)));
+        assert!(!caps.names_address(ten, None));
+        let wild = parse("network:\n  allow:\n    - host: '*'\n    - host: '*.0.0.1'\n");
+        assert!(!wild.names_address(loopback, None));
+        assert!(!wild.names_address(ten, None));
+    }
+
+    fn under(agent: &str, ceilings: &[&[&str]]) -> Capabilities {
+        let mut caps = parse(&format!("network:\n  allow:\n    - host: '{agent}'\n"));
+        caps.network.ceilings = ceilings
+            .iter()
+            .map(|list| {
+                list.iter()
+                    .map(|host| HostRule {
+                        host: host.to_string(),
+                        methods: Vec::new(),
+                    })
+                    .collect()
+            })
+            .collect();
+        caps
+    }
+
+    /// A policy ceiling limits every request, ports included
+    #[test]
+    fn a_ceiling_limits_each_request_not_just_the_rule_text() {
+        // `*` (default port) over `x.com` (any port): only the default port
+        let caps = under("x.com", &[&["*"]]);
+        assert!(caps.allows_request("x.com", None, "GET"));
+        assert!(!caps.allows_request("x.com", Some(8443), "GET"));
+        assert!(caps.allows_tunnel("x.com", 443));
+        assert!(!caps.allows_tunnel("x.com", 8443));
+        assert!(!caps.allows_request("y.com", None, "GET"));
+        // A ceiling that names the port lets that port through
+        let caps = under("x.com", &[&["*.x.com:8443", "x.com:8443"]]);
+        assert!(caps.allows_request("x.com", Some(8443), "GET"));
+        assert!(!caps.allows_request("x.com", None, "GET"));
+        // Every policy's ceiling must cover it
+        let caps = under("*", &[&["*.corp.example"], &["a.corp.example", "b.com"]]);
+        assert!(caps.allows_request("a.corp.example", None, "GET"));
+        assert!(!caps.allows_request("b.corp.example", None, "GET"));
+        assert!(!caps.allows_request("b.com", None, "GET"));
+    }
+
+    /// An exact name reaches its private addresses only while every
+    /// policy's ceiling covers it
+    #[test]
+    fn an_exact_name_is_limited_by_the_ceiling_too() {
+        let caps = under("wiki.corp.example", &[]);
+        assert!(caps.names_host_exactly("wiki.corp.example", None, Some("GET")));
+        assert!(caps.names_host_exactly("wiki.corp.example", None, None));
+        let caps = under("wiki.corp.example", &[&["*.corp.example"]]);
+        assert!(caps.names_host_exactly("wiki.corp.example", None, Some("GET")));
+        let caps = under("wiki.corp.example", &[&["*.other.example"]]);
+        assert!(!caps.names_host_exactly("wiki.corp.example", None, Some("GET")));
+        assert!(!caps.names_host_exactly("wiki.corp.example", None, None));
+        // A wildcard never names a host exactly
+        let caps = under("*.corp.example", &[]);
+        assert!(!caps.names_host_exactly("wiki.corp.example", None, Some("GET")));
+    }
+
+    #[test]
+    fn an_open_rule_under_a_domain_ceiling_reaches_only_that_domain() {
+        let caps = under("*", &[&["*.corp.example"]]);
+        assert!(caps.allows_request("corp.example", None, "GET"));
+        assert!(caps.allows_request("a.b.corp.example", None, "GET"));
+        assert!(caps.allows_tunnel("a.corp.example", 443));
+        assert!(!caps.allows_request("evilcorp.example", None, "GET"));
+        assert!(!caps.allows_tunnel("example.com", 443));
+    }
+
+    #[test]
+    fn a_ceiling_with_methods_covers_those_methods_and_no_tunnel() {
+        let mut caps = under("x.com", &[]);
+        caps.network.ceilings = vec![vec![HostRule {
+            host: "x.com".into(),
+            methods: vec!["GET".into()],
+        }]];
+        assert!(caps.allows_request("x.com", None, "get"));
+        assert!(!caps.allows_request("x.com", None, "POST"));
+        assert!(!caps.allows_tunnel("x.com", 443));
+    }
+
+    /// A wildcard ceiling never makes an address reachable: only an agent
+    /// rule naming it does; a ceiling can only take that away
+    #[test]
+    fn a_wildcard_ceiling_does_not_change_which_addresses_are_named() {
+        use std::net::IpAddr;
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        let ten: IpAddr = "10.0.0.5".parse().unwrap();
+        // A bare `*` ceiling is the default port: it drops a rule's own port
+        let naming = under("127.0.0.1:3000", &[&["*"]]);
+        assert!(!naming.names_address(loopback, Some(3000)));
+        assert!(under("127.0.0.1", &[&["*"]]).names_address(loopback, None));
+        // A ceiling naming the address and port, or `*:3000`, lets it through
+        assert!(under("127.0.0.1:3000", &[&["127.0.0.1:3000"]]).names_address(loopback, Some(3000)));
+        assert!(under("127.0.0.1:3000", &[&["*:3000"]]).names_address(loopback, Some(3000)));
+        assert!(!under("127.0.0.1:3000", &[&["*:3001"]]).names_address(loopback, Some(3000)));
+        let none = under("*", &[&["*"], &["*.corp.example"]]);
+        assert!(!none.names_address(loopback, None));
+        assert!(!none.names_address(ten, None));
+        // A ceiling that leaves the address out takes the naming away
+        let cut = under("127.0.0.1:8080", &[&["*.corp.example"]]);
+        assert!(!cut.names_address(loopback, Some(8080)));
+        assert!(under("127.0.0.1:8080", &[&["127.0.0.1:8080"]]).names_address(loopback, Some(8080)));
+    }
+
+    /// A pasted address is reduced to its host and port
+    #[test]
+    fn a_pasted_address_is_reduced_to_its_host() {
+        let caps = parse(
+            "network:\n  allow:\n    - host: 'https://Foo.Google.com:8443/path?q=1'\n    - host: 'https://*.example.org/x'\n",
+        );
+        assert_eq!(caps.network.allow[0].host, "foo.google.com:8443");
+        assert_eq!(caps.network.allow[1].host, "*.example.org");
+        assert!(caps.allows_request("foo.google.com", Some(8443), "GET"));
+        assert!(caps.allows_request("example.org", Some(8080), "GET"));
+        for bad in ["a.*.example.com", "*example.com", "**.x.com", "a.com:http"] {
+            let yaml = format!("network:\n  allow:\n    - host: '{bad}'\n");
+            let caps: Capabilities = serde_yaml::from_str(&yaml).unwrap();
+            assert!(caps.validate().is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -639,7 +853,10 @@ network:
     fn tunnels_need_unrestricted_methods() {
         let caps = parse(SAMPLE);
         assert!(caps.allows_tunnel("www.example.com", 443));
-        assert!(!caps.allows_tunnel("www.example.com", 22));
+        // A rule with a port allows a tunnel to that port only
+        assert!(caps.allows_tunnel("localhost", 8080));
+        assert!(!caps.allows_tunnel("localhost", 9090));
+        assert!(!caps.allows_tunnel("localhost", 443));
         assert!(
             !caps.allows_tunnel("api.github.com", 443),
             "method-limited hosts go through /fetch"
@@ -699,6 +916,7 @@ network:
                         host: host.to_string(),
                         methods: vec![],
                     }],
+                    ..Default::default()
                 },
                 ..Default::default()
             };

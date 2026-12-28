@@ -31,6 +31,13 @@ describe('withSite', () => {
     ])
   })
 
+  it('reduces a pasted address to its host, keeping the port', () => {
+    expect(withSite([], 'https://Foo.Google.com:8443/path?q=1')).toEqual([
+      'foo.google.com:8443',
+    ])
+    expect(withSite([], 'https://*.google.com/')).toEqual(['*.google.com'])
+  })
+
   it('leaves the list alone when the site is there or every site is', () => {
     const sites = ['Api.Example.com']
     expect(withSite(sites, 'api.example.com')).toBe(sites)

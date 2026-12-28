@@ -56,6 +56,7 @@ pub(super) fn capabilities(identity: &str) -> Option<Capabilities> {
                     methods: Vec::new(),
                 })
                 .collect(),
+            ..Default::default()
         },
     })
 }

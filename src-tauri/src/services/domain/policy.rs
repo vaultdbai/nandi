@@ -30,7 +30,8 @@ use serde::{Deserialize, Serialize};
 
 use super::agent::split_frontmatter;
 use super::browser_rule::{BrowserRules, ControlRule};
-use super::capability::{split_port, AwsGrant, AwsPolicy, HostRule, NetworkPolicy};
+use super::capability::{AwsGrant, AwsPolicy, HostRule, NetworkPolicy};
+use super::site_pattern::rule_contains;
 use super::{DomainError, DomainResult};
 
 /// Every key of the policy format, for checks of text that names them
@@ -687,6 +688,11 @@ pub struct Effective {
     pub denied_tools: BTreeMap<String, String>,
     pub approval: Vec<String>,
     pub network: Vec<HostRule>,
+    /// Every applying policy's `network.allow`, one list per policy. A
+    /// request is allowed only when an agent rule covers it and, in each
+    /// list, a rule covers it too (`egress::capabilities`): a ceiling limits
+    /// every request, ports included, whatever the intersection above kept.
+    pub network_ceilings: Vec<Vec<HostRule>>,
     pub aws: Option<AwsPolicy>,
     /// Every applying `models.allow`, with its policy; a model must match
     /// all of them
@@ -840,6 +846,7 @@ fn apply(out: &mut Effective, policy: &Policy, request: &Request) {
     }
 
     if let Some(network) = &rules.network {
+        out.network_ceilings.push(network.allow.clone());
         let mut kept = Vec::new();
         for rule in std::mem::take(&mut out.network) {
             match network
@@ -958,14 +965,9 @@ fn matches_any(patterns: &[String], text: &str) -> bool {
 /// The part of the agent's `rule` that `allow` permits, if any: the more
 /// specific host of the two, with the methods both allow
 fn intersect_host(rule: &HostRule, allow: &HostRule) -> Option<HostRule> {
-    let (rule_name, rule_port) = split_port(&rule.host);
-    let (allow_name, allow_port) = split_port(&allow.host);
-    if rule_port != allow_port {
-        return None;
-    }
-    let host = if covers(allow_name, rule_name) {
+    let host = if rule_contains(&allow.host, &rule.host) {
         rule.host.clone()
-    } else if covers(rule_name, allow_name) {
+    } else if rule_contains(&rule.host, &allow.host) {
         allow.host.clone()
     } else {
         return None;
@@ -987,17 +989,6 @@ fn intersect_host(rule: &HostRule, allow: &HostRule) -> Option<HostRule> {
         }
     };
     Some(HostRule { host, methods })
-}
-
-/// Whether host pattern `outer` matches everything `inner` does
-fn covers(outer: &str, inner: &str) -> bool {
-    if outer == "*" || outer == inner {
-        return true;
-    }
-    // `*.x.com` covers `a.x.com` and `*.a.x.com`, not `x.com`
-    outer.strip_prefix('*').is_some_and(|suffix| {
-        suffix.starts_with('.') && inner.ends_with(suffix) && inner.len() > suffix.len()
-    })
 }
 
 /// `grant` limited to `patterns` (empty: any action); `None` when nothing's
@@ -1269,13 +1260,29 @@ mod tests {
             "applies_to: ['*']\nnetwork: { allow: [{ host: api.github.com, methods: [GET, POST] }, { host: '*.example.com' }] }",
         );
         let e = effective(&request(), &subject("a"), &[p]);
-        assert_eq!(e.network, [host("api.github.com", &["GET", "POST"])]);
-        assert!(e
-            .changes
-            .iter()
-            .any(|c| c.item == "host example.com" && c.outcome == Outcome::Removed));
-        assert!(covers("*.x.com", "*.a.x.com") && !covers("*.x.com", "x.com"));
-        assert!(intersect_host(&host("a.com:8443", &[]), &host("a.com", &[])).is_none());
+        // `*.example.com` covers `example.com` itself, so the agent keeps it
+        assert_eq!(
+            e.network,
+            [
+                host("api.github.com", &["GET", "POST"]),
+                host("example.com", &["GET"])
+            ]
+        );
+        // `*.x.com` covers the name itself; no port covers any port
+        assert!(rule_contains("*.x.com", "*.a.x.com") && rule_contains("*.x.com", "x.com"));
+        assert!(!rule_contains("*.x.com", "evilx.com"));
+        let narrowed = |rule: &str, allow: &str| {
+            intersect_host(&host(rule, &[]), &host(allow, &[])).map(|r| r.host)
+        };
+        assert_eq!(
+            narrowed("a.com:8443", "a.com").as_deref(),
+            Some("a.com:8443")
+        );
+        assert_eq!(
+            narrowed("a.com", "a.com:8443").as_deref(),
+            Some("a.com:8443")
+        );
+        assert!(narrowed("a.com:9000", "a.com:8443").is_none());
     }
 
     #[test]

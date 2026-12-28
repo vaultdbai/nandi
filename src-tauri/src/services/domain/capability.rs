@@ -28,7 +28,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{DomainError, DomainResult, PilotRef};
+use super::{site_pattern, DomainError, DomainResult, PilotRef};
 
 // The wire shape lives in `nandi-protocol`
 pub use nandi_protocol::ServesCapability;
@@ -454,8 +454,9 @@ pub struct NetworkPolicy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostRule {
-    /// `api.example.com`, `*.example.com` (subdomains only), or `*`; an
-    /// optional `:port` allows a non-default port
+    /// `api.example.com`, `*.example.com` (the name and every name under it)
+    /// or `*`. No `:port`: any port on those hosts (`*` alone: the default
+    /// port only); with `:port`: that port only
     pub host: String,
     /// Empty means any method
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -466,7 +467,10 @@ impl NetworkPolicy {
     /// Normalizes case and rejects rules that can never match as intended.
     pub fn normalized(mut self) -> DomainResult<Self> {
         for rule in &mut self.allow {
-            rule.host = rule.host.trim().trim_end_matches('.').to_ascii_lowercase();
+            // A pasted address is reduced to its host and port
+            rule.host = site_pattern::host_and_port(&rule.host)
+                .trim_end_matches('.')
+                .to_ascii_lowercase();
             let (name, port) = split_port(&rule.host);
             let wildcard_ok = name == "*" || !name[name.starts_with("*.") as usize..].contains('*');
             if name.is_empty() || !wildcard_ok || port.is_some_and(|p| p.parse::<u16>().is_err()) {
@@ -484,13 +488,7 @@ impl NetworkPolicy {
     }
 }
 
-/// `host:port` → (`host`, `Some("port")`). IPv6 literals aren't supported.
-pub fn split_port(host: &str) -> (&str, Option<&str>) {
-    match host.rsplit_once(':') {
-        Some((name, port)) => (name, Some(port)),
-        None => (host, None),
-    }
-}
+pub use super::site_pattern::split_port;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

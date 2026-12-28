@@ -88,8 +88,8 @@ Policy files in `~/.nandi/repo/.nandi/policies/<id>.md` say what agents may do. 
 - **Where:** `domain/policy.rs` (`intersect_host`, `covers`, `narrow_actions`, `AwsRules`).
 - **Preconditions:** None (unit level).
 - **Steps:** 1. Agent allows `*.github.com` (any method) and `example.com` (`GET`); policy allows `{ host: api.github.com, methods: [GET, POST] }` and `{ host: '*.example.com' }`. 2. Agent has S3 `GetObject`, `PutObject` and EC2 (any action); policy `aws: { services: [{ service: S3, actions: ['get*'] }] }`.
-- **Expected:** 1. `api.github.com` with `GET, POST` (the more specific host; `Narrowed`); `example.com` removed (`*.example.com` covers subdomains only). 2. Only S3 `GetObject`; EC2 removed.
-- **Edge / negative cases:** `*.x.com` covers `*.a.x.com` but not `x.com`; `a.com:8443` vs `a.com` don't intersect; no methods in common removes the host.
+- **Expected:** 1. `api.github.com` with `GET, POST` (the more specific host; `Narrowed`); `example.com` kept as `GET` only (`*.example.com` covers `example.com` itself too). 2. Only S3 `GetObject`; EC2 removed.
+- **Edge / negative cases:** `*.x.com` covers `*.a.x.com` and `x.com`, not `evilx.com`; `a.com` (any port) vs `a.com:8443` narrows to `a.com:8443`, and `a.com:9000` vs `a.com:8443` don't intersect; no methods in common removes the host.
 - **Automation:** Covered by: `domain/policy.rs` (`hosts_narrow_to_the_more_specific_and_shared_methods`, `aws_grants_keep_only_allowed_services_and_actions`) | Layer: unit | Gap: none here; the egress proxy reads the narrowed grants (PO-13).
 - **Needs relay:** no
 - **Status:** Shipped

@@ -668,15 +668,10 @@ async fn release_with(
     let host = match rules::destination(key_rules, url) {
         Destination::Bound { host, .. } => host,
         Destination::NotHttps => {
-            release.record(
-                state,
-                "refused",
-                Some(RULES.into()),
-                "not https on port 443".into(),
-            );
+            release.record(state, "refused", Some(RULES.into()), "not https".into());
             return Err(refused(
                 &name,
-                "keys go only over https, on the default port, to a site name",
+                "keys go only over https, without a user name in the address, to a site name",
             ));
         }
         Destination::NotBound(host) => {
@@ -843,9 +838,7 @@ pub async fn check_registry_entry(state: &AppState, name: &str, url: &Url) -> Re
     }
     match rules::destination(key_rules, url) {
         Destination::Bound { .. } => {}
-        Destination::NotHttps => {
-            return Err("A registry's entry goes only over https on port 443".to_string())
-        }
+        Destination::NotHttps => return Err("A registry's entry goes only over https".to_string()),
         Destination::NotBound(host) => {
             return Err(format!(
                 "Add {host} to the sites of '{name}' in the Lock box"

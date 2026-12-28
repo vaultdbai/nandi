@@ -15,6 +15,7 @@ import type {
   SecondStep,
   SkipReason,
 } from '@/lib/bindings'
+import { hostAndPort, withoutPort } from '@/lib/site-pattern'
 
 export const ENTRY_KINDS: EntryKind[] = [
   'login',
@@ -212,13 +213,16 @@ export function draftOf(entry: EntryView): EntryDraft {
   }
 }
 
-/** The sites typed, trimmed, one per line or comma */
+/**
+ * The sites typed, one per line or comma, lowercase, once each. A pasted
+ * address is reduced to its host: the Lock box keeps no port.
+ */
 export function parseHosts(text: string): string[] {
   return [
     ...new Set(
       text
         .split(/[\n,]/)
-        .map(host => host.trim().toLowerCase())
+        .map(host => withoutPort(hostAndPort(host)).toLowerCase())
         .filter(Boolean)
     ),
   ]
@@ -316,7 +320,7 @@ export function changeOf(id: string, draft: EntryDraft): EntryChange {
 }
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/
-/** A bound site: a name, or `*.` and a name; no scheme, port or path */
+/** A bound site as kept: a name, or `*.` and a name; no scheme, port or path */
 const HOST = /^(\*\.)?([^\s:/@?#*.]+\.)+[^\s:/@?#*.]+$/
 
 /** Whether `host` looks like a site the core will accept */
@@ -324,13 +328,15 @@ export function isBoundHost(host: string): boolean {
   return HOST.test(host)
 }
 
-/** A login's address: `github.com`, or an https address; never another scheme */
+/**
+ * A login's address: `github.com`, `*.github.com`, or an https address;
+ * never another scheme
+ */
 export function isLoginAddress(address: string): boolean {
   const text = address.trim()
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^https:\/\//i.test(text))
     return false
-  const host = text.replace(/^https:\/\//i, '').split(/[/?#]/)[0] ?? ''
-  return !host.includes('*') && HOST.test(host)
+  return HOST.test(withoutPort(hostAndPort(text)))
 }
 
 /**

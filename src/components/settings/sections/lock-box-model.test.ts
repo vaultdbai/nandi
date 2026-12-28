@@ -186,27 +186,58 @@ describe('what the form says early', () => {
     ).toEqual(['api.github.com', '*.example.com'])
   })
 
-  it('takes a site name, never a URL, a port or a bare wildcard', () => {
+  it('reduces a pasted address to its host and drops the port', () => {
+    expect(
+      parseHosts(
+        'https://Foo.google.com:8443/path?q=1\napi.github.com:443, https://*.google.com/x'
+      )
+    ).toEqual(['foo.google.com', 'api.github.com', '*.google.com'])
+    // Not an address: left for the check to refuse
+    expect(parseHosts('user@api.github.com')).toEqual(['user@api.github.com'])
+  })
+
+  it('takes a site name or a *. pattern, never a bare wildcard', () => {
     for (const ok of ['api.github.com', '*.example.com', 'bücher.de'])
       expect(isBoundHost(ok)).toBe(true)
     for (const bad of [
       'https://api.github.com',
       'api.github.com:443',
       'api.github.com/x',
+      'user@api.github.com',
       '*',
       '*.com',
       'com',
       'api.github.com.',
       'a.*.example.com',
+      '*example.com',
+      '**.example.com',
     ])
       expect(isBoundHost(bad)).toBe(false)
+    for (const pasted of [
+      'https://api.github.com',
+      'api.github.com:443',
+      'api.github.com/x',
+    ])
+      expect(parseHosts(pasted).every(isBoundHost), pasted).toBe(true)
   })
 
   it('takes a login address as a site or an https address only', () => {
-    for (const ok of ['github.com', 'https://github.com/login?x=1'])
-      expect(isLoginAddress(ok)).toBe(true)
-    for (const bad of ['http://github.com', 'ftp://x.com', '*.github.com', 'x'])
-      expect(isLoginAddress(bad)).toBe(false)
+    for (const ok of [
+      'github.com',
+      'https://github.com/login?x=1',
+      'https://github.com:8443/login',
+      '*.github.com',
+      'https://*.github.com/',
+    ])
+      expect(isLoginAddress(ok), ok).toBe(true)
+    for (const bad of [
+      'http://github.com',
+      'ftp://x.com',
+      'x',
+      '*',
+      '*example.com',
+    ])
+      expect(isLoginAddress(bad), bad).toBe(false)
   })
 
   it('says early what the core will refuse, for each kind', () => {
@@ -227,7 +258,12 @@ describe('what the form says early', () => {
     expect(draftProblem({ ...key, value: 'a\nb' }, true)).toBe(
       'lockBox.problem.valueLines'
     )
-    expect(draftProblem({ ...key, hosts: 'https://x.com' }, true)).toBe(
+    // A pasted address is reduced to its host
+    expect(draftProblem({ ...key, hosts: 'https://x.com/a' }, true)).toBeNull()
+    expect(draftProblem({ ...key, hosts: 'user@x.com' }, true)).toBe(
+      'lockBox.problem.host'
+    )
+    expect(draftProblem({ ...key, hosts: '*' }, true)).toBe(
       'lockBox.problem.host'
     )
     expect(

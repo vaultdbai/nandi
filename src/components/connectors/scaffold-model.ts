@@ -11,6 +11,7 @@ import type {
   RegistryInfo,
   ScaffoldConnectorInput,
 } from '@/lib/bindings'
+import { hostAndPort } from '@/lib/site-pattern'
 
 export const MAX_INSTRUCTION_WORDS = 600
 const MAX_DESCRIPTION = 200
@@ -170,6 +171,11 @@ export function runProblem(line: string): string | null {
   return exactVersion(version, runner === 'npx') ? null : 'runVersion'
 }
 
+/** The hosts typed, a pasted address reduced to its host and port */
+function hostsOf(form: ScaffoldForm): string[] {
+  return lines(form.hosts).map(host => hostAndPort(host))
+}
+
 /** `valid_host`: lowercase labels, an optional `*.` and port */
 export function validHost(host: string): boolean {
   const colon = host.lastIndexOf(':')
@@ -229,7 +235,7 @@ export function checkScaffold(form: ScaffoldForm): ScaffoldError[] {
     if (!httpsUrl(form.url.trim())) add('url', 'url')
     if (form.image.trim()) add('image', 'imageWithUrl')
   }
-  const badHost = lines(form.hosts).find(host => !validHost(host))
+  const badHost = hostsOf(form).find(host => !validHost(host))
   if (badHost) add('hosts', 'host', { host: badHost })
   const env = words(form.authEnv)
   const badEnv = env.find(name => !validEnvName(name))
@@ -288,7 +294,7 @@ export function scaffoldInput(form: ScaffoldForm): ScaffoldConnectorInput {
           ? form.authLabel.trim()
           : null,
     },
-    hosts: lines(form.hosts),
+    hosts: hostsOf(form),
     tools,
     reads: lines(form.reads),
     writes: lines(form.writes),

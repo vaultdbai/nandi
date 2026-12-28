@@ -57,9 +57,10 @@ async fn a_password_fills_only_on_its_own_site_while_the_box_is_unlocked() {
         fill(&state, "https://github.com/login").await.unwrap(),
         (USERNAME.to_string(), PASSWORD.to_string())
     );
+    // Any port is the same site
+    assert!(fill(&state, "https://github.com:8443/login").await.is_ok());
     for wrong in [
         "http://github.com/login",
-        "https://github.com:8443/login",
         "https://github.com.evil.com/login",
         "https://www.github.com/login",
         "https://evilgithub.com/",
@@ -76,14 +77,28 @@ async fn a_password_fills_only_on_its_own_site_while_the_box_is_unlocked() {
         .await
         .unwrap_err();
     assert!(none.contains("no password"), "{none}");
-    assert!(sign_in::login(
+    // A `*.` site is a site name, but the login saved is for github.com
+    let pattern = sign_in::login(
         &state,
         AGENT,
         "*.github.com",
-        &page("https://a.github.com/")
+        &page("https://a.github.com/"),
     )
     .await
-    .is_err());
+    .unwrap_err();
+    assert!(pattern.contains("no password"), "{pattern}");
+    // A public suffix is never a site
+    assert!(
+        sign_in::login(&state, AGENT, "*.co.uk", &page("https://a.co.uk/"))
+            .await
+            .is_err()
+    );
+    // A pasted address is reduced to its site
+    assert!(
+        sign_in::allow(&state, AGENT.into(), "https://*.github.com/x?y=1".into())
+            .await
+            .is_ok()
+    );
 
     // Locked: nothing
     vault::lock(&state);

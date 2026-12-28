@@ -125,9 +125,24 @@ describe('environment variables', () => {
 
 describe('isValidHost', () => {
   it('matches the backend rules', () => {
-    for (const host of ['api.example.com', '*.example.com', '*', 'x.io:8443'])
+    for (const host of [
+      'api.example.com',
+      '*.example.com',
+      '*',
+      'x.io:8443',
+      // A pasted address is reduced to its host and port
+      'https://foo.google.com:8443/path?q=1',
+      'https://*.google.com/',
+    ])
       expect(isValidHost(host), host).toBe(true)
-    for (const host of ['', 'a.*.com', '*x.com', 'host:99999', 'a b'])
+    for (const host of [
+      '',
+      'a.*.com',
+      '*x.com',
+      '**.x.com',
+      'host:99999',
+      'a b',
+    ])
       expect(isValidHost(host), host).toBe(false)
   })
 })
