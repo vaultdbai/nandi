@@ -206,20 +206,13 @@ impl Capabilities {
     pub fn allows_request(&self, host: &str, port: Option<u16>, method: &str) -> bool {
         self.matching_rules(host, port).any(|rule| {
             rule.methods.is_empty() || rule.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
-        }) && self.ceilings_allow(host, port, Call::Method(method), false)
+        }) && self.ceilings_allow(host, port, Call::Method(method))
     }
 
     /// Whether every policy's network ceiling covers a request, by the same
-    /// site pattern as the agent's own rules. `star_any_port`: a bare `*`
-    /// ceiling covers any port (for an address an agent rule names with its
-    /// own exact port).
-    fn ceilings_allow(
-        &self,
-        host: &str,
-        port: Option<u16>,
-        call: Call<'_>,
-        star_any_port: bool,
-    ) -> bool {
+    /// site pattern as the agent's own rules: a bare `*` ceiling covers the
+    /// default port only, for an address too.
+    fn ceilings_allow(&self, host: &str, port: Option<u16>, call: Call<'_>) -> bool {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
         self.network.ceilings.iter().all(|ceiling| {
             ceiling.iter().any(|rule| {
@@ -231,8 +224,7 @@ impl Capabilities {
                     Call::Tunnel => rule.methods.is_empty(),
                     Call::Address => true,
                 };
-                let star = star_any_port && site_pattern::split_port(&rule.host) == ("*", None);
-                methods_ok && (star || site_pattern::rule_covers(&rule.host, &host, port))
+                methods_ok && site_pattern::rule_covers(&rule.host, &host, port)
             })
         })
     }
@@ -254,7 +246,7 @@ impl Capabilities {
         }
         self.matching_rules(host, port)
             .any(|rule| rule.methods.is_empty())
-            && self.ceilings_allow(host, port, Call::Tunnel, false)
+            && self.ceilings_allow(host, port, Call::Tunnel)
     }
 
     /// A tunnel's port as rules name it: `None` for 443, which they leave out
@@ -271,7 +263,7 @@ impl Capabilities {
             .allow
             .iter()
             .any(|rule| site_pattern::names_exactly(&rule.host, &literal, port))
-            && self.ceilings_allow(&literal, port, Call::Address, true)
+            && self.ceilings_allow(&literal, port, Call::Address)
     }
 
     /// The rules covering `host:port` (`site_pattern::rule_covers`: one
@@ -766,9 +758,14 @@ network:
         use std::net::IpAddr;
         let loopback: IpAddr = "127.0.0.1".parse().unwrap();
         let ten: IpAddr = "10.0.0.5".parse().unwrap();
-        let naming = under("127.0.0.1:8080", &[&["*"]]);
-        assert!(naming.names_address(loopback, Some(8080)));
-        assert!(!naming.names_address(loopback, None));
+        // A bare `*` ceiling is the default port: it drops a rule's own port
+        let naming = under("127.0.0.1:3000", &[&["*"]]);
+        assert!(!naming.names_address(loopback, Some(3000)));
+        assert!(under("127.0.0.1", &[&["*"]]).names_address(loopback, None));
+        // A ceiling naming the address and port, or `*:3000`, lets it through
+        assert!(under("127.0.0.1:3000", &[&["127.0.0.1:3000"]]).names_address(loopback, Some(3000)));
+        assert!(under("127.0.0.1:3000", &[&["*:3000"]]).names_address(loopback, Some(3000)));
+        assert!(!under("127.0.0.1:3000", &[&["*:3001"]]).names_address(loopback, Some(3000)));
         let none = under("*", &[&["*"], &["*.corp.example"]]);
         assert!(!none.names_address(loopback, None));
         assert!(!none.names_address(ten, None));
