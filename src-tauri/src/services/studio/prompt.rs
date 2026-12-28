@@ -294,9 +294,9 @@ mod tests {
         let start = prompt.find("## How to do things").unwrap();
         let end = prompt.find("## Where things live").unwrap();
         let section = &prompt[start..end];
-        // 13 guides at about 80 bytes each; a guide's `when` stays one short line
+        // 14 guides at about 80 bytes each; a guide's `when` stays one short line
         assert!(
-            section.len() < 1152,
+            section.len() < 1280,
             "the guide index is {} bytes",
             section.len()
         );
