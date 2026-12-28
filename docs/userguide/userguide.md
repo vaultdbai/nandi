@@ -426,6 +426,7 @@ An agent's tools run in a container. In the agent's **Settings › Image**, or w
 - If your image can't work, Home says why and what to do: no shell, no Python 3.10 or later, built for another kind of computer, or a registry that wants you to sign in.
 - Coding agents (Claude Code, Codex, Gemini CLI) run in Nandi's coding sandbox, so they don't show this choice.
 - Agents from a pack keep the image their publisher chose. Nandi downloads it and never builds it.
+- **In Ask**, say "make me an agent that uses our python image". Nandi lists the images on this computer, asks you to confirm one, shows what inputs the image seems to expect (never secret values), saves the agent, then runs **Build and test** for you after you approve it.
 
 **Ports to open.** If the agent runs something you want to open, such as a dev server on port 3000, type the port under **Ports to open** (up to 5, for example `3000, 8080`). Nandi opens each on this computer only (127.0.0.1), never on your network. If the port is taken, Nandi picks a free one. While the agent runs, Settings shows where to go: "Container 3000 → http://127.0.0.1:53124", with **Open**.
 
@@ -703,6 +704,10 @@ Built-in tools (Run shell commands, Read files, Write files, List folders, Ask o
 **Sites and accounts.** On the agent's **Permissions** tab, each browser lists its secrets with **Secret saved** or **Not set**, never the value. Type a new value and **Save** to set or replace one, or **Clear** to remove it. For an agent made on this computer, including Nandi, **Add secret** takes a name like `ACME_PASSWORD` and the value: Nandi adds the name to the agent's agent.md and keeps the value in your keychain. An agent that came with a pack names its own secrets; you set their values. **Sign out everywhere** stops the agent's browser and deletes its profile (cookies, sign-ins and site data) after you confirm, so every site forgets it; your saved secrets stay. Browser profiles stay on this computer and are never backed up. Nandi keeps what a site needs, without secrets, in My notes under `private/sites/` (a customer number, the menu path, which secret name to use). Nandi refuses to write a card number or a password line into your notes.
 
 **Hand-over.** Some agents prepare a page in the browser and leave the last click to you: a social post typed into LinkedIn's composer, say. Nandi brings the browser window forward and your Inbox shows **Your turn: review and post**, with the draft. Change anything you like in the window and press Post yourself. Then answer in Nandi: **Done, I posted it**, **Skip**, or **Changed it** (paste the text that went out). The agent reads your answer and carries on; it waits up to a day. A policy can refuse browser controls outright, such as Post buttons on social sites or Like and Follow everywhere (`browser: { refuse: [...] }`); the agent is told why and hands over instead. The **Nandi Social** starter pack works this way.
+
+<!-- studio-guide: learn-a-command -->
+
+**Your own commands.** Agents run only in their container, so Nandi never runs a command on your computer for an agent. Tell Ask the command and what it's for. A company login tool for AWS stays on your computer: Ask gives you the `~/.aws/config` profile to add yourself, and the agent gets short-lived keys. A script that needs only the agent's image, folders and sites goes into the agent's procedure. Something only your computer can do (a VPN client, a GUI tool) is done by you: the agent asks you to run it and waits for you to confirm. Passwords and tokens go in the Lock box, never in a note.
 
 <!-- studio-guide: connect-a-service -->
 
