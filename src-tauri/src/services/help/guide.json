@@ -1225,7 +1225,9 @@
           "let an agent use the browser",
           "control my computer",
           "allow a pilot",
-          "browse the web"
+          "browse the web",
+          "allow a site",
+          "browser closed too soon"
         ],
         "fr": [
           "pilote",

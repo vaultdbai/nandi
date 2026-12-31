@@ -135,7 +135,7 @@ answer_access_request(choice, subdomains)
 ```
 
 - `host` is what the browser sends (punycode); `display` is the decoded name the card shows next to it.
-- A grant covers the host only. `subdomains: true` adds `*.host` too; the card's checkbox is off by default.
+- A grant covers the host only. With `subdomains: true` it covers `*.` the registrable domain (`SiteAccess.wildcard`, set by `sites::wildcard_root`: never a public suffix or an internal name; none is offered then). The card has one button per answer (`siteAnswers`): the host or `*.domain`, once or always. No tick box.
 - Navigation tools get an optional `reason` argument (`with_reason`); Nandi strips it before Playwright sees the call and shows it on the card.
 - Playwright's own `allowedOrigins` isn't used: its docs say it isn't a security boundary, and it has no `*.domain` patterns, so it would disagree with the network rules.
 
@@ -160,7 +160,16 @@ the agent's next browser_navigate / browser_tabs new ─▶ site_decision
        doesn't open it), http a GET
        past a policy's ceiling ─▶ left out
   ─▶ one card: site.host = the first, site.also = the rest; reason "The page on <host> needs them to load"
-one yes ─▶ SiteAccess::grant_hosts (every host, with *.host if subdomains): once for the run, or all into agent.md
+one yes ─▶ SiteAccess::grant_hosts (every host, with *.domain if subdomains): once for the run, or all into agent.md
+```
+
+**An agent's own web calls ask in the run too** (`access::web_decision`, `orchestrator/tool_calls.rs::ask_web_sites`). The proxy hook (`SiteRefusals`) also hears refusals of `/fetch` and tunnels for a plain agent identity, and `read_page` notes a page outside its sites: `sites::note_web_refused(agent, host, port)` → `need(web:<agent>, host)` (askable hosts on 80/443 only, each once). At the end of the agent's next non-browser call (`ask_web_sites`), if hosts are noted, the same Site card is raised (`pilot: "web"`), as `<call>#access`, through `ask_access_card`, after the usual checks (askable, policy ceiling, not a tracker, not refused earlier in the run):
+
+```text
+read_page (host-side, changes nothing) ─▶ card first, the call runs again after Allow once / Always
+                                          (`run_connectors` reads `with_run_sites`); Don't allow ─▶ the refusal as before
+any other tool (container: /fetch, curl, pip) ─▶ its result is delivered with a note naming the hosts,
+                                          then the card; the run waits for it and the agent retries. Never held mid-call, never run again
 ```
 
 A navigation that times out with nothing refused says "Nandi blocked nothing on this page" instead, so the agent doesn't blame the network rules.
