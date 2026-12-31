@@ -9,8 +9,17 @@
 //! | -------------------------------------------------------- | ----------------------------------------------- |
 //! | Public                                                   | the rules allow the host                        |
 //! | Private network: RFC 1918, CGNAT, IPv6 unique-local      | a rule names the host exactly, or names the IP  |
-//! | This computer: loopback, unspecified                     | a rule names the IP (`127.0.0.1:8080`)          |
+//! | This computer: loopback, unspecified                     | a rule names the IP and port (`127.0.0.1:8080`) |
 //! | Never reachable: link-local (cloud metadata), multicast  | a rule names the IP                             |
+//!
+//! Even then, some ports on this computer are never reached: Nandi's own
+//! (its server and its egress proxy, read at runtime) and Docker's API
+//! ([`net_guard::refused_local_port`]). The check is here, not only in the
+//! Settings form, so a hand-edited agent.md can't get around it.
+//!
+//! The proxy runs on the host, so it dials this computer's own loopback:
+//! `localhost` and `host.docker.internal` (what a container calls the host)
+//! resolve to `127.0.0.1` ([`resolve`]), the port the person named.
 //!
 //! A wildcard (`*.corp.example`, `*`) never reaches a private address by
 //! name: it also matches names like `10-0-0-1.nip.io` that point anywhere.
@@ -19,8 +28,28 @@
 //! here.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU16, Ordering};
 
-use crate::services::domain::net_guard;
+use crate::services::domain::{net_guard, site_pattern};
+
+/// The port Nandi's web server listens on, once it does (0: not yet)
+static SERVER_PORT: AtomicU16 = AtomicU16::new(0);
+
+/// Records the port Nandi's own server listens on, so no agent reaches it
+pub fn note_server_port(port: u16) {
+    SERVER_PORT.store(port, Ordering::Relaxed);
+}
+
+/// Nandi's own ports now: the server and the egress proxy, as bound and as
+/// they are by default
+pub fn nandi_ports() -> Vec<u16> {
+    vec![
+        crate::http::DEFAULT_SERVER_PORT,
+        SERVER_PORT.load(Ordering::Relaxed),
+        super::PROXY_PORT,
+        super::proxy_port(),
+    ]
+}
 
 /// What the agent's rules say about one host they allow
 #[derive(Clone, Copy)]
@@ -43,10 +72,14 @@ pub async fn reachable<F: Fn(IpAddr) -> bool>(
     pick(host, &resolved, named)
 }
 
-/// `host:port` as addresses: an IP literal as is, a name through DNS
+/// `host:port` as addresses: an IP literal as is, the names for this
+/// computer as its IPv4 loopback, any other name through DNS
 pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
     match net_guard::host_ip(host) {
         Some(ip) => Ok(vec![SocketAddr::new(ip, port)]),
+        None if site_pattern::is_this_computer_name(&host.to_ascii_lowercase()) => Ok(vec![
+            SocketAddr::new(IpAddr::from([127, 0, 0, 1]), port),
+        ]),
         None => Ok(tokio::net::lookup_host((host, port))
             .await
             .map_err(|e| format!("Couldn't resolve {host}: {e}"))?
@@ -61,6 +94,23 @@ pub fn pick<F: Fn(IpAddr) -> bool>(
     resolved: &[SocketAddr],
     named: Named<F>,
 ) -> Result<Vec<SocketAddr>, String> {
+    // A port on this computer that is never reached, named or not
+    let nandi = nandi_ports();
+    let mut refused_port = None;
+    let resolved: Vec<SocketAddr> = resolved
+        .iter()
+        .copied()
+        .filter(|addr| {
+            let reason = net_guard::is_this_computer(addr.ip())
+                .then(|| net_guard::refused_local_port(addr.port(), &nandi))
+                .flatten();
+            refused_port = refused_port.take().or(reason.clone());
+            reason.is_none()
+        })
+        .collect();
+    if let (true, Some(reason)) = (resolved.is_empty(), refused_port) {
+        return Err(format!("{host}: {reason}"));
+    }
     let allowed = |ip: IpAddr| {
         if !net_guard::is_internal(ip) || (named.ip)(ip) {
             return true;
@@ -170,5 +220,43 @@ mod tests {
         assert_eq!(addrs, [SocketAddr::from(([127, 0, 0, 1], 8080))]);
         let public = reachable("93.184.216.34", 443, nobody).await.unwrap();
         assert_eq!(public.len(), 1);
+    }
+
+    /// The rule for one port reaches that port on this computer and nothing
+    /// else, and Nandi's own ports and Docker's are never reached
+    #[tokio::test]
+    async fn one_named_port_on_this_computer_is_all_that_is_reached() {
+        let rule_3000 = || Named {
+            exactly: false,
+            ip: |ip: IpAddr| ip == IpAddr::from([127, 0, 0, 1]),
+        };
+        let addrs = reachable("127.0.0.1", 3000, rule_3000()).await.unwrap();
+        assert_eq!(addrs, [SocketAddr::from(([127, 0, 0, 1], 3000))]);
+        // `localhost` and the container's name for the host land on the
+        // same host port
+        for name in ["localhost", "host.docker.internal"] {
+            let addrs = reachable(name, 3000, rule_3000()).await.unwrap();
+            assert_eq!(addrs, [SocketAddr::from(([127, 0, 0, 1], 3000))], "{name}");
+        }
+        // Without a rule naming the address, none is reached
+        for name in ["localhost", "host.docker.internal", "127.0.0.1", "::1"] {
+            assert!(reachable(name, 3000, by_name(true)).await.is_err(), "{name}");
+        }
+
+        // Even a rule that names the address and port can't reach these
+        note_server_port(48123);
+        let everything = Named {
+            exactly: true,
+            ip: |_: IpAddr| true,
+        };
+        for port in [17463, 11435, 48123, crate::services::egress::proxy_port(), 2375, 2376] {
+            let error = reachable("127.0.0.1", port, everything).await.unwrap_err();
+            assert!(
+                error.contains("Nandi's own") || error.contains("Docker"),
+                "{port}: {error}"
+            );
+        }
+        assert!(reachable("127.0.0.1", 3001, everything).await.is_ok());
+        note_server_port(0);
     }
 }

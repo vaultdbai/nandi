@@ -748,6 +748,24 @@ Shared preconditions used below:
 - **Needs relay:** no
 - **Status:** Shipped
 
+### AG-29a — Allow one port on this computer
+
+- **What:** No agent reaches `localhost` by default (from the container it is this computer, and Nandi's own server and Docker's API are on it). Two ways in, both for one port and nothing else, written as `127.0.0.1:<port>` in `network.allow`. (1) Settings › Internet access › **Allow a port on this computer** (type `3000`, **Add port**): the entry shows as "This computer, port 3000". (2) An agent or its browser is refused `localhost:3000`, `127.0.0.1:3000`, `host.docker.internal:3000` or `[::1]:3000`: the access card says "<Agent> wants to reach this computer, port 3000", with **Allow this computer, port 3000 once**, **Always allow this computer, port 3000** and **Don't allow**. No wildcard button, no entry without a port. A pack's agent gets Allow once only. Nandi's own ports (its server, `17463` or the one in use, and the egress proxy, `11435` or the one in use) and Docker's API (`2375`, `2376`) are never allowed: the form says why, no card is raised, and the proxy refuses them even when a hand-edited agent.md names them.
+- **Where:** Agent page → Settings → Internet access (`NetworkAccess.tsx`, the core's `check_local_port`); the card is `AccessRequestCard.tsx`; the refusal is `egress/address.rs` (`pick`), the card's rules `pilots/sites.rs` (`local_port_site`).
+- **Preconditions:** A local agent and a dev server on port 3000 (`python -m http.server 3000`) and another on 3001.
+- **Steps:**
+  1. In Only these sites, type `3000` under "Allow a port on this computer", **Add port**, Save. Ask the agent to fetch `http://127.0.0.1:3000/`, then `http://127.0.0.1:3001/`.
+  2. Try to add `127.0.0.1` (no port), `localhost:*`, `3000-3010`, `17463`, `2375`, `99999`.
+  3. Remove the rule. Ask the agent to fetch `http://localhost:3000/`. Answer **Allow this computer, port 3000 once**. Ask again in a new chat, then answer **Always allow this computer, port 3000**.
+  4. Ask the agent to fetch `http://localhost:17463/` and `http://localhost:2375/`.
+  5. Ask the browser pilot to open `http://localhost:3000/` before it is allowed.
+  6. Hand-edit agent.md to `127.0.0.1:17463` and ask the agent to fetch it.
+- **Expected:** Step 1: 3000 works, 3001 is refused. Step 2: each is refused with a plain reason ("Name one port, like 3000", "One port at a time", "Nandi's own", "Docker's API", "too big"); nothing is added. Step 3: the card appears for port 3000 only (no `*.` button); once lasts the run, always writes `- host: 127.0.0.1:3000` to agent.md; 3001 is still refused. Step 4: no card; the call is refused naming Nandi's own port and Docker's API. Step 5: the same card. Step 6: refused ("port 17463 is Nandi's own"), whatever the file says. A run with nobody watching raises no card and notes the refusal.
+- **Edge / negative cases:** `*`, `*.localhost` and `*:3000` never reach this computer. A bare `127.0.0.1` or `localhost` never gets a card. `localhost:3000` and `host.docker.internal:3000` land on the host's port 3000, the one named.
+- **Automation:** Covered by: `address.rs`, `site_pattern.rs`, `capabilities.rs`, `pilots/sites.rs`, `access.rs` (Rust unit), `NetworkAccess.test.tsx`, `access-model.test.ts`, `AccessRequestCard.test.tsx` | Layer: unit | Gap: the live dev server steps are manual.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ### AG-17 — Settings tab: Permissions panel
 
 - **What:** Read-only view of what the agent may do, from its definition: "Tools", each with "Allowed" or "Ask" (built-ins get plain names: Run commands, Read files, Write files, List folders, Ask other agents; others in monospace), "Every runtime tool" when `allowed-tools` is omitted, "Needs approval" (or "Nothing needs approval"), "Network" hosts with methods (or "No network access", Denied), and "Pilots": one switch per declared capability to grant or revoke consent, or "Not on this OS". **Edit in Ask** for local agents.

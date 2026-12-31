@@ -59,6 +59,7 @@ const SITE_ARGS = {
     also: [],
     wildcard: 'example',
     wildcardDisplay: 'example',
+    localPort: null,
   },
 }
 
@@ -164,6 +165,40 @@ describe('AccessRequestCard for a site', () => {
     expect(
       screen.getByRole('button', { name: 'Always allow bÃ¼cher.example' })
     ).toBeInTheDocument()
+  })
+})
+
+describe('AccessRequestCard for a port on this computer', () => {
+  const LOCAL_ARGS = {
+    ...SITE_ARGS,
+    site: {
+      ...SITE_ARGS.site,
+      host: '127.0.0.1:3000',
+      display: '127.0.0.1:3000',
+      reason: 'Check the dev server',
+      wildcard: null,
+      wildcardDisplay: null,
+      localPort: 3000,
+    },
+  }
+
+  it('says this computer and the port, with once and always only', () => {
+    render(card(LOCAL_ARGS))
+    expect(
+      screen.getByText('Nandi wants to reach this computer, port 3000')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Allow this computer, port 3000 once' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', {
+        name: 'Always allow this computer, port 3000',
+      })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /\*\./ })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByTestId('access-site-report')).not.toBeInTheDocument()
   })
 })
 

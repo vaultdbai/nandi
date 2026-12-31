@@ -137,7 +137,7 @@ export function AccessRequestCard({
               {t('access.site.raw', { host: rawHost })}
             </p>
           )}
-          {site && (
+          {site && site.localPort == null && (
             <p
               className="flex flex-wrap gap-x-3 gap-y-1"
               data-testid="access-site-report"
@@ -293,6 +293,7 @@ export function AccessRequestCard({
                   {t(option.labelKey, {
                     host: bareSite(site.display),
                     domain: bareSite(site.wildcardDisplay ?? site.display),
+                    port: site.localPort,
                   })}
                 </Button>
               ))

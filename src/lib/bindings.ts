@@ -4104,6 +4104,18 @@ async setRelayTrust(enabled: boolean) : Promise<Result<RelayTrust, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * A port on this computer an agent may be allowed, as the rule it adds
+ * (`127.0.0.1:3000`); the error says why a typed entry isn't one
+ */
+async checkLocalPort(input: string) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("check_local_port", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async blockAgentFromMember(instanceId: string, agentId: string) : Promise<Result<TrustRelationship, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("block_agent_from_member", { instanceId, agentId }) };

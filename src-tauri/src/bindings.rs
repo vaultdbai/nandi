@@ -458,6 +458,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             network::set_trust_relationship,
             network::get_relay_trust,
             network::set_relay_trust,
+            network::check_local_port,
             network::block_agent_from_member,
             network::unblock_agent_from_member,
             network::pause_delegations_from_member,

@@ -37,6 +37,10 @@ super::commands! {
     /// Trust them, or not now (`block`: refuse them from now on)
     fn respond_trust_request(state, instance_id: String, answer: trust_requests::TrustAnswer, block: bool) -> () => trust_requests::respond_trust_request(&state, &instance_id, answer, block).await;
 
+    /// A port on this computer an agent may be allowed, as the rule it adds
+    /// (`127.0.0.1:3000`); the error says why a typed entry isn't one
+    fn check_local_port(input: String) -> String => crate::services::domain::site_pattern::local_port_entry(&input, &crate::services::egress::address::nandi_ports());
+
     fn pause_delegations_from_member(state, instance_id: String, paused: bool) -> TrustRelationship => trust::pause_delegations_from_member(&state, &instance_id, paused).await;
 }
 

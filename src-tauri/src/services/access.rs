@@ -145,6 +145,11 @@ pub struct SiteAccess {
     /// `wildcard` as people read it (decoded)
     #[serde(default)]
     pub wildcard_display: Option<String>,
+    /// For a port on this computer: the port (`host` is `127.0.0.1:<port>`).
+    /// The card says "this computer, port 3000" and offers Allow once and
+    /// Always allow only: no wildcard, no site name
+    #[serde(default)]
+    pub local_port: Option<u16>,
 }
 
 impl SiteAccess {
@@ -189,8 +194,22 @@ impl SiteAccess {
             also: more.iter().map(|s| s.host.clone()).collect(),
             wildcard: root.as_ref().map(|r| r.host.clone()),
             wildcard_display: root.map(|r| r.display),
+            local_port: sites::local_port_of(&site.host),
         }
     }
+}
+
+/// The first of `ask` and the others the same yes can allow: a port on this
+/// computer is asked about on its own card, never together with websites
+fn one_card(ask: &[sites::AskableSite]) -> Option<(&sites::AskableSite, Vec<sites::AskableSite>)> {
+    let (site, rest) = ask.split_first()?;
+    let local = sites::local_port_of(&site.host).is_some();
+    let more = rest
+        .iter()
+        .filter(|other| sites::local_port_of(&other.host).is_some() == local)
+        .cloned()
+        .collect();
+    Some((site, more))
 }
 
 /// What one call needs
@@ -668,7 +687,7 @@ async fn site_decision(
     // so a rule limited to some methods (GET only) doesn't open it; plain
     // http is a GET. The hosts a page needed were refused tunnels.
     let open = |host: &str| {
-        caps.allows_tunnel(host, 443)
+        sites::is_open(caps, host)
             || (trackers::is_listed(host) && allowed.allows_tunnel(host, 443))
     };
     let page_open = |host: &str| {
@@ -733,7 +752,7 @@ async fn site_decision(
         }
     }
     trackers::record_hosts(state.bus(), run_id, agent, blocked).await;
-    let (site, more) = ask.split_first()?;
+    let (site, more) = one_card(&ask)?;
     let reason = if site.host == page.host {
         sites::reason_of(args)
     } else {
@@ -751,7 +770,7 @@ async fn site_decision(
         ask_every_time: false,
         choice: None,
         decided_by: None,
-        site: Some(SiteAccess::of(site, more, pilot, reason, can_save)),
+        site: Some(SiteAccess::of(site, &more, pilot, reason, can_save)),
         mailboxes: Vec::new(),
         granted_mailboxes: None,
     })))
@@ -782,7 +801,7 @@ pub async fn web_decision(
         };
         let admitted =
             crate::services::policies::admits_hosts(state.store(), agent, &[site.host.clone()]);
-        if allowed.allows_tunnel(&site.host, 443)
+        if sites::is_open(&allowed, &site.host)
             || trackers::is_listed(&site.host)
             || !admitted
             || ask.iter().any(|a: &sites::AskableSite| a.host == site.host)
@@ -795,7 +814,7 @@ pub async fn web_decision(
             SiteEarlier::Unasked => ask.push(site),
         }
     }
-    let (site, more) = ask.split_first()?;
+    let (site, more) = one_card(&ask)?;
     let can_save = agent_locator::locate(state.store().layout(), agent)
         .is_none_or(|place| place.origin == Origin::Local);
     Some(Decision::Ask(Box::new(AccessRequest {
@@ -810,7 +829,7 @@ pub async fn web_decision(
         decided_by: None,
         site: Some(SiteAccess::of(
             site,
-            more,
+            &more,
             WEB_PILOT.to_string(),
             Some(format!("{tool} couldn't reach it")),
             can_save,
@@ -906,6 +925,7 @@ mod tests {
             also: also.iter().map(|h| h.to_string()).collect(),
             wildcard: wildcard.map(str::to_string),
             wildcard_display: wildcard.map(str::to_string),
+            local_port: None,
         }
     }
 
@@ -936,5 +956,77 @@ mod tests {
             hosts.contains(&"*.cdn.example.net".to_string()),
             "{hosts:?}"
         );
+    }
+
+    #[test]
+    fn a_local_port_card_is_offered_for_that_port_and_grants_it_alone() {
+        use crate::services::domain::{Agent, AgentId};
+        use crate::services::egress::capabilities::Capabilities;
+
+        let nandi = crate::services::egress::address::nandi_ports();
+        // Offered for the port named, in whatever way the agent named it
+        for url in ["http://127.0.0.1:3000/", "http://localhost:3000/"] {
+            let found = sites::askable(url).unwrap();
+            let card = SiteAccess::of(&found, &[], "web".into(), None, true);
+            assert_eq!(card.host, "127.0.0.1:3000");
+            assert_eq!(card.local_port, Some(3000));
+            assert_eq!(card.wildcard, None);
+        }
+        // Not for no port, Nandi's own ports, or Docker's
+        assert!(sites::askable("http://127.0.0.1/").is_none());
+        for port in [nandi[0], nandi[2], 2375, 2376] {
+            assert!(sites::askable(&format!("http://127.0.0.1:{port}/")).is_none());
+        }
+
+        // Always allow writes `127.0.0.1:3000` to agent.md, and 3001 stays refused
+        let card = SiteAccess::of(
+            &sites::askable("http://localhost:3000/").unwrap(),
+            &[],
+            "web".into(),
+            None,
+            true,
+        );
+        let mut agent = Agent::from_agent_md(
+            AgentId::parse("dev-server").unwrap(),
+            "---
+name: Dev
+---
+Body
+",
+        )
+        .unwrap();
+        for subdomains in [false, true] {
+            let hosts = SiteAccess { subdomains, ..card.clone() }.grant_hosts();
+            assert_eq!(hosts, ["127.0.0.1:3000"]);
+            agent.allow_sites(&hosts).unwrap();
+        }
+        let written: Vec<&str> = agent
+            .capabilities()
+            .network()
+            .allow
+            .iter()
+            .map(|rule| rule.host.as_str())
+            .collect();
+        assert_eq!(written, ["127.0.0.1:3000"]);
+        let caps = Capabilities::from(agent.capabilities());
+        assert!(caps.allows_tunnel("127.0.0.1", 3000));
+        assert!(!caps.allows_tunnel("127.0.0.1", 3001));
+        assert!(!caps.allows_request("127.0.0.1", None, "GET"));
+    }
+
+    #[test]
+    fn a_local_port_never_shares_a_card_with_websites() {
+        let asked = |url: &str| sites::askable(url).unwrap();
+        let ask = [
+            asked("http://localhost:3000/"),
+            asked("https://shop.example.com/"),
+            asked("http://127.0.0.1:4000/"),
+        ];
+        let (first, more) = one_card(&ask).unwrap();
+        assert_eq!(first.host, "127.0.0.1:3000");
+        assert_eq!(more.iter().map(|s| s.host.as_str()).collect::<Vec<_>>(), ["127.0.0.1:4000"]);
+        let (first, more) = one_card(&ask[1..2]).unwrap();
+        assert_eq!(first.host, "shop.example.com");
+        assert!(more.is_empty());
     }
 }

@@ -18,6 +18,8 @@
 //!
 //! People may paste a whole address; [`host_and_port`] reduces it.
 
+use super::net_guard;
+
 /// `host:port` → (`host`, `Some("port")`). IPv6 literals aren't supported.
 pub fn split_port(host: &str) -> (&str, Option<&str>) {
     match host.rsplit_once(':') {
@@ -113,6 +115,49 @@ fn port_covers(pattern: &str, rule_port: Option<&str>, port: Option<u16>) -> boo
 pub fn names_exactly(rule: &str, literal: &str, port: Option<u16>) -> bool {
     let (name, rule_port) = split_port(rule);
     name == literal && rule_port.and_then(|p| p.parse().ok()) == port
+}
+
+/// The one address an agent's rule uses for a port on this computer
+pub const THIS_COMPUTER: &str = "127.0.0.1";
+
+/// A name that means this computer from an agent's container: `localhost`,
+/// the loopback addresses, or Docker's `host.docker.internal`. A name only
+/// (any `:port` already split off).
+pub fn is_this_computer_name(host: &str) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    matches!(bare, "localhost" | "host.docker.internal" | "::1" | THIS_COMPUTER)
+}
+
+/// What a person typed to allow one port on this computer (`3000`,
+/// `localhost:3000`, `127.0.0.1:3000`, a pasted address) as the rule it adds
+/// to `network.allow` (`127.0.0.1:3000`). A port is always needed, one at a
+/// time, and never one an agent mustn't reach
+/// ([`net_guard::refused_local_port`]); the error says why in plain words.
+/// `nandi` is Nandi's own ports at runtime.
+pub fn local_port_entry(input: &str, nandi: &[u16]) -> Result<String, String> {
+    let text = host_and_port(input).to_ascii_lowercase();
+    let (name, port) = if text.chars().all(|c| c.is_ascii_digit()) && !text.is_empty() {
+        (THIS_COMPUTER, Some(text.as_str()))
+    } else {
+        split_port(&text)
+    };
+    if !is_this_computer_name(name) {
+        return Err("Only this computer can be named here: use a port number like 3000".to_string());
+    }
+    let Some(port) = port.filter(|p| !p.is_empty()) else {
+        return Err("Name one port, like 3000. Allowing this computer without a port isn't offered".to_string());
+    };
+    let Ok(number) = port.parse::<u16>() else {
+        return Err(if port.chars().all(|c| c.is_ascii_digit()) {
+            "That port number is too big. Ports go up to 65535".to_string()
+        } else {
+            "One port at a time, like 3000: no ranges, lists or *".to_string()
+        });
+    };
+    match net_guard::refused_local_port(number, nandi) {
+        Some(reason) => Err(format!("Not allowed: {reason}")),
+        None => Ok(format!("{THIS_COMPUTER}:{number}")),
+    }
 }
 
 /// Whether `outer` (a rule's host, as above) covers everything `inner` (also
@@ -224,5 +269,40 @@ mod tests {
         assert!(rule_contains("*", "a.x.com"));
         assert!(!rule_contains("*", "a.x.com:8443"));
         assert!(rule_contains("a.com", "a.com:8443"));
+    }
+
+    #[test]
+    fn one_port_on_this_computer_becomes_one_rule() {
+        let nandi = [17463, 11435];
+        for (typed, rule) in [
+            ("3000", "127.0.0.1:3000"),
+            (" 127.0.0.1:3000 ", "127.0.0.1:3000"),
+            ("localhost:8080", "127.0.0.1:8080"),
+            ("http://localhost:5173/app?x=1", "127.0.0.1:5173"),
+            ("host.docker.internal:9000", "127.0.0.1:9000"),
+        ] {
+            assert_eq!(local_port_entry(typed, &nandi).as_deref(), Ok(rule), "{typed}");
+        }
+        for (typed, says) in [
+            ("", "Only this computer"),
+            ("127.0.0.1", "one port"),
+            ("localhost", "one port"),
+            ("localhost:*", "One port at a time"),
+            ("127.0.0.1:3000-3010", "One port at a time"),
+            ("127.0.0.1:3000,3001", "One port at a time"),
+            ("127.0.0.1:99999", "too big"),
+            ("0", "isn't a port"),
+            ("example.com:3000", "Only this computer"),
+            ("*:3000", "Only this computer"),
+            ("17463", "Nandi's own"),
+            ("127.0.0.1:11435", "Nandi's own"),
+            ("2375", "Docker"),
+            ("localhost:2376", "Docker"),
+        ] {
+            let error = local_port_entry(typed, &nandi).unwrap_err();
+            assert!(error.contains(says), "{typed}: {error}");
+        }
+        // The ports Nandi runs on now, whatever they are
+        assert!(local_port_entry("4321", &[4321]).is_err());
     }
 }

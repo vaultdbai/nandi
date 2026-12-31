@@ -32,6 +32,29 @@ pub fn is_internal(ip: IpAddr) -> bool {
     is_this_computer(ip) || never_reachable(ip) || is_private(ip)
 }
 
+/// Docker's API ports: an agent that reaches them controls the host's
+/// containers
+pub const DOCKER_API_PORTS: [u16; 2] = [2375, 2376];
+
+/// Why `port`, on this computer, is never reached by an agent, whatever its
+/// rules say; `None` for any other port. `nandi` is Nandi's own ports (its
+/// server and its egress proxy), read at runtime by the caller.
+pub fn refused_local_port(port: u16, nandi: &[u16]) -> Option<String> {
+    if port == 0 {
+        Some("0 isn't a port".to_string())
+    } else if nandi.contains(&port) {
+        Some(format!(
+            "port {port} is Nandi's own: an agent that reached it could approve its own actions"
+        ))
+    } else if DOCKER_API_PORTS.contains(&port) {
+        Some(format!(
+            "port {port} is Docker's API: an agent that reached it could control this computer"
+        ))
+    } else {
+        None
+    }
+}
+
 /// Loopback or unspecified: this computer itself
 pub fn is_this_computer(ip: IpAddr) -> bool {
     match classify(ip) {

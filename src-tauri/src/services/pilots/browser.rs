@@ -1366,6 +1366,12 @@ fn allowed_url(sites: &Capabilities, url: &str) -> Result<(), String> {
     };
     if allowed {
         Ok(())
+    } else if let Some(reason) = parsed
+        .port()
+        .and_then(|port| sites::local_port_refusal(host, port))
+    {
+        // Never offered on a card: say why instead
+        Err(format!("{host} can't be opened: {reason}"))
     } else {
         Err(format!(
             "{host} isn't one of this agent's allowed sites. Add it to the agent's Internet access to open it"
