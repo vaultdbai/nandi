@@ -206,3 +206,11 @@ export function conversationView(conversationId: string): View | null {
     ? { kind: 'nandi', conversationId }
     : null
 }
+
+/**
+ * What a trigger (`trigger:<id>`) or a workflow run (`workflow:<run id>`)
+ * did, titled with its name: read here, never typed into
+ */
+export function isAutomationChat(chat: Pick<ChatSummary, 'id'>): boolean {
+  return chat.id.startsWith('trigger:') || chat.id.startsWith('workflow:')
+}

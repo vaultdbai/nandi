@@ -226,6 +226,8 @@ fn readable(owner: Option<&str>, conversation_id: &str) -> bool {
         // agents started (watched, never typed into)
         Some(agent) if db::is_chat(conversation_id, agent) => true,
         Some(_) if db::is_child_chat(conversation_id) => true,
+        // What a trigger or a workflow run did: read, never typed into
+        Some(_) if db::is_automation_chat(conversation_id) => true,
         Some(crate::services::builtin_agents::DEFAULT_AGENT) => {
             crate::services::inbox::thread::is_thread(conversation_id)
         }

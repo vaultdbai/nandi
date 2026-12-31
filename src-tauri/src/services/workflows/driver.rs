@@ -153,12 +153,13 @@ impl WorkflowEngine {
 
         let agent_id = step.agent_id.clone();
         let critical = step.critical;
-        let (id, workflow_id) = (agent_id.clone(), run.workflow_id.clone());
+        let (id, workflow_id, run_id) = (agent_id.clone(), run.workflow_id.clone(), run.id.clone());
         let sent = match self
             .db
             .call(move |conn| {
-                let conversation_id = db::ensure_agent_conversation(conn, &id)?;
                 let name = workflow_name(conn, &workflow_id)?.unwrap_or(workflow_id);
+                // Its own conversation per workflow run, never the agent's chat
+                let conversation_id = db::ensure_workflow_conversation(conn, &id, &run_id, &name)?;
                 Ok((conversation_id, name))
             })
             .await

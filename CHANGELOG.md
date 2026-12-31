@@ -15,6 +15,7 @@ What changed in each Nandi release, grouped by what you notice. The release note
 
 ### Fixed
 
+- **Triggers and workflows no longer write into your Nandi chat.** A trigger's runs (the morning digest, the mail check, the weekly retro) now have their own conversation, and each agent in a workflow run has its own. They no longer read your Nandi chat history, never turn your chat "Failed", and don't get chat-only tools. They are listed on the Nandi home by the trigger's or workflow's name, to read only. Earlier messages stay in your Nandi chat.
 - **A half-set registry no longer breaks image builds.** With only a pip or only an npm registry set in Settings, the Claude Code install and the `base_image:` build use their own registry and the other step builds as before, instead of losing its way out.
 - **uvx and yarn 2+ use the company registry too.** With a pip or npm registry set, `uvx` and `uv` connectors and yarn 2+ installs go to it, not to `pypi.org` or `registry.yarnpkg.com`.
 

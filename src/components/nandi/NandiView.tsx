@@ -59,6 +59,7 @@ import {
   chatLabel,
   conversationView,
   groupChatsByState,
+  isAutomationChat,
   isChildChat,
   isPhoneChat,
   parentChat,
@@ -389,6 +390,7 @@ function ChatView({ conversationId }: { conversationId: string }) {
   const current = conversation?.currentRun ?? null
   const messages = conversation?.messages ?? []
   const child = isChildChat({ id: conversationId })
+  const automation = isAutomationChat({ id: conversationId })
   const parent = summary ? parentChat(summary, chats.data ?? []) : null
 
   return (
@@ -450,7 +452,11 @@ function ChatView({ conversationId }: { conversationId: string }) {
           <Spinner />
         </div>
       )}
-      {child ? (
+      {automation ? (
+        <p className="shrink-0 border-t p-3 text-center text-sm text-muted-foreground">
+          {t('nandiHome.automationNote')}
+        </p>
+      ) : child ? (
         <div className="shrink-0 border-t">
           {current && (
             <div className="px-3 pt-3">
