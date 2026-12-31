@@ -323,7 +323,7 @@ and tells it to explain any risk to the user before they approve.
   to-do.
 - The email batch tells it not to start work from backfill, and on the
   first read only for what is still open and due soon. Its behaviour is
-  agent.md › Acting on what arrives.
+  the `email-triage` playbook › Acting on what arrives.
 
 ### Chat saves what it builds
 

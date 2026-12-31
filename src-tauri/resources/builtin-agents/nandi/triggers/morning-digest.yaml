@@ -9,7 +9,8 @@ target:
   type: agent
   id: nandi
 input_template: |
-  Morning digest. Write me a short brief for today, at most ten lines.
+  Morning digest. Load your `email-triage` playbook (`skill_get`) for the mail and
+  calendar parts. Write me a short brief for today, at most ten lines.
   Lead with my "Do now" to-dos (`todo_list`), overdue first, then any
   reminder due within 3 days, then my meetings (if a calendar is
   connected), work waiting on me, work in
