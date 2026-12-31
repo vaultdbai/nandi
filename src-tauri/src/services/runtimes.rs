@@ -2,14 +2,15 @@
 //! its tool server. Started on first use (or by `start_agent`), shared by
 //! the orchestrator and the lifecycle commands.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use specta::Type;
 
+use crate::db::Db;
 use crate::llm::ToolSpec;
 use crate::mcp_client::McpSession;
 use crate::runtime::{self, AgentContainer, ProxyTokens};
@@ -23,6 +24,16 @@ const RECONCILE_INTERVAL: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(15)
 };
+
+/// How long an agent's container may sit with no tool call before it stops
+const RUNTIME_IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+/// Whether an agent's container stops for being left alone: idle past the
+/// limit, with no open port for the person to use and no run, chat or call
+/// in progress. The next tool call starts it again.
+pub fn should_stop_runtime(idle_for: Duration, has_ports: bool, live: bool) -> bool {
+    idle_for >= RUNTIME_IDLE_LIMIT && !has_ports && !live
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +80,10 @@ type Slot = Arc<tokio::sync::Mutex<Option<Arc<ToolRuntime>>>>;
 pub struct AgentRuntimes {
     slots: Arc<Mutex<HashMap<String, Slot>>>,
     states: Arc<Mutex<HashMap<String, ContainerState>>>,
+    /// When each agent's container last served a tool call
+    used: Arc<Mutex<HashMap<String, Instant>>>,
+    /// Tells which agents have a run going (none in tests)
+    db: Option<Db>,
     proxy_tokens: ProxyTokens,
     egress: Arc<EgressState>,
     /// Announces status changes as `agent://agents_changed`
@@ -85,6 +100,8 @@ impl AgentRuntimes {
         Self {
             slots: Arc::default(),
             states: Arc::default(),
+            used: Arc::default(),
+            db: None,
             proxy_tokens,
             egress,
             bus: None,
@@ -97,6 +114,19 @@ impl AgentRuntimes {
     pub fn with_events(mut self, bus: EventBus) -> Self {
         self.bus = Some(bus);
         self
+    }
+
+    /// Lets the idle check see which agents have a run going
+    pub fn with_db(mut self, db: Db) -> Self {
+        self.db = Some(db);
+        self
+    }
+
+    fn touch(&self, agent_id: &str) {
+        self.used
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(agent_id.to_string(), Instant::now());
     }
 
     /// A runtime whose containers never start (no Docker needed).
@@ -176,6 +206,7 @@ impl AgentRuntimes {
     pub async fn get_or_start(&self, skill: &SkillConfig) -> Result<Arc<ToolRuntime>, String> {
         let slot = self.slot(&skill.id);
         let mut current = slot.lock().await;
+        self.touch(&skill.id);
         if let Some(runtime) = current.as_ref() {
             return Ok(runtime.clone());
         }
@@ -220,6 +251,7 @@ impl AgentRuntimes {
             runtime::stop_container(&old.container.container_id).await;
         }
         let runtime = self.launch(skill).await?;
+        self.touch(&skill.id);
         *current = Some(runtime.clone());
         Ok(runtime)
     }
@@ -295,6 +327,45 @@ impl AgentRuntimes {
         }
     }
 
+    /// Stops the containers of agents left alone ([`should_stop_runtime`]).
+    /// A container with a call in flight (its session is held by a step) or
+    /// a run going stays; so does one that opens ports.
+    async fn stop_idle(&self) {
+        let busy: HashSet<String> = match &self.db {
+            Some(db) => match db.call(|conn| crate::db::active_runs(conn)).await {
+                Ok(runs) => runs.into_iter().map(|run| run.agent_id).collect(),
+                // Can't tell what is going: stop nothing
+                Err(_) => return,
+            },
+            None => HashSet::new(),
+        };
+        for agent_id in self.running_agents() {
+            let idle_for = self
+                .used
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&agent_id)
+                .map(Instant::elapsed)
+                .unwrap_or_default();
+            let has_ports = !crate::services::agent_ports::mappings(&agent_id).is_empty();
+            if !should_stop_runtime(idle_for, has_ports, busy.contains(&agent_id)) {
+                continue;
+            }
+            let slot = self.slot(&agent_id);
+            let Ok(mut current) = slot.try_lock() else {
+                continue;
+            };
+            // A step holds a clone while it calls a tool
+            if current.as_ref().is_none_or(|r| Arc::strong_count(r) > 1) {
+                continue;
+            }
+            log::info!("Stopping the idle container of agent '{agent_id}'");
+            let old = current.take();
+            drop(current);
+            self.teardown(&agent_id, old).await;
+        }
+    }
+
     fn running_agents(&self) -> Vec<String> {
         self.states
             .lock()
@@ -323,6 +394,7 @@ impl AgentRuntimes {
                 for agent_id in runtimes.running_agents() {
                     runtimes.reconcile(&agent_id).await;
                 }
+                runtimes.stop_idle().await;
                 if !runtimes.running_agents().is_empty() {
                     continue;
                 }
@@ -434,6 +506,25 @@ mod tests {
         assert!(container_is_stale(&made_with, &[writable], false));
         // Order does not matter
         assert!(!container_is_stale(&both_made, &[notes, docs], false));
+    }
+
+    #[test]
+    fn a_container_stops_only_when_idle_long_without_ports_or_a_live_run() {
+        let minutes = |m| Duration::from_secs(m * 60);
+        assert!(!should_stop_runtime(minutes(29), false, false));
+        assert!(should_stop_runtime(minutes(30), false, false));
+        assert!(!should_stop_runtime(minutes(300), true, false));
+        assert!(!should_stop_runtime(minutes(300), false, true));
+    }
+
+    #[tokio::test]
+    async fn a_fresh_container_is_not_stopped_as_idle() {
+        let runtimes = AgentRuntimes::failing("no docker");
+        runtimes.set_state("a", ContainerStatus::Running, None);
+        runtimes.touch("a");
+        runtimes.stop_idle().await;
+        assert_eq!(runtimes.state("a").status, ContainerStatus::Running);
+        runtimes.set_state("a", ContainerStatus::Idle, None);
     }
 
     async fn wait_for(condition: impl Fn() -> bool) {

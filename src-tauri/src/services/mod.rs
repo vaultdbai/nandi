@@ -441,7 +441,9 @@ impl AppState {
         let proxy_tokens = ProxyTokens::default();
         let egress = Arc::new(EgressState::new(config.secrets.clone()));
         let runtimes =
-            AgentRuntimes::new(proxy_tokens.clone(), egress.clone()).with_events(bus.clone());
+            AgentRuntimes::new(proxy_tokens.clone(), egress.clone())
+                .with_events(bus.clone())
+                .with_db(db.clone());
         let pilots = Arc::new(PilotRegistry::new());
         let connectors =
             Arc::new(ConnectorRegistry::default().with_proxy_tokens(proxy_tokens.clone()));
