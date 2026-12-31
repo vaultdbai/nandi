@@ -14,7 +14,7 @@ use bollard::Docker;
 use serde::Serialize;
 use specta::Type;
 
-use crate::services::sweep_selection(&rows, 1_000, |agent| agent == "b")_ports::FOR_LABEL;
+use crate::services::agent_ports::FOR_LABEL;
 use crate::services::agents::AGENT_ID_LABEL;
 use crate::services::egress::reset::{self, is_nandi_container};
 use crate::services::pilots::browser;
@@ -41,10 +41,11 @@ pub enum ContainerKind {
 }
 
 impl ContainerKind {
-    /// Shown for information only: every agent depends on it, so it is
-    /// never stopped from here
+    /// Shown for information only: the relay, the gateway, harness sessions
+    /// and connectors are in use by something else, so they are
+    /// never stopped from here (a run or a connector would break)
     pub fn protected(self) -> bool {
-        matches!(self, Self::NetworkRelay | Self::Gateway)
+        matches!(self, Self::NetworkRelay | Self::Gateway | Self::Other)
     }
 
     /// Whether a leftover of this kind is removed at startup. Never the
@@ -202,9 +203,9 @@ async fn list_rows(docker: &Docker) -> Result<Vec<ContainerRow>, String> {
     Ok(rows(all, crate::utils::nandi_config::instance_tag()))
 }
 
-/// Why the relay and the gateway have no Stop
+/// Why the relay, gateway, harness sessions and connectors have no Stop
 const PROTECTED_REASON: &str =
-    "Every agent needs this to reach the internet or its model. It stops when you quit Nandi.";
+    "Something is using this (the network relay, the model gateway, a coding-agent session or a connector). It stops when that finishes or you quit Nandi.";
 
 /// This home's Nandi containers, for the Settings list
 pub async fn list(state: &AppState) -> Result<Vec<ContainerRow>, String> {
@@ -452,6 +453,8 @@ mod tests {
         assert_eq!(gateway.kind, ContainerKind::Gateway);
         assert!(gateway.kind.protected());
         assert!(ContainerKind::NetworkRelay.protected());
+        // Harness sessions and connectors too
+        assert!(ContainerKind::Other.protected());
         assert!(!ContainerKind::Sandbox.protected());
         assert!(!ContainerKind::Gateway.sweepable());
     }

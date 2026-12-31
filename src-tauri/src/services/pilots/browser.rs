@@ -366,6 +366,11 @@ pub fn should_stop_server(window_open: bool, idle_for: Duration) -> bool {
     !window_open && idle_for >= IDLE_LIMIT
 }
 
+/// [`should_stop_server`], and never while the agent has a run going or waiting
+fn server_may_stop(window_open: bool, run_live: bool, idle_for: Duration) -> bool {
+    !run_live && should_stop_server(window_open, idle_for)
+}
+
 /// Closes visible windows nobody has used for too long ([`should_close`]),
 /// then stops the servers (containers) that sat idle without a window
 async fn reap_idle() {
@@ -387,8 +392,7 @@ async fn reap_idle() {
         }
     }
     for (agent, pilot) in idle {
-        log::info!("Stopping the idle {pilot} of '{agent}'");
-        stop(&agent, &pilot).await;
+        stop_if_still_idle(&agent, &pilot).await;
     }
 }
 
@@ -1193,6 +1197,12 @@ pub async fn stop_without_window(busy: &std::collections::HashSet<String>) {
 pub async fn stop(agent: &str, pilot: &str) {
     let key = (agent.to_string(), pilot.to_string());
     let instance = POOL.lock().await.remove(&key);
+    finish_stop(agent, pilot, instance).await;
+}
+
+/// [`stop`] for an instance already taken out of the pool
+async fn finish_stop(agent: &str, pilot: &str, instance: Option<Instance>) {
+    let key = (agent.to_string(), pilot.to_string());
     if let Ok(mut pages) = PAGES.lock() {
         pages.remove(&key);
     }
@@ -1203,6 +1213,42 @@ pub async fn stop(agent: &str, pilot: &str) {
         }
         shutdown(instance).await;
     }
+}
+
+/// Agents with a run going, waiting on an approval or on a child or ask.
+/// `None` when it can't be told: then nothing is stopped for being idle.
+async fn busy_agents() -> Option<std::collections::HashSet<String>> {
+    let db = &host().ok()?.db;
+    let runs = db
+        .call(|conn| crate::db::live_runs(conn, i64::MAX))
+        .await
+        .ok()?;
+    Some(runs.into_iter().map(|run| run.agent_id).collect())
+}
+
+/// Stops the idle server only if it is still idle, with no run, once the
+/// pool is locked: a call may have begun since the reaper looked.
+async fn stop_if_still_idle(agent: &str, pilot: &str) {
+    let Some(busy) = busy_agents().await else {
+        return;
+    };
+    let key = (agent.to_string(), pilot.to_string());
+    let instance = {
+        let mut pool = POOL.lock().await;
+        let idle = pool.get(&key).is_some_and(|instance| {
+            server_may_stop(
+                window_open(agent),
+                busy.contains(agent),
+                instance.last_used.elapsed(),
+            )
+        });
+        if !idle {
+            return;
+        }
+        pool.remove(&key)
+    };
+    log::info!("Stopped the idle {pilot} of '{agent}'");
+    finish_stop(agent, pilot, instance).await;
 }
 
 /// Stops every agent's browser that uses `kind`'s shared profile
@@ -2082,6 +2128,14 @@ mod tests {
         assert!(!should_stop_server(false, minutes(29)));
         assert!(should_stop_server(false, minutes(30)));
         assert!(!should_stop_server(true, minutes(500)));
+    }
+
+    #[test]
+    fn an_idle_server_is_kept_while_its_agent_has_a_run() {
+        let minutes = |m| Duration::from_secs(m * 60);
+        assert!(server_may_stop(false, false, minutes(30)));
+        assert!(!server_may_stop(false, true, minutes(500)));
+        assert!(!server_may_stop(true, false, minutes(500)));
     }
 
     #[test]
