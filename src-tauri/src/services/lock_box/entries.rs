@@ -298,6 +298,29 @@ fn login_site(address: &str) -> Result<(String, String), String> {
     Ok((address, site))
 }
 
+/// The name an HTTP basic login goes by (agents and registries pick it
+/// with `key:"<name>"`): the one typed, else the site's own address, which
+/// is a valid name. A `*.` site, or an address too long to be a name, needs
+/// one typed.
+fn basic_name(typed: Option<&str>, hosts: &[String]) -> Result<String, String> {
+    if let Some(typed) = typed.map(str::trim).filter(|n| !n.is_empty()) {
+        return rules::validate_name(typed);
+    }
+    let site = hosts.first().map(String::as_str).unwrap_or_default();
+    if site.starts_with("*.") {
+        return Err(format!(
+            "A login for {site} covers many sites: type a name for it, like the one site agents use it for"
+        ));
+    }
+    if site.chars().count() > rules::MAX_NAME_CHARS {
+        return Err(format!(
+            "The site's address is too long to be its name: type a name of up to {} characters",
+            rules::MAX_NAME_CHARS
+        ));
+    }
+    rules::validate_name(site)
+}
+
 /// What a person typed for an entry, checked
 struct Fields {
     name: Option<String>,
@@ -371,10 +394,10 @@ fn clean(state: &AppState, draft: &Draft<'_>) -> Result<Fields, String> {
                 });
             }
             // Used by agents for HTTP basic: named, and bound to its one site
-            let name = rules::validate_name(draft.name.unwrap_or_default())?;
             if url.is_none() {
                 return Err("HTTP basic needs the login's site: type its address".to_string());
             }
+            let name = basic_name(draft.name, &chosen.hosts)?;
             chosen.auth = KeyAuth::Basic;
             chosen.agents = draft.rules.agents.clone();
             chosen.lock = draft.rules.lock;
@@ -469,7 +492,7 @@ async fn name_taken(state: &AppState, name: &str, except: Option<&str>) -> Resul
 }
 
 fn taken(name: &str) -> String {
-    format!("There is already an entry named '{name}'")
+    format!("There is already an entry named '{name}'. Type a different name for this one")
 }
 
 /// Seals and stores a new entry: its value into the keychain, then its

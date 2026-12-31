@@ -72,6 +72,8 @@ read_page(url) ─▶ allowed site ─▶ resolved and judged (egress/address.rs
 
 An Ask login's card has to be answered within the connector call's 60 seconds (`connectors::CALL_TIMEOUT`).
 
+**The name of an HTTP basic login** (`entries::basic_name`). Agents and registries pick the login by `key:"<name>"`, but a person rarely has a name in mind, so an empty name is the site's own address (`wiki.corp.example`, already a valid name). A name must be typed when the site is a `*.` pattern, the address is over `MAX_NAME_CHARS` (64), or the name is taken (`entries::taken`, also the UNIQUE race at insert). The form mirrors it (`lock-box-model.ts` `needsTypedName`) and shows the site as the field's placeholder. `MIN_BASIC_PASSWORD_CHARS` stays at save time for a login with the switch on (the proxy's masking needs it); a plain login has no minimum, and the browser's [HTTP sign-in](#browser-sign-in) uses the plain login whether the switch is on or off. No migration.
+
 ## The box's own lock
 
 The owner's rule (2026-11-27): a password, and nothing a quantum computer can break. Only symmetric crypto with 256-bit keys: Grover's search halves it to 128 bits of work, and Shor's attack breaks only public-key crypto, which the box doesn't use.

@@ -85,7 +85,7 @@ export function fieldsOf(kind: EntryKind): FieldId[] {
   return FIELDS[kind]
 }
 
-/** What a login shows more when agents use it for HTTP basic: a name, and who */
+/** What a login shows more when agents use it for HTTP basic: a name (optional: the site's address), and who */
 const BASIC_FIELDS: FieldId[] = ['name', 'agents', 'lock']
 
 /**
@@ -320,6 +320,8 @@ export function changeOf(id: string, draft: EntryDraft): EntryChange {
 }
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/
+/** The longest name the core keeps (`MAX_NAME_CHARS`) */
+const MAX_NAME_CHARS = 64
 /** A bound site as kept: a name, or `*.` and a name; no scheme, port or path */
 const HOST = /^(\*\.)?([^\s:/@?#*.]+\.)+[^\s:/@?#*.]+$/
 
@@ -339,6 +341,20 @@ export function isLoginAddress(address: string): boolean {
   return HOST.test(withoutPort(hostAndPort(text)))
 }
 
+/** A login address reduced to its site: `https://Wiki.corp.example:8443/x` is `wiki.corp.example` */
+export function siteOf(address: string): string {
+  return withoutPort(hostAndPort(address.trim())).toLowerCase()
+}
+
+/**
+ * Whether an HTTP basic login at `address` can't go by its site's address
+ * and needs a name typed: a `*.` site, or an address longer than a name
+ */
+export function needsTypedName(address: string): boolean {
+  const site = siteOf(address)
+  return site.startsWith('*.') || site.length > MAX_NAME_CHARS
+}
+
 /**
  * The i18n key of why the form can't be saved, or `null`. `adding`: the
  * secrets are typed for the first time, so they can't be blank.
@@ -348,11 +364,15 @@ export function draftProblem(
   adding: boolean
 ): string | null {
   const { kind } = draft
-  if (
-    shows(kind, 'name', draft.basic) &&
-    !NAME.test(draft.name.trim().toLowerCase())
-  )
-    return 'lockBox.problem.name'
+  if (shows(kind, 'name', draft.basic)) {
+    const name = draft.name.trim().toLowerCase()
+    // A login's name is optional: left empty, it is the site's address
+    if (kind === 'login' && name === '') {
+      if (needsTypedName(draft.url)) return 'lockBox.problem.basicNameNeeded'
+    } else if (!NAME.test(name)) {
+      return 'lockBox.problem.name'
+    }
+  }
   if (kind === 'note' && !draft.title.trim()) return 'lockBox.problem.title'
   if (adding && shows(kind, 'username') && !draft.username.trim())
     return 'lockBox.problem.username'
