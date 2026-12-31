@@ -1767,6 +1767,30 @@ Shared preconditions used below:
 - **Needs relay:** no
 - **Status:** Shipped
 
+### RN-17 — Unattended runs have their own conversations
+
+- **What:** A trigger's runs land in `trigger:<trigger id>` and a workflow run's steps in `workflow:<workflow run id>`, never in the agent's `agent:<id>` chat. They are not chats: no chat-only tools (Nandi's build tools, pilot requests), no mail or digest text in the person's later chats, and a failed fire doesn't turn the chat "Failed". They are listed on the Nandi home, titled with the trigger's or workflow's name, and read-only (a note replaces the composer). Old messages stay in `agent:nandi`; nothing is moved.
+- **Where:** `db/conversations.rs` (`ensure_trigger_conversation`, `ensure_workflow_conversation`, `is_automation_chat`, `list_chats`), `triggers/dispatch.rs`, `workflows/driver.rs`, `snapshots.rs` (`readable`), `NandiView.tsx`, `nandi-home-model.ts`
+- **Preconditions:** A trigger on an agent (the morning digest, say) and a workflow.
+- **Steps:** Fire the trigger and run the workflow. Open the Nandi home, then a new chat with the same agent.
+- **Expected:** Each shows as its own item named for the trigger or workflow, with the run's messages and no composer. The new chat's history holds none of it.
+- **Edge / negative cases:** Typing into one is refused ("That chat was not found"). A failing trigger shows Failed on its own item only. The email and calendar checks keep their own `email:` and `calendar:` conversations. Triggers keep their earlier runs as history in their own conversation; each workflow run starts fresh (steps pass their output as input).
+- **Automation:** Covered by: `services/triggers/tests.rs` (`a_trigger_run_lands_in_its_own_conversation_not_the_agents_chat`), `services/workflows.rs` (`runs_two_steps_in_order`), `nandi-home-model.test.ts` | Layer: unit + api | Gap: no component test for the read-only note.
+- **Needs relay:** no
+- **Status:** Shipped
+
+### RN-18 — Receipt under a finished run in the chat
+
+- **What:** Under each finished run in a live chat: how it ended (Done, Failed, Stopped), the files in the run's folder as chips, the approvals decided in it, and **Details** (the run page). Collapsed when the run was clean with nothing to show. A `work_start` call also shows a **Request** card linking to the Request page. Existing messages render as before.
+- **Where:** `RunReceipt.tsx`, `RequestCard.tsx`, `run-receipt-model.ts`, `MessageList.tsx` (live chats only, `quietSteps`)
+- **Preconditions:** A chat whose run wrote a file and asked for an approval.
+- **Steps:** Let the run finish. Click a chip, then Details. Ask Nandi to start some work.
+- **Expected:** The receipt opens with the file and "Approvals decided: 1". The chip opens the file. Details opens the run. The work card opens the Request.
+- **Edge / negative cases:** No receipt while the run is going or compacted. A failed or stopped run shows its receipt open. Files of other runs or agents stay plain text.
+- **Automation:** Covered by: `run-receipt-model.test.ts`, `RequestCard.test.tsx` | Layer: unit | Gap: no component test for `RunReceipt`.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ## Gaps and planned (not testable yet)
 
 - User guide §5 "Turn limits, memory, and self-checks" mentions an agent **Memory tab**; the Memory panel lives under Settings › Advanced, not a tab.

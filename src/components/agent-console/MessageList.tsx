@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { Fragment, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight } from 'lucide-react'
 import {
@@ -16,7 +16,10 @@ import { PersonAskCard } from './PersonAskCard'
 import { delegationWindows } from './delegation-model'
 import { hiddenPlanCalls } from './run-plan-model'
 import { foldSteps, type ChatItem } from './steps-model'
+import { RequestCard } from './RequestCard'
+import { RunReceipt } from './RunReceipt'
 import { RunFileScopeContext } from './run-file-scope'
+import { receiptAnchors, workStartRequestId } from './run-receipt-model'
 import { showsWorking, turnStartedAt } from './working'
 
 interface MessageListProps {
@@ -97,6 +100,16 @@ export function MessageList({
   // Each delegation's window: the runs it started, until the next one
   const delegations = delegationWindows(visible)
 
+  // A live chat ends each finished run with its receipt
+  const anchors = quietSteps ? receiptAnchors(visible) : new Map<string, string>()
+  const receiptsAfter = (shown: readonly UiMessage[]) =>
+    shown.flatMap(m => {
+      const runId = anchors.get(m.id)
+      return runId === undefined
+        ? []
+        : [<RunReceipt key={`receipt:${runId}`} runId={runId} agentId={assistant.id} />]
+    })
+
   const renderMessage = (message: UiMessage) => {
     const focused = message.id === focusMessageId
     return (
@@ -125,6 +138,9 @@ export function MessageList({
         {message.kind === 'user' && message.asked.length > 0 && (
           <PersonAskCard asks={message.asked} />
         )}
+        {quietSteps && workStartRequestId(message) !== null && (
+          <RequestCard requestId={workStartRequestId(message) ?? ''} />
+        )}
       </div>
     )
   }
@@ -135,10 +151,18 @@ export function MessageList({
       {/* The app turns selection off; chat text can be selected and copied */}
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6 select-text">
         {items.map(item => {
-          if (item.kind === 'message') return renderMessage(item.message)
+          if (item.kind === 'message') {
+            return (
+              <Fragment key={item.message.id}>
+                {renderMessage(item.message)}
+                {receiptsAfter([item.message])}
+              </Fragment>
+            )
+          }
           const open = item.messages.some(m => m.id === focusMessageId)
           return (
-            <Collapsible key={item.id} defaultOpen={open}>
+            <Fragment key={item.id}>
+            <Collapsible defaultOpen={open}>
               <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
                 <ChevronRight
                   aria-hidden
@@ -150,6 +174,8 @@ export function MessageList({
                 {item.messages.map(renderMessage)}
               </CollapsibleContent>
             </Collapsible>
+            {receiptsAfter(item.messages)}
+            </Fragment>
           )
         })}
         {dots && (
