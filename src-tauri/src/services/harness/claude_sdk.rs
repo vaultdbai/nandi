@@ -383,7 +383,16 @@ fn install_failed(detail: &str, registry: Option<&str>) -> String {
         Some(url) => format!(
             "Installing the Claude Agent SDK failed: {detail}. Check the company's npm registry ({url}) and that its Lock box entry works (Settings › Package registries › Test)."
         ),
-        None => format!("Installing the Claude Agent SDK failed: {detail}"),
+        None => {
+            let lower = detail.to_lowercase();
+            if lower.contains("e401") || lower.contains("e403") {
+                format!(
+                    "This computer's own npm was refused (401). Nandi uses your npm settings for this install. Check with `npm view left-pad version` in a terminal, then fix the login in your .npmrc (an expired token, or an old `_auth` line for registry.npmjs.org), or set your company's npm registry in Settings › Package registries. Installing the Claude Agent SDK failed: {detail}"
+                )
+            } else {
+                format!("Installing the Claude Agent SDK failed: {detail}")
+            }
+        }
     }
 }
 
@@ -683,6 +692,10 @@ mod tests {
 
     #[test]
     fn a_failed_install_names_the_company_registry_when_one_is_set() {
+        let refused = super::install_failed("npm error code E401", None);
+        assert!(refused.starts_with("This computer's own npm was refused (401)"));
+        assert!(refused.ends_with("npm error code E401"));
+        assert!(super::install_failed("npm error code e403", None).contains("refused"));
         let plain = super::install_failed("ENOTFOUND", None);
         assert!(plain.contains("ENOTFOUND") && !plain.contains("Package registries"));
         let company = super::install_failed("E401", Some("https://art.example.com/npm/"));
