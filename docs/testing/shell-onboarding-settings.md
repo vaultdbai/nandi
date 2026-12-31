@@ -271,11 +271,11 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   2. Try to pick a 4th pack.
   3. Make one install fail (offline registry).
 - **Expected:**
-  - (1) Agents are written under `~/.nandi/repo/.nandi/agents/`, then Home opens with the welcome strip.
+  - (1) Agents are written under `~/.nandi/repo/.nandi/agents/`, then the Ready step opens (Ready follows Packs); finishing it opens Home with the welcome strip.
   - (2) The limit message.
   - (3) "Packs that didn't install: n. You can try again later.", with Retry and Continue without them.
 - **Edge / negative cases:**
-  - Skip with nothing picked: Home without a welcome.
+  - Skip with nothing picked: the Ready step, then Home without a welcome.
   - Back returns to Network.
 - **Automation:** Covered by: `OnboardingView.test.tsx` ('installs the chosen packs…', 'allows at most three packs', 'skipping packs lands on Home'), `src/components/views/StarterPacksView.test.tsx` (incl. 'starts with the official packs ticked…'), Rust `marketplace::tests::verified_official_entries_come_first` | Layer: unit | Gap: real pack install is in the marketplace area.
 - **Needs relay:** no
