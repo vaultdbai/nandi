@@ -86,7 +86,7 @@ pub async fn always_allow(state: &AppState, agent: &str, target: &str) -> Result
 
 ## From Mail to Work
 
-What the email check, the calendar check and triggers (the daily `mail-check`, `morning-digest`) find reaches Nandi as a run (`SourceType::Email`, `CalendarCheck`, `Cron`). Phone asks are `User` runs. What Nandi does with it is prose (`agent.md` "Acting on what arrives", `supervise-agents.md`); the code holds the trust and the state.
+What the email check, the calendar check and triggers (the daily `mail-check`, `morning-digest`) find reaches Nandi as a run (`SourceType::Email`, `CalendarCheck`, `Cron`). Phone asks are `User` runs. What Nandi does with it is prose (`skills/email-triage.md` "Acting on what arrives", `supervise-agents.md`); the code holds the trust and the state.
 
 | Item                                   | What happens                                                                  | Asks first?              |
 | -------------------------------------- | ----------------------------------------------------------------------------- | ------------------------ |
@@ -199,7 +199,7 @@ Nandi, the default agent (`services/builtin_agents.rs`, files in `src-tauri/reso
 
 A person's Nandi therefore answers questions for them, and work assigned to them waits for their approval.
 
-Nandi also browses websites itself (no separate Browser agent). Its `agent.md` declares the visible `browser` pilot with `allow: [interact]`: submitting, secrets, uploads and paying wait for approval, and sign-ins, CAPTCHAs and payments go through `browser_hand_over`. It ships with no allowed sites; a new site asks the user. Only its chats and intake threads get the pilot tools: `agent_pilot_tools` is merged on the chat branch only, and `data_run_allows` drops them for the email and calendar checks (test `a_check_started_run_never_gets_pilot_tools`). Its `agent.md` body stays at 900 words or fewer. `BUILTIN_AGENTS` is the table of built-ins and their files: `seed` writes each one whose `agent.md` is missing, and `delete_agent` refuses the default agent (`is_default`). Its default triggers are in [triggers.md](./triggers.md#nandis-default-triggers).
+Nandi also browses websites itself (no separate Browser agent). Its `agent.md` declares the visible `browser` pilot with `allow: [interact]`: submitting, secrets, uploads and paying wait for approval, and sign-ins, CAPTCHAs and payments go through `browser_hand_over`. It ships with no allowed sites; a new site asks the user. Only its chats and intake threads get the pilot tools: `agent_pilot_tools` is merged on the chat branch only, and `data_run_allows` drops them for the email and calendar checks (test `a_check_started_run_never_gets_pilot_tools`). Its `agent.md` loads on every turn, so its body stays at 600 words or fewer (test `nandis_agent_md_stays_small_and_names_real_playbooks`); the rest is playbooks fetched with `skill_get`, and the email and calendar checks get `skill_get` too. `BUILTIN_AGENTS` is the table of built-ins and their files: `seed` writes each one whose `agent.md` is missing, and `delete_agent` refuses the default agent (`is_default`). Its default triggers are in [triggers.md](./triggers.md#nandis-default-triggers).
 
 ### Assignments last (`a2a/assignment.rs`, `gateway/assignments.rs`)
 

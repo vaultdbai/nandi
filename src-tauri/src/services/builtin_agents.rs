@@ -82,6 +82,7 @@ pub const BUILTIN_AGENTS: &[BuiltinAgent] = &[BuiltinAgent {
         nandi_playbook!("supervise-agents"),
         nandi_playbook!("build-a-workflow"),
         nandi_playbook!("email-triage"),
+        nandi_playbook!("answer-for-the-user"),
         nandi_playbook!("meeting-prep"),
         nandi_playbook!("occasions"),
         nandi_playbook!("know-me"),
@@ -743,12 +744,12 @@ target:
     #[test]
     fn the_shipped_playbooks_parse_and_stay_short() {
         let playbooks = shipped_playbooks();
-        assert_eq!(playbooks.len(), 13);
+        assert_eq!(playbooks.len(), 14);
         crate::services::domain::playbook::check_unique(&playbooks).unwrap();
         for playbook in &playbooks {
-            // The domain caps them at 900; these aim for a short read
+            // The domain caps them at 900: a playbook loads only when needed
             assert!(
-                playbook.words() <= 600,
+                playbook.words() <= 900,
                 "{}: {} words",
                 playbook.name(),
                 playbook.words()
@@ -867,6 +868,33 @@ target:
             .any(|p| p.name() == "supervise-agents"));
         let body = body_words(file(builtin(DEFAULT_AGENT), AGENT_FILE));
         assert!(body <= 900, "{body} words");
+    }
+
+    /// agent.md loads on every turn, so it stays small: the rest is a
+    /// playbook, fetched with `skill_get` when the work calls for it
+    #[test]
+    fn nandis_agent_md_stays_small_and_names_real_playbooks() {
+        let agent_md = file(builtin(DEFAULT_AGENT), AGENT_FILE);
+        let words = body_words(agent_md);
+        assert!(words <= 600, "agent.md body is {words} words");
+        let names: Vec<String> = shipped_playbooks()
+            .iter()
+            .map(|p| p.name().to_string())
+            .collect();
+        let section = agent_md
+            .split("## Playbooks")
+            .nth(1)
+            .and_then(|s| s.split("## Output").next())
+            .expect("agent.md has a Playbooks section");
+        let named: Vec<&str> = section
+            .lines()
+            .filter(|line| line.starts_with('|'))
+            .flat_map(|line| line.split('`').skip(1).step_by(2))
+            .collect();
+        assert!(named.len() >= 5, "agent.md names its playbooks: {named:?}");
+        for name in named {
+            assert!(names.iter().any(|n| n == name), "no playbook `{name}`");
+        }
     }
 
     #[test]

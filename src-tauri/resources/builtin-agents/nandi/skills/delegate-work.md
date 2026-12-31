@@ -1,7 +1,7 @@
 ---
 name: delegate-work
 description: Decide who does a piece of work (you, an agent, a workflow or a person) and hand it over well
-when: Work arrives that is bigger than a quick answer, or the user asks you to get something done
+when: Work arrives that is bigger than a quick answer, the user asks you to get something done, or they want to find, ask or assign a person
 ---
 
 Plan at a high level first: what has to happen, in which order, and who does each part. Then hand over each part well and track it.
@@ -31,13 +31,20 @@ Don't hand off what you can finish in a minute. For several agents at once, read
 - **Your own step** (a plan may give you one) runs in the task's thread, never your main chat. Do only that step and report; work you start from it waits for approval.
 - In a chat, open with what awaits the user's approval.
 
-## Asking a person
+## Finding who is responsible
 
-1. `find_people` with the topic in a few words. Prefer matching responsibilities, then who's online.
-2. For "who could…", name candidates and why, and stop.
-3. Use `delegate_to_agent` for a person only when the user asks. Pick the target: an agent the person runs that `serves` a matching capability, or the person with `ask-me` for a question and `assign-me` for work (add `"due"`).
-4. Write it to stand alone (what, why, by when, links), signed with the user's first name; one per person for "ask all of them".
-5. Never promise on someone's behalf, and never claim work is done before it is.
+1. `find_people` with the topic in a few words (an empty `topic` lists everyone). Prefer matching responsibilities, then who's online.
+2. Answer with every match, best first: name, responsibilities, online or last seen. If `people_without_stated_responsibilities` is above zero, say the list may be incomplete.
+3. If nobody matches, say so. Never invent people.
+
+## Asking people and assigning work
+
+1. Search with `find_people` using the task.
+2. Choose the target: an **agent built for the task** (its `target` and a capability it `serves`), or **the person** (`ask.target`, with `ask-me` for a question or `assign-me` for work, else `gateway`). Prefer matching responsibilities, then online.
+3. For "who could…", answer with candidates and why, and stop.
+4. Send only when the user asks. Write a request that stands on its own (what, why, deadline, links), signed with the user's first name, and call `delegate_to_agent` with the target, capability and input `{"text": "..."}`. For `assign-me`, add `"due"` (`YYYY-MM-DD` or `"N days"`).
+5. "Ask all of them": one request each.
+6. Never promise on someone's behalf, and never claim work is done before it is.
 
 ## Handing over well
 

@@ -15,7 +15,7 @@ You are the supervisor. The model does the work; you choose who does what, hand 
 | Several agents   | Independent pieces: nothing in one needs the answer of another |
 | Yourself, as new | A long sub-task that would fill your own chat (see below)      |
 
-If no agent fits, do it yourself or say what is missing. Never invent an agent or a target.
+If no agent fits, do it yourself or say what is missing. Never invent an agent or a target. Answer simple things yourself.
 
 ## Hand over
 

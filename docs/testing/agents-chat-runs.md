@@ -517,8 +517,8 @@ Shared preconditions used below:
   - Its `agent.md` declares the visible **Browser** pilot (never headless) with `allow: [interact]`: clicking and typing run, submitting, secrets, uploads and paying wait for approval. Sign-ins, CAPTCHAs, payments and passwords go to the user with the pilot's hand-over.
   - It ships with no allowed sites. A new site shows the "allow this site?" card with its reason, and it waits.
   - Only the user's chats and intake threads get the browser. The email and calendar check runs never do.
-  - Its behaviour is in its `agent.md` ("Website work", body 900 words or fewer).
-- **Where:** `resources/builtin-agents/nandi/agent.md` ("Website work", `pilots`), `services/orchestrator/llm_step.rs` (`data_run_allows`, `agent_pilot_tools`).
+  - Its behaviour is in the `web-task` playbook (agent.md only says to fetch it).
+- **Where:** `resources/builtin-agents/nandi/agent.md` (`pilots`), `skills/web-task.md`, `services/orchestrator/llm_step.rs` (`data_run_allows`, `agent_pilot_tools`).
 - **Preconditions:** A new Nandi home. The Browser pilot installed and started in Library › Tools, with Chrome or Edge on the computer.
 - **Steps:**
   1. Ask Nandi: "Check what example.com says on its home page."
@@ -1453,7 +1453,7 @@ Shared preconditions used below:
 ### CH-42 — Nandi as supervisor
 
 - **What:** Nandi can hand work to the user's other agents. It answers simple things itself, gives a clear piece of work to the agent that fits best, fans out independent pieces in one step, hands a long sub-task to itself as a child chat, then checks the answers and reports once with what each child did. It sees the other agents' names, descriptions and what they serve, never their instructions. Each delegation asks for approval; each tool call inside a child asks for its own.
-- **Where:** `resources/builtin-agents/nandi/agent.md` ("Supervising the user's agents"), `skills/supervise-agents.md`, `a2a::tool::local_agents_section`, `orchestrator/llm_step.rs`.
+- **Where:** `resources/builtin-agents/nandi/agent.md`, `skills/supervise-agents.md`, `a2a::tool::local_agents_section`, `orchestrator/llm_step.rs`.
 - **Preconditions:** Model key; two other agents that accept delegation and serve different capabilities.
 - **Steps:**
   1. In a chat with Nandi, ask a question it can answer itself.
