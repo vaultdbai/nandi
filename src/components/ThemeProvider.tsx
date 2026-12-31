@@ -41,6 +41,7 @@ export function ThemeProvider({
   // This is a legitimate case of syncing with external async state (persistent preferences)
   useLayoutEffect(() => {
     if (preferences?.theme) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- syncing with saved preferences (external state)
       setTheme(preferences.theme as Theme)
       const saved = resolvePalette(preferences.palette)
       localStorage.setItem(PALETTE_STORAGE_KEY, saved)
