@@ -11263,7 +11263,7 @@ browserQuestion: string | null;
  * The browser stays open longer because its last call failed
  * ("The browser stays open so you can look around.")
  */
-browserAfterError: boolean }
+browserAfterError?: boolean }
 /**
  * `studio://artifact_loaded`
  */

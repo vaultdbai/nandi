@@ -416,7 +416,11 @@ pub(super) async fn llm_step(
                 let playbooks = playbooks::load(&deps.store, &skill.id);
                 if !playbooks.is_empty() {
                     system.push_str(&playbooks::prompt_section(&playbooks, false));
-                    tools.extend(playbooks::specs().into_iter().filter(|s| s.name == playbooks::GET));
+                    tools.extend(
+                        playbooks::specs()
+                            .into_iter()
+                            .filter(|s| s.name == playbooks::GET),
+                    );
                 }
                 tools
             } else {

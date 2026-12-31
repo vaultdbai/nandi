@@ -123,7 +123,8 @@ pub fn askable(url: &str) -> Option<AskableSite> {
 /// public suffix.
 pub fn wildcard_root(host: &str) -> Option<AskableSite> {
     askable(&format!("https://{host}/"))?;
-    let domain = psl::domain(host.to_ascii_lowercase().as_bytes())?;
+    let lowered = host.to_ascii_lowercase();
+    let domain = psl::domain(lowered.as_bytes())?;
     let root = std::str::from_utf8(domain.as_bytes()).ok()?;
     if is_public_suffix(root) {
         return None;

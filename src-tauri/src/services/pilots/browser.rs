@@ -2030,7 +2030,7 @@ mod tests {
 
     #[test]
     fn an_untouched_window_closes_only_after_the_idle_limit() {
-        let minutes = |m| Duration::from_secs(m * 60);
+        let minutes = |m: u64| Duration::from_secs(m * 60);
         assert!(!should_close(false, true, minutes(29)));
         assert!(should_close(false, true, minutes(30)));
         // After an error the person may be looking around: longer
