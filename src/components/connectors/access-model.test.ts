@@ -288,6 +288,17 @@ describe('siteAnswers', () => {
     localPort: null,
   }
 
+  it('says one yes allows every host a page needs, and offers no wildcard', () => {
+    const many = { ...site, also: ['cdn.plot.ly', 'fonts.example.net'] }
+    expect(
+      siteAnswers(many, true).map(a => [a.choice, a.subdomains, a.labelKey])
+    ).toEqual([
+      ['allowOnce', false, 'access.site.allowAllOnce'],
+      ['allowSaved', false, 'access.site.allowAllAlways'],
+    ])
+    expect(siteAnswers(many, false)).toHaveLength(1)
+  })
+
   it('offers the host and its domain, once and always, one click each', () => {
     expect(
       siteAnswers(site, true).map(a => [a.choice, a.subdomains, a.labelKey])

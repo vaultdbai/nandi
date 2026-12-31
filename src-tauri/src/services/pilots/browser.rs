@@ -366,27 +366,45 @@ fn start_reaper() {
     });
 }
 
-/// Closes visible windows nobody has used for too long ([`should_close`]).
-/// The agents are picked with the pool locked only for the look; each
-/// window then closes under its own short lock, so one slow close never
-/// holds up the others' calls.
+/// Whether a browser's server (its container, for the headless one) is
+/// stopped for being left alone: no window open for the person and idle
+/// past the limit. The profile is a bind mount, so the next call restarts it.
+pub fn should_stop_server(window_open: bool, idle_for: Duration) -> bool {
+    !window_open && idle_for >= IDLE_LIMIT
+}
+
+/// [`should_stop_server`], and never while the agent has a run going or waiting
+fn server_may_stop(window_open: bool, run_live: bool, idle_for: Duration) -> bool {
+    !run_live && should_stop_server(window_open, idle_for)
+}
+
+/// Closes visible windows nobody has used for too long ([`should_close`]),
+/// then stops the servers (containers) that sat idle without a window.
+/// The pool is locked only for the look; each window then closes under its
+/// own short lock, so one slow close never holds up the others' calls.
 async fn reap_idle() {
-    let idle: Vec<String> = {
+    let mut windows = Vec::new();
+    let mut servers = Vec::new();
+    {
         let pool = POOL.lock().await;
-        pool.iter()
-            .filter(|((agent, pilot), instance)| {
-                pilot == BROWSER
-                    && should_close(
-                        after_error(agent),
-                        window_open(agent),
-                        super::sites::is_left_open(agent),
-                        instance.last_used.elapsed(),
-                    )
-            })
-            .map(|((agent, _), _)| agent.clone())
-            .collect()
-    };
-    for agent in idle {
+        for ((agent, pilot), instance) in pool.iter() {
+            let idle_for = instance.last_used.elapsed();
+            if pilot == BROWSER
+                && should_close(
+                    after_error(agent),
+                    window_open(agent),
+                    super::sites::is_left_open(agent),
+                    idle_for,
+                )
+            {
+                windows.push(agent.clone());
+            }
+            if should_stop_server(window_open(agent), idle_for) {
+                servers.push((agent.clone(), pilot.clone()));
+            }
+        }
+    }
+    for agent in windows {
         let mut pool = POOL.lock().await;
         let Some(instance) = pool.get_mut(&(agent.clone(), BROWSER.to_string())) else {
             continue;
@@ -405,6 +423,9 @@ async fn reap_idle() {
             Ok(_) => log::info!("Closed the idle browser of '{agent}'"),
             Err(e) => log::warn!("Couldn't close the idle browser of '{agent}': {e}"),
         }
+    }
+    for (agent, pilot) in servers {
+        stop_if_still_idle(&agent, &pilot).await;
     }
 }
 
@@ -613,6 +634,11 @@ fn config(
             "--proxy-bypass-list=<-loopback>",
             // WebRTC could otherwise reach the network around the proxy
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            // Nothing from the browser itself (updates, sync, field trials,
+            // QUIC over UDP, DNS over HTTPS) goes around the proxy
+            "--disable-background-networking",
+            "--disable-quic",
+            "--dns-over-https-mode=off",
         ],
     });
     if let ProxySignIn::Token(token) = sign_in {
@@ -1185,10 +1211,31 @@ pub async fn stop_all(pilot: &str) {
     }
 }
 
+/// Stops every browser server that has no window open for the person
+/// (Settings > Running containers > Stop idle)
+pub async fn stop_without_window(busy: &std::collections::HashSet<String>) {
+    let idle: Vec<(String, String)> = POOL
+        .lock()
+        .await
+        .keys()
+        .filter(|(agent, _)| !window_open(agent) && !busy.contains(agent))
+        .cloned()
+        .collect();
+    for (agent, pilot) in idle {
+        stop(&agent, &pilot).await;
+    }
+}
+
 /// Stops `agent`'s `pilot` browser, if it runs, and revokes its proxy token
-pub(super) async fn stop(agent: &str, pilot: &str) {
+pub async fn stop(agent: &str, pilot: &str) {
     let key = (agent.to_string(), pilot.to_string());
     let instance = POOL.lock().await.remove(&key);
+    finish_stop(agent, pilot, instance).await;
+}
+
+/// [`stop`] for an instance already taken out of the pool
+async fn finish_stop(agent: &str, pilot: &str, instance: Option<Instance>) {
+    let key = (agent.to_string(), pilot.to_string());
     if let Ok(mut pages) = PAGES.lock() {
         pages.remove(&key);
     }
@@ -1199,6 +1246,42 @@ pub(super) async fn stop(agent: &str, pilot: &str) {
         }
         shutdown(instance).await;
     }
+}
+
+/// Agents with a run going, waiting on an approval or on a child or ask.
+/// `None` when it can't be told: then nothing is stopped for being idle.
+async fn busy_agents() -> Option<std::collections::HashSet<String>> {
+    let db = &host().ok()?.db;
+    let runs = db
+        .call(|conn| crate::db::live_runs(conn, i64::MAX))
+        .await
+        .ok()?;
+    Some(runs.into_iter().map(|run| run.agent_id).collect())
+}
+
+/// Stops the idle server only if it is still idle, with no run, once the
+/// pool is locked: a call may have begun since the reaper looked.
+async fn stop_if_still_idle(agent: &str, pilot: &str) {
+    let Some(busy) = busy_agents().await else {
+        return;
+    };
+    let key = (agent.to_string(), pilot.to_string());
+    let instance = {
+        let mut pool = POOL.lock().await;
+        let idle = pool.get(&key).is_some_and(|instance| {
+            server_may_stop(
+                window_open(agent),
+                busy.contains(agent),
+                instance.last_used.elapsed(),
+            )
+        });
+        if !idle {
+            return;
+        }
+        pool.remove(&key)
+    };
+    log::info!("Stopped the idle {pilot} of '{agent}'");
+    finish_stop(agent, pilot, instance).await;
 }
 
 /// Stops every agent's browser that uses `kind`'s shared profile
@@ -1438,8 +1521,11 @@ pub async fn call(
     }
     // The agent's own pages (`agent_pages`) open without asking; nothing
     // else on this computer does
-    let own_page = url_of(tool, &args)
-        .is_some_and(|url| crate::services::agent_pages::own_page(agent_id, &url).is_some());
+    // and neither does a page on one of its own open ports (`agent_ports`)
+    let own_page = url_of(tool, &args).is_some_and(|url| {
+        crate::services::agent_pages::own_page(agent_id, &url).is_some()
+            || crate::services::agent_ports::own_port(agent_id, &url)
+    });
     if let Some(url) = url_of(tool, &args).filter(|_| !own_page) {
         // The agent's sites, plus any a person allowed once in this run or
         // always (a tracker)
@@ -1869,7 +1955,7 @@ fn needed_note(tool: &str, needed: &[String], is_error: bool, content: &str) -> 
             "Parts of the page didn't load"
         };
         return Some(format!(
-            "\n### Sites this page needs\n{what}: it also needs {list}, which this agent may not open yet. \
+            "\n### Sites this page needs\n{what}: it also needs {list}. Nandi refused those requests: they were not made, and the agent hasn't visited them. \
              Open the page again (the same browser_navigate call) and Nandi asks the person to allow them all in one card. \
              If they don't, carry on without them and say what was missing."
         ));
@@ -2078,6 +2164,22 @@ mod tests {
         // Left open for the person: never reaped, however long
         assert!(!should_close(false, true, true, minutes(500)));
         assert!(!should_close(true, true, true, minutes(500)));
+    }
+
+    #[test]
+    fn an_idle_server_stops_only_without_a_window_open() {
+        let minutes = |m: u64| Duration::from_secs(m * 60);
+        assert!(!should_stop_server(false, minutes(29)));
+        assert!(should_stop_server(false, minutes(30)));
+        assert!(!should_stop_server(true, minutes(500)));
+    }
+
+    #[test]
+    fn an_idle_server_is_kept_while_its_agent_has_a_run() {
+        let minutes = |m: u64| Duration::from_secs(m * 60);
+        assert!(server_may_stop(false, false, minutes(30)));
+        assert!(!server_may_stop(false, true, minutes(500)));
+        assert!(!server_may_stop(true, false, minutes(500)));
     }
 
     #[test]
@@ -2296,6 +2398,13 @@ mod tests {
             .filter_map(Value::as_str)
             .collect();
         assert!(args.contains(&"--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+        for flag in [
+            "--disable-background-networking",
+            "--disable-quic",
+            "--dns-over-https-mode=off",
+        ] {
+            assert!(args.contains(&flag), "{flag}");
+        }
         assert!(!args.contains(&"--test-type"), "no window, no warning bar");
         assert_eq!(settings["browser"]["userDataDir"], "/profile");
         assert_eq!(settings["secrets"]["SITE_PASSWORD"], "hunter2");

@@ -129,6 +129,7 @@ pub mod chat;
 pub mod companion;
 pub mod config;
 pub mod connectors;
+pub mod containers;
 pub mod decisions;
 pub mod delegation;
 pub mod delegation_clarification;
@@ -206,6 +207,7 @@ const TABLES: &[&[(&str, Handler)]] = &[
     decisions::RPC,
     delegation::RPC,
     delegation_clarification::RPC,
+    containers::RPC,
     egress::RPC,
     email::RPC,
     gateway::RPC,

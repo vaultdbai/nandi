@@ -98,15 +98,22 @@ pub(super) fn open_on(
                     .headers_mut()
                     .insert(header::PROXY_AUTHORIZATION, bearer);
                 if request.method() != Method::CONNECT {
-                    // A plain http request: only the agent's own pages
-                    // (`http://127.0.0.1:<web port>/pages/...`), answered
-                    // as on the proxy's own port
+                    // A plain http request: only the agent's own pages and
+                    // ports (`http://127.0.0.1:<web port>/pages/...`),
+                    // answered as on the proxy's own port
                     return Ok::<_, Infallible>(
-                        super::agent_page(&context, &request)
-                            .unwrap_or_else(|| StatusCode::METHOD_NOT_ALLOWED.into_response()),
+                        super::agent_page(&context, request)
+                            .await
+                            .unwrap_or_else(|_| StatusCode::METHOD_NOT_ALLOWED.into_response()),
                     );
                 }
-                Ok::<Response, Infallible>(tunnel::handle_connect(context, request).await)
+                // The agent's own port (a WebSocket) first
+                Ok::<Response, Infallible>(
+                    match super::own_port::connect(&context, request).await {
+                        Ok(response) => response,
+                        Err(request) => tunnel::handle_connect(context, request).await,
+                    },
+                )
             }
         });
         if let Err(e) = axum::serve(

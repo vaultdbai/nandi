@@ -97,6 +97,7 @@ The run that triggered the prompt goes ahead without the pilot. The agent's next
 | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `launchOptions.proxy`: the egress proxy, signed in as `<pilot>:<agent>` (below) | The proxy knows the browser as `<pilot>:<agent>` (`browser::identity`) and applies that agent's `network.allow`, narrowed by its policies, to every request the page makes. Each is in `egress.log` under that name. The token is never on a command line. |
 | `bypass: <-loopback>` and `--proxy-bypass-list=<-loopback>`                     | Chromium skips the proxy for localhost unless told not to.                                                                                                                                                                                                 |
+| `--disable-background-networking`, `--disable-quic`, `--dns-over-https-mode=off` | The browser's own traffic (updates, sync, QUIC over UDP, DNS over HTTPS) can't go around the proxy. |
 | `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`                     | WebRTC could otherwise reach the network around the proxy.                                                                                                                                                                                                 |
 | `userDataDir`: `~/.nandi/local/browser/<agent>/<pilot>/profile`                 | Sign-ins persist per agent. Never the user's own browser profile. With the person's grant, the visible browser uses My Nandi browser's shared profile instead (below).                                                                                     |
 | `outputDir` and the working folder: the agent's work folder                     | Screenshots are files (`browser/screenshot-….png`) the run's Files tab lists.                                                                                                                                                                              |
@@ -161,7 +162,7 @@ the agent's next browser_navigate / browser_tabs new ─▶ site_decision
        "open" is decided as the browser decides: https needs a tunnel rule (a GET-only rule
        doesn't open it), http a GET
        past a policy's ceiling ─▶ left out
-  ─▶ one card: site.host = the first, site.also = the rest; reason "The page on <host> needs them to load"
+  ─▶ one card: site.host = the first, site.also = the rest (the card says one answer allows all N: `siteAnswers` offers only Allow all once / Always allow all, never a wildcard over several sites); reason "The page on <host> needs them to load"
 one yes ─▶ SiteAccess::grant_hosts (every host, with *.domain if subdomains): once for the run, or all into agent.md
 ```
 

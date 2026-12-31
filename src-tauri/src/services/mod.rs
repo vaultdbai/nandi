@@ -26,6 +26,7 @@ pub mod chat;
 pub mod companion;
 pub mod config;
 pub mod connectors;
+pub mod containers;
 pub mod domain;
 pub mod egress;
 pub mod email;
@@ -72,6 +73,7 @@ pub mod repo_service;
 pub mod repo_store;
 pub mod repos;
 pub mod run_analysis;
+pub mod run_outputs;
 pub mod run_plan;
 pub mod run_replay;
 pub mod run_retry;
@@ -388,6 +390,13 @@ impl AppState {
         });
         // Screenshots in runs' files are kept 30 days
         run_plan::screenshots::start_cleanup(state.runtime());
+        // Leftover containers of a session that didn't exit cleanly
+        let weak = state.downgrade();
+        state.runtime().spawn(async move {
+            if let Some(state) = weak.upgrade() {
+                containers::sweep_leftovers(&state).await;
+            }
+        });
         // The email check, every few minutes while a mailbox is connected
         email::start_scheduler(&state);
         workspace::start_scheduler(&state);
@@ -440,8 +449,9 @@ impl AppState {
         live::StoreChanges::subscribe(&feed, &store);
         let proxy_tokens = ProxyTokens::default();
         let egress = Arc::new(EgressState::new(config.secrets.clone()));
-        let runtimes =
-            AgentRuntimes::new(proxy_tokens.clone(), egress.clone()).with_events(bus.clone());
+        let runtimes = AgentRuntimes::new(proxy_tokens.clone(), egress.clone())
+            .with_events(bus.clone())
+            .with_db(db.clone());
         let pilots = Arc::new(PilotRegistry::new());
         let connectors =
             Arc::new(ConnectorRegistry::default().with_proxy_tokens(proxy_tokens.clone()));
@@ -1024,7 +1034,25 @@ impl AppState {
         self.triggers().stop();
         self.orchestrators().shutdown_all();
         let connectors = self.connectors().clone();
-        let stop = async move { connectors.shutdown_all().await };
+        let runtimes = self.runtimes().clone();
+        let stop = async move {
+            // Bounded and in parallel: quitting never waits long for Docker.
+            // What is left is removed by the next start's sweep
+            let containers = async {
+                tokio::join!(
+                    runtimes.stop_all(),
+                    pilots::browser::stop_all(pilots::browser::BROWSER),
+                    pilots::browser::stop_all(pilots::browser::HEADLESS),
+                )
+            };
+            if tokio::time::timeout(std::time::Duration::from_secs(4), containers)
+                .await
+                .is_err()
+            {
+                log::warn!("Stopping containers at exit took too long; left to the next start");
+            }
+            connectors.shutdown_all().await
+        };
         match tokio::runtime::Handle::try_current() {
             // Inside a runtime (tests, the HTTP server): don't block it
             Ok(handle) => {

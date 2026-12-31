@@ -142,6 +142,11 @@ export function AccessRequestCard({
               className="flex flex-wrap gap-x-3 gap-y-1"
               data-testid="access-site-report"
             >
+              {site.also.length > 0 && (
+                <span data-testid="access-site-all">
+                  {t('access.site.needsAll', { count: site.also.length + 1 })}
+                </span>
+              )}
               {[site.host, ...site.also].map(host => (
                 <ReportTrackerLink key={host} report="tracker" host={host} />
               ))}
@@ -294,6 +299,7 @@ export function AccessRequestCard({
                     host: bareSite(site.display),
                     domain: bareSite(site.wildcardDisplay ?? site.display),
                     port: site.localPort,
+                    count: site.also.length + 1,
                   })}
                 </Button>
               ))

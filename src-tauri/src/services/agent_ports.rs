@@ -35,7 +35,7 @@ use crate::sandbox::{SandboxSpec, BRIDGE_NETWORK};
 /// The only address a port is published on
 pub const BIND_ADDRESS: Ipv4Addr = Ipv4Addr::LOCALHOST;
 /// Names the agent container a relay serves, so it goes with it
-const FOR_LABEL: &str = "org.nandi.port-for";
+pub(crate) const FOR_LABEL: &str = "org.nandi.port-for";
 const RELAY_MEMORY_MB: u32 = 64;
 
 /// One open port: where the person reaches the agent's container port
@@ -72,6 +72,13 @@ pub fn forget_all() {
     open().clear();
 }
 
+/// Forgets one open port (its relay was stopped from Settings)
+pub fn forget_port(agent_id: &str, container_port: u16) {
+    if let Some((_, ports)) = open().get_mut(agent_id) {
+        ports.retain(|m| m.container_port != container_port);
+    }
+}
+
 /// The agent's open ports, for its page. Empty when its container isn't
 /// running or it opens none.
 pub fn mappings(agent_id: &str) -> Vec<PortMapping> {
@@ -88,6 +95,25 @@ pub fn host_ports() -> Vec<u16> {
         .values()
         .flat_map(|(_, ports)| ports.iter().map(|p| p.host_port))
         .collect()
+}
+
+/// Whether `url` is a page on one of `agent_id`'s own open ports
+/// (`http://127.0.0.1:<host port>/...`) and nothing else on this computer
+pub fn own_port(agent_id: &str, url: &str) -> bool {
+    is_own_port(&mappings(agent_id), url)
+}
+
+fn is_own_port(mappings: &[PortMapping], url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    parsed.scheme() == "http"
+        && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed
+            .port()
+            .is_some_and(|port| mappings.iter().any(|m| m.host_port == port))
 }
 
 /// The host port for `wanted`: itself when free, else any free one, never
@@ -258,6 +284,19 @@ async fn remove(docker: &Docker, name_or_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_agent_s_own_ports_count_as_its_own() {
+        let open = [PortMapping::new(3000, 53_124)];
+        assert!(is_own_port(&open, "http://127.0.0.1:53124/chart.html"));
+        assert!(is_own_port(&open, "http://localhost:53124/"));
+        assert!(!is_own_port(&open, "http://127.0.0.1:3000/"));
+        assert!(!is_own_port(&open, "http://127.0.0.1:53125/"));
+        assert!(!is_own_port(&open, "https://127.0.0.1:53124/"));
+        assert!(!is_own_port(&open, "http://evil.com:53124/"));
+        assert!(!is_own_port(&open, "http://u:p@127.0.0.1:53124/"));
+        assert!(!is_own_port(&[], "http://127.0.0.1:53124/"));
+    }
 
     #[test]
     fn the_wanted_port_is_kept_when_free() {

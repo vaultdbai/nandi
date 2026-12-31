@@ -3,8 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { client } from '@/lib/client'
-import { openLocalPage } from '@/lib/open-local-page'
 import { parsePorts } from './agent-ports-model'
+import { useOpenAgentPage } from './useOpenAgentPage'
 
 /**
  * "Which ports should Nandi open?": container ports typed as "3000, 8080",
@@ -26,6 +26,7 @@ export function AgentPortsField({
 }) {
   const { t } = useTranslation()
   const { error } = parsePorts(value)
+  const { open: openPage, notice } = useOpenAgentPage(agentId ?? '')
   const open = useQuery({
     queryKey: ['agents', agentId, 'ports'],
     enabled: Boolean(agentId),
@@ -69,13 +70,14 @@ export function AgentPortsField({
             href={mapping.url}
             onClick={event => {
               event.preventDefault()
-              openLocalPage(mapping.url)
+              void openPage(mapping.url)
             }}
           >
             {t('agentPage.ports.open')}
           </a>
         </p>
       ))}
+      {notice}
     </div>
   )
 }

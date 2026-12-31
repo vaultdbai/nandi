@@ -1629,6 +1629,18 @@ Shared preconditions used below:
 - **Needs relay:** no
 - **Status:** Shipped
 
+### RN-05a — A run keeps its own files, linked from chat
+
+- **What:** Each run (and chat turn) has its own folder, `runs/<run id>/` in the agent's work folder (`/agent/workdir/runs/<id>/`), created at run start. The agent is told the run id and the folder, to save this run's outputs there and link them in its reply as `nandi://run/<run id>/files/<name>`; `my-notes` is only for lasting notes. A link shows as a file chip in chat (main chat and companion) only for a run of that conversation and its agent; any other link stays plain text. Click opens a web page or SVG in the agent's own browser pilot through the pages route (strict CSP, its allowed sites), any other file with the safe open. An unknown run or file says "That file or run wasn't found." The Files tab lists the folder as "This run's own files" next to what the tools touched.
+- **Where:** `src-tauri/src/services/run_outputs.rs` (`prompt`, `ensure`, `list_in`, `page_url`), `services/agent_pages.rs` (`respond`: `_runs/` next to `pages/`), `services/orchestrator/llm_step.rs` (`agent_head`, `add_harness_situation`), `rpc/snapshots.rs` (`list_run_files`, `run_file_page_url`), `src/lib/run-file-link.ts`, `src/lib/open-run-output.ts`, `src/components/agent-console/RunFileChip.tsx`, `MarkdownContent.tsx`, `RunDetailTabs.tsx` (`RunFiles`).
+- **Preconditions:** Docker + image, model key; an agent with `write_file`; for a page, the `browser` pilot allowed.
+- **Steps:** 1. Ask the agent to make a report page and link it. 2. Click the chip. 3. Ask for a CSV and click its chip. 4. Open the run's Files tab. 5. Write `nandi://run/nope/files/x.txt` in a reply or ask for a link to a missing file.
+- **Expected:** 1. The file is in `runs/<id>/`; the reply has the chip. 2. The page opens in the agent's browser window, not the system browser; a CDN it asks for raises the site card. 3. The CSV opens with its app. 4. Both files listed under "This run's own files". 5. A calm "not found", no error toast.
+- **Edge / negative cases:** `..`, absolute or backslash names are never a chip; symlinks out of the folder aren't listed or served; a run id with a slash is refused; no browser pilot gives the "Allow its browser" reason.
+- **Automation:** Covered by: `run_outputs.rs` tests (run id, listing, symlinks, prompt), `agent_pages.rs` (`a_run_s_own_folder_is_served_with_the_same_policy_and_stays_inside`), `run-file-link.test.ts` | Layer: unit | Gap: the chip click and the browser window are manual.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ### RN-05 — Files tab
 
 - **What:** Files the run touched (from tool arguments and attachments) with operation (read, write, list, shell, attached), path and size; **Open** and **Show in folder** (desktop only) and **Copy path** (everywhere). Paths under `/agent/workdir` or relative resolve to `~/.nandi/local/work/<agent-id>/…`; `..` escapes are refused; a missing file says "That file isn't on this computer anymore".
@@ -1636,8 +1648,8 @@ Shared preconditions used below:
 - **Preconditions:** Docker + image, model key; a run that wrote a file.
 - **Steps:** Open Files; click Open, Show in folder, Copy path; delete the file on disk and click Open.
 - **Expected:** File opens in its default app; folder revealed; clipboard holds the host path; after deletion the error message above.
-- **Edge / negative cases:** Shell rows show the command and no file actions. Empty: "No files" ("The run didn't read or write any files.").
-- **Automation:** Covered by: `RunDetailView.test.tsx`, Rust tests in `services/snapshots.rs` | Layer: api + manual (OS open) | Gap: none.
+- **Edge / negative cases:** The OS opens only inert files: txt, csv, tsv, json, md, log, png, jpg, jpeg, gif, webp, pdf (`desktop/run_files.rs::is_inert`, case-insensitive, on the canonical path inside the agent's work folder; `report.pdf.exe`, `a.exe.` and `a.txt:evil.exe` are not inert). Everything else, scripts, installers, shortcuts and web pages included, is only shown in its folder; pages and SVGs open through the agent's browser (RN-05a). Shell rows show the command and no file actions. Empty: "No files" ("The run didn't read or write any files.").
+- **Automation:** Covered by: `RunDetailView.test.tsx`, Rust tests in `services/snapshots.rs`, `desktop/run_files.rs` (the extension rule; the pages' CSP header is `agent_pages` `every_answer_carries_the_strict_policy`) | Layer: api + manual (OS open) | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 
@@ -1751,7 +1763,7 @@ Shared preconditions used below:
 
 ### RN-15 — Audit log viewer
 
-- **What:** Settings › Logs with tabs Model calls (`llm`), Internet (`egress`), Triggers, Pilots, Connectors. Decisions aren't a log here: they're in the gold copy, read on Home › Decisions (PO-14). Each shows a table (Time, Agent, a per-tab column, Outcome, Duration, Details), 100 rows per page with Previous page/Next page, "Search this page" with a "Search in" column selector, **Refresh**, and **Download raw log** (all entries as JSONL, `nandi-audit-<kind>-….jsonl`). Entries are metadata only and redacted by the backend (`[redacted]`) and again in the UI; refused/failed outcomes are highlighted.
+- **What:** Settings › Logs with tabs Model calls (`llm`), Internet (`egress`; each row reads "Allowed" or "Refused, not visited" in the outcome badge, the file keeps `allowed`/`denied`), Triggers, Pilots, Connectors. Decisions aren't a log here: they're in the gold copy, read on Home › Decisions (PO-14). Each shows a table (Time, Agent, a per-tab column, Outcome, Duration, Details), 100 rows per page with Previous page/Next page, "Search this page" with a "Search in" column selector, **Refresh**, and **Download raw log** (all entries as JSONL, `nandi-audit-<kind>-….jsonl`). Entries are metadata only and redacted by the backend (`[redacted]`) and again in the UI; refused/failed outcomes are highlighted.
 - **Where:** Sidebar → Settings → Logs. `src/components/views/AuditLogView.tsx`, `src/hooks/useAuditLog.ts`; `list_audit_log` (`rpc/audit.rs`, `src-tauri/src/audit.rs`); files in `~/.nandi/local/logs/`; HTTP `POST /api/rpc/list_audit_log` (body `{ logKind, limit, offset }`).
 - **Preconditions:** Some model calls, an egress request and a trigger fire.
 - **Steps:** Open each tab; search; page; Download.

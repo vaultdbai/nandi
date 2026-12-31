@@ -637,6 +637,30 @@ async resolveRunFile(runId: string, path: string) : Promise<Result<string | null
 }
 },
 /**
+ * The files in a run's own folder (`runs/<run id>/` in its work folder),
+ * when the run is `agent_id`'s
+ */
+async listRunFiles(runId: string, agentId: string) : Promise<Result<RunOutputs, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_run_files", { runId, agentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The pages-route address of a run's web page or SVG, to open in its
+ * agent's browser
+ */
+async runFilePageUrl(agentId: string, runId: string, name: string) : Promise<Result<string | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("run_file_page_url", { agentId, runId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The run's plan (its checklist card), if it has one
  */
 async getRunPlan(runId: string) : Promise<Result<RunPlan | null, string>> {
@@ -660,7 +684,9 @@ async getRunScreenshot(runId: string, path: string) : Promise<Result<string | nu
 },
 /**
  * Opens a file a run touched with its default app, or shows it in the
- * file manager (`reveal`)
+ * file manager (`reveal`). Anything not [`is_inert`] is only shown in its
+ * folder, never opened. `run_file_path` gives the canonical path inside
+ * the agent's work folder.
  */
 async openRunFile(runId: string, path: string, reveal: boolean) : Promise<Result<null, string>> {
     try {
@@ -1495,6 +1521,51 @@ async nandiBrowsers() : Promise<Result<NandiBrowser[], string>> {
 async openNandiBrowser(browser: BrowserKind) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("open_nandi_browser", { browser }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * This home's Nandi containers: agents' sandboxes and browsers, port relays and the network relay
+ */
+async listContainers() : Promise<Result<ContainerRow[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_containers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops one of this home's Nandi containers by ID. Refuses any other container
+ */
+async stopContainer(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_container", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops the sandboxes and browsers nobody is using: no run, open port or window
+ */
+async stopIdleContainers() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_idle_containers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Opens one of the agent's own pages or open ports in the agent's
+ * visible browser, never the system browser. An error says what to set up
+ */
+async openAgentPage(agentId: string, url: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_agent_page", { agentId, url }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -6791,6 +6862,66 @@ satisfied: boolean;
  */
 categories: ConsentCategory[] }
 /**
+ * What a Nandi container is for
+ */
+export type ContainerKind = 
+/**
+ * An agent's sandbox (where its tools run)
+ */
+"sandbox" | 
+/**
+ * An agent's headless browser
+ */
+"browser" | 
+/**
+ * A relay that opens an agent's port on this computer
+ */
+"port" | 
+/**
+ * The shared relay every agent's internet access goes through
+ */
+"networkRelay" | 
+/**
+ * A one-off tools install
+ */
+"toolsInstall" | 
+/**
+ * The LiteLLM gateway the coding agents reach their models through
+ */
+"gateway" | 
+/**
+ * A connector or harness container
+ */
+"other"
+/**
+ * One Nandi container, for the Settings list
+ */
+export type ContainerRow = { id: string; name: string; kind: ContainerKind; agentId: string | null; 
+/**
+ * The agent's name, or its ID when it has none
+ */
+agentName: string | null; 
+/**
+ * Information only: no Stop
+ */
+protected: boolean; 
+/**
+ * The agent's port a [`ContainerKind::Port`] relay opens
+ */
+port: number | null; 
+/**
+ * Which pilot a browser belongs to (`browser-headless`)
+ */
+pilot: string | null; 
+/**
+ * When it was created, seconds since the Unix epoch
+ */
+startedAt: number; 
+/**
+ * How long its agent's sandbox has had no call, when known
+ */
+idleForSecs: number | null }
+/**
  * An agent's container as last seen by Nandi. A container stopped outside
  * Nandi is noticed by the reconciler (see [`AgentRuntimes::reconcile`]).
  */
@@ -10796,7 +10927,24 @@ sourceType?: string | null; agentId?: string | null;
  * name, workflow, and trigger name)
  */
 search?: string | null }
+/**
+ * One file of a run's folder
+ */
+export type RunOutput = { 
+/**
+ * Path inside the run's folder, `/`-separated
+ */
+name: string; size: number; 
+/**
+ * A web page or SVG: opens in the agent's browser through the pages
+ * route with the strict policy (never with the OS)
+ */
+page: boolean }
 export type RunOutput = { run: RunSummary; agentName: string }
+/**
+ * A run's folder and the agent it belongs to
+ */
+export type RunOutputs = { agentId: string; files: RunOutput[] }
 export type RunPage = { rows: RunSummary[]; 
 /**
  * Matching runs across all pages

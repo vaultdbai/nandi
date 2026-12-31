@@ -4,6 +4,7 @@
  * `RunDetail`.
  */
 import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
@@ -34,6 +35,8 @@ import {
 } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { displayAgent } from '@/lib/agent-identity'
+import { RunFileChip } from './RunFileChip'
+import { RunFileScopeContext } from './run-file-scope'
 import { client, isDesktop } from '@/lib/client'
 import { modelLabel } from '@/lib/models'
 import { openSettings } from '@/lib/settings-nav'
@@ -160,7 +163,36 @@ export function RunOutputs({ detail }: { detail: RunDetail }) {
 export function RunFiles({ detail }: { detail: RunDetail }) {
   const { t, i18n } = useTranslation()
   const files = filesTouched(detail)
-  if (files.length === 0) {
+  // The run's own folder (`runs/<run id>/`), next to what its tools touched
+  const outputs = useQuery({
+    queryKey: ['runs', detail.run.id, 'outputs'],
+    queryFn: async () => {
+      const result = await client.listRunFiles(detail.run.id, detail.run.agentId)
+      return result.status === 'ok' ? result.data.files : []
+    },
+  }).data
+  const scope = {
+    agentId: detail.run.agentId,
+    runIds: new Set([detail.run.id]),
+  }
+  const own = (
+    <RunFileScopeContext value={scope}>
+    <div className="space-y-1.5" data-testid="run-outputs">
+      <p className="text-sm font-medium">{t('runDetail.outputs.title')}</p>
+      <p className="flex flex-wrap gap-2">
+        {(outputs ?? []).map(file => (
+          <RunFileChip
+            key={file.name}
+            runId={detail.run.id}
+            name={file.name}
+          />
+        ))}
+      </p>
+    </div>
+    </RunFileScopeContext>
+  )
+  const hasOutputs = (outputs ?? []).length > 0
+  if (files.length === 0 && !hasOutputs) {
     return (
       <EmptyTab
         icon={FileText}
@@ -169,7 +201,10 @@ export function RunFiles({ detail }: { detail: RunDetail }) {
       />
     )
   }
+  if (files.length === 0) return own
   return (
+    <div className="space-y-3">
+      {hasOutputs && own}
     <div className="overflow-x-auto rounded-lg border">
       <table className="w-full text-sm">
         <thead className="bg-muted/40 text-xs text-muted-foreground">
@@ -216,6 +251,7 @@ export function RunFiles({ detail }: { detail: RunDetail }) {
           ))}
         </tbody>
       </table>
+    </div>
     </div>
   )
 }

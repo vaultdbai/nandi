@@ -38,6 +38,7 @@ pub mod host_registries;
 mod http_proxy;
 mod llm_proxy;
 pub mod model_proxy;
+mod own_port;
 pub mod registry_detect;
 pub mod registry_proxy;
 pub mod registry_settings;
@@ -894,33 +895,45 @@ fn proxy_failed(message: String) {
 
 /// An agent's browser asking the proxy for a page of Nandi's
 /// (`http://127.0.0.1:<web port>/pages/...`): answered here, and only with
-/// that agent's own pages (`services::agent_pages`). Anything else on the
-/// computer stays refused. `None`: not such a request.
-fn agent_page(context: &ProxyContext, request: &Request<Body>) -> Option<Response> {
+/// that agent's own pages (`services::agent_pages`). A request of the
+/// agent's own open port goes to [`own_port`] first. Anything else on the
+/// computer stays refused. `Err`: not such a request (handed back).
+async fn agent_page(
+    context: &ProxyContext,
+    request: Request<Body>,
+) -> Result<Response, Request<Body>> {
     let uri = request.uri();
-    if uri.scheme().is_none() || !uri.path().starts_with(crate::services::agent_pages::ROUTE) {
-        return None;
+    let pages = uri.path().starts_with(crate::services::agent_pages::ROUTE);
+    let loopback = matches!(uri.host(), Some("127.0.0.1" | "localhost"));
+    if uri.scheme().is_none() || !(pages || loopback) {
+        return Err(request);
     }
+    let request = match own_port::plain(context, request).await {
+        Ok(response) => return Ok(response),
+        Err(request) => request,
+    };
     let Some(identity) =
         tunnel::proxy_token(request.headers()).and_then(|token| context.tokens.agent_for(&token))
     else {
-        return Some(
-            Response::builder()
-                .status(StatusCode::PROXY_AUTHENTICATION_REQUIRED)
-                .header(
-                    axum::http::header::PROXY_AUTHENTICATE,
-                    "Basic realm=\"nandi\"",
-                )
-                .body(Body::empty())
-                .unwrap_or_default(),
-        );
+        return Ok(Response::builder()
+            .status(StatusCode::PROXY_AUTHENTICATION_REQUIRED)
+            .header(
+                axum::http::header::PROXY_AUTHENTICATE,
+                "Basic realm=\"nandi\"",
+            )
+            .body(Body::empty())
+            .unwrap_or_default());
     };
     let agent = crate::services::pilots::browser::agent_of_identity(&identity).unwrap_or(&identity);
-    let answer = crate::services::agent_pages::serve_own(agent, request.method(), &uri.to_string());
-    Some(answer.unwrap_or_else(|| {
+    let answer = crate::services::agent_pages::serve_own(
+        agent,
+        request.method(),
+        &request.uri().to_string(),
+    );
+    Ok(answer.unwrap_or_else(|| {
         Response::builder()
             .status(StatusCode::FORBIDDEN)
-            .body(Body::from("Only this agent's own pages"))
+            .body(Body::from("Only this agent's own pages and ports"))
             .unwrap_or_default()
     }))
 }
@@ -936,13 +949,19 @@ async fn serve(
         let context = context.clone();
         async move {
             if request.method() == Method::CONNECT {
-                Ok::<_, Infallible>(tunnel::handle_connect(context, request).await)
+                // The agent's own port (a WebSocket) first; the tunnel
+                // refuses loopback
+                Ok::<_, Infallible>(match own_port::connect(&context, request).await {
+                    Ok(response) => response,
+                    Err(request) => tunnel::handle_connect(context, request).await,
+                })
             } else if let Some(registry) = registry_proxy::registry_of(&request) {
                 Ok(registry_proxy::handle(context, registry, request).await)
-            } else if let Some(page) = agent_page(&context, &request) {
-                Ok(page)
             } else {
-                router.oneshot(request).await
+                match agent_page(&context, request).await {
+                    Ok(page) => Ok(page),
+                    Err(request) => router.oneshot(request).await,
+                }
             }
         }
     });

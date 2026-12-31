@@ -265,7 +265,7 @@ export interface SiteAnswer {
   choice: AccessChoice
   /** The yes covers the registrable domain and its subdomains */
   subdomains: boolean
-  /** The label's i18n key, taking `host` or `domain` */
+  /** The label's i18n key, taking `host`, `domain` or `count` */
   labelKey:
     | 'access.site.allowHostOnce'
     | 'access.site.allowWildcardOnce'
@@ -273,6 +273,8 @@ export interface SiteAnswer {
     | 'access.site.allowWildcardAlways'
     | 'access.site.allowLocalOnce'
     | 'access.site.allowLocalAlways'
+    | 'access.site.allowAllOnce'
+    | 'access.site.allowAllAlways'
 }
 
 /**
@@ -298,6 +300,26 @@ export function siteAnswers(site: SiteAccess, always: boolean): SiteAnswer[] {
       })
     }
     return local
+}
+
+  // A page that needs more hosts: one yes allows every host the card lists,
+  // so it says so, and no wildcard is offered over several sites
+  if (site.also.length > 0) {
+    const all: SiteAnswer[] = [
+      {
+        choice: 'allowOnce',
+        subdomains: false,
+        labelKey: 'access.site.allowAllOnce',
+      },
+    ]
+    if (always) {
+      all.push({
+        choice: 'allowSaved',
+        subdomains: false,
+        labelKey: 'access.site.allowAllAlways',
+      })
+    }
+    return all
   }
   const answers: SiteAnswer[] = [
     {

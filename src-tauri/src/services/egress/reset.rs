@@ -20,13 +20,14 @@ use crate::services::AppState;
 /// A label on every container Nandi creates (agent, egress relay,
 /// harness and gateway, connector, browser pilot, port relay). Each also carries
 /// [`INSTANCE_LABEL`], so homes sharing one Docker never reset each other.
-const CONTAINER_LABELS: [&str; 6] = [
+const CONTAINER_LABELS: [&str; 7] = [
     crate::services::agents::AGENT_ID_LABEL,
     "nandi.egress",
     "nandi.harness",
     "nandi.connector",
     "nandi.pilot",
     "org.nandi.port-for",
+    "nandi.tools-install",
 ];
 
 /// What a reset removed
@@ -70,7 +71,7 @@ pub async fn starting() -> tokio::sync::RwLockReadGuard<'static, ()> {
     RESET_LOCK.read().await
 }
 
-async fn exclusive() -> tokio::sync::RwLockWriteGuard<'static, ()> {
+pub(crate) async fn exclusive() -> tokio::sync::RwLockWriteGuard<'static, ()> {
     RESET_LOCK.write().await
 }
 

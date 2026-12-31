@@ -291,8 +291,17 @@ pub async fn run_file_path(
         .ok_or_else(|| format!("Run {run_id} not found"))?;
     let workdir = crate::utils::nandi_config::work_dir()?.join(&run.agent_id);
     Ok(workdir_file(&workdir, &path)
-        .filter(|file| file.exists())
+        .and_then(|file| inside(&workdir, &file))
         .map(|file| file.to_string_lossy().into_owned()))
+}
+
+/// The real path of `file` (symlinks followed), when it exists and is still
+/// inside the agent's work folder: an absolute path or a symlink out of it
+/// is not a run file
+fn inside(workdir: &Path, file: &Path) -> Option<PathBuf> {
+    let root = workdir.canonicalize().ok()?;
+    let real = file.canonicalize().ok()?;
+    real.starts_with(&root).then_some(real)
 }
 
 /// The run's plan, if it has one (its checklist card)
@@ -619,6 +628,20 @@ mod tests {
     use super::*;
     use crate::db::tests::start_run;
     use crate::services::agents::{AgentKind, AgentOrigin, AgentStatus};
+
+    #[test]
+    fn a_run_file_must_really_be_inside_the_workdir() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("writer");
+        std::fs::create_dir_all(work.join("out")).unwrap();
+        std::fs::write(work.join("out").join("a.txt"), "x").unwrap();
+        std::fs::write(dir.path().join("outside.txt"), "x").unwrap();
+        assert!(inside(&work, &work.join("out").join("a.txt")).is_some());
+        assert!(inside(&work, &work.join("out").join("missing.txt")).is_none());
+        // An absolute path elsewhere on this computer is not a run file
+        assert!(inside(&work, &dir.path().join("outside.txt")).is_none());
+        assert!(inside(&work, &work.join("..").join("outside.txt")).is_none());
+    }
 
     #[test]
     fn run_files_resolve_inside_the_workdir_only() {

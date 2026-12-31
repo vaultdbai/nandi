@@ -94,7 +94,7 @@ impl FilesystemConnector {
     }
 
     pub fn tool_defs() -> Vec<ToolDef> {
-        let path = json!({"type": "string", "description": "<folder>/<path inside it>, e.g. docs/notes.md (the container path /agent/folders/docs/notes.md works too). With one folder, the folder can be left out. Not for your work folder: use read_file, write_file and list_dir there."});
+        let path = json!({"type": "string", "description": "<folder>/<path inside it>, e.g. docs/notes.md (the container path /agent/folders/docs/notes.md works too). With one folder, the folder can be left out. Not for your work folder: use read_file, write_file and list_dir there. Files for one run or chat go in your work folder's runs/<run_id>/, not here; share folders hold lasting things."});
         vec![
             ToolDef {
                 name: "read_file".into(),
