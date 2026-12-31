@@ -95,7 +95,12 @@ pub(super) async fn connector_call(
     let allow = deps
         .store
         .skill(&ctx.agent_id)
-        .map(|skill| skill.capabilities.network.allow)
+        .map(|skill| {
+            // With the sites a person allowed once in this run
+            pilots::sites::with_run_sites(&ctx.agent_id, skill.capabilities)
+                .network
+                .allow
+        })
         .unwrap_or_default();
     let options = connectors::with_allowed_sites(options, &connectors.declared, &allow);
     // The Lock box, for the basic login of a site a page read goes to

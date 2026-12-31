@@ -660,3 +660,56 @@ async fn a_refused_navigation_raises_a_card_in_the_same_call() {
     );
     state.shutdown();
 }
+
+/// The agent's own tool (not the browser) reached for a site the proxy
+/// refused (`/fetch`, a command's `curl`): its result comes with a note,
+/// the same card follows, and one yes allows it for the run. It isn't run
+/// again, and the wildcard is offered on the registrable domain.
+#[tokio::test]
+async fn an_agents_own_refused_site_is_asked_after_the_call_and_not_run_again() {
+    const FETCHER: &str = "fetcher";
+    let (state, router) = boot(BuiltInRelay::new(None, None));
+    add_agent_named(&state, FETCHER);
+    canned(
+        &state,
+        json!({
+            "agent": [
+                {
+                    "text": "Fetching the docs.",
+                    "toolCalls": [{
+                        "tool": "fetch_docs",
+                        "args": { "url": "https://api.docs.example.org/v1" },
+                        "result": "403 not in network.allow"
+                    }]
+                },
+                { "text": "Done." }
+            ],
+            "studio": [],
+            "tokenDelayMs": 0
+        }),
+    )
+    .await;
+    // What the proxy noted while the call ran
+    sites::note_web_refused(FETCHER, "api.docs.example.org", 443);
+    let (run_id, detail) = run_as(&router, FETCHER).await;
+    assert_eq!(detail["run"]["status"], "awaitingApproval", "{detail}");
+    let text = detail.to_string();
+    assert!(
+        text.contains("couldn't reach api.docs.example.org"),
+        "the agent reads which site and what to do: {text}"
+    );
+    let request = pending_site(&router).await;
+    let site = &request["args"]["site"];
+    assert_eq!(site["host"], "api.docs.example.org", "{site}");
+    assert_eq!(site["pilot"], "web");
+    assert_eq!(site["wildcard"], "example.org", "{site}");
+    answer(&router, &request, "allowOnce", true).await;
+    let detail = finished(&router, &run_id).await;
+    assert_eq!(detail["run"]["status"], "completed", "{detail}");
+    assert!(
+        !sites::with_run_sites(FETCHER, Capabilities::default())
+            .allows_tunnel("api.docs.example.org", 443),
+        "the run's grant ended with it"
+    );
+    state.shutdown();
+}

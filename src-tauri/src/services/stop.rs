@@ -10,8 +10,9 @@
 //! If that agent's visible browser still has pages open, the person is asked
 //! "Close the browser too?" ([`answer_browser_question`]); with no answer in
 //! [`BROWSER_WAIT`] it closes, and the sites allowed once go with it. Keep it
-//! open leaves the window and its sites (they last until it closes). The
-//! record says who stopped and which runs.
+//! open leaves the window and its sites (they last until it closes). After a
+//! failed browser call the window waits [`BROWSER_WAIT_AFTER_ERROR`] instead,
+//! so the person can look around. The record says who stopped and which runs.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
@@ -31,6 +32,10 @@ use crate::services::AppState;
 /// How long "Close the browser too?" waits before it closes it
 pub const BROWSER_WAIT: Duration = Duration::from_secs(120);
 
+/// The same after the agent's last browser call failed: the person looks
+/// around before answering
+pub const BROWSER_WAIT_AFTER_ERROR: Duration = Duration::from_secs(15 * 60);
+
 /// The record's kind for a stop
 const RECORD_KIND: &str = "stop";
 
@@ -45,6 +50,10 @@ pub struct StopOutcome {
     /// "Close the browser too?" is waiting for this answer, when the
     /// agent's browser still has pages open
     pub browser_question: Option<String>,
+    /// The browser stays open longer because its last call failed
+    /// ("The browser stays open so you can look around.")
+    #[serde(default)]
+    pub browser_after_error: bool,
 }
 
 /// What a stop of one run touches, read from the database
@@ -205,12 +214,16 @@ pub async fn stop_run(state: &AppState, run_id: String, by: String) -> Result<St
             .by(by),
     );
     if crate::services::pilots::browser::window_open(&first.agent_id) {
-        outcome.browser_question =
-            Some(ask_browser(first.agent_id.clone(), BROWSER_WAIT, |agent| {
-                Box::pin(
-                    async move { crate::services::pilots::browser::close_window(&agent).await },
-                )
-            }));
+        outcome.browser_after_error =
+            crate::services::pilots::browser::after_error(&first.agent_id);
+        let wait = if outcome.browser_after_error {
+            BROWSER_WAIT_AFTER_ERROR
+        } else {
+            BROWSER_WAIT
+        };
+        outcome.browser_question = Some(ask_browser(first.agent_id.clone(), wait, |agent| {
+            Box::pin(async move { crate::services::pilots::browser::close_window(&agent).await })
+        }));
     }
     Ok(outcome)
 }

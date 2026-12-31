@@ -1228,7 +1228,9 @@
           "browse the web",
           "http sign-in",
           "browser sign-in popup",
-          "basic auth"
+          "basic auth",
+          "allow a site",
+          "browser closed too soon"
         ],
         "fr": [
           "pilote",

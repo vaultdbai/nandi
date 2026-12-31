@@ -137,15 +137,59 @@ pub struct SiteAccess {
     /// `host` (`pilots::sites`), as the browser sends them
     #[serde(default)]
     pub also: Vec<String>,
+    /// The registrable domain a wildcard yes covers (`example.com` for
+    /// `shop.example.com`), as the browser sends it. `None`: no wildcard is
+    /// offered (a public suffix, an internal name)
+    #[serde(default)]
+    pub wildcard: Option<String>,
+    /// `wildcard` as people read it (decoded)
+    #[serde(default)]
+    pub wildcard_display: Option<String>,
 }
 
 impl SiteAccess {
-    /// Every `network.allow` host a yes to this card adds
+    /// Every `network.allow` host a yes to this card adds. With
+    /// `subdomains`, the page's own site is allowed as `*.` its registrable
+    /// domain.
     pub fn grant_hosts(&self) -> Vec<String> {
-        std::iter::once(&self.host)
-            .chain(&self.also)
-            .flat_map(|host| sites::grant_hosts(host, self.subdomains))
+        let own = match (&self.wildcard, self.subdomains) {
+            (Some(root), true) => {
+                let mut hosts = sites::grant_hosts(&self.host, false);
+                hosts.extend(sites::grant_hosts(root, true));
+                hosts
+            }
+            _ => sites::grant_hosts(&self.host, self.subdomains),
+        };
+        own.into_iter()
+            .chain(
+                self.also
+                    .iter()
+                    .flat_map(|host| sites::grant_hosts(host, self.subdomains)),
+            )
             .collect()
+    }
+
+    /// The card for `site` (and the `more` it needs): everything but who
+    /// asked and why
+    fn of(
+        site: &sites::AskableSite,
+        more: &[sites::AskableSite],
+        pilot: String,
+        reason: Option<String>,
+        can_save: bool,
+    ) -> Self {
+        let root = sites::wildcard_root(&site.host);
+        SiteAccess {
+            host: site.host.clone(),
+            display: site.display.clone(),
+            pilot,
+            reason,
+            can_save,
+            subdomains: false,
+            also: more.iter().map(|s| s.host.clone()).collect(),
+            wildcard: root.as_ref().map(|r| r.host.clone()),
+            wildcard_display: root.map(|r| r.display),
+        }
     }
 }
 
@@ -707,18 +751,79 @@ async fn site_decision(
         ask_every_time: false,
         choice: None,
         decided_by: None,
-        site: Some(SiteAccess {
-            host: site.host.clone(),
-            display: site.display.clone(),
-            pilot,
-            reason,
-            can_save,
-            subdomains: false,
-            also: more.iter().map(|s| s.host.clone()).collect(),
-        }),
+        site: Some(SiteAccess::of(site, more, pilot, reason, can_save)),
         mailboxes: Vec::new(),
         granted_mailboxes: None,
     })))
+}
+
+/// The pilot named on a card raised for the agent's own web calls
+const WEB_PILOT: &str = "web";
+
+/// Hosts the agent's own web calls (`read_page`, a tool's `/fetch`, a
+/// tunnel from a command) were refused, asked about in the same card the
+/// browser uses: the person allows them once or always, and the agent (or
+/// Nandi, for `read_page`) goes again. `None`: nothing to ask. Nothing is
+/// asked past a policy's ceiling or for a site Nandi never asks about, and
+/// a host the person refused in this run stays refused without a new card.
+pub async fn web_decision(
+    state: &AppState,
+    skill: Option<&SkillConfig>,
+    agent: &str,
+    run_id: &str,
+    tool: &str,
+) -> Option<Decision> {
+    let caps = &skill?.capabilities;
+    let allowed = sites::with_run_sites(agent, caps.clone());
+    let mut ask = Vec::new();
+    for host in sites::take_needed(&sites::web_identity(agent)) {
+        let Some(site) = sites::askable(&format!("https://{host}/")) else {
+            continue;
+        };
+        let admitted =
+            crate::services::policies::admits_hosts(state.store(), agent, &[site.host.clone()]);
+        if allowed.allows_tunnel(&site.host, 443)
+            || trackers::is_listed(&site.host)
+            || !admitted
+            || ask.iter().any(|a: &sites::AskableSite| a.host == site.host)
+        {
+            continue;
+        }
+        match site_earlier(state, run_id, &site.host).await {
+            SiteEarlier::Once(hosts) => sites::allow_for_run(agent, run_id, &hosts),
+            SiteEarlier::Refused => {}
+            SiteEarlier::Unasked => ask.push(site),
+        }
+    }
+    let (site, more) = ask.split_first()?;
+    let can_save = agent_locator::locate(state.store().layout(), agent)
+        .is_none_or(|place| place.origin == Origin::Local);
+    Some(Decision::Ask(Box::new(AccessRequest {
+        agent: agent.to_string(),
+        family: AccessFamily::Site,
+        connectors: Vec::new(),
+        access: GrantAccess::Read,
+        tool: tool.to_string(),
+        details: Vec::new(),
+        ask_every_time: false,
+        choice: None,
+        decided_by: None,
+        site: Some(SiteAccess::of(
+            site,
+            more,
+            WEB_PILOT.to_string(),
+            Some(format!("{tool} couldn't reach it")),
+            can_save,
+        )),
+        mailboxes: Vec::new(),
+        granted_mailboxes: None,
+    })))
+}
+
+/// Whether the agent's own web calls were refused hosts nobody was asked
+/// about yet (`pilots::sites::note_web_refused`)
+pub fn web_needs_sites(agent: &str) -> bool {
+    sites::has_needed(&sites::web_identity(agent))
 }
 
 /// Gives a grant up front (an agent's Connectors panel, Settings)
@@ -784,4 +889,52 @@ pub async fn revoke(state: &AppState, grant: GrantInfo) -> Result<(), String> {
         events::emit(state.bus(), &GrantsChanged {});
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn site(host: &str, wildcard: Option<&str>, subdomains: bool, also: &[&str]) -> SiteAccess {
+        SiteAccess {
+            host: host.into(),
+            display: host.into(),
+            pilot: "web".into(),
+            reason: None,
+            can_save: true,
+            subdomains,
+            also: also.iter().map(|h| h.to_string()).collect(),
+            wildcard: wildcard.map(str::to_string),
+            wildcard_display: wildcard.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_wildcard_yes_covers_the_registrable_domain_not_just_the_page_s_host() {
+        let card = site("shop.example.com", Some("example.com"), true, &[]);
+        let hosts = card.grant_hosts();
+        assert!(hosts.contains(&"shop.example.com".to_string()), "{hosts:?}");
+        assert!(hosts.contains(&"*.example.com".to_string()), "{hosts:?}");
+        assert!(sites::covers(&hosts, "cdn.example.com"));
+        assert!(!sites::covers(&hosts, "example.org"));
+    }
+
+    #[test]
+    fn a_host_only_yes_stays_on_the_host() {
+        let card = site("shop.example.com", Some("example.com"), false, &[]);
+        let hosts = card.grant_hosts();
+        assert!(sites::covers(&hosts, "shop.example.com"));
+        assert!(!sites::covers(&hosts, "cdn.example.com"));
+    }
+
+    #[test]
+    fn no_wildcard_offered_means_a_subdomain_yes_keeps_the_old_shape() {
+        let card = site("www.example.co.uk", None, true, &["cdn.example.net"]);
+        let hosts = card.grant_hosts();
+        assert!(hosts.contains(&"*.example.co.uk".to_string()), "{hosts:?}");
+        assert!(
+            hosts.contains(&"*.cdn.example.net".to_string()),
+            "{hosts:?}"
+        );
+    }
 }

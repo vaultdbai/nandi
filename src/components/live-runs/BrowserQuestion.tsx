@@ -27,7 +27,9 @@ export function BrowserQuestion() {
       <span className="min-w-0 flex-1">
         {t('stop.browserQuestion')}{' '}
         <span className="text-xs text-muted-foreground">
-          {t('stop.browserClosesIn', { seconds })}
+          {question.afterError
+            ? t('stop.browserStays')
+            : t('stop.browserClosesIn', { seconds })}
         </span>
       </span>
       <Button

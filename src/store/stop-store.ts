@@ -6,6 +6,8 @@ export interface BrowserQuestion {
   id: string
   /** When it closes on its own (epoch ms) */
   until: number
+  /** Its last call failed: the window stays so the person can look around */
+  afterError?: boolean
 }
 
 interface StopState {

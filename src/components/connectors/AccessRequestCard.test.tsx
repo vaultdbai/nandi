@@ -57,6 +57,8 @@ const SITE_ARGS = {
     canSave: true,
     subdomains: false,
     also: [],
+    wildcard: 'example',
+    wildcardDisplay: 'example',
   },
 }
 
@@ -102,14 +104,13 @@ describe('AccessRequestCard for a site', () => {
     opened.mockRestore()
   })
 
-  it('allows once, the host only by default', async () => {
+  it('allows the host once with one click', async () => {
     const answer = vi.fn().mockResolvedValue({ status: 'ok', data: null })
     mocked.answerAccessRequest = answer
     render(card(SITE_ARGS))
-    expect(
-      screen.getByLabelText('Include its subdomains (like www.bÃ¼cher.example)')
-    ).not.toBeChecked()
-    await userEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Allow bÃ¼cher.example once' })
+    )
     await waitFor(() =>
       expect(answer).toHaveBeenCalledWith(
         'call-1#access',
@@ -120,15 +121,12 @@ describe('AccessRequestCard for a site', () => {
     )
   })
 
-  it('always allows for the agent, with its subdomains when ticked', async () => {
+  it('always allows its whole domain with one click', async () => {
     const answer = vi.fn().mockResolvedValue({ status: 'ok', data: null })
     mocked.answerAccessRequest = answer
     render(card(SITE_ARGS))
     await userEvent.click(
-      screen.getByLabelText('Include its subdomains (like www.bÃ¼cher.example)')
-    )
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Always allow for Nandi' })
+      screen.getByRole('button', { name: 'Always allow *.example' })
     )
     await waitFor(() =>
       expect(answer).toHaveBeenCalledWith(
@@ -149,7 +147,22 @@ describe('AccessRequestCard for a site', () => {
       screen.queryByRole('button', { name: /Always allow/ })
     ).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Allow once' })
+      screen.getByRole('button', { name: 'Allow bÃ¼cher.example once' })
+    ).toBeInTheDocument()
+  })
+
+  it('offers no wildcard when the core offers none', () => {
+    render(
+      card({
+        ...SITE_ARGS,
+        site: { ...SITE_ARGS.site, wildcard: null, wildcardDisplay: null },
+      })
+    )
+    expect(
+      screen.queryByRole('button', { name: /\*\./ })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Always allow bÃ¼cher.example' })
     ).toBeInTheDocument()
   })
 })

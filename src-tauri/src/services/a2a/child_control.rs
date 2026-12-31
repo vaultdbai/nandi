@@ -285,6 +285,7 @@ pub async fn stop_child_chats(
                 outcome.stopped.extend(one.stopped);
                 outcome.dropped.extend(one.dropped);
                 outcome.browser_question = outcome.browser_question.or(one.browser_question);
+                outcome.browser_after_error |= one.browser_after_error;
             }
             Err(e) => log::warn!("Stop all: child chat {chat}: {e}"),
         }

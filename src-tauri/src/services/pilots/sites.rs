@@ -116,6 +116,21 @@ pub fn askable(url: &str) -> Option<AskableSite> {
     Some(AskableSite { host, display })
 }
 
+/// The registrable domain a wildcard grant for `host` would cover
+/// (`*.example.com` for `shop.example.com`): `None` when `host` can't be
+/// asked about at all, or is a public suffix or has no registrable domain
+/// (`co.uk`, a local name), so no card offers a wildcard over a whole
+/// public suffix.
+pub fn wildcard_root(host: &str) -> Option<AskableSite> {
+    askable(&format!("https://{host}/"))?;
+    let domain = psl::domain(host.to_ascii_lowercase().as_bytes())?;
+    let root = std::str::from_utf8(domain.as_bytes()).ok()?;
+    if is_public_suffix(root) {
+        return None;
+    }
+    askable(&format!("https://{root}/"))
+}
+
 /// The `network.allow` hosts a grant for `host` adds. `www.example.com`
 /// and `example.com` are one site, so a grant covers both, and the
 /// wildcard goes on the bare name (`*.example.com`, never
@@ -374,9 +389,31 @@ pub fn take_needed(identity: &str) -> Vec<String> {
     hosts
 }
 
+/// The identity `agent`'s own web traffic is noted under: what Nandi runs
+/// on its behalf (`read_page`) and what its tools send through the proxy
+/// (`/fetch`, a tunnel from `curl` or `pip`). Not a browser's.
+pub fn web_identity(agent: &str) -> String {
+    format!("web:{agent}")
+}
+
+/// Notes that `agent`'s own web call was refused `host` (`port`): the
+/// agent's next gated moment asks about it, once, if a person may be asked
+/// ([`askable`]). The call itself isn't held.
+pub fn note_web_refused(agent: &str, host: &str, port: u16) {
+    let default_port = matches!(port, 80 | 443);
+    if !default_port {
+        return;
+    }
+    if let Some(site) = askable(&format!("https://{host}/")) {
+        if !was_asked(&web_identity(agent), &site.host) {
+            need(&web_identity(agent), &[site.host]);
+        }
+    }
+}
+
 /// The egress proxy's refusal hook (`egress::RefusedSite`): notes what an
-/// agent's browser was refused. My Nandi browser's window isn't an agent's
-/// and is never asked about sites.
+/// agent's browser or its own web calls were refused. My Nandi browser's
+/// window isn't an agent's and is never asked about sites.
 pub struct SiteRefusals;
 
 impl crate::services::egress::RefusedSite for SiteRefusals {
@@ -385,6 +422,9 @@ impl crate::services::egress::RefusedSite for SiteRefusals {
             && super::my_browser::kind_of_identity(identity).is_none()
         {
             note_refused(identity, host, port);
+        } else if !identity.contains(':') {
+            // The agent's own tools: its token's identity is its id
+            note_web_refused(identity, host, port);
         }
     }
 }
@@ -410,6 +450,45 @@ mod tests {
         assert!(requested_page("pilot_browser__browser_click", &args).is_none());
         assert!(requested_page("pilot_opendesk__browser_navigate", &args).is_none());
         assert!(requested_page("shell", &args).is_none());
+    }
+
+    #[test]
+    fn a_wildcard_is_offered_on_the_registrable_domain_only() {
+        let root = |host: &str| wildcard_root(host).map(|site| site.host);
+        assert_eq!(root("shop.example.com"), Some("example.com".into()));
+        assert_eq!(root("example.com"), Some("example.com".into()));
+        assert_eq!(root("www.example.co.uk"), Some("example.co.uk".into()));
+        // A public suffix, a local name, an address: never
+        assert_eq!(root("co.uk"), None);
+        assert_eq!(root("github.io"), None);
+        assert_eq!(root("printer.local"), None);
+        assert_eq!(root("10.0.0.1"), None);
+    }
+
+    #[test]
+    fn an_agents_own_refusals_are_noted_for_its_next_card_once() {
+        let agent = "web-note-agent";
+        let id = web_identity(agent);
+        note_web_refused(agent, "docs.example.org", 443);
+        // Only default ports and public names count
+        note_web_refused(agent, "docs.example.org", 8443);
+        note_web_refused(agent, "localhost", 443);
+        note_web_refused(agent, "10.0.0.1", 443);
+        assert!(has_needed(&id));
+        assert_eq!(take_needed(&id), vec!["docs.example.org".to_string()]);
+        // Asked about: not noted again for a while
+        note_web_refused(agent, "docs.example.org", 443);
+        assert!(!has_needed(&id));
+    }
+
+    #[test]
+    fn the_proxy_hook_notes_an_agents_own_traffic_but_not_other_pilots() {
+        use crate::services::egress::RefusedSite;
+        SiteRefusals.refused("hook-agent", "api.example.net", 443);
+        assert!(has_needed(&web_identity("hook-agent")));
+        SiteRefusals.refused("build:pip:1", "api.example.net", 443);
+        assert!(!has_needed(&web_identity("build:pip:1")));
+        assert!(take_needed(&web_identity("hook-agent")).contains(&"api.example.net".to_string()));
     }
 
     #[test]

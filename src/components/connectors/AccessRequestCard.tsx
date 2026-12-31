@@ -24,6 +24,7 @@ import {
   decidedKey,
   DEFAULT_AGENT_SCOPE,
   rawSiteHost,
+  siteAnswers,
   type AccessRequest,
 } from './access-model'
 
@@ -44,8 +45,9 @@ interface AccessRequestCardProps {
  * An agent asking for access to the person's email, calendar, files or a
  * connector: Allow once, Allow for this agent (saved or this computer
  * only), or Don't allow. A policy that asks every time offers only once.
- * A browser pilot asking to open a site: Allow once, Always allow for the
- * agent (optionally with its subdomains), or Don't allow.
+ * A browser pilot asking to open a site, or an agent's own web call that
+ * was refused one: one click allows the host or `*.` its registrable domain,
+ * once or always for the agent, or Don't allow.
  */
 export function AccessRequestCard({
   approvalId,
@@ -60,7 +62,6 @@ export function AccessRequestCard({
   const { t } = useTranslation()
   const [submitting, setSubmitting] = useState(false)
   const [scope, setScope] = useState<AccessChoice>(DEFAULT_AGENT_SCOPE)
-  const [subdomains, setSubdomains] = useState(false)
   // The mailboxes the person unticked for "Allow for this agent"
   const [unticked, setUnticked] = useState<string[]>([])
   // What this card answered, until the run record carries it
@@ -83,7 +84,7 @@ export function AccessRequestCard({
   const mailboxes = answerMailboxes(request, unticked)
   const noMailbox = mailboxes !== null && mailboxes.length === 0
 
-  const answer = async (choice: AccessChoice) => {
+  const answer = async (choice: AccessChoice, subdomains = false) => {
     setSubmitting(true)
     const result = await client.answerAccessRequest(
       approvalId,
@@ -217,21 +218,6 @@ export function AccessRequestCard({
 
       {pending && interactive && (
         <div className="space-y-3">
-          {site && (
-            <div className="flex items-center gap-2">
-              <Checkbox
-                id={`${approvalId}-subdomains`}
-                checked={subdomains}
-                onCheckedChange={value => setSubdomains(value === true)}
-              />
-              <Label
-                htmlFor={`${approvalId}-subdomains`}
-                className="font-normal"
-              >
-                {t('access.site.subdomains', { site: bareSite(site.display) })}
-              </Label>
-            </div>
-          )}
           {chooseMailboxes && (
             <fieldset
               className="space-y-1.5"
@@ -294,14 +280,32 @@ export function AccessRequestCard({
               <X />
               {t('access.deny')}
             </Button>
-            <Button
-              size="sm"
-              variant={forAgent || always ? 'outline' : 'default'}
-              disabled={submitting}
-              onClick={() => void answer('allowOnce')}
-            >
-              {t('access.allowOnce')}
-            </Button>
+            {site ? (
+              siteAnswers(site, always).map((option, index) => (
+                <Button
+                  key={option.labelKey}
+                  size="sm"
+                  variant={index === 0 ? 'default' : 'outline'}
+                  disabled={submitting}
+                  onClick={() => void answer(option.choice, option.subdomains)}
+                >
+                  {option.choice === 'allowSaved' && <Check />}
+                  {t(option.labelKey, {
+                    host: bareSite(site.display),
+                    domain: bareSite(site.wildcardDisplay ?? site.display),
+                  })}
+                </Button>
+              ))
+            ) : (
+              <Button
+                size="sm"
+                variant={forAgent ? 'outline' : 'default'}
+                disabled={submitting}
+                onClick={() => void answer('allowOnce')}
+              >
+                {t('access.allowOnce')}
+              </Button>
+            )}
             {forAgent && (
               <Button
                 size="sm"
@@ -310,16 +314,6 @@ export function AccessRequestCard({
               >
                 <Check />
                 {t('access.allowForAgent')}
-              </Button>
-            )}
-            {always && (
-              <Button
-                size="sm"
-                disabled={submitting}
-                onClick={() => void answer('allowSaved')}
-              >
-                <Check />
-                {t('access.site.allowAlways', { agent: who })}
               </Button>
             )}
           </div>

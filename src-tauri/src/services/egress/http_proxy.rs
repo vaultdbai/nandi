@@ -233,6 +233,10 @@ async fn handle_fetch(
     if !capabilities.allows_request(&host, url.port(), method.as_str()) {
         let message = format!("{method} {host} is not in this agent's network.allow");
         record(entry(false, Some(403), Some(message.clone()))).await;
+        // So the run can ask the person about the site (`pilots::sites`)
+        if let Some(refused) = &state.context.refused {
+            refused.refused(&agent_id, &host, url.port_or_known_default().unwrap_or(443));
+        }
         return error(StatusCode::FORBIDDEN, &message);
     }
     let port = url.port_or_known_default().unwrap_or(443);

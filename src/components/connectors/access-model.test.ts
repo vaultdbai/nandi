@@ -11,6 +11,8 @@ import {
   decidedKey,
   parseAccessRequest,
   rawSiteHost,
+  siteAnswers,
+  type SiteAccess,
 } from './access-model'
 
 const ARGS = {
@@ -203,6 +205,8 @@ describe('a site request', () => {
       canSave: true,
       subdomains: false,
       also: [],
+      wildcard: null,
+      wildcardDisplay: null,
     })
     expect(parseAccessRequest({ ...SITE_ARGS, site: null })).toBeNull()
     expect(parseAccessRequest({ ...SITE_ARGS, site: { host: '' } })).toBeNull()
@@ -266,5 +270,53 @@ describe('bareSite', () => {
     expect(bareSite('music.youtube.com')).toBe('music.youtube.com')
     expect(bareSite('youtube.com')).toBe('youtube.com')
     expect(bareSite('www.localhost')).toBe('www.localhost')
+  })
+})
+
+describe('siteAnswers', () => {
+  const site: SiteAccess = {
+    host: 'shop.example.com',
+    display: 'shop.example.com',
+    pilot: 'web',
+    reason: null,
+    canSave: true,
+    subdomains: false,
+    also: [],
+    wildcard: 'example.com',
+    wildcardDisplay: 'example.com',
+  }
+
+  it('offers the host and its domain, once and always, one click each', () => {
+    expect(
+      siteAnswers(site, true).map(a => [a.choice, a.subdomains, a.labelKey])
+    ).toEqual([
+      ['allowOnce', false, 'access.site.allowHostOnce'],
+      ['allowOnce', true, 'access.site.allowWildcardOnce'],
+      ['allowSaved', false, 'access.site.allowHostAlways'],
+      ['allowSaved', true, 'access.site.allowWildcardAlways'],
+    ])
+  })
+
+  it('leaves out always for an agent whose file cannot change', () => {
+    expect(siteAnswers(site, false).map(a => a.choice)).toEqual([
+      'allowOnce',
+      'allowOnce',
+    ])
+  })
+
+  it('leaves out the wildcard when the core offered none', () => {
+    const answers = siteAnswers({ ...site, wildcard: null }, true)
+    expect(answers.every(a => !a.subdomains)).toBe(true)
+    expect(answers).toHaveLength(2)
+  })
+
+  it('reads the wildcard from the request', () => {
+    const parsed = parseAccessRequest({
+      agent: 'a',
+      family: 'site',
+      site: { host: 'shop.example.com', wildcard: 'example.com' },
+    })
+    expect(parsed?.site?.wildcard).toBe('example.com')
+    expect(parsed?.site?.wildcardDisplay).toBe('example.com')
   })
 })
