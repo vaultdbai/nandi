@@ -351,7 +351,7 @@ pub fn spec() -> crate::llm::ToolSpec {
 `{FOLDER}/` in your workdir first, for example with write_file `{FOLDER}/index.html`, then call \
 this with its path. It returns the page's address on this computer. If you have a browser, \
 open that address with browser_navigate to show it; otherwise give the person the link. Pages \
-can't fetch anything or load files from other sites, so put everything in the folder and \nembed libraries instead of CDN links (Plotly: `write_html(include_plotlyjs=True)`)."
+can't fetch anything or load files from other sites, so put everything in the folder and embed libraries instead of CDN links (Plotly: `write_html(include_plotlyjs=True)`)."
         ),
         input_schema: serde_json::json!({
             "type": "object",
