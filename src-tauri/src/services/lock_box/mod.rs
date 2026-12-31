@@ -869,7 +869,10 @@ pub async fn check_registry_entry(state: &AppState, name: &str, url: &Url) -> Re
 /// be a registry's.
 pub async fn registry_entry_form(state: &AppState, name: &str) -> Option<String> {
     let name = rules::validate_name(name).ok()?;
-    let row = row(state, &name).await.ok()??.filter(is_agent_key)?;
+    let row = row(state, &name).await.ok()??;
+    if !is_agent_key(&row) {
+        return None;
+    }
     entry_form(is_basic_login(&row), row.rules.header.as_ref())
 }
 

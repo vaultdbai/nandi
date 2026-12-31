@@ -792,17 +792,6 @@ async getLlmKeyStatus() : Promise<Result<LlmKeyStatus[], string>> {
 }
 },
 /**
- * First-time setup: installs Nandi's Claude Agent SDK now when the default model goes through Claude Code (so the first call doesn't wait), and says what is missing if Claude Code can't be used yet
- */
-async prepareClaudeSdk() : Promise<Result<ClaudeSdkPrep, string>> {
-    try {
-    return { status: "ok", data: await TAURI_INVOKE("prepare_claude_sdk") };
-} catch (e) {
-    if(e instanceof Error) throw e;
-    else return { status: "error", error: e  as any };
-}
-},
-/**
  * The default model and the model calls actually use with the keys set
  */
 async getDefaultModel() : Promise<Result<DefaultModelStatus, string>> {
@@ -901,6 +890,17 @@ async detectOllama() : Promise<Result<OllamaStatus, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * First-time setup: installs Nandi's Claude Agent SDK now when the default model goes through Claude Code (so the first call doesn't wait), and says what is missing if Claude Code can't be used yet
+ */
+async prepareClaudeSdk() : Promise<Result<ClaudeSdkPrep, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("prepare_claude_sdk") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getEgressStatus() : Promise<Result<EgressStatus, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_egress_status") };
@@ -973,7 +973,7 @@ async testRegistry(kind: RegistryKind) : Promise<Result<RegistryTest, string>> {
 }
 },
 /**
- * The pip, uv and npm registries this computer's own config names (`~/.npmrc`, `pip.conf`, `uv.toml`), and where each came from. Never a token. Settings above it is only an override
+ * The pip, uv and npm registries this computer's own config names (`~/.npmrc`, `pip.conf`, `uv.toml`), and where each came from, plus the private Docker hosts `~/.docker/config.json` names (host names only). Never a token. Settings above it is only an override
  */
 async getHostRegistries() : Promise<Result<HostRegistriesFound, string>> {
     try {
@@ -6578,6 +6578,19 @@ timeoutSeconds: number }
  */
 export type ClarificationResponse = { taskId: string; round: number; answers: Partial<{ [key in string]: string }> }
 /**
+ * What [`prepare_claude_sdk`] found
+ */
+export type ClaudeSdkPrep = { 
+/**
+ * The default model is a `claude:` model that goes through Claude Code
+ */
+applies: boolean; 
+/**
+ * Why Claude Code can't be used yet, in words (not installed, not
+ * signed in, no Node), or why the install failed
+ */
+problem: string | null }
+/**
  * The user's community registry, just created (or found again).
  */
 export type CommunityRegistry = { registry: RegistryInfo; 
@@ -6938,19 +6951,6 @@ device: string | null;
  * fills it in; reading the file leaves it `false`.
  */
 chatExists: boolean }
-/**
- * What [`prepare_claude_sdk`] found
- */
-export type ClaudeSdkPrep = { 
-/**
- * The default model is a `claude:` model that goes through Claude Code
- */
-applies: boolean; 
-/**
- * Why Claude Code can't be used yet, in words (not installed, not
- * signed in, no Node), or why the install failed
- */
-problem: string | null }
 /**
  * The default model from settings (`<provider>:<model>`) and the model
  * calls actually use with the keys set now
@@ -8006,15 +8006,15 @@ export type HoldStatus = "pending" | "approved" | "rejected" | "expired"
  */
 export type HostRegistriesFound = { registries: FoundRegistry[]; 
 /**
+ * `@scope` names found, for npm
+ */
+npmScopes: string[]; 
+/**
  * Private registry hosts this computer has signed in to with `docker login`
  * (the keys of `~/.docker/config.json`, never a value). Filled by the
  * command, not by [`describe`]
  */
 dockerHosts: string[]; 
-/**
- * `@scope` names found, for npm
- */
-npmScopes: string[]; 
 /**
  * Found but not used, or not readable, in words
  */
@@ -8025,8 +8025,9 @@ notes: string[];
 companyCa: FoundCa | null }
 export type HostRule = { 
 /**
- * `api.example.com`, `*.example.com` (subdomains only), or `*`; an
- * optional `:port` allows a non-default port
+ * `api.example.com`, `*.example.com` (the name and every name under it)
+ * or `*`. No `:port`: any port on those hosts (`*` alone: the default
+ * port only); with `:port`: that port only
  */
 host: string; 
 /**
