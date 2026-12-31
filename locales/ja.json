@@ -2562,6 +2562,7 @@
   "agentPage.pages.label": "ページ",
   "agentPage.pages.open": "ページを開く",
   "agentPage.pages.none": "まだページはありません。結果を Web ページで見せるようエージェントに頼んでください。",
+  "agentPage.openPage.allowBrowser": "ブラウザーを許可する",
   "agentPage.settings.aws": "AWS",
   "agentPage.settings.awsProfile": "AWS プロファイル",
   "agentPage.settings.awsProfileDefault": "デフォルト: アクセスキー、なければサインイン",

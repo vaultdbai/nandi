@@ -2562,6 +2562,7 @@
   "agentPage.pages.label": "Páginas",
   "agentPage.pages.open": "Abrir sus páginas",
   "agentPage.pages.none": "Todavía no hay páginas. Pide al agente que muestre sus resultados como una página web.",
+  "agentPage.openPage.allowBrowser": "Permitir su navegador",
   "agentPage.settings.aws": "AWS",
   "agentPage.settings.awsProfile": "Perfil de AWS",
   "agentPage.settings.awsProfileDefault": "Predeterminado: la clave de acceso o, si no, el inicio de sesión",

@@ -492,6 +492,38 @@ pub async fn call(
     outcome
 }
 
+/// Opens `url`, one of `agent`'s own pages or open ports, in the agent's
+/// visible browser (its allowed sites, the egress proxy and its cards), when
+/// the browser pilot is listed, installed and allowed for it. Never the
+/// person's own browser: what the agent made reaches out only as the agent
+/// may. `Err` is a calm sentence for the person.
+pub async fn open_page(bus: &EventBus, agent: &Agent, url: &str) -> Result<(), String> {
+    let agent_id = agent.id().as_str();
+    if crate::services::agent_pages::own_page(agent_id, url).is_none()
+        && !crate::services::agent_ports::own_port(agent_id, url)
+    {
+        return Err("That isn't one of this agent's own pages or ports".into());
+    }
+    let pilot = catalog::find(browser::BROWSER)?;
+    match check(&bus.db, agent_id, &declared(agent), &pilot).await? {
+        Access::Allowed => {}
+        denied => return Err(denied.reason(&pilot)),
+    }
+    let outcome = call(
+        bus,
+        agent,
+        "open-page",
+        &tool_name(&pilot.id, "browser_navigate"),
+        &serde_json::json!({ "url": url }),
+    )
+    .await;
+    if outcome.is_error {
+        return Err(outcome.result);
+    }
+    let _ = browser::bring_to_front(agent_id, &pilot.id).await;
+    Ok(())
+}
+
 /// `Err((why, "denied" | "error"))`
 async fn run(
     bus: &EventBus,

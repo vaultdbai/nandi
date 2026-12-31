@@ -203,6 +203,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             pilots::clear_browser_profile,
             pilots::nandi_browsers,
             pilots::open_nandi_browser,
+            pilots::open_agent_page,
             pilots::sign_out_nandi_browser,
             pilots::set_agent_browser_profile,
             policies::agent_policies,

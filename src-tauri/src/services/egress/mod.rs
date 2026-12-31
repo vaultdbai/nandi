@@ -886,11 +886,14 @@ fn proxy_failed(message: String) {
 
 /// An agent's browser asking the proxy for a page of Nandi's
 /// (`http://127.0.0.1:<web port>/pages/...`): answered here, and only with
-/// that agent's own pages (`services::agent_pages`). Anything else on the
-/// computer stays refused. `None`: not such a request.
-fn agent_page(context: &ProxyContext, request: &Request<Body>) -> Option<Response> {
+/// that agent's own pages (`services::agent_pages`), or a `GET`/`HEAD` of a
+/// page on one of its own open ports (`services::agent_ports`), fetched
+/// here. Anything else on the computer stays refused. `None`: not such a
+/// request.
+async fn agent_page(context: &ProxyContext, request: &Request<Body>) -> Option<Response> {
     let uri = request.uri();
-    if uri.scheme().is_none() || !uri.path().starts_with(crate::services::agent_pages::ROUTE) {
+    let pages = uri.path().starts_with(crate::services::agent_pages::ROUTE);
+    if uri.scheme().is_none() || !(pages || is_loopback_host(uri.host())) {
         return None;
     }
     let Some(identity) =
@@ -908,13 +911,60 @@ fn agent_page(context: &ProxyContext, request: &Request<Body>) -> Option<Respons
         );
     };
     let agent = crate::services::pilots::browser::agent_of_identity(&identity).unwrap_or(&identity);
-    let answer = crate::services::agent_pages::serve_own(agent, request.method(), &uri.to_string());
+    let url = uri.to_string();
+    let answer = match crate::services::agent_pages::serve_own(agent, request.method(), &url) {
+        Some(page) => Some(page),
+        None if crate::services::agent_ports::own_port(agent, &url)
+            && matches!(*request.method(), Method::GET | Method::HEAD) =>
+        {
+            Some(fetch_own_port(request.method(), &url).await)
+        }
+        None => None,
+    };
     Some(answer.unwrap_or_else(|| {
         Response::builder()
             .status(StatusCode::FORBIDDEN)
-            .body(Body::from("Only this agent's own pages"))
+            .body(Body::from("Only this agent's own pages and ports"))
             .unwrap_or_default()
     }))
+}
+
+fn is_loopback_host(host: Option<&str>) -> bool {
+    matches!(host, Some("127.0.0.1" | "localhost"))
+}
+
+/// A plain `GET`/`HEAD` of a page on the agent's own open port, straight to
+/// 127.0.0.1 (no proxy, no cookies, no redirects: a redirect is the
+/// browser's to ask for again, through this check)
+async fn fetch_own_port(method: &Method, url: &str) -> Response {
+    let unavailable = || {
+        Response::builder()
+            .status(StatusCode::BAD_GATEWAY)
+            .body(Body::from("The agent's port didn't answer"))
+            .unwrap_or_default()
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+    else {
+        return unavailable();
+    };
+    let Ok(reply) = client.request(method.clone(), url).send().await else {
+        return unavailable();
+    };
+    let mut builder = Response::builder().status(reply.status());
+    for (name, value) in reply.headers() {
+        if !matches!(
+            name.as_str(),
+            "connection" | "transfer-encoding" | "keep-alive" | "content-length"
+        ) {
+            builder = builder.header(name, value);
+        }
+    }
+    let body = reply.bytes().await.unwrap_or_default();
+    builder.body(Body::from(body)).unwrap_or_else(|_| unavailable())
 }
 
 /// Serves `router`, plus CONNECT tunnels (which can't be routed by path).
@@ -931,7 +981,7 @@ async fn serve(
                 Ok::<_, Infallible>(tunnel::handle_connect(context, request).await)
             } else if let Some(registry) = registry_proxy::registry_of(&request) {
                 Ok(registry_proxy::handle(context, registry, request).await)
-            } else if let Some(page) = agent_page(&context, &request) {
+            } else if let Some(page) = agent_page(&context, &request).await {
                 Ok(page)
             } else {
                 router.oneshot(request).await

@@ -47,6 +47,10 @@ super::commands! {
     /// Opens the person's own window on My Nandi browser (no agent attached)
     fn open_nandi_browser(state, browser: BrowserKind) -> () => pilots::open_nandi_browser(&state, browser).await;
 
+    /// Opens one of the agent's own pages or open ports in the agent's
+    /// visible browser, never the system browser. An error says what to set up
+    fn open_agent_page(state, agent_id: String, url: String) -> () => pilots::open_agent_page(&state, &agent_id, &url).await;
+
     /// "Sign out everywhere" for My Nandi browser. `false`: it had no profile
     fn sign_out_nandi_browser(state, browser: BrowserKind) -> bool => pilots::sign_out_nandi_browser(&state, browser).await;
 

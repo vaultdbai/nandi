@@ -1501,6 +1501,18 @@ async openNandiBrowser(browser: BrowserKind) : Promise<Result<null, string>> {
 }
 },
 /**
+ * Opens one of the agent's own pages or open ports in the agent's
+ * visible browser, never the system browser. An error says what to set up
+ */
+async openAgentPage(agentId: string, url: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("open_agent_page", { agentId, url }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * "Sign out everywhere" for My Nandi browser. `false`: it had no profile
  */
 async signOutNandiBrowser(browser: BrowserKind) : Promise<Result<boolean, string>> {

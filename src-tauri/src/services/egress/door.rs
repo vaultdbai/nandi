@@ -96,11 +96,12 @@ pub(super) fn open_on(
                     .headers_mut()
                     .insert(header::PROXY_AUTHORIZATION, bearer);
                 if request.method() != Method::CONNECT {
-                    // A plain http request: only the agent's own pages
+                    // A plain http request: only the agent's own pages and ports
                     // (`http://127.0.0.1:<web port>/pages/...`), answered
                     // as on the proxy's own port
                     return Ok::<_, Infallible>(
                         super::agent_page(&context, &request)
+                            .await
                             .unwrap_or_else(|| StatusCode::METHOD_NOT_ALLOWED.into_response()),
                     );
                 }

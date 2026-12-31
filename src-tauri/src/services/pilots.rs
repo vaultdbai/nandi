@@ -777,6 +777,14 @@ pub async fn open_nandi_browser(
         .map_err(|holder| in_use(state, browser, &holder))
 }
 
+/// Opens one of the agent's own pages or open ports in the agent's visible
+/// browser (never the system browser): see [`tools::open_page`]
+pub async fn open_agent_page(state: &AppState, agent_id: &str, url: &str) -> Result<(), String> {
+    validate_agent_id(agent_id)?;
+    let agent = state.store().agent(agent_id)?;
+    tools::open_page(state.bus(), &agent, url).await
+}
+
 /// "Sign out everywhere" for My Nandi browser: closes its window and wipes
 /// its profile. `false`: it had none
 pub async fn sign_out_nandi_browser(

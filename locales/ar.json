@@ -2562,6 +2562,7 @@
   "agentPage.pages.label": "الصفحات",
   "agentPage.pages.open": "افتح صفحاته",
   "agentPage.pages.none": "لا توجد صفحات بعد. اطلب من الوكيل أن يعرض نتائجه كصفحة ويب.",
+  "agentPage.openPage.allowBrowser": "السماح لمتصفحه",
   "agentPage.settings.aws": "AWS",
   "agentPage.settings.awsProfile": "ملف AWS الشخصي",
   "agentPage.settings.awsProfileDefault": "الافتراضي: مفتاح الوصول، وإلا تسجيل الدخول",

@@ -2,14 +2,16 @@ import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { client } from '@/lib/client'
-import { openLocalPage } from '@/lib/open-local-page'
+import { useOpenAgentPage } from './useOpenAgentPage'
 
 /**
  * "Pages": opens the web pages the agent wrote to show its results
- * (`pages/index.html` in its work folder), when it has written one.
+ * (`pages/index.html` in its work folder) in its own browser, when it has
+ * written one.
  */
 export function AgentPagesLink({ agentId }: { agentId: string }) {
   const { t } = useTranslation()
+  const { open, notice } = useOpenAgentPage(agentId)
   const { data: url } = useQuery({
     queryKey: ['agents', agentId, 'pages'],
     refetchInterval: 15_000,
@@ -27,7 +29,7 @@ export function AgentPagesLink({ agentId }: { agentId: string }) {
           type="button"
           size="sm"
           variant="outline"
-          onClick={() => openLocalPage(url)}
+          onClick={() => void open(url)}
         >
           {t('agentPage.pages.open')}
         </Button>
@@ -36,6 +38,7 @@ export function AgentPagesLink({ agentId }: { agentId: string }) {
           {t('agentPage.pages.none')}
         </p>
       )}
+      {notice}
     </div>
   )
 }

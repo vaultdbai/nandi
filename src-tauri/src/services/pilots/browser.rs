@@ -1404,8 +1404,11 @@ pub async fn call(
     }
     // The agent's own pages (`agent_pages`) open without asking; nothing
     // else on this computer does
-    let own_page = url_of(tool, &args)
-        .is_some_and(|url| crate::services::agent_pages::own_page(agent_id, &url).is_some());
+    // and neither does a page on one of its own open ports (`agent_ports`)
+    let own_page = url_of(tool, &args).is_some_and(|url| {
+        crate::services::agent_pages::own_page(agent_id, &url).is_some()
+            || crate::services::agent_ports::own_port(agent_id, &url)
+    });
     if let Some(url) = url_of(tool, &args).filter(|_| !own_page) {
         // The agent's sites, plus any a person allowed once in this run or
         // always (a tracker)

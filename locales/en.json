@@ -2562,6 +2562,7 @@
   "agentPage.pages.label": "Pages",
   "agentPage.pages.open": "Open its pages",
   "agentPage.pages.none": "No pages yet. Ask the agent to show its results as a web page.",
+  "agentPage.openPage.allowBrowser": "Allow its browser",
   "agentPage.settings.aws": "AWS",
   "agentPage.settings.awsProfile": "AWS profile",
   "agentPage.settings.awsProfileDefault": "Default: the access key, else the sign-in",
