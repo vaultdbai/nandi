@@ -1026,7 +1026,25 @@ impl AppState {
         self.triggers().stop();
         self.orchestrators().shutdown_all();
         let connectors = self.connectors().clone();
-        let stop = async move { connectors.shutdown_all().await };
+        let runtimes = self.runtimes().clone();
+        let stop = async move {
+            // Bounded and in parallel: quitting never waits long for Docker.
+            // What is left is removed by the next start's sweep
+            let containers = async {
+                tokio::join!(
+                    runtimes.stop_all(),
+                    pilots::browser::stop_all(pilots::browser::BROWSER),
+                    pilots::browser::stop_all(pilots::browser::HEADLESS),
+                )
+            };
+            if tokio::time::timeout(std::time::Duration::from_secs(8), containers)
+                .await
+                .is_err()
+            {
+                log::warn!("Stopping containers at exit took too long; left to the next start");
+            }
+            connectors.shutdown_all().await
+        };
         match tokio::runtime::Handle::try_current() {
             // Inside a runtime (tests, the HTTP server): don't block it
             Ok(handle) => {
