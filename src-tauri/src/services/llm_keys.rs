@@ -394,6 +394,49 @@ pub async fn get_default_model(state: &AppState) -> Result<DefaultModelStatus, S
     })
 }
 
+/// What [`prepare_claude_sdk`] found
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeSdkPrep {
+    /// The default model is a `claude:` model that goes through Claude Code
+    pub applies: bool,
+    /// Why Claude Code can't be used yet, in words (not installed, not
+    /// signed in, no Node), or why the install failed
+    pub problem: Option<String>,
+}
+
+/// First-time setup: installs Nandi's Claude Agent SDK on this computer now,
+/// instead of inside the first call, when the default model goes through
+/// Claude Code. Anything else does nothing.
+pub async fn prepare_claude_sdk(state: &AppState) -> Result<ClaudeSdkPrep, String> {
+    use crate::llm::claude_route::{self, ClaudeRoute};
+    use crate::services::harness::{claude_sdk, detection};
+    let default = get_default_model(state).await?.default_model;
+    let Some(model) = default.strip_prefix("claude:") else {
+        return Ok(ClaudeSdkPrep {
+            applies: false,
+            problem: None,
+        });
+    };
+    if !matches!(claude_route::sign_in(model), Some((ClaudeRoute::Cli, _)) | None) {
+        return Ok(ClaudeSdkPrep {
+            applies: false,
+            problem: None,
+        });
+    }
+    let problem = match claude_sdk::readiness().problem() {
+        Some(problem) => Some(problem.to_string()),
+        None => claude_sdk::ensure_bridge(&detection::DetectEnv::current())
+            .await
+            .err()
+            .map(|e| e.to_string()),
+    };
+    Ok(ClaudeSdkPrep {
+        applies: true,
+        problem,
+    })
+}
+
 /// The sign-in `claude:` calls use through Claude Code, if they can
 fn claude_sign_in() -> Option<crate::services::harness::HarnessAuth> {
     use crate::llm::claude_route::{self, ClaudeRoute};

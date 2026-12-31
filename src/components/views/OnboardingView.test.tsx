@@ -11,6 +11,8 @@ import type {
   RelayStatus,
 } from '@/lib/bindings'
 import { packManifest } from '@/test/fixtures'
+import { initialItems } from '@/components/onboarding/ready-model'
+import { useReadyStore } from '@/store/ready-store'
 import { emitMockEvent } from '@/test/mock-events'
 import { useNavigationStore } from '@/store/navigation-store'
 import { OnboardingView } from './OnboardingView'
@@ -125,6 +127,8 @@ async function toComputer(user: User) {
 async function toNetwork(user: User) {
   await toComputer(user)
   await user.click(await screen.findByRole('button', { name: 'Continue' }))
+  await screen.findByText('Company registries (optional)')
+  await user.click(await screen.findByRole('button', { name: 'Skip for now' }))
   await screen.findByText('Work with other people? (optional)')
 }
 
@@ -164,6 +168,7 @@ async function toPacks(user: User) {
 
 describe('OnboardingView', () => {
   beforeEach(() => {
+    useReadyStore.setState({ items: initialItems(), started: false })
     vi.mocked(toast.success).mockClear()
     vi.mocked(toast.warning).mockClear()
     vi.mocked(toast.error).mockClear()
@@ -188,6 +193,31 @@ describe('OnboardingView', () => {
       listMarketplacePacks: ok([research, productivity]),
       installPack: ok(null),
       checkMachine: ok(machineReady),
+      getImageStatus: ok({
+        tag: 'x',
+        present: true,
+        current: true,
+        dockerRunning: true,
+        building: false,
+        pulling: false,
+        downloadBytes: null,
+        progress: null,
+        builtBy: null,
+        log: [],
+        error: null,
+      }),
+      pullImage: ok(null),
+      getToolsStatus: ok({
+        volume: 'v',
+        ready: true,
+        installing: false,
+        dockerRunning: true,
+        downloadBytes: 0,
+        log: [],
+        error: null,
+      }),
+      installTools: ok(null),
+      prepareClaudeSdk: ok({ applies: false, problem: null }),
     })
     useNavigationStore.setState({
       current: { kind: 'onboarding' },
@@ -297,11 +327,11 @@ describe('OnboardingView', () => {
       expect(screen.queryByText('Connect a model')).toBeNull()
     })
 
-    it('shows six steps, Email first', async () => {
+    it('shows eight steps, Email first', async () => {
       render(<OnboardingView />)
       const steps = await screen.findByRole('list', { name: 'Setup steps' })
       expect(steps).toHaveTextContent(
-        /Email.*Name.*Model.*Computer.*Network.*Agents/
+        /Email.*Name.*Model.*Computer.*Registries.*Network.*Agents.*Ready/
       )
       expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent(
         'Email'
@@ -960,6 +990,8 @@ describe('OnboardingView', () => {
 
       await user.click(await screen.findByLabelText('Select Research Pack'))
       await user.click(screen.getByRole('button', { name: 'Install 1 pack' }))
+      await screen.findByText('Getting Nandi ready')
+      await user.click(screen.getByRole('button', { name: 'Finish' }))
 
       await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1))
       expect(mocks().installPack).toHaveBeenCalledWith('research-pack')
@@ -1000,9 +1032,38 @@ describe('OnboardingView', () => {
       await toPacks(user)
 
       await user.click(await screen.findByRole('button', { name: 'Skip' }))
+      await screen.findByText('Getting Nandi ready')
+      await user.click(screen.getByRole('button', { name: 'Finish' }))
       await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(1))
       expect(mocks().installPack).not.toHaveBeenCalled()
       expect(useNavigationStore.getState().current).toEqual({ kind: 'inbox' })
+    })
+    it('shows a failed download with a way out, and Finish stays on', async () => {
+      const user = userEvent.setup()
+      Object.assign(commands, {
+        getImageStatus: ok({
+          tag: 'x',
+          present: false,
+          current: false,
+          dockerRunning: true,
+          building: false,
+          pulling: false,
+          downloadBytes: null,
+          progress: null,
+          builtBy: null,
+          log: [],
+          error: 'pull denied',
+        }),
+        pullImage: fail('pull denied'),
+      })
+      render(<OnboardingView />)
+      await toPacks(user)
+      await user.click(await screen.findByRole('button', { name: 'Skip' }))
+      await screen.findByText('Getting Nandi ready')
+      expect(
+        (await screen.findAllByRole('button', { name: 'Retry' })).length
+      ).toBeGreaterThan(0)
+      expect(screen.getByRole('button', { name: 'Finish' })).toBeEnabled()
     })
   })
 

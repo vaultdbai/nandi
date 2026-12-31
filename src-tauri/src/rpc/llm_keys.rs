@@ -14,6 +14,9 @@ super::commands! {
     /// The default model and the model calls actually use with the keys set
     fn get_default_model(state) -> llm_keys::DefaultModelStatus => llm_keys::get_default_model(&state).await;
 
+    /// First-time setup: installs Nandi's Claude Agent SDK now when the default model goes through Claude Code (so the first call doesn't wait), and says what is missing if Claude Code can't be used yet
+    fn prepare_claude_sdk(state) -> llm_keys::ClaudeSdkPrep => llm_keys::prepare_claude_sdk(&state).await;
+
     /// The model a call set to `model` (an agent's) actually uses with the keys set now
     fn effective_model(state, model: String) -> llm_keys::EffectiveModel => llm_keys::effective_model(state.secrets(), &model);
 

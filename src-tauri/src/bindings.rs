@@ -138,6 +138,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             llm_keys::test_llm_key,
             llm_keys::list_provider_models,
             llm_keys::detect_ollama,
+            llm_keys::prepare_claude_sdk,
             egress::get_egress_status,
             egress::set_aws_credentials,
             egress::set_aws_region,

@@ -255,6 +255,7 @@ describe('onboarding resume', () => {
     expect(resumeStep(status(true, 'email'))).toBe('model')
     expect(resumeStep(status(true, 'name'))).toBe('model')
     expect(resumeStep(status(true, 'model'))).toBe('model')
+    expect(resumeStep(status(true, 'registries'))).toBe('registries')
     expect(resumeStep(status(true, 'network'))).toBe('network')
     expect(resumeStep(status(true, 'packs'))).toBe('packs')
   })

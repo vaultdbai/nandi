@@ -225,8 +225,10 @@ export const ONBOARDING_STEPS = [
   'name',
   'model',
   'computer',
+  'registries',
   'network',
   'packs',
+  'ready',
 ] as const
 export type OnboardingStepKey = (typeof ONBOARDING_STEPS)[number]
 

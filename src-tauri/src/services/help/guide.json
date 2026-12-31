@@ -1380,6 +1380,108 @@
           "label": "automations"
         }
       ]
+    },
+    {
+      "id": "package-registries",
+      "keywords": {
+        "en": [
+          "package registry",
+          "package registries",
+          "artifactory",
+          "nexus",
+          "company registry",
+          "pip index",
+          "npm registry",
+          "docker registry",
+          "private registry"
+        ],
+        "fr": [
+          "registre de paquets",
+          "registres de paquets",
+          "registre de l'entreprise",
+          "registre privé",
+          "registre docker",
+          "registre npm"
+        ],
+        "es": [
+          "registro de paquetes",
+          "registros de paquetes",
+          "registro de la empresa",
+          "registro privado",
+          "registro de docker",
+          "registro npm"
+        ],
+        "ar": [
+          "سجلات الحزم",
+          "سجل الحزم",
+          "سجل الشركة",
+          "سجل خاص",
+          "سجل docker"
+        ],
+        "ja": [
+          "パッケージレジストリ",
+          "会社のレジストリ",
+          "プライベートレジストリ",
+          "社内レジストリ"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:packages",
+          "label": "packages"
+        },
+        {
+          "target": "settings:lockBox",
+          "label": "lockBox"
+        }
+      ]
+    },
+    {
+      "id": "first-time-setup",
+      "keywords": {
+        "en": [
+          "first-time setup",
+          "first time setup",
+          "setup steps",
+          "run setup again",
+          "setup wizard",
+          "onboarding",
+          "set up nandi",
+          "getting started"
+        ],
+        "fr": [
+          "première configuration",
+          "étapes de configuration",
+          "refaire la configuration",
+          "assistant de configuration",
+          "démarrer avec nandi"
+        ],
+        "es": [
+          "primera configuración",
+          "pasos de configuración",
+          "repetir la configuración",
+          "asistente de configuración",
+          "empezar con nandi"
+        ],
+        "ar": [
+          "الإعداد الأول",
+          "خطوات الإعداد",
+          "إعادة الإعداد",
+          "معالج الإعداد"
+        ],
+        "ja": [
+          "初回セットアップ",
+          "セットアップの手順",
+          "セットアップをやり直す",
+          "はじめかた"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:account",
+          "label": "account"
+        }
+      ]
     }
   ]
 }

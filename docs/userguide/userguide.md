@@ -128,7 +128,7 @@ Agents use DeepSeek unless their `agent.md` says otherwise. Open **Settings › 
 
 ![screenshot: Welcome to Nandi](placeholder)
 
-The first launch is six short steps: **Email → Name → Model → Computer → Network → Agents**. Each step saves as you leave it, so if you quit midway Nandi opens where you stopped (**Skip the rest of setup** jumps straight in). Every step after Email has **Back**. To go through it again later, use **Settings › Account › Run setup again**: your saved choices are filled in, nothing is removed, and **Cancel and go back** leaves at any step.
+The first launch is eight short steps: **Email → Name → Model → Computer → Registries → Network → Agents → Ready**. **Registries** is for a company's own Docker, pip or npm registry and fills in from this computer; skip it if there is none. **Ready** is the last step: from the moment you leave Registries, Nandi downloads what agents need in the background (the Docker images, the Claude Code tools and, when your default model goes through Claude Code, the Claude Agent SDK), so by the time you finish your first request doesn't wait. **Finish** is always on; anything not done keeps going or runs when it is first needed, and a failed item shows why with **Retry** and the guide topic that helps. Each step saves as you leave it, so if you quit midway Nandi opens where you stopped (**Skip the rest of setup** jumps straight in). Every step after Email has **Back**. To go through it again later, use **Settings › Account › Run setup again**: your saved choices are filled in, nothing is removed, and **Cancel and go back** leaves at any step.
 
 ### 1. Name
 

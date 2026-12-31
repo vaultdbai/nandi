@@ -38,6 +38,7 @@ pub mod host_registries;
 mod http_proxy;
 mod llm_proxy;
 pub mod model_proxy;
+pub mod registry_detect;
 pub mod registry_proxy;
 pub mod registry_settings;
 pub mod relay;

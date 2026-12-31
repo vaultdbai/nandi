@@ -184,6 +184,7 @@ vi.mock('@/lib/tauri-bindings', async importOriginal => {
       getPackageRegistries: ok({}),
       getHostRegistries: ok({
         registries: [],
+        dockerHosts: [],
         npmScopes: [],
         notes: [],
         companyCa: null,
