@@ -15,10 +15,13 @@
 //! (`runtimes/claude-sdk/bridge.mjs`, embedded here) under the user's Node.
 //! It is installed on first use into `~/.nandi/local/runtimes/claude-sdk`
 //! (`npm install --omit=optional`: the SDK's bundled CLI is skipped, the
-//! user's `claude` is the one that runs). With a company npm registry set
-//! (Settings › Package registries) the install goes through Nandi's egress
-//! proxy like the container tool installs, so one registry and one Lock box
-//! entry serve both; the host's npm config is not used then.
+//! user's `claude` is the one that runs). With a company npm registry (set
+//! in Settings › Package registries, or found in this computer's own npm
+//! config, `~/.npmrc`) the install goes through Nandi's egress proxy like
+//! the container tool installs, so one registry and one login serve both.
+//! The host's `npm_config_*` variables are dropped for that install, and
+//! `--no-package-lock` keeps an old lock's resolved URLs from bypassing
+//! the registry.
 //!
 //! The bridge speaks JSON lines on stdio: a config line in, then
 //! `AcpSessionUpdate`-shaped lines out (text deltas, then `turnFinished`).
@@ -315,13 +318,31 @@ async fn install(dir: &Path, env: &DetectEnv) -> Result<(), HarnessError> {
     // box credential. Held until the install ends (dropping revokes the token).
     let session = build_registries::start("tools").map_err(HarnessError::Other)?;
     let mut command = tokio::process::Command::new(npm);
-    command.args(install_args(session.is_some()));
+    let host_found = session
+        .as_ref()
+        .and_then(|s| s.registries().npm.as_ref())
+        .is_some_and(|npm| npm.found_on_host());
+    let scopes: Vec<String> = if host_found {
+        egress::host_registries::DETECTOR
+            .detect()
+            .npm_scopes
+            .keys()
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    command.args(install_args(session.is_some(), &scopes));
     if let Some(session) = &session {
         let port = egress::proxy_port();
         if port == 0 {
             return Err(HarnessError::Other(format!(
                 "Installing the Claude Agent SDK failed: {PROXY_NOT_RUNNING}"
             )));
+        }
+        // The host's own `npm_config_*` (any case) must not win over ours
+        for name in npm_config_names(std::env::vars().map(|(name, _)| name)) {
+            command.env_remove(name);
         }
         command.envs(session.host_npm_env(port));
     }
@@ -347,7 +368,7 @@ async fn install(dir: &Path, env: &DetectEnv) -> Result<(), HarnessError> {
         let registry = session
             .as_ref()
             .and_then(|s| s.registries().npm.as_ref())
-            .map(|npm| npm.url.as_str());
+            .map(|npm| (npm.url.as_str(), npm.found_on_host()));
         return Err(HarnessError::Other(install_failed(detail.trim(), registry)));
     }
     log::info!("Installed {SDK_PACKAGE}@{SDK_VERSION}");
@@ -357,30 +378,61 @@ async fn install(dir: &Path, env: &DetectEnv) -> Result<(), HarnessError> {
 const PROXY_NOT_RUNNING: &str =
     "Nandi's egress proxy isn't running yet, and a company npm registry is set. Restart Nandi and try again.";
 
+/// The names among `names` that npm reads as config (`npm_config_*`, any case)
+fn npm_config_names(names: impl Iterator<Item = String>) -> Vec<String> {
+    names
+        .filter(|name| name.to_ascii_lowercase().starts_with("npm_config_"))
+        .collect()
+}
+
+/// A scope name (`@acme`) safe to put in an argument
+fn valid_scope(scope: &str) -> bool {
+    scope.strip_prefix('@').is_some_and(|name| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    })
+}
+
 /// The `npm install` arguments. Through the company registry the `@anthropic-ai`
 /// scope is pinned to it too, so a scoped line in the user's `~/.npmrc` can't
-/// send the SDK elsewhere (no secret on the command line).
-fn install_args(through_registry: bool) -> Vec<String> {
+/// send the SDK elsewhere, and so is each scope the host's npm config names
+/// (the proxy serves those scopes' registries on the virtual host). No
+/// secret goes on the command line. `--no-package-lock`: an old lock's
+/// resolved URLs would go around the registry.
+fn install_args(through_registry: bool, host_scopes: &[String]) -> Vec<String> {
     let mut args: Vec<String> = [
         "install",
         "--omit=optional",
         "--no-audit",
         "--no-fund",
+        "--no-package-lock",
         "--loglevel=error",
     ]
     .map(String::from)
     .into();
     if through_registry {
         args.push(format!("--@anthropic-ai:registry=http://{NPM_HOST}/"));
+        for scope in host_scopes {
+            if valid_scope(scope) && scope != "@anthropic-ai" {
+                args.push(format!("--{scope}:registry=http://{NPM_HOST}/"));
+            }
+        }
     }
     args
 }
 
-/// What a failed install says. With the company's npm registry set it names
-/// that (Settings › Package registries), as `images::tools` does.
-fn install_failed(detail: &str, registry: Option<&str>) -> String {
+/// What a failed install says. With a company npm registry it names that:
+/// one set in Settings › Package registries (as `images::tools` does), or one
+/// found in this computer's npm config. `registry` is its URL and whether
+/// the host's config named it.
+fn install_failed(detail: &str, registry: Option<(&str, bool)>) -> String {
     match registry {
-        Some(url) => format!(
+        Some((url, true)) => format!(
+            "Installing the Claude Agent SDK failed: {detail}. Check your npm config (~/.npmrc): the registry it names ({url}) and its login."
+        ),
+        Some((url, false)) => format!(
             "Installing the Claude Agent SDK failed: {detail}. Check the company's npm registry ({url}) and that its Lock box entry works (Settings › Package registries › Test)."
         ),
         None => {
@@ -684,10 +736,59 @@ fn launchable(claude: &Path) -> Result<PathBuf, HarnessError> {
 mod tests {
     #[test]
     fn the_install_pins_the_sdk_scope_only_through_a_company_registry() {
-        assert!(!super::install_args(false).iter().any(|a| a.contains("registry")));
-        let args = super::install_args(true);
+        assert!(!super::install_args(false, &[])
+            .iter()
+            .any(|a| a.contains("registry")));
+        let args = super::install_args(true, &[]);
         assert!(args.contains(&"--@anthropic-ai:registry=http://npm.nandi.internal/".to_string()));
-        assert!(args.iter().all(|a| !a.contains('@') || a.starts_with("--@anthropic-ai:registry=")));
+        assert!(args
+            .iter()
+            .all(|a| !a.contains('@') || a.starts_with("--@anthropic-ai:registry=")));
+        assert!(args.contains(&"--no-package-lock".to_string()));
+        assert!(args.contains(&"--omit=optional".to_string()));
+    }
+
+    #[test]
+    fn host_scopes_are_pinned_through_the_virtual_host() {
+        let scopes = [
+            "@acme".to_string(),
+            "@bad scope".to_string(),
+            "@anthropic-ai".to_string(),
+        ];
+        let args = super::install_args(true, &scopes);
+        assert!(args.contains(&"--@acme:registry=http://npm.nandi.internal/".to_string()));
+        assert!(!args.iter().any(|a| a.contains("bad scope")));
+        assert_eq!(
+            args.iter()
+                .filter(|a| a.starts_with("--@anthropic-ai:"))
+                .count(),
+            1
+        );
+        // Without a registry no scope is touched
+        assert!(!super::install_args(false, &scopes)
+            .iter()
+            .any(|a| a.contains("@acme")));
+    }
+
+    #[test]
+    fn every_npm_config_variable_is_dropped_whatever_its_case() {
+        let names = [
+            "PATH",
+            "NPM_CONFIG_REGISTRY",
+            "npm_config_userconfig",
+            "Npm_Config_Https_Proxy",
+            "NPM_TOKEN",
+            "HOME",
+        ]
+        .map(String::from);
+        assert_eq!(
+            super::npm_config_names(names.into_iter()),
+            [
+                "NPM_CONFIG_REGISTRY",
+                "npm_config_userconfig",
+                "Npm_Config_Https_Proxy"
+            ]
+        );
     }
 
     #[test]
@@ -698,9 +799,11 @@ mod tests {
         assert!(super::install_failed("npm error code e403", None).contains("refused"));
         let plain = super::install_failed("ENOTFOUND", None);
         assert!(plain.contains("ENOTFOUND") && !plain.contains("Package registries"));
-        let company = super::install_failed("E401", Some("https://art.example.com/npm/"));
+        let company = super::install_failed("E401", Some(("https://art.example.com/npm/", false)));
         assert!(company.contains("https://art.example.com/npm/"));
         assert!(company.contains("Settings › Package registries › Test"));
+        let host = super::install_failed("E401", Some(("https://art.example.com/npm/", true)));
+        assert!(host.contains("your npm config (~/.npmrc)") && !host.contains("Lock box"));
     }
 
     use super::*;
