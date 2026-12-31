@@ -5688,6 +5688,7 @@
   "stop.stoppedDropped_other": "Stopped, with everything it started. {{count}} waiting messages were dropped.",
   "stop.browserQuestion": "Close the browser too?",
   "stop.browserClosesIn": "It closes in {{seconds}} s if you don't answer.",
+  "stop.browserStays": "The browser stays open so you can look around. Close it when you're done.",
   "stop.close": "Close",
   "stop.keepOpen": "Keep it open",
   "examples.mail1": "What came in today that needs me?",

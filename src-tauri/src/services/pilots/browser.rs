@@ -177,6 +177,12 @@ struct Instance {
     /// A browser on the host: its way through the egress proxy, kept open
     /// while it runs (dropping it closes it)
     _door: Option<Door>,
+    /// When a call last ran in it: an untouched visible window is closed
+    /// after a long idle ([`should_close`])
+    last_used: std::time::Instant,
+    /// The last call failed or timed out. The window is not closed for it:
+    /// the next call probes the server and restarts it only if it's dead.
+    unhealthy: bool,
 }
 
 /// `(agent, pilot)` → its browser
@@ -269,6 +275,82 @@ pub async fn close_window(agent: &str) {
         match run_tool(instance, "browser_close", &json!({})).await {
             Ok(_) => log::info!("Closed the browser of '{agent}' after a stop"),
             Err(e) => log::warn!("Couldn't close the browser of '{agent}': {e}"),
+        }
+    }
+}
+
+/// How long an untouched visible window stays open
+const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+/// The same after a call failed: the person may be looking around
+const IDLE_LIMIT_AFTER_ERROR: Duration = Duration::from_secs(60 * 60);
+
+/// How often the reaper looks for idle windows
+const REAP_EVERY: Duration = Duration::from_secs(60);
+
+/// Whether a visible window is closed for being left alone: only an open
+/// window, and only after `idle_for` passes the limit (longer after an error)
+pub fn should_close(after_error: bool, window_open: bool, idle_for: Duration) -> bool {
+    let limit = if after_error {
+        IDLE_LIMIT_AFTER_ERROR
+    } else {
+        IDLE_LIMIT
+    };
+    window_open && idle_for >= limit
+}
+
+/// Agents whose last visible-browser call failed
+static AFTER_ERROR: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
+
+fn note_call(agent: &str, failed: bool) {
+    let mut set = AFTER_ERROR.lock().unwrap_or_else(|e| e.into_inner());
+    if failed {
+        set.insert(agent.to_string());
+    } else {
+        set.remove(agent);
+    }
+}
+
+/// Whether `agent`'s last visible-browser call failed (the stop flow keeps
+/// the window open longer then)
+pub fn after_error(agent: &str) -> bool {
+    AFTER_ERROR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(agent)
+}
+
+/// Starts the idle reaper once
+fn start_reaper() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        tokio::spawn(async {
+            loop {
+                tokio::time::sleep(REAP_EVERY).await;
+                reap_idle().await;
+            }
+        });
+    });
+}
+
+/// Closes visible windows nobody has used for too long ([`should_close`])
+async fn reap_idle() {
+    let mut pool = POOL.lock().await;
+    for ((agent, pilot), instance) in pool.iter_mut() {
+        if pilot != BROWSER
+            || !should_close(
+                after_error(agent),
+                window_open(agent),
+                instance.last_used.elapsed(),
+            )
+        {
+            continue;
+        }
+        set_pages_open(agent, BROWSER, false);
+        match run_tool(instance, "browser_close", &json!({})).await {
+            Ok(_) => log::info!("Closed the idle browser of '{agent}'"),
+            Err(e) => log::warn!("Couldn't close the idle browser of '{agent}': {e}"),
         }
     }
 }
@@ -697,9 +779,18 @@ async fn ensure<'a>(
     )
     .to_string();
     let key = (agent_id.clone(), pilot.to_string());
-    let stale = pool.get_mut(&key).is_some_and(|instance| {
+    let mut stale = pool.get_mut(&key).is_some_and(|instance| {
         instance.fingerprint != fingerprint || !matches!(instance.child.try_wait(), Ok(None))
     });
+    // A failed or timed-out call doesn't close the window. The server is
+    // asked once; it restarts only if it doesn't answer.
+    if !stale {
+        if let Some(instance) = pool.get_mut(&key).filter(|i| i.unhealthy) {
+            stale = run_tool(instance, "browser_tabs", &json!({ "action": "list" }))
+                .await
+                .is_err();
+        }
+    }
     if stale {
         if let Some(old) = pool.remove(&key) {
             if old.shared.is_some() {
@@ -765,6 +856,7 @@ async fn ensure<'a>(
             })
             .collect();
         log::info!("Started the {pilot} pilot for agent '{agent_id}'");
+        start_reaper();
         pool.insert(
             key.clone(),
             Instance {
@@ -776,6 +868,8 @@ async fn ensure<'a>(
                 output: OutputFiles::new(workdir.join("browser")),
                 shared,
                 _door: door,
+                last_used: std::time::Instant::now(),
+                unhealthy: false,
             },
         );
     }
@@ -860,6 +954,8 @@ pub(super) async fn open_person_window(
         output: OutputFiles::new(base.clone()),
         shared: Some(kind),
         _door: Some(door),
+        last_used: std::time::Instant::now(),
+        unhealthy: false,
     };
     // Playwright opens the window on its first call
     if let Err(e) = run_tool(
@@ -1367,9 +1463,11 @@ pub async fn call(
         }
     }
     let started = std::time::Instant::now();
-    let (content, is_error) = run_tool(instance, tool, &args)
-        .await
-        .map_err(|e| instance.masks.apply(e))?;
+    let called = run_tool(instance, tool, &args).await;
+    if pilot == BROWSER {
+        note_call(agent_id, !matches!(called, Ok((_, false))));
+    }
+    let (content, is_error) = called.map_err(|e| instance.masks.apply(e))?;
     // Playwright hides the secrets it typed; this is the second lock, and
     // the only one for the passwords the Lock box filled
     let mut content = instance.masks.apply(content);
@@ -1655,6 +1753,8 @@ async fn run_tool(
     let mut params = CallToolRequestParams::new(tool.to_string());
     params.arguments = args.as_object().cloned();
     let result = tokio::time::timeout(CALL_TIMEOUT, instance.service.call_tool(params)).await;
+    instance.last_used = std::time::Instant::now();
+    instance.unhealthy = !matches!(result, Ok(Ok(_)));
     // It may have written a snapshot or a console log into the work folder
     instance.output.scrub(&instance.masks);
     let result = result
@@ -1822,6 +1922,27 @@ pub fn definitions() -> Vec<PilotDefinition> {
 mod tests {
     use super::*;
     use crate::services::domain::capability::PilotOptions;
+
+    #[test]
+    fn an_untouched_window_closes_only_after_the_idle_limit() {
+        let minutes = |m| Duration::from_secs(m * 60);
+        assert!(!should_close(false, true, minutes(29)));
+        assert!(should_close(false, true, minutes(30)));
+        // After an error the person may be looking around: longer
+        assert!(!should_close(true, true, minutes(30)));
+        assert!(!should_close(true, true, minutes(59)));
+        assert!(should_close(true, true, minutes(60)));
+        // No window, nothing to close
+        assert!(!should_close(false, false, minutes(500)));
+    }
+
+    #[test]
+    fn a_failed_call_is_remembered_until_one_works() {
+        note_call("err-agent", true);
+        assert!(after_error("err-agent"));
+        note_call("err-agent", false);
+        assert!(!after_error("err-agent"));
+    }
 
     fn options(allow: &[&str]) -> PilotOptions {
         PilotOptions {

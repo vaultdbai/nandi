@@ -5688,6 +5688,7 @@
   "stop.stoppedDropped_other": "تم الإيقاف مع كل ما بدأه. أُلغيت {{count}} رسائل منتظرة.",
   "stop.browserQuestion": "إغلاق المتصفح أيضاً؟",
   "stop.browserClosesIn": "يُغلق خلال {{seconds}} ث إن لم تجب.",
+  "stop.browserStays": "يبقى المتصفح مفتوحًا لتتمكن من الاطلاع. أغلقه عند الانتهاء.",
   "stop.close": "إغلاق",
   "stop.keepOpen": "إبقاؤه مفتوحاً",
   "examples.mail1": "ما الذي وصل اليوم ويحتاجني؟",
