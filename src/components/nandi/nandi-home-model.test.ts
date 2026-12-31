@@ -7,6 +7,7 @@ import {
   childChatId,
   childChats,
   groupChatsByState,
+  isAutomationChat,
   isChildChat,
   isLongChat,
   isPhoneChat,
@@ -204,6 +205,7 @@ describe('child chats', () => {
     expect(parentChat(orphan, chats)).toBeNull()
     expect(childChatId('call-1')).toBe('child:call-1')
     expect(isChildChat({ id: 'child:call-1' })).toBe(true)
+expect(isAutomationChat({ id: 'trigger:t1' })).toBe(true)    expect(isAutomationChat({ id: 'workflow:r1' })).toBe(true)    expect(isAutomationChat({ id: 'agent:nandi' })).toBe(false)
     expect(isChildChat({ id: 'chat:x' })).toBe(false)
   })
 

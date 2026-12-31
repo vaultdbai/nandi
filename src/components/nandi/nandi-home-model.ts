@@ -178,3 +178,11 @@ export function parentChat(
   if (!chat.parentId) return null
   return chats.find(other => other.id === chat.parentId) ?? null
 }
+
+/**
+ * What a trigger (`trigger:<id>`) or a workflow run (`workflow:<run id>`)
+ * did, titled with its name: read here, never typed into
+ */
+export function isAutomationChat(chat: Pick<ChatSummary, 'id'>): boolean {
+  return chat.id.startsWith('trigger:') || chat.id.startsWith('workflow:')
+}
