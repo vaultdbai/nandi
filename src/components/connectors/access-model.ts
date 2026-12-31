@@ -37,6 +37,9 @@ export interface SiteAccess {
   wildcard: string | null
   /** `wildcard` as people read it */
   wildcardDisplay: string | null
+  /** A port on this computer (`host` is `127.0.0.1:<port>`): the card says
+   *  "this computer, port N" and offers no wildcard */
+  localPort: number | null
 }
 
 /** The args of a `connector_access` approval */
@@ -93,6 +96,7 @@ function parseSite(value: unknown): SiteAccess | null {
       : [],
     wildcard: text(raw.wildcard) || null,
     wildcardDisplay: text(raw.wildcardDisplay) || text(raw.wildcard) || null,
+    localPort: typeof raw.localPort === 'number' ? raw.localPort : null,
   }
 }
 
@@ -170,7 +174,8 @@ export interface AccessSentence {
     | 'connectorRead'
     | 'connectorWrite'
     | 'site'
-  values: { agent: string; names: string }
+    | 'siteLocal'
+  values: { agent: string; names: string; port?: number }
 }
 
 /** "<Agent> wants to read your email (Outlook)" and the like */
@@ -178,6 +183,12 @@ export function accessSentence(
   request: AccessRequest,
   agentName: string
 ): AccessSentence {
+  if (request.site?.localPort != null) {
+    return {
+      key: 'siteLocal',
+      values: { agent: agentName, names: '', port: request.site.localPort },
+    }
+  }
   if (request.site) {
     return {
       key: 'site',
@@ -260,6 +271,8 @@ export interface SiteAnswer {
     | 'access.site.allowWildcardOnce'
     | 'access.site.allowHostAlways'
     | 'access.site.allowWildcardAlways'
+    | 'access.site.allowLocalOnce'
+    | 'access.site.allowLocalAlways'
 }
 
 /**
@@ -268,6 +281,24 @@ export interface SiteAnswer {
  * internal name), each once and, for an agent whose file can change, always
  */
 export function siteAnswers(site: SiteAccess, always: boolean): SiteAnswer[] {
+  // A port on this computer: that port, once or always. Never a wildcard.
+  if (site.localPort != null) {
+    const local: SiteAnswer[] = [
+      {
+        choice: 'allowOnce',
+        subdomains: false,
+        labelKey: 'access.site.allowLocalOnce',
+      },
+    ]
+    if (always) {
+      local.push({
+        choice: 'allowSaved',
+        subdomains: false,
+        labelKey: 'access.site.allowLocalAlways',
+      })
+    }
+    return local
+  }
   const answers: SiteAnswer[] = [
     {
       choice: 'allowOnce',

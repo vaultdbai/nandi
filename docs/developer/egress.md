@@ -67,6 +67,8 @@ where the key would go (`services/egress/model_proxy.rs`):
   | This computer: loopback, unspecified                     | a rule names the IP and port (`127.0.0.1:8080`)               |
   | Never reachable: link-local (169.254.169.254), multicast | a rule names the IP                                           |
 
+  A port on this computer is allowed by one rule only, `127.0.0.1:<port>` (Settings › Internet access › "Allow a port on this computer", `site_pattern::local_port_entry`, or Always allow on a site card). Even then `pick` never reaches Nandi's own ports (the server, the proxy: `address::nandi_ports()`, read at runtime, the server's noted by `note_server_port` at startup) or Docker's API (`2375`, `2376`, `net_guard::refused_local_port`), so a hand-edited agent.md can't get around it. The proxy dials from the host, and `resolve` turns `localhost` and `host.docker.internal` (a container's name for the host, whose loopback Docker Desktop forwards to) into `127.0.0.1`, so the rule lands on the host port the person named; `Capabilities::as_address` lets a rule for `127.0.0.1:3000` cover those names.
+
   ✅ `wiki.corp.example` → `10.1.2.3`: reached. ❌ `*.corp.example` or `*` → `10.1.2.3`: refused, "Add the exact name … or name the IP". A wildcard also matches names like `10-0-0-1.nip.io` that point anywhere, so only an exact name stands for "this internal site". An exact rule counts only when it allows the use: the request's method for `/fetch`, no `methods` limit for a tunnel (`Capabilities::names_host_exactly`).
 
 - `aws`, `fetch`, and `tunnel` requests (allowed or denied) are appended to `~/.nandi/local/logs/egress.log`. LLM calls keep going to `llm.log`.

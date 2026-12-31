@@ -58,3 +58,13 @@ export function blockedSite(entry: EgressLogEntry): string | null {
   }
   return null
 }
+
+/**
+ * The port of a rule that allows one port on this computer
+ * (`127.0.0.1:3000` is port 3000); `null` for any other rule. Checking what
+ * a person types is the core's job (`check_local_port`).
+ */
+export function localPortOf(site: string): number | null {
+  const match = /^127\.0\.0\.1:(\d+)$/.exec(normalizeSite(site))
+  return match ? Number(match[1]) : null
+}

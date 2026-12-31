@@ -224,9 +224,23 @@ impl Capabilities {
                     Call::Tunnel => rule.methods.is_empty(),
                     Call::Address => true,
                 };
-                methods_ok && site_pattern::rule_covers(&rule.host, &host, port)
+                methods_ok
+                    && (site_pattern::rule_covers(&rule.host, &host, port)
+                        || site_pattern::rule_covers(&rule.host, &Self::as_address(&host), port))
             })
         })
+    }
+
+    /// The name of this computer (`localhost`, `host.docker.internal`) as the
+    /// one address a rule names it by; any other host as it is. The proxy
+    /// dials the same address (`address::resolve`), so a rule for
+    /// `127.0.0.1:3000` covers `localhost:3000` and nothing more.
+    fn as_address(host: &str) -> String {
+        if site_pattern::is_this_computer_name(host) {
+            site_pattern::THIS_COMPUTER.to_string()
+        } else {
+            host.to_string()
+        }
     }
 
     /// Whether a CONNECT tunnel to `host:port` is allowed. Methods inside a
@@ -298,10 +312,11 @@ impl Capabilities {
         port: Option<u16>,
     ) -> impl Iterator<Item = &'a HostRule> + 'a {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
-        self.network
-            .allow
-            .iter()
-            .filter(move |rule| site_pattern::rule_covers(&rule.host, &host, port))
+        let address = Self::as_address(&host);
+        self.network.allow.iter().filter(move |rule| {
+            site_pattern::rule_covers(&rule.host, &host, port)
+                || site_pattern::rule_covers(&rule.host, &address, port)
+        })
     }
 
     /// Whether the agent may call `service:action` on `resource` (an ARN).
@@ -790,6 +805,34 @@ network:
         assert!(caps.allows_request("x.com", None, "get"));
         assert!(!caps.allows_request("x.com", None, "POST"));
         assert!(!caps.allows_tunnel("x.com", 443));
+    }
+
+    /// One port on this computer: the rule names `127.0.0.1:3000`; the names
+    /// for this computer reach that port, no other, and no wildcard does
+    #[test]
+    fn a_port_on_this_computer_is_named_by_address_and_port_only() {
+        use std::net::IpAddr;
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        let caps = under("127.0.0.1:3000", &[]);
+        for host in ["127.0.0.1", "localhost", "host.docker.internal", "[::1]"] {
+            assert!(caps.allows_request(host, Some(3000), "GET"), "{host}");
+            assert!(caps.allows_tunnel(host, 3000), "{host}");
+            assert!(!caps.allows_request(host, Some(3001), "GET"), "{host}");
+            assert!(!caps.allows_request(host, None, "GET"), "{host}");
+        }
+        assert!(caps.names_address(loopback, Some(3000)));
+        assert!(!caps.names_address(loopback, Some(3001)));
+        assert!(!caps.names_address(loopback, None));
+        // A rule that names this computer by Docker's name keeps working
+        let docker = under("host.docker.internal:3000", &[]);
+        assert!(docker.names_address(loopback, Some(3000)));
+        assert!(!docker.names_address(loopback, Some(3001)));
+        assert!(under("localhost:3000", &[]).names_address(loopback, Some(3000)));
+        for wild in ["*", "*.localhost", "*:3000"] {
+            let caps = under(wild, &[]);
+            assert!(!caps.names_address(loopback, Some(3000)), "{wild}");
+            assert!(!caps.names_address(loopback, None), "{wild}");
+        }
     }
 
     /// A wildcard ceiling never makes an address reachable: only an agent

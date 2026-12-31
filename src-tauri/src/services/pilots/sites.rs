@@ -2,7 +2,10 @@
 //!
 //! ```text
 //! browser_navigate / browser_tabs new ─▶ host in the agent's allowed sites? ─▶ runs
-//!   a site Nandi never asks about (an IP, localhost, *.local, a port) ─▶ refused, as before
+//!   a site Nandi never asks about (an IP, *.local, a port) ─▶ refused, as before
+//!   a port on this computer (`localhost:3000`, `127.0.0.1:3000`) ─▶ asked about
+//!        as "this computer, port 3000": Allow once, or Always allow (no
+//!        wildcard, no portless entry), never for a port agents can't reach
 //!   a policy's network ceiling leaves it out                          ─▶ refused, as before
 //!   otherwise ─▶ access request (`services::access`, family `site`)
 //!        Allow once        ─▶ this run only ([`allow_for_run`]; the proxy and the
@@ -32,6 +35,7 @@ use serde_json::Value;
 use super::browser;
 use super::tools::parse_tool_name;
 use crate::services::domain::lock_box::is_public_suffix;
+use crate::services::domain::site_pattern;
 use crate::services::egress::capabilities::{Capabilities, HostRule};
 
 /// The optional argument in which the agent says why it opens a page
@@ -76,12 +80,64 @@ pub fn reason_of(args: &Value) -> Option<String> {
         .map(|r| r.chars().take(300).collect())
 }
 
+/// The port on this computer `host` names (`127.0.0.1:3000`, as a local
+/// site is kept), if it is one
+pub fn local_port_of(host: &str) -> Option<u16> {
+    let (name, port) = site_pattern::split_port(host);
+    if name != site_pattern::THIS_COMPUTER {
+        return None;
+    }
+    port?.parse().ok()
+}
+
+/// The site a person may be asked about when `host:port` means a port on
+/// this computer (`localhost`, a loopback address or `host.docker.internal`):
+/// kept as the one rule it is allowed by, `127.0.0.1:<port>`. `None` for any
+/// other host, and for a port agents never reach (Nandi's own, Docker's).
+pub fn local_port_site(host: &str, port: u16) -> Option<AskableSite> {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if !site_pattern::is_this_computer_name(&host) {
+        return None;
+    }
+    let nandi = crate::services::egress::address::nandi_ports();
+    crate::services::domain::net_guard::refused_local_port(port, &nandi).map_or_else(
+        || {
+            let rule = format!("{}:{port}", site_pattern::THIS_COMPUTER);
+            Some(AskableSite {
+                display: rule.clone(),
+                host: rule,
+            })
+        },
+        |_| None,
+    )
+}
+
+/// Why a port on this computer isn't asked about, when `host:port` is one
+/// agents never reach: shown to the person instead of a card
+pub fn local_port_refusal(host: &str, port: u16) -> Option<String> {
+    if !site_pattern::is_this_computer_name(&host.trim_end_matches('.').to_ascii_lowercase()) {
+        return None;
+    }
+    let nandi = crate::services::egress::address::nandi_ports();
+    crate::services::domain::net_guard::refused_local_port(port, &nandi)
+}
+
 /// The site behind `url` if a person may be asked about it: an http(s)
-/// address on its default port whose host is a public domain name. Never
-/// an IP address, a single-label or local name, or anything else.
+/// address on its default port whose host is a public domain name, or a
+/// port on this computer named in full (`http://localhost:3000`, never
+/// without a port). Never another IP address, a single-label or local name,
+/// or anything else.
 pub fn askable(url: &str) -> Option<AskableSite> {
     let parsed = reqwest::Url::parse(url.trim()).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.port().is_some() {
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    if let (Some(host), Some(port)) = (parsed.host_str(), parsed.port()) {
+        if site_pattern::is_this_computer_name(&host.to_ascii_lowercase()) {
+            return local_port_site(host, port);
+        }
+    }
+    if parsed.port().is_some() {
         return None;
     }
     let raw = parsed.host_str()?;
@@ -122,6 +178,9 @@ pub fn askable(url: &str) -> Option<AskableSite> {
 /// (`co.uk`, a local name), so no card offers a wildcard over a whole
 /// public suffix.
 pub fn wildcard_root(host: &str) -> Option<AskableSite> {
+    if local_port_of(host).is_some() {
+        return None;
+    }
     askable(&format!("https://{host}/"))?;
     let lowered = host.to_ascii_lowercase();
     let domain = psl::domain(lowered.as_bytes())?;
@@ -138,6 +197,10 @@ pub fn wildcard_root(host: &str) -> Option<AskableSite> {
 /// `*.www.example.com`). A bare name that is a public suffix
 /// (`www.co.uk`) keeps its `www.`
 pub fn grant_hosts(host: &str, subdomains: bool) -> Vec<String> {
+    // A port on this computer: that rule only, never a wildcard
+    if local_port_of(host).is_some() {
+        return vec![host.to_string()];
+    }
     let site = host
         .strip_prefix("www.")
         .filter(|bare| bare.contains('.') && !is_public_suffix(bare))
@@ -164,7 +227,16 @@ pub fn covers(hosts: &[String], host: &str) -> bool {
             ..Default::default()
         },
     };
-    caps.allows_tunnel(host, 443)
+    is_open(&caps, host)
+}
+
+/// Whether `caps` let a browser (or a tool) open `host` as a card names it:
+/// a site's name, or `127.0.0.1:<port>` for a port on this computer
+pub fn is_open(caps: &Capabilities, host: &str) -> bool {
+    match local_port_of(host) {
+        Some(port) => caps.allows_tunnel(site_pattern::THIS_COMPUTER, port),
+        None => caps.allows_tunnel(host, 443),
+    }
 }
 
 fn rules(hosts: &[String]) -> Vec<HostRule> {
@@ -305,6 +377,9 @@ fn fresh(list: &mut Vec<Seen>, now: Instant, within: Duration) {
 /// Notes that the proxy refused `identity` a tunnel to `host:port`. Only a
 /// site a person may be asked about counts.
 pub fn note_refused(identity: &str, host: &str, port: u16) {
+    // Never a port on this computer: a page of some site may ask for any
+    // (a fetch to localhost:6379), and that isn't the agent's doing. Only
+    // the page the agent opens itself, or its own tools, ask for one.
     let Some(site) = (port == 443)
         .then(|| askable(&format!("https://{host}/")))
         .flatten()
@@ -410,11 +485,12 @@ pub fn web_identity(agent: &str) -> String {
 /// agent's next gated moment asks about it, once, if a person may be asked
 /// ([`askable`]). The call itself isn't held.
 pub fn note_web_refused(agent: &str, host: &str, port: u16) {
-    let default_port = matches!(port, 80 | 443);
-    if !default_port {
-        return;
-    }
-    if let Some(site) = askable(&format!("https://{host}/")) {
+    let site = if matches!(port, 80 | 443) {
+        askable(&format!("https://{host}/"))
+    } else {
+        local_port_site(host, port)
+    };
+    if let Some(site) = site {
         if !was_asked(&web_identity(agent), &site.host) {
             need(&web_identity(agent), &[site.host]);
         }
@@ -442,6 +518,7 @@ impl crate::services::egress::RefusedSite for SiteRefusals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::egress::RefusedSite;
     use serde_json::json;
 
     #[test]
@@ -679,5 +756,84 @@ mod tests {
         );
         assert!(refused_since("my-browser-chrome:nandi", before).is_empty());
         assert!(refused_since("hook-agent", before).is_empty());
+    }
+
+    #[test]
+    fn a_port_on_this_computer_is_asked_about_with_its_port_only() {
+        for url in [
+            "http://127.0.0.1:3000/",
+            "http://localhost:3000/dash",
+            "https://localhost:3000",
+            "http://[::1]:3000/",
+            "http://host.docker.internal:3000/",
+        ] {
+            let site = askable(url).unwrap_or_else(|| panic!("{url}"));
+            assert_eq!(site.host, "127.0.0.1:3000", "{url}");
+            assert_eq!(local_port_of(&site.host), Some(3000));
+        }
+        // No port, or a port agents never reach: no card
+        let nandi = crate::services::egress::address::nandi_ports();
+        let mut never: Vec<String> = [
+            "http://127.0.0.1/",
+            "http://localhost/",
+            "http://127.0.0.1:0/",
+            "http://127.0.0.1:2375/",
+            "http://localhost:2376/",
+            "http://10.0.0.5:3000/",
+            "http://192.168.1.2:3000/",
+        ]
+        .map(String::from)
+        .into();
+        never.push(format!("http://127.0.0.1:{}/", nandi[0]));
+        never.push(format!("http://localhost:{}/", nandi[2]));
+        for url in &never {
+            assert_eq!(askable(url), None, "{url}");
+        }
+        assert!(local_port_refusal("127.0.0.1", 2375)
+            .unwrap()
+            .contains("Docker"));
+        assert!(local_port_refusal("localhost", nandi[0])
+            .unwrap()
+            .contains("Nandi's own"));
+        assert_eq!(local_port_refusal("localhost", 3000), None);
+        assert_eq!(local_port_refusal("example.com", 2375), None);
+    }
+
+    #[test]
+    fn always_allowing_a_local_port_writes_that_port_only() {
+        let site = askable("http://localhost:3000/").unwrap();
+        assert_eq!(wildcard_root(&site.host), None);
+        // Neither a subdomain yes nor a www twin adds anything else
+        for subdomains in [false, true] {
+            assert_eq!(grant_hosts(&site.host, subdomains), ["127.0.0.1:3000"]);
+        }
+        let hosts = grant_hosts(&site.host, false);
+        assert!(covers(&hosts, "127.0.0.1:3000"));
+        assert!(!covers(&hosts, "127.0.0.1:3001"));
+        assert!(!covers(&hosts, "127.0.0.1"));
+        assert!(!covers(&hosts, "example.com"));
+    }
+
+    #[test]
+    fn a_page_asking_for_this_computer_is_not_the_agents_ask() {
+        let identity = "browser-headless:page-agent";
+        let since = Instant::now() - Duration::from_secs(1);
+        SiteRefusals.refused(identity, "localhost", 6379);
+        SiteRefusals.refused(identity, "127.0.0.1", 3000);
+        assert!(refused_since(identity, since).is_empty());
+        assert!(!has_needed(identity));
+    }
+
+    #[test]
+    fn a_refused_local_port_is_noted_for_the_next_card() {
+        let agent = "port-agent";
+        note_web_refused(agent, "localhost", 3000);
+        note_web_refused(agent, "127.0.0.1", 2375);
+        note_web_refused(
+            agent,
+            "localhost",
+            crate::services::egress::address::nandi_ports()[0],
+        );
+        assert_eq!(take_needed(&web_identity(agent)), ["127.0.0.1:3000"]);
     }
 }

@@ -765,6 +765,8 @@ impl Exchange {
 struct Listeners {
     v4: TcpListener,
     v6: Option<TcpListener>,
+    /// The redirect's port is Nandi's own while it listens
+    _own: crate::services::egress::address::OwnPort,
 }
 
 impl Listeners {
@@ -778,7 +780,8 @@ impl Listeners {
         } else {
             None
         };
-        Ok((Self { v4, v6 }, port))
+        let _own = crate::services::egress::address::hold_port(port);
+        Ok((Self { v4, v6, _own }, port))
     }
 
     async fn accept(&self) -> std::io::Result<TcpStream> {

@@ -122,7 +122,8 @@ Before a navigation, Nandi checks the URL against the same rules and refuses wit
 ```text
 navigate(url) ─▶ CallGate (access check) ─▶ decide ─▶ site_decision
   host allowed (network.allow)                       ─▶ runs
-  not askable (IP, localhost, *.local, *.internal, a port, not http(s)) ─▶ refused by allowed_url, as before
+  not askable (an IP, *.local, *.internal, a port, not http(s)) ─▶ refused by allowed_url, as before
+  a port on this computer (localhost:3000, 127.0.0.1:3000) ─▶ asked, as `127.0.0.1:3000` (`localPort`); never for no port, Nandi's own ports or Docker's (`allowed_url` says why)
   a policy's network ceiling leaves it out (`policies::admits_hosts`)  ─▶ refused, as before
   allowed once earlier in this run                    ─▶ runs (sites::allow_for_run again)
   refused or expired earlier in this run              ─▶ refused, not asked again
@@ -135,6 +136,7 @@ answer_access_request(choice, subdomains)
 ```
 
 - `host` is what the browser sends (punycode); `display` is the decoded name the card shows next to it.
+- **A port on this computer** (`sites::local_port_site`): `localhost`, `127.0.0.1`, `[::1]` and `host.docker.internal` with an explicit port ask as one card, "this computer, port 3000" (`SiteAccess.localPort`; `host` is `127.0.0.1:3000`). Only Allow once and Always allow (`canSave`): no wildcard, no entry without a port, and a card never holds a site and a port together (`access::one_card`). Always writes `127.0.0.1:3000` through the same `Agent::allow_sites`. Nandi's own ports and Docker's are never asked about; the proxy refuses them whatever agent.md says (`egress.md`). The same card comes from an agent's `/fetch`, tunnel and `read_page` refusals (`note_web_refused`).
 - A grant covers the host only. With `subdomains: true` it covers `*.` the registrable domain (`SiteAccess.wildcard`, set by `sites::wildcard_root`: never a public suffix or an internal name; none is offered then). The card has one button per answer (`siteAnswers`): the host or `*.domain`, once or always. No tick box.
 - Navigation tools get an optional `reason` argument (`with_reason`); Nandi strips it before Playwright sees the call and shows it on the card.
 - Playwright's own `allowedOrigins` isn't used: its docs say it isn't a security boundary, and it has no `*.domain` patterns, so it would disagree with the network rules.

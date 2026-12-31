@@ -81,6 +81,15 @@ pub fn mappings(agent_id: &str) -> Vec<PortMapping> {
         .unwrap_or_default()
 }
 
+/// Every host port any agent's page is published on now: Nandi's own
+/// listeners, never reached through an agent's network.allow
+pub fn host_ports() -> Vec<u16> {
+    open()
+        .values()
+        .flat_map(|(_, ports)| ports.iter().map(|p| p.host_port))
+        .collect()
+}
+
 /// The host port for `wanted`: itself when free, else any free one, never
 /// one already given out (`taken`)
 pub fn choose_host_port(

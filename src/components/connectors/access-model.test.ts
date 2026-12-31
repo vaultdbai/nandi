@@ -207,6 +207,7 @@ describe('a site request', () => {
       also: [],
       wildcard: null,
       wildcardDisplay: null,
+      localPort: null,
     })
     expect(parseAccessRequest({ ...SITE_ARGS, site: null })).toBeNull()
     expect(parseAccessRequest({ ...SITE_ARGS, site: { host: '' } })).toBeNull()
@@ -284,6 +285,7 @@ describe('siteAnswers', () => {
     also: [],
     wildcard: 'example.com',
     wildcardDisplay: 'example.com',
+    localPort: null,
   }
 
   it('offers the host and its domain, once and always, one click each', () => {
@@ -318,5 +320,33 @@ describe('siteAnswers', () => {
     })
     expect(parsed?.site?.wildcard).toBe('example.com')
     expect(parsed?.site?.wildcardDisplay).toBe('example.com')
+  })
+
+  it('offers a port on this computer once or always, never a wildcard', () => {
+    const local: SiteAccess = {
+      ...site,
+      host: '127.0.0.1:3000',
+      display: '127.0.0.1:3000',
+      wildcard: null,
+      wildcardDisplay: null,
+      localPort: 3000,
+    }
+    expect(
+      siteAnswers(local, true).map(a => [a.choice, a.subdomains, a.labelKey])
+    ).toEqual([
+      ['allowOnce', false, 'access.site.allowLocalOnce'],
+      ['allowSaved', false, 'access.site.allowLocalAlways'],
+    ])
+    // A pack's agent: once only
+    expect(siteAnswers(local, false).map(a => a.choice)).toEqual(['allowOnce'])
+  })
+
+  it('reads the local port from the request', () => {
+    const parsed = parseAccessRequest({
+      agent: 'a',
+      family: 'site',
+      site: { host: '127.0.0.1:3000', localPort: 3000 },
+    })
+    expect(parsed?.site?.localPort).toBe(3000)
   })
 })

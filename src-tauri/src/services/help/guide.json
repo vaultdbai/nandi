@@ -1230,7 +1230,12 @@
           "browser sign-in popup",
           "basic auth",
           "allow a site",
-          "browser closed too soon"
+          "browser closed too soon",
+          "localhost",
+          "dev server",
+          "local port",
+          "127.0.0.1",
+          "allow a port on this computer"
         ],
         "fr": [
           "pilote",
@@ -1238,7 +1243,11 @@
           "pilote navigateur",
           "navigateur",
           "contrôler mon ordinateur",
-          "autoriser un pilote"
+          "autoriser un pilote",
+          "localhost",
+          "serveur local",
+          "port local",
+          "127.0.0.1"
         ],
         "es": [
           "piloto",
@@ -1246,7 +1255,11 @@
           "piloto de navegador",
           "navegador",
           "controlar mi ordenador",
-          "permitir un piloto"
+          "permitir un piloto",
+          "localhost",
+          "servidor local",
+          "puerto local",
+          "127.0.0.1"
         ],
         "ar": [
           "الطيار",
@@ -1254,14 +1267,20 @@
           "طيار المتصفح",
           "المتصفح",
           "التحكم في حاسوبي",
-          "السماح بطيار"
+          "السماح بطيار",
+          "localhost",
+          "127.0.0.1",
+          "منفذ محلي"
         ],
         "ja": [
           "パイロット",
           "ブラウザパイロット",
           "ブラウザ",
           "パソコンを操作",
-          "パイロットを許可"
+          "パイロットを許可",
+          "localhost",
+          "127.0.0.1",
+          "ローカルポート"
         ]
       },
       "links": [

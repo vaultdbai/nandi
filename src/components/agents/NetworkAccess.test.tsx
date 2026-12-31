@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import { render, screen } from '@/test/test-utils'
-import type { HostRule } from '@/lib/tauri-bindings'
+import { commands, type HostRule } from '@/lib/tauri-bindings'
 import { NetworkAccess } from './NetworkAccess'
 
 const show = (
@@ -71,5 +71,32 @@ describe('NetworkAccess', () => {
   it('shows the methods a site is limited to', () => {
     show(['api.github.com'], [{ host: 'api.github.com', methods: ['GET'] }])
     expect(screen.getByText('GET only')).toBeInTheDocument()
+  })
+
+  it('adds one port on this computer as the core words it', async () => {
+    const check = vi
+      .spyOn(commands, 'checkLocalPort')
+      .mockResolvedValue({ status: 'ok', data: '127.0.0.1:3000' })
+    const onChange = show(['a.example.com'])
+    await userEvent.type(screen.getByLabelText('Allow a port on this computer'), '3000{Enter}')
+    expect(check).toHaveBeenCalledWith('3000')
+    expect(onChange).toHaveBeenLastCalledWith([
+      'a.example.com',
+      '127.0.0.1:3000',
+    ])
+    expect(screen.getByText('This computer, port 3000')).toBeInTheDocument()
+    check.mockRestore()
+  })
+
+  it('shows the core's reason when a port is refused', async () => {
+    const check = vi.spyOn(commands, 'checkLocalPort').mockResolvedValue({
+      status: 'error',
+      error: "Not allowed: port 2375 is Docker's API",
+    })
+    const onChange = show(['a.example.com'])
+    await userEvent.type(screen.getByLabelText('Allow a port on this computer'), '2375{Enter}')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Docker/)
+    expect(onChange).not.toHaveBeenCalled()
+    check.mockRestore()
   })
 })

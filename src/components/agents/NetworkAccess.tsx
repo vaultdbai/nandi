@@ -8,10 +8,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { isValidHost } from '@/hooks/useAgentEditor'
-import type { HostRule } from '@/lib/tauri-bindings'
+import { commands, type HostRule } from '@/lib/tauri-bindings'
 import {
   ANY_SITE,
   accessMode,
+  localPortOf,
   normalizeSite,
   type AccessMode,
 } from './network-access-model'
@@ -41,6 +42,8 @@ export function NetworkAccess({
   )
   const [adding, setAdding] = useState('')
   const [addError, setAddError] = useState<string | null>(null)
+  const [port, setPort] = useState('')
+  const [portError, setPortError] = useState<string | null>(null)
 
   const choose = (next: AccessMode) => {
     setMode(next)
@@ -67,6 +70,23 @@ export function NetworkAccess({
     edit([...list, site])
     setAdding('')
     setAddError(null)
+  }
+
+  // The rule comes from the core (`check_local_port`), which says why a
+  // port isn't allowed: this form only shows it
+  const addPort = async () => {
+    const result = await commands.checkLocalPort(port)
+    if (result.status === 'error') {
+      setPortError(result.error)
+      return
+    }
+    if (list.map(normalizeSite).includes(result.data)) {
+      setPortError(t('agentPage.network.duplicate'))
+      return
+    }
+    edit([...list, result.data])
+    setPort('')
+    setPortError(null)
   }
 
   const methods = (site: string) =>
@@ -136,6 +156,13 @@ export function NetworkAccess({
                           )
                         }
                       />
+                      {localPortOf(site) != null && (
+                        <Badge variant="outline" className="shrink-0">
+                          {t('agentPage.network.localEntry', {
+                            port: localPortOf(site),
+                          })}
+                        </Badge>
+                      )}
                       {limited.length > 0 && (
                         <Badge variant="outline" className="shrink-0">
                           {t('agentPage.network.methodsOnly', {
@@ -197,6 +224,40 @@ export function NetworkAccess({
           {addError && (
             <p role="alert" className="text-xs text-destructive">
               {addError}
+            </p>
+          )}
+          <form
+            className="flex items-center gap-2"
+            onSubmit={event => {
+              event.preventDefault()
+              void addPort()
+            }}
+          >
+            <Input
+              dir="ltr"
+              inputMode="numeric"
+              className="font-mono text-xs"
+              aria-label={t('agentPage.network.localLabel')}
+              placeholder={t('agentPage.network.localPlaceholder')}
+              value={port}
+              onChange={event => {
+                setPort(event.target.value)
+                setPortError(null)
+              }}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              disabled={!port.trim()}
+            >
+              <Plus />
+              {t('agentPage.network.localAdd')}
+            </Button>
+          </form>
+          {portError && (
+            <p role="alert" className="text-xs text-destructive">
+              {portError}
             </p>
           )}
           <p className="text-xs text-muted-foreground">
