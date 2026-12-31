@@ -396,6 +396,9 @@ pub(super) async fn drive_run(
             playbooks::gate(&deps.store, agent_id, &mut meta.planned_calls);
             // So does asking for a pilot (`pilots::request`)
             crate::services::pilots::request::gate(agent_id, &mut meta.planned_calls);
+            // And so does changing a setting, with Nandi's own before and
+            // after on the card (`settings_chat`)
+            crate::services::settings_chat::change::gate(&deps.store, &mut meta.planned_calls);
             // So does an Inbox chat's decision (`inbox::tool`)
             inbox::tool::gate(&mut meta.planned_calls);
         }

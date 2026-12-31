@@ -542,6 +542,20 @@ pub(super) async fn llm_step(
                     tools.push(spec);
                 }
             }
+            // Settings from the chat (`settings_chat`), Nandi's own chat only
+            {
+                let source = run_source(deps, &ctx.run_id).await;
+                for spec in crate::services::settings_chat::offered(
+                    &deps.store,
+                    &skill.id,
+                    &ctx.conversation_id,
+                    source,
+                ) {
+                    if !tools.iter().any(|t| t.name == spec.name) {
+                        tools.push(spec);
+                    }
+                }
+            }
             // The weekly retro's tools (on the host), in that run only,
             // never hidden behind `tool_search`
             if skill.id == DEFAULT_AGENT && is_retro_run(deps, &ctx.run_id).await {

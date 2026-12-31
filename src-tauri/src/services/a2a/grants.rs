@@ -225,6 +225,15 @@ mod tests {
             offered(&pending("writer", "shell", hand("papers")), user, None),
             None
         );
+        // A settings change is never something to always allow
+        assert_eq!(
+            offered(
+                &pending("writer", "settings_change", hand("papers")),
+                user,
+                None
+            ),
+            None
+        );
         // Already decided
         let decided = row(
             "writer",

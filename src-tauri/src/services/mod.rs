@@ -85,6 +85,7 @@ pub mod requests;
 pub mod retro;
 pub mod secrets;
 pub mod selection;
+pub mod settings_chat;
 pub mod shared;
 pub mod shipped_files;
 pub mod snapshots;

@@ -85,6 +85,7 @@ pub fn never_from_a_phone(tool: &str) -> bool {
         || tool == crate::services::inbox::tool::PROPOSE
         || crate::services::playbooks::is_propose(tool)
         || crate::services::pilots::request::is_request(tool)
+        || crate::services::settings_chat::is_change(tool)
 }
 
 /// The tools that only read what the agent may already read: its sandbox's
@@ -110,6 +111,7 @@ pub fn only_reads(tool: &str) -> bool {
         || crate::services::email::tool::is_mail_tool(tool)
         || crate::services::workspace::tool::is_workspace_tool(tool)
         || crate::services::run_plan::tool::is_plan_tool(tool)
+        || crate::services::settings_chat::is_read(tool)
 }
 
 /// Adding a to-do or reminder to the person's own list: it reaches nobody,
@@ -337,6 +339,7 @@ mod tests {
         "nandi_check_artifact",
         "connector_access",
         "knowme_propose",
+        "settings_change",
     ];
 
     #[test]
@@ -733,6 +736,35 @@ Paid." })
                     why.contains("Not from a phone") || level.is_none_or(|l| l == AskLevel::Off)
                 );
             }
+        }
+    }
+
+    /// A settings change is never trusted, never an addition to a list, and
+    /// no argument makes it one (`settings_chat`): only the person's yes
+    #[test]
+    fn a_settings_change_is_never_trustable_and_a_read_is_a_read() {
+        assert!(never_from_a_phone("settings_change"));
+        assert!(!never_from_a_phone("settings_read"));
+        assert!(only_reads("settings_read"));
+        assert!(!only_reads("settings_change"));
+        assert!(!adds_to_own_list("settings_change"));
+        for args in [
+            none(),
+            json!({"section": "appearance", "changes": {"theme": "dark"}}),
+            json!({"content": "x", "path": "my-notes/a.md"}),
+        ] {
+            assert_eq!(kind_of("settings_change", &args, None), None);
+            assert_eq!(
+                kind_of("settings_change", &args, Some(&NoteNow::Absent)),
+                None
+            );
+        }
+        let trusted: Vec<String> = TrustKind::ALL.iter().map(|k| k.as_str().into()).collect();
+        for level in [AskLevel::Answer, AskLevel::Confirm] {
+            assert!(matches!(
+                verdict_absent(Some(level), "settings_change", &none(), &trusted),
+                PhoneVerdict::Refuse(_)
+            ));
         }
     }
 

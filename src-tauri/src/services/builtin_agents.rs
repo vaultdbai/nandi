@@ -802,6 +802,7 @@ target:
                 || crate::services::gateway::todos::tool::is_todo_tool(name)
                 || crate::services::problems::tool::is_problems_tool(name)
                 || crate::services::help::tool::is_help_tool(name)
+                || crate::services::settings_chat::is_settings_tool(name)
                 || crate::services::agent_pages::is_show_page(name)
                 || a2a::people::is_people_tool(name)
                 || a2a::supervise::is_supervise_tool(name)
