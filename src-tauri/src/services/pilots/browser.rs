@@ -60,7 +60,7 @@ use tokio::process::Child;
 use zeroize::Zeroizing;
 
 use super::detect::Probe;
-use super::fill_login::{self, Filled, Login, Shown};
+use super::fill_login::{self, Answered, Filled, Login, Shown, SignInUse};
 use super::masks::{Masks, OutputFiles};
 use super::mcp::PilotTool;
 use super::profiles::{self, BrowserKind};
@@ -192,6 +192,31 @@ pub(super) fn remember_page(agent: &str, pilot: &str, url: &str) {
     if let Ok(mut pages) = PAGES.lock() {
         pages.insert((agent.to_string(), pilot.to_string()), url.to_string());
     }
+}
+
+/// `(agent, pilot)` → the address of the last page its browser was sent to
+/// that answered 401 (a site asking for an HTTP sign-in), so that
+/// `browser_fill_login` answers it. Replaced by every `browser_navigate`
+/// and cleared once the sign-in went through.
+static CHALLENGED: LazyLock<std::sync::Mutex<HashMap<(String, String), String>>> =
+    LazyLock::new(Default::default);
+
+fn set_challenged(agent: &str, pilot: &str, url: Option<&str>) {
+    if let Ok(mut pages) = CHALLENGED.lock() {
+        let key = (agent.to_string(), pilot.to_string());
+        match url {
+            Some(url) => pages.insert(key, url.to_string()),
+            None => pages.remove(&key),
+        };
+    }
+}
+
+fn challenged_page(agent: &str, pilot: &str) -> Option<String> {
+    CHALLENGED
+        .lock()
+        .ok()?
+        .get(&(agent.to_string(), pilot.to_string()))
+        .cloned()
 }
 
 /// `(agent, pilot)` browsers with pages open: set by any call but
@@ -1409,6 +1434,9 @@ Nandi blocked trackers on this page without asking: {}. Carry on without them.",
     if let Some(url) = refusal::page_url(&content) {
         remember_page(agent_id, pilot, &url);
     }
+    if let (true, Some(url)) = (tool == "browser_navigate", url_of(tool, &args)) {
+        note_challenge(instance, agent_id, pilot, &url, &mut content).await;
+    }
     if let (Some(name), false) = (saved, is_error) {
         content.push_str(&format!(
             "\nSaved the screenshot as {name} in the agent's files."
@@ -1417,8 +1445,29 @@ Nandi blocked trackers on this page without asking: {}. Carry on without them.",
     Ok((content, is_error))
 }
 
+/// After `browser_navigate` to `url`: whether the page answered 401 (by the
+/// browser's own request list). If so, `browser_fill_login` will answer the
+/// site's HTTP sign-in, and the agent is told so. Nothing else changes.
+async fn note_challenge(
+    instance: &mut Instance,
+    agent: &str,
+    pilot: &str,
+    url: &str,
+    content: &mut String,
+) {
+    let challenged = match run_tool(instance, "browser_network_requests", &json!({})).await {
+        Ok((requests, false)) => fill_login::answered_401(&requests, url),
+        _ => false,
+    };
+    set_challenged(agent, pilot, challenged.then_some(url));
+    if challenged {
+        content.push_str(fill_login::CHALLENGE_HINT);
+    }
+}
+
 /// `browser_fill_login`: the page's address, the Lock box's yes, then the
-/// fill. The browser isn't held while the person is asked.
+/// fill (a sign-in form) or the browser's answer to the site's HTTP sign-in.
+/// The browser isn't held while the person is asked.
 async fn fill(
     agent: &Agent,
     call_id: &str,
@@ -1439,12 +1488,30 @@ async fn fill(
         let instance = ensure(&mut pool, agent, pilot).await?;
         current_url(instance).await
     };
-    let Some(page) = page.and_then(|url| reqwest::Url::parse(&url).ok()) else {
-        return Ok((
-            "No page is open: open the site's sign-in page first".to_string(),
-            true,
-        ));
+    let page = page.and_then(|url| reqwest::Url::parse(&url).ok());
+    // A form on the page, or the browser's HTTP sign-in popup (which the
+    // page itself may not show: a page that asked for it never loaded)
+    let (purpose, page) = match fill_login::plan(
+        site,
+        page.as_ref(),
+        challenged_page(agent_id, pilot).as_deref(),
+        last_page(agent_id, pilot).as_deref(),
+    ) {
+        Ok(plan) => plan,
+        Err(why) => return Ok((why, true)),
     };
+    if purpose == SignInUse::HttpBasic {
+        let skill = host.store.skill(agent_id)?;
+        let allowed = trackers::with_grants(
+            &host.db,
+            &host.store,
+            agent_id,
+            sites::with_run_sites(agent_id, skill.capabilities.clone()),
+        );
+        if let Err(refused) = allowed_url(&allowed, page.as_str()) {
+            return Ok((refused, true));
+        }
+    }
     if let Some(message) = refusal::refused(
         refusals,
         page.as_str(),
@@ -1461,12 +1528,50 @@ async fn fill(
         );
         return Ok((message, true));
     }
-    let login = match host.sign_in.login(agent_id, site, &page).await {
+    let login = match host.sign_in.login(agent_id, site, &page, purpose).await {
         Ok(login) => login,
         Err(why) => return Ok((why, true)),
     };
-    let filled = fill_page(agent, pilot, &page.origin().ascii_serialization(), &login).await?;
+    let origin = page.origin().ascii_serialization();
+    if purpose == SignInUse::HttpBasic {
+        let answered = answer_http_sign_in(agent, pilot, &origin, page.as_str(), &login).await?;
+        if answered == Answered::Done {
+            set_challenged(agent_id, pilot, None);
+            remember_page(agent_id, pilot, page.as_str());
+        }
+        return Ok(answered.message(site));
+    }
+    let filled = fill_page(agent, pilot, &origin, &login).await?;
     Ok(filled.message(site))
+}
+
+/// Opens `target` again in `agent`'s `pilot` browser with the browser
+/// answering the HTTP sign-in of `origin` with `login`
+/// ([`fill_login::basic_script`]). Like [`fill_page`], nothing Playwright
+/// answers leaves here (its reply repeats the code, values and all), and the
+/// password is hidden in every reply from then on.
+async fn answer_http_sign_in(
+    agent: &Agent,
+    pilot: &str,
+    origin: &str,
+    target: &str,
+    login: &Login,
+) -> Result<Answered, String> {
+    let script = fill_login::basic_script(origin, target, login);
+    let mut pool = POOL.lock().await;
+    let instance = ensure(&mut pool, agent, pilot).await?;
+    instance.masks.add_filled(origin, &login.password);
+    let call = json!({ "code": script.as_str() });
+    let failed = || "The browser didn't take the sign-in".to_string();
+    let answered = match run_tool(instance, "browser_run_code_unsafe", &call).await {
+        Ok((reply, _)) => {
+            let reply = Zeroizing::new(reply);
+            Answered::of(&reply).ok_or_else(failed)
+        }
+        Err(_) => Err(failed()),
+    };
+    instance.output.scrub(&instance.masks);
+    answered
 }
 
 /// The tool a browser refuses once the Lock box filled a password in it:
@@ -2447,5 +2552,22 @@ mod tests {
         );
         assert_eq!(exclude("/h/Documents"), None);
         assert_eq!(exclude("/h/.nandi/repo"), None);
+    }
+    #[test]
+    fn a_challenged_page_is_kept_until_the_sign_in_went_through() {
+        assert_eq!(challenged_page("basic-agent", HEADLESS), None);
+        set_challenged("basic-agent", HEADLESS, Some("https://wiki.corp.example/"));
+        assert_eq!(
+            challenged_page("basic-agent", HEADLESS).as_deref(),
+            Some("https://wiki.corp.example/")
+        );
+        assert_eq!(challenged_page("basic-agent", BROWSER), None);
+        set_challenged("basic-agent", HEADLESS, None);
+        assert_eq!(challenged_page("basic-agent", HEADLESS), None);
+    }
+
+    #[test]
+    fn the_agent_can_never_run_the_script_that_answers_a_sign_in() {
+        assert!(HIDDEN_TOOLS.contains(&"browser_run_code_unsafe"));
     }
 }

@@ -17,6 +17,7 @@ use crate::services::domain::lock_box::{EntryKind, KeyAuth, KeyHeader};
 use crate::services::domain::lock_box_vault::SealedKind;
 use crate::services::domain::{Agent, AgentId, EntityKind};
 use crate::services::events::RunContext;
+use crate::services::pilots::fill_login::SignInUse;
 use crate::services::repos::Repository;
 
 /// The agent the helpers set up, and the one `events::tests::started` runs
@@ -970,7 +971,7 @@ async fn a_migrated_key_and_password_still_open_with_the_box_key() {
         .await
         .unwrap();
     let page = url("https://github.com/login");
-    let login = sign_in::login(&state, AGENT, "github.com", &page)
+    let login = sign_in::login(&state, AGENT, "github.com", &page, SignInUse::Form)
         .await
         .unwrap();
     assert_eq!(
@@ -1091,7 +1092,7 @@ async fn a_login_with_no_site_is_never_filled() {
         .await
         .unwrap();
     let page = url("https://bank.example/login");
-    let refused = sign_in::login(&state, AGENT, "bank.example", &page)
+    let refused = sign_in::login(&state, AGENT, "bank.example", &page, SignInUse::Form)
         .await
         .unwrap_err();
     assert!(refused.contains("no password for it is saved"), "{refused}");
@@ -1101,7 +1102,7 @@ async fn a_login_with_no_site_is_never_filled() {
     add_entry(&state, plain_login(Some("bank.example/login")))
         .await
         .unwrap();
-    let login = sign_in::login(&state, AGENT, "bank.example", &page)
+    let login = sign_in::login(&state, AGENT, "bank.example", &page, SignInUse::Form)
         .await
         .unwrap();
     assert_eq!(
@@ -1109,9 +1110,11 @@ async fn a_login_with_no_site_is_never_filled() {
         ("ada".to_string(), "pw-bank".to_string())
     );
     let elsewhere = url("https://evil.example/login");
-    assert!(sign_in::login(&state, AGENT, "bank.example", &elsewhere)
-        .await
-        .is_err());
+    assert!(
+        sign_in::login(&state, AGENT, "bank.example", &elsewhere, SignInUse::Form)
+            .await
+            .is_err()
+    );
     state.shutdown();
 }
 
@@ -1347,7 +1350,7 @@ async fn a_blank_secret_keeps_it_and_notes_change_only_when_sent() {
     blank.value = Some("  ".into());
     update_entry(&state, blank).await.unwrap();
     let page = url("https://bank.example/login");
-    let login = sign_in::login(&state, AGENT, "bank.example", &page)
+    let login = sign_in::login(&state, AGENT, "bank.example", &page, SignInUse::Form)
         .await
         .unwrap();
     assert_eq!(
@@ -1729,6 +1732,106 @@ async fn basic_needs_a_password_of_eight_characters_or_more() {
         .unwrap_err();
     assert!(refused.contains("at least 8"), "{refused}");
     assert!(!refused.contains("short\""));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_basic_login_with_no_name_goes_by_its_site() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let mut empty = basic_login("x", "wiki.corp.example", LockLevel::Open);
+    empty.name = None;
+    add_entry(&state, empty).await.unwrap();
+    let mut blank = basic_login("x", "docs.corp.example", LockLevel::Open);
+    blank.name = Some("  ".into());
+    add_entry(&state, blank).await.unwrap();
+    let names: Vec<Option<String>> = entries::list(&state)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert!(
+        names.contains(&Some("wiki.corp.example".to_string())),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&Some("docs.corp.example".to_string())),
+        "{names:?}"
+    );
+    // A typed name still wins
+    add_basic_login(&state, "internal", "api.github.com", LockLevel::Open).await;
+    assert!(
+        release(&state, AGENT, "internal", &url("https://api.github.com/"))
+            .await
+            .is_ok()
+    );
+    // The site is the name agents pick it by
+    let released = release(
+        &state,
+        AGENT,
+        "wiki.corp.example",
+        &url("https://wiki.corp.example/"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(released.secrets[0], BASIC_PASSWORD);
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_basic_login_needs_a_typed_name_for_a_pattern_a_long_site_or_a_taken_name() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let mut pattern = basic_login("x", "*.corp.example", LockLevel::Open);
+    pattern.name = None;
+    let refused = add_entry(&state, pattern).await.unwrap_err();
+    assert!(refused.contains("type a name"), "{refused}");
+    let long_site = format!("{}.corp.example", "a".repeat(60));
+    let mut long = basic_login("x", &long_site, LockLevel::Open);
+    long.name = None;
+    let refused = add_entry(&state, long).await.unwrap_err();
+    assert!(refused.contains("too long"), "{refused}");
+    let mut first = basic_login("x", "wiki.corp.example", LockLevel::Open);
+    first.name = None;
+    add_entry(&state, first).await.unwrap();
+    let mut second = basic_login("x", "wiki.corp.example", LockLevel::Open);
+    second.name = None;
+    second.username = Some("grace".into());
+    let refused = add_entry(&state, second).await.unwrap_err();
+    assert!(
+        refused.contains("already an entry named 'wiki.corp.example'"),
+        "{refused}"
+    );
+    assert!(refused.contains("Type a different name"), "{refused}");
+    assert_eq!(entries::list(&state).await.unwrap().len(), 1);
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_plain_login_is_the_one_a_browser_answers_a_sites_http_sign_in_with() {
+    let state = state_with_agent();
+    open_the_box(&state).await;
+    let mut plain = basic_login("x", "wiki.corp.example", LockLevel::Open);
+    plain.name = None;
+    plain.value = "short".into();
+    plain.rules.auth = KeyAuth::Header;
+    // No name and no basic switch: saved as a login, short password and all
+    add_entry(&state, plain).await.unwrap();
+    let page = url("https://wiki.corp.example/");
+    sign_in::allow(&state, AGENT.into(), "wiki.corp.example".into())
+        .await
+        .unwrap();
+    let login = sign_in::login(
+        &state,
+        AGENT,
+        "wiki.corp.example",
+        &page,
+        SignInUse::HttpBasic,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sign_in::plain(&login).1, "short");
     state.shutdown();
 }
 

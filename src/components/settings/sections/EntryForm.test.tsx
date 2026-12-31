@@ -123,6 +123,23 @@ describe('the entry form', () => {
     expect(labels('Name', 'Lock', 'Writer')).toEqual([false, false, false])
   })
 
+  it('shows the site as the optional name of a login used for HTTP basic', () => {
+    render(
+      <Form
+        initial={{ ...emptyDraft(), basic: true, url: 'Wiki.corp.example' }}
+      />
+    )
+    expect(screen.getByLabelText('Name')).toHaveAttribute(
+      'placeholder',
+      'wiki.corp.example'
+    )
+    expect(
+      screen.getByText(
+        "Leave empty to use the site's address. Agents and registries pick it by this name."
+      )
+    ).toBeInTheDocument()
+  })
+
   it('offers no HTTP basic toggle for other kinds', () => {
     render(<Form initial={emptyDraft('token')} />)
     expect(

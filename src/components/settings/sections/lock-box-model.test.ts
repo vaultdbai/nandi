@@ -15,11 +15,13 @@ import {
   isBoundHost,
   isLoginAddress,
   minutesLeft,
+  needsTypedName,
   newEntryOf,
   parseHosts,
   passwordProblem,
   rulesOf,
   shows,
+  siteOf,
   skipReasonKey,
   unlockChoices,
 } from './lock-box-model'
@@ -344,7 +346,7 @@ describe('a login used by agents for HTTP basic', () => {
 
   it('needs a valid name and the login address, and no colon in the username', () => {
     expect(draftProblem(typed, true)).toBeNull()
-    expect(draftProblem({ ...typed, name: '' }, true)).toBe(
+    expect(draftProblem({ ...typed, name: 'Bad Name!' }, true)).toBe(
       'lockBox.problem.name'
     )
     expect(draftProblem({ ...typed, url: '' }, true)).toBe(
@@ -356,6 +358,32 @@ describe('a login used by agents for HTTP basic', () => {
     // A plain login needs none of it
     expect(
       draftProblem({ ...typed, basic: false, name: '', url: '' }, true)
+    ).toBeNull()
+  })
+
+  it('needs no name: left empty, the login goes by its site', () => {
+    const unnamed = { ...typed, name: '  ' }
+    expect(draftProblem(unnamed, true)).toBeNull()
+    expect(newEntryOf(unnamed)).toMatchObject({ name: '' })
+    const address = 'https://Wiki.corp.example:8443/x'
+    expect(draftProblem({ ...unnamed, url: address }, true)).toBeNull()
+    // No site yet: the missing site is the problem, not the name
+    expect(draftProblem({ ...unnamed, url: '' }, true)).toBe(
+      'lockBox.problem.basicSite'
+    )
+  })
+
+  it('needs a typed name for a pattern site or one too long to be a name', () => {
+    expect(siteOf('https://Wiki.corp.example:8443/x')).toBe('wiki.corp.example')
+    expect(needsTypedName('wiki.corp.example')).toBe(false)
+    expect(needsTypedName('*.corp.example')).toBe(true)
+    expect(needsTypedName(`${'a'.repeat(60)}.corp.example`)).toBe(true)
+    const unnamed = { ...typed, name: '' }
+    expect(draftProblem({ ...unnamed, url: '*.corp.example' }, true)).toBe(
+      'lockBox.problem.basicNameNeeded'
+    )
+    expect(
+      draftProblem({ ...unnamed, url: '*.corp.example', name: 'corp' }, true)
     ).toBeNull()
   })
 

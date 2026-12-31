@@ -191,7 +191,7 @@ The arbitrary-code tools (`browser_evaluate`, `browser_run_code_unsafe`) are nev
 
 ✅ Fill the composer, then `browser_hand_over`. ❌ Click Post, press Enter or Ctrl+Enter to send.
 
-**Sign-in** (`pilots/fill_login.rs`). Both browsers offer `browser_fill_login {site}`, Nandi's own tool: Nandi types a password saved in the Lock box into the page, after the Lock box's checks and the person's yes (Allow once, or Always allow <agent> to sign in to <site>). `Action::SignIn`: no approval before the call (its card is the Lock box's, asked while the call runs), the run plan counts it as typing a secret, and a policy refusing `secrets` on the site refuses it. The model never sees the values; the result says only that it filled, or why not. See [lock-box.md](./lock-box.md#browser-sign-in).
+**Sign-in** (`pilots/fill_login.rs`). Both browsers offer `browser_fill_login {site}`, Nandi's own tool: Nandi types a password saved in the Lock box into the page, after the Lock box's checks and the person's yes (Allow once, or Always allow <agent> to sign in to <site>). `Action::SignIn`: no approval before the call (its card is the Lock box's, asked while the call runs), the run plan counts it as typing a secret, and a policy refusing `secrets` on the site refuses it. The model never sees the values; the result says only that it filled, or why not. See [lock-box.md](./lock-box.md#browser-sign-in). The same tool answers a site's HTTP basic popup (`fill_login::plan` picks form or popup from the page Nandi last opened: a 401 in the request list, or a blank page, means the popup).
 
 ✅ Open the sign-in page, `browser_fill_login {"site": "github.com"}`, then click Sign in. ❌ Type a saved password with `browser_type`.
 

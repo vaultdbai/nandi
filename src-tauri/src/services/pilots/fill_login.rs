@@ -8,6 +8,11 @@
 //! The fill runs in the page as one function that first checks the page
 //! is still on the origin the Lock box allowed, so a page that moved while
 //! the person was asked gets nothing.
+//!
+//! A site behind HTTP basic auth shows the browser's own sign-in popup, not
+//! a form. The same tool answers it ([`SignInUse::HttpBasic`]): a hidden
+//! script lets the browser answer that one https origin's challenge (never
+//! a proxy's) and opens the page again.
 
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -30,21 +35,37 @@ impl std::fmt::Debug for Login {
     }
 }
 
+/// What a login is for: a sign-in form on the page, or the browser's own
+/// popup for HTTP basic auth
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInUse {
+    Form,
+    HttpBasic,
+}
+
 /// What the browser asks the Lock box for a fill (`lock_box::sign_in`)
 #[async_trait::async_trait]
 pub trait SignIn: Send + Sync {
-    /// The login saved for `site`, if `agent` may fill it on the page at
-    /// `page` now. May wait for the person.
-    async fn login(&self, agent: &str, site: &str, page: &reqwest::Url) -> Result<Login, String>;
+    /// The login saved for `site`, if `agent` may use it for `purpose` on
+    /// the page at `page` now. May wait for the person.
+    async fn login(
+        &self,
+        agent: &str,
+        site: &str,
+        page: &reqwest::Url,
+        purpose: SignInUse,
+    ) -> Result<Login, String>;
 }
 
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: TOOL.to_string(),
-        description: "Sign in with a password the person saved in Nandi's Lock box. Open the site's sign-in \
-            page first, then call this with the site's name: Nandi types the username and password into the \
-            page's fields. You never see them. The person may be asked first. Then press the page's sign-in \
-            button. It works only on the saved site itself, over https."
+        description: "Sign in with a password the person saved in Nandi's Lock box. It handles a sign-in form \
+            and the browser's own sign-in popup (a site that asks for an HTTP sign-in). For a form, open the \
+            site's sign-in page first, then call this with the site's name: Nandi types the username and \
+            password into the page's fields, and you press the page's sign-in button. For the popup, open the \
+            site, then call this: Nandi answers it and opens the page again. You never see them. The person \
+            may be asked first. It works only on the saved site itself, over https."
             .to_string(),
         input_schema: json!({
             "type": "object",
@@ -159,6 +180,198 @@ pub fn script(origin: &str, login: &Login) -> Zeroizing<String> {
   return both ? 'nandi-fill:both' : 'nandi-fill:password-only';
 }}"#,
         origin = quote(origin),
+        user = quote(&login.username),
+        pass = quote(&login.password),
+    ))
+}
+
+/// What the agent reads when a site's page answered 401 on opening
+pub const CHALLENGE_HINT: &str =
+    "\nThis site asks for an HTTP sign-in: call browser_fill_login with its site.";
+
+/// Whether the browser's request list (`browser_network_requests`) shows
+/// that the last request for `url` (the page just opened) answered 401
+pub fn answered_401(requests: &str, url: &str) -> bool {
+    let Some(wanted) = same_page_key(url) else {
+        return false;
+    };
+    let status = requests
+        .lines()
+        .filter_map(|line| {
+            let (before, after) = line.split_once(" => [")?;
+            let address = before.split_whitespace().last()?;
+            (same_page_key(address)? == wanted).then(|| after.split(']').next().unwrap_or(""))
+        })
+        .last();
+    status == Some("401")
+}
+
+/// An address as one page: no fragment, the path normalised
+fn same_page_key(url: &str) -> Option<String> {
+    let mut url = reqwest::Url::parse(url.trim()).ok()?;
+    url.set_fragment(None);
+    Some(url.to_string())
+}
+
+/// How the browser signs in, and on which address: the sign-in form of the
+/// page it shows, or the answer to the site's HTTP popup on the page that
+/// asked for it. Pure, so the decision is tested without a browser.
+///
+/// - `current`: the page the browser shows (none when it can't be read)
+/// - `challenged`: the page Nandi last opened for the agent, if it answered 401
+/// - `remembered`: the page Nandi last saw
+pub fn plan(
+    site: &str,
+    current: Option<&reqwest::Url>,
+    challenged: Option<&str>,
+    remembered: Option<&str>,
+) -> Result<(SignInUse, reqwest::Url), String> {
+    use crate::services::domain::lock_box::{normalize_bound_host, page_is_site};
+    let site_name = normalize_bound_host(site).ok();
+    let on_site = |url: &reqwest::Url| {
+        site_name
+            .as_deref()
+            .is_some_and(|name| page_is_site(name, url))
+    };
+    let shown_on_site = current.is_some_and(on_site);
+    let no_page = current.is_none_or(|url| !matches!(url.scheme(), "http" | "https"));
+    let challenge_here = challenged
+        .and_then(same_page_key)
+        .zip(current.and_then(|url| same_page_key(url.as_str())))
+        .is_some_and(|(asked, shown)| asked == shown);
+    let basic = challenge_here || (!shown_on_site && (challenged.is_some() || no_page));
+    if !basic {
+        return match current {
+            Some(page) => Ok((SignInUse::Form, page.clone())),
+            None => Err("No page is open: open the site's sign-in page first".to_string()),
+        };
+    }
+    let target = challenged
+        .map(str::to_string)
+        .or_else(|| {
+            remembered
+                .and_then(|url| reqwest::Url::parse(url).ok())
+                .filter(on_site)
+                .map(|url| url.to_string())
+        })
+        .or_else(|| {
+            site_name
+                .as_deref()
+                .filter(|name| !name.starts_with("*."))
+                .map(|name| format!("https://{name}/"))
+        })
+        .ok_or_else(|| format!("Open a page of {site} first, then sign in"))?;
+    let target =
+        reqwest::Url::parse(&target).map_err(|_| format!("'{target}' isn't a web address"))?;
+    if !on_site(&target) {
+        return Err(format!(
+            "Nandi answers an HTTP sign-in only on {site} itself, over https: this page is {target}"
+        ));
+    }
+    Ok((SignInUse::HttpBasic, target))
+}
+
+/// What happened when the browser opened the page with the login ready
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answered {
+    /// The page opened and didn't ask again
+    Done,
+    /// The site answered 401 again: it doesn't accept the saved login
+    Rejected,
+    /// The page ended up off the site: nothing more was sent
+    Moved,
+    /// The page didn't open
+    Failed,
+}
+
+impl Answered {
+    /// From the script's answer, as Playwright reports it: the result is a
+    /// quoted string (the echoed code holds the markers in single quotes,
+    /// which never match)
+    pub fn of(reply: &str) -> Option<Self> {
+        [
+            ("\"nandi-basic:ok\"", Self::Done),
+            ("\"nandi-basic:rejected\"", Self::Rejected),
+            ("\"nandi-basic:moved\"", Self::Moved),
+            ("\"nandi-basic:failed\"", Self::Failed),
+        ]
+        .into_iter()
+        .find(|(marker, _)| reply.contains(marker))
+        .map(|(_, answered)| answered)
+    }
+
+    /// What the agent reads: never a value
+    pub fn message(self, site: &str) -> (String, bool) {
+        match self {
+            Self::Done => (
+                format!("Answered {site}'s HTTP sign-in and opened the page again. Take a browser_snapshot to see it."),
+                false,
+            ),
+            Self::Rejected => (
+                format!("{site} didn't accept the saved login. Tell the person: it may have changed, and they can update it in the Lock box."),
+                true,
+            ),
+            Self::Moved => (
+                format!("The page left {site} after sign-in, so nothing more was sent. Open the site again."),
+                true,
+            ),
+            Self::Failed => (
+                format!("{site} didn't open, so Nandi couldn't sign in. Try opening it again."),
+                true,
+            ),
+        }
+    }
+}
+
+/// The script the hidden `browser_run_code_unsafe` runs: lets the browser
+/// answer the HTTP sign-in of `origin` (the site's https origin) with
+/// `login` while it opens `target` again. The page never sees the login.
+///
+/// Playwright's `setHTTPCredentials` isn't used: whether the pinned release
+/// restricts it to one origin couldn't be confirmed, and without that it
+/// would answer any site the page reaches. Chrome's own protocol answers
+/// each challenge here, and only one that comes from the server (never a
+/// proxy), is Basic and names exactly `origin`. It answers once (a wrong
+/// login is cancelled, never retried), and the interception is off again
+/// before the script ends. Values are JSON string literals, so nothing in
+/// them can break out.
+pub fn basic_script(origin: &str, target: &str, login: &Login) -> Zeroizing<String> {
+    let quote = |text: &str| serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string());
+    Zeroizing::new(format!(
+        r#"async (page) => {{
+  const origin = {origin}, target = {target}, user = {user}, pass = {pass};
+  let answered = false;
+  const session = await page.context().newCDPSession(page);
+  session.on('Fetch.requestPaused', e => {{
+    session.send('Fetch.continueRequest', {{ requestId: e.requestId }}).catch(() => {{}});
+  }});
+  session.on('Fetch.authRequired', e => {{
+    const c = e.authChallenge || {{}};
+    const mine = c.source === 'Server' && String(c.scheme).toLowerCase() === 'basic' && c.origin === origin;
+    let response = {{ response: 'Default' }};
+    if (mine) {{
+      response = answered ? {{ response: 'CancelAuth' }} : {{ response: 'ProvideCredentials', username: user, password: pass }};
+      answered = true;
+    }}
+    session.send('Fetch.continueWithAuth', {{ requestId: e.requestId, authChallengeResponse: response }}).catch(() => {{}});
+  }});
+  let status = -1;
+  try {{
+    await session.send('Fetch.enable', {{ handleAuthRequests: true, patterns: [{{ urlPattern: '*' }}] }});
+    const reply = await page.goto(target, {{ waitUntil: 'domcontentloaded' }});
+    status = reply ? reply.status() : 0;
+  }} catch (_) {{
+    status = -1;
+  }} finally {{
+    await session.send('Fetch.disable').catch(() => {{}});
+    await session.detach().catch(() => {{}});
+  }}
+  if (status === -1) return 'nandi-basic:failed';
+  if (new URL(page.url()).origin !== origin) return 'nandi-basic:moved';
+  return status === 401 ? 'nandi-basic:rejected' : 'nandi-basic:ok';
+}}"#,
+        origin = quote(origin),
+        target = quote(target),
         user = quote(&login.username),
         pass = quote(&login.password),
     ))
@@ -333,5 +546,148 @@ mod tests {
         assert_eq!(site_of(&json!({"site": ""})), None);
         assert_eq!(site_of(&json!({})), None);
         assert_eq!(spec().input_schema["required"][0], "site");
+        assert!(spec().description.contains("HTTP sign-in"));
+    }
+
+    #[test]
+    fn the_basic_script_carries_the_values_as_literals_and_pins_the_origin() {
+        let text = basic_script(
+            "https://wiki.corp.example",
+            "https://wiki.corp.example/a?b=1",
+            &login("ada", "p'w\"}); </script>\\\n"),
+        );
+        assert!(text.contains(r#"origin = "https://wiki.corp.example""#));
+        assert!(text.contains(r#"user = "ada""#), "{}", *text);
+        assert!(
+            text.contains(r#"pass = "p'w\"}); </script>\\\n""#),
+            "{}",
+            *text
+        );
+        // Only the site's own Basic challenge is answered, never a proxy's
+        assert!(text.contains("c.source === 'Server'"));
+        assert!(text.contains("c.origin === origin"));
+        assert!(text.contains("{ response: 'Default' }"));
+        assert!(text.contains("Fetch.disable"));
+        assert!(!text.contains("setHTTPCredentials"));
+    }
+
+    #[test]
+    fn the_basic_answer_reads_and_the_agent_never_gets_a_value() {
+        assert_eq!(
+            Answered::of("### Result\n\"nandi-basic:ok\""),
+            Some(Answered::Done)
+        );
+        assert_eq!(
+            Answered::of("\"nandi-basic:rejected\""),
+            Some(Answered::Rejected)
+        );
+        assert_eq!(Answered::of("\"nandi-basic:moved\""), Some(Answered::Moved));
+        assert_eq!(
+            Answered::of("\"nandi-basic:failed\""),
+            Some(Answered::Failed)
+        );
+        // The echoed code names the markers in single quotes: no answer
+        assert_eq!(Answered::of("return 'nandi-basic:ok';"), None);
+        assert_eq!(Answered::of("Error: boom"), None);
+        assert!(!Answered::Done.message("wiki.corp.example").1);
+        assert!(Answered::Rejected.message("wiki.corp.example").1);
+    }
+
+    #[test]
+    fn a_401_is_read_from_the_request_list() {
+        let requests = "1. [GET] https://wiki.corp.example/ => [401] Unauthorized\n2. [GET] https://wiki.corp.example/x.js => [200] OK";
+        assert!(answered_401(requests, "https://wiki.corp.example"));
+        assert!(answered_401(requests, "https://wiki.corp.example/#top"));
+        assert!(!answered_401(requests, "https://wiki.corp.example/x.js"));
+        assert!(!answered_401(requests, "https://other.example/"));
+        let later = "1. [GET] https://a.example/ => [401] Unauthorized\n2. [GET] https://a.example/ => [200] OK";
+        assert!(!answered_401(later, "https://a.example/"));
+    }
+
+    fn url(text: &str) -> reqwest::Url {
+        reqwest::Url::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_page_of_the_site_is_a_form_and_a_challenged_one_is_the_popup() {
+        let wiki = url("https://wiki.corp.example/login");
+        let (way, page) = plan("wiki.corp.example", Some(&wiki), None, None).unwrap();
+        assert_eq!((way, page), (SignInUse::Form, wiki.clone()));
+        let home = url("https://wiki.corp.example/");
+        let (way, page) = plan(
+            "wiki.corp.example",
+            Some(&home),
+            Some("https://wiki.corp.example/"),
+            None,
+        )
+        .unwrap();
+        assert_eq!((way, page), (SignInUse::HttpBasic, home));
+        // The page moved on from the challenged one: a form again
+        let (way, _) = plan(
+            "wiki.corp.example",
+            Some(&wiki),
+            Some("https://wiki.corp.example/"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(way, SignInUse::Form);
+    }
+
+    #[test]
+    fn a_blank_page_or_a_challenged_page_off_the_site_opens_the_site_s_page() {
+        let blank = url("about:blank");
+        let (way, page) = plan("wiki.corp.example", Some(&blank), None, None).unwrap();
+        assert_eq!(
+            (way, page.as_str()),
+            (SignInUse::HttpBasic, "https://wiki.corp.example/")
+        );
+        let (_, page) = plan(
+            "wiki.corp.example",
+            None,
+            None,
+            Some("https://wiki.corp.example/docs"),
+        )
+        .unwrap();
+        assert_eq!(page.as_str(), "https://wiki.corp.example/docs");
+        let chrome_error = url("chrome-error://chromewebdata/");
+        let (_, page) = plan(
+            "wiki.corp.example",
+            Some(&chrome_error),
+            Some("https://wiki.corp.example/a"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(page.as_str(), "https://wiki.corp.example/a");
+    }
+
+    #[test]
+    fn a_page_of_another_site_is_left_to_the_lock_box_to_refuse() {
+        let other = url("https://other.example/");
+        let (way, page) = plan("wiki.corp.example", Some(&other), None, None).unwrap();
+        assert_eq!((way, page), (SignInUse::Form, other));
+    }
+
+    #[test]
+    fn the_popup_is_answered_only_over_https_on_the_site_itself() {
+        let blank = url("about:blank");
+        for target in ["http://wiki.corp.example/", "https://evil.example/"] {
+            assert!(
+                plan("wiki.corp.example", Some(&blank), Some(target), None).is_err(),
+                "{target}"
+            );
+        }
+        // A `*.` login names no page to open
+        assert!(plan("*.corp.example", Some(&blank), None, None).is_err());
+        let (way, page) = plan(
+            "*.corp.example",
+            Some(&blank),
+            None,
+            Some("https://a.corp.example/"),
+        )
+        .unwrap();
+        assert_eq!(
+            (way, page.as_str()),
+            (SignInUse::HttpBasic, "https://a.corp.example/")
+        );
     }
 }

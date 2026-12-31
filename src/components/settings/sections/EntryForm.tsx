@@ -13,6 +13,7 @@ import {
   LOCK_LEVELS,
   lockKey,
   shows,
+  siteOf,
   UNLOCK_MINUTES,
   type EntryDraft,
   type FieldId,
@@ -40,18 +41,25 @@ export function EntryForm({
   const { kind } = draft
   const show = (field: FieldId) => shows(kind, field, draft.basic)
   const label = (field: FieldId) => t(fieldLabelKey(field, kind))
-  const text = (field: 'title' | 'name' | 'username' | 'url') => (
+  const text = (
+    field: 'title' | 'name' | 'username' | 'url',
+    options: { placeholder?: string; hint?: string } = {}
+  ) => (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={`entry-${field}`}>{label(field)}</Label>
       <Input
         id={`entry-${field}`}
         value={draft[field]}
+        placeholder={options.placeholder}
         autoComplete="off"
         spellCheck={false}
         onChange={event =>
           onChange({ [field]: event.target.value } as Partial<EntryDraft>)
         }
       />
+      {options.hint && (
+        <p className="text-xs text-muted-foreground">{options.hint}</p>
+      )}
     </div>
   )
   return (
@@ -120,7 +128,10 @@ export function EntryForm({
               <p className="text-xs text-muted-foreground">
                 {t('lockBox.basic.hint')}
               </p>
-              {text('name')}
+              {text('name', {
+                placeholder: siteOf(draft.url),
+                hint: t('lockBox.basic.nameHint'),
+              })}
             </>
           )}
         </div>
