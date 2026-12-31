@@ -14,7 +14,7 @@ use bollard::Docker;
 use serde::Serialize;
 use specta::Type;
 
-use crate::services::agent_ports::FOR_LABEL;
+use crate::services::sweep_selection(&rows, 1_000, |agent| agent == "b")_ports::FOR_LABEL;
 use crate::services::agents::AGENT_ID_LABEL;
 use crate::services::egress::reset::{self, is_nandi_container};
 use crate::services::pilots::browser;
@@ -34,11 +34,19 @@ pub enum ContainerKind {
     NetworkRelay,
     /// A one-off tools install
     ToolsInstall,
-    /// A connector, harness or gateway container
+    /// The LiteLLM gateway the coding agents reach their models through
+    Gateway,
+    /// A connector or harness container
     Other,
 }
 
 impl ContainerKind {
+    /// Shown for information only: every agent depends on it, so it is
+    /// never stopped from here
+    pub fn protected(self) -> bool {
+        matches!(self, Self::NetworkRelay | Self::Gateway)
+    }
+
     /// Whether a leftover of this kind is removed at startup. Never the
     /// network relay (shared) or others (connectors, harness, gateway).
     pub fn sweepable(self) -> bool {
@@ -57,6 +65,10 @@ pub struct ContainerRow {
     pub name: String,
     pub kind: ContainerKind,
     pub agent_id: Option<String>,
+    /// The agent's name, or its ID when it has none
+    pub agent_name: Option<String>,
+    /// Information only: no Stop
+    pub protected: bool,
     /// The agent's port a [`ContainerKind::Port`] relay opens
     pub port: Option<u16>,
     /// Which pilot a browser belongs to (`browser-headless`)
@@ -121,20 +133,29 @@ pub(crate) fn classify(
             ..plain(ContainerKind::Sandbox)
         });
     }
+    if labels.contains_key("nandi.gateway.model") {
+        return Some(plain(ContainerKind::Gateway));
+    }
     if labels.contains_key("nandi.tools-install") {
         return Some(plain(ContainerKind::ToolsInstall));
     }
     Some(plain(ContainerKind::Other))
 }
 
+/// Containers younger than this are never swept: something just started them
+pub(crate) const SWEEP_MIN_AGE_SECS: i64 = 120;
+
 /// The leftovers to remove at startup: this home's sweepable kinds, except
-/// those of agents `in_use` (a runtime, a window) so nothing live is touched
+/// those of agents `in_use` (a runtime, a window) and any created in the
+/// last [`SWEEP_MIN_AGE_SECS`], so nothing live or just started is touched
 pub(crate) fn sweep_selection(
     rows: &[ContainerRow],
+    now_secs: i64,
     in_use: impl Fn(&str) -> bool,
 ) -> Vec<&ContainerRow> {
     rows.iter()
         .filter(|row| row.kind.sweepable())
+        .filter(|row| now_secs - row.started_at >= SWEEP_MIN_AGE_SECS)
         .filter(|row| !row.agent_id.as_deref().is_some_and(&in_use))
         .collect()
 }
@@ -155,6 +176,8 @@ fn rows(all: Vec<ContainerSummary>, instance: &str) -> Vec<ContainerRow> {
                 name,
                 kind: found.kind,
                 agent_id: found.agent_id,
+                agent_name: None,
+                protected: found.kind.protected(),
                 port: found.port,
                 pilot: found.pilot,
                 started_at: c.created.unwrap_or_default(),
@@ -179,10 +202,24 @@ async fn list_rows(docker: &Docker) -> Result<Vec<ContainerRow>, String> {
     Ok(rows(all, crate::utils::nandi_config::instance_tag()))
 }
 
+/// Why the relay and the gateway have no Stop
+const PROTECTED_REASON: &str =
+    "Every agent needs this to reach the internet or its model. It stops when you quit Nandi.";
+
 /// This home's Nandi containers, for the Settings list
 pub async fn list(state: &AppState) -> Result<Vec<ContainerRow>, String> {
     let mut rows = list_rows(&connect()?).await?;
+    let names: HashMap<String, String> = state
+        .store()
+        .agent_infos()
+        .into_iter()
+        .map(|a| (a.id, a.name))
+        .collect();
     for row in &mut rows {
+        row.agent_name = row
+            .agent_id
+            .as_ref()
+            .map(|id| names.get(id).cloned().unwrap_or_else(|| id.clone()));
         if row.kind == ContainerKind::Sandbox {
             row.idle_for_secs = row
                 .agent_id
@@ -202,6 +239,9 @@ pub async fn stop(state: &AppState, id: &str) -> Result<(), String> {
         .into_iter()
         .find(|row| row.id == id)
         .ok_or("That container is not one of Nandi's.")?;
+    if row.kind.protected() {
+        return Err(PROTECTED_REASON.to_string());
+    }
     match (&row.kind, &row.agent_id) {
         // Through the runtimes, so the agent shows as stopped and its
         // session and port relays go with it
@@ -228,6 +268,12 @@ pub async fn stop_idle(state: &AppState) -> Result<(), String> {
     state.runtimes().stop_unused().await?;
     browser::stop_without_window(&busy).await;
     Ok(())
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 async fn remove(docker: &Docker, id: &str) -> Result<(), String> {
@@ -272,7 +318,7 @@ pub async fn sweep_leftovers(state: &AppState) {
     let in_use =
         |agent: &str| running.iter().any(|a| a == agent) || browser::has_open_pages(agent);
     let mut removed = 0;
-    for row in sweep_selection(&rows, in_use) {
+    for row in sweep_selection(&rows, now_secs(), in_use) {
         if remove(&docker, &row.id).await.is_ok() {
             removed += 1;
         }
@@ -299,6 +345,8 @@ mod tests {
             name: name.to_string(),
             kind,
             agent_id: agent.map(str::to_string),
+            agent_name: None,
+            protected: kind.protected(),
             port: None,
             pilot: None,
             started_at: 0,
@@ -368,10 +416,43 @@ mod tests {
             row("relay", ContainerKind::NetworkRelay, None),
             row("gateway", ContainerKind::Other, None),
         ];
-        let names: Vec<&str> = sweep_selection(&rows, |agent| agent == "b")
+        let names: Vec<&str> = sweep_selection(&rows, 1_000, |agent| agent == "b")
             .iter()
             .map(|r| r.name.as_str())
             .collect();
         assert_eq!(names, ["sandbox-a", "port-a", "install"]);
+    }
+
+    #[test]
+    fn a_container_just_created_is_not_swept() {
+        let mut fresh = row("fresh", ContainerKind::Sandbox, Some("a"));
+        fresh.started_at = 950;
+        let mut old = row("old", ContainerKind::Sandbox, Some("a"));
+        old.started_at = 1_000 - SWEEP_MIN_AGE_SECS;
+        let rows = [fresh, old];
+        let names: Vec<&str> = sweep_selection(&rows, 1_000, |_| false)
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(names, ["old"]);
+    }
+
+    #[test]
+    fn the_relay_and_the_gateway_are_information_only() {
+        let gateway = classify(
+            "nandi-litellm",
+            &labels(&[
+                ("nandi.harness", "1"),
+                ("nandi.gateway.model", "m"),
+                ("nandi.instance", "me"),
+            ]),
+            "me",
+        )
+        .unwrap();
+        assert_eq!(gateway.kind, ContainerKind::Gateway);
+        assert!(gateway.kind.protected());
+        assert!(ContainerKind::NetworkRelay.protected());
+        assert!(!ContainerKind::Sandbox.protected());
+        assert!(!ContainerKind::Gateway.sweepable());
     }
 }

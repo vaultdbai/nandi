@@ -1,16 +1,5 @@
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Square } from 'lucide-react'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Spinner } from '@/components/ui/spinner'
@@ -19,13 +8,12 @@ import {
   useStopContainer,
   useStopIdleContainers,
 } from '@/hooks/useMachine'
-import type { ContainerRow } from '@/lib/bindings'
 import { formatDuration } from '@/lib/format-time'
 import {
   describeContainer,
+  canStop,
   hasStoppableIdle,
   runningForMs,
-  stopNeedsWarning,
 } from './containers-model'
 
 /**
@@ -37,7 +25,6 @@ export function RunningContainers() {
   const containers = useContainers()
   const stop = useStopContainer()
   const stopIdle = useStopIdleContainers()
-  const [confirming, setConfirming] = useState<ContainerRow | null>(null)
   const rows = containers.data ?? []
   return (
     <Field>
@@ -82,47 +69,22 @@ export function RunningContainers() {
                       })}`}
                   </p>
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={stop.isPending}
-                  onClick={() =>
-                    stopNeedsWarning(row)
-                      ? setConfirming(row)
-                      : stop.mutate(row.id)
-                  }
-                >
-                  <Square />
-                  {t('machine.containers.stop')}
-                </Button>
+                {canStop(row) ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={stop.isPending}
+                    onClick={() => stop.mutate(row.id)}
+                  >
+                    <Square />
+                    {t('machine.containers.stop')}
+                  </Button>
+                ) : null}
               </li>
             )
           })}
         </ul>
       )}
-      <AlertDialog
-        open={confirming !== null}
-        onOpenChange={open => !open && setConfirming(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('machine.containers.relayTitle')}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('machine.containers.relayDescription')}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('machine.reset.cancel')}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => confirming && stop.mutate(confirming.id)}
-            >
-              {t('machine.containers.stop')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </Field>
   )
 }

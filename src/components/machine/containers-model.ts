@@ -11,6 +11,7 @@ const LABEL_KEYS: Record<ContainerKind, string> = {
   browser: 'machine.containers.kind.browser',
   port: 'machine.containers.kind.port',
   networkRelay: 'machine.containers.kind.networkRelay',
+  gateway: 'machine.containers.kind.gateway',
   toolsInstall: 'machine.containers.kind.toolsInstall',
   other: 'machine.containers.kind.other',
 }
@@ -20,7 +21,7 @@ export function describeContainer(row: ContainerRow): ContainerLabel {
   return {
     key: LABEL_KEYS[row.kind],
     params: {
-      agent: row.agentId ?? row.name,
+      agent: row.agentName ?? row.agentId ?? row.name,
       port: row.port ?? '',
       name: row.name,
     },
@@ -32,9 +33,9 @@ export function runningForMs(row: ContainerRow, nowMs: number): number {
   return Math.max(0, nowMs - row.startedAt * 1000)
 }
 
-/** Stopping the shared relay cuts every agent's internet access: say so */
-export function stopNeedsWarning(row: ContainerRow): boolean {
-  return row.kind === 'networkRelay'
+/** The relay and the gateway are shown for information: no Stop */
+export function canStop(row: ContainerRow): boolean {
+  return !row.protected
 }
 
 /** Whether anything listed could be idle (a sandbox or a browser) */

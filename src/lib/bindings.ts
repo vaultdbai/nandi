@@ -6850,7 +6850,7 @@ categories: ConsentCategory[] }
 /**
  * One Nandi container, for the Settings list
  */
-export type ContainerRow = { id: string; name: string; kind: ContainerKind; agentId: string | null; 
+export type ContainerRow = { id: string; name: string; kind: ContainerKind; agentId: string | null; agentName: string | null; protected: boolean; 
 /**
  * The agent's port a [`ContainerKind::Port`] relay opens
  */
@@ -6870,7 +6870,7 @@ idleForSecs: number | null }
 /**
  * What a Nandi container is for
  */
-export type ContainerKind = "sandbox" | "browser" | "port" | "networkRelay" | "toolsInstall" | "other"
+export type ContainerKind = "sandbox" | "browser" | "port" | "networkRelay" | "gateway" | "toolsInstall" | "other"
 /**
  * An agent's container as last seen by Nandi. A container stopped outside
  * Nandi is noticed by the reconciler (see [`AgentRuntimes::reconcile`]).
