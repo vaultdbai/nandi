@@ -73,6 +73,8 @@ pub enum OnboardingStep {
     Registries,
     Network,
     Packs,
+    /// Getting Nandi ready: images, tools, the Claude Agent SDK (skippable)
+    Ready,
     Done,
 }
 

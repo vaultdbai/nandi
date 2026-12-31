@@ -85,7 +85,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### ON-02 — Onboarding steps, step indicator and resume
 
-- **What:** First-run setup has seven steps: Email (skippable), Name, Model, Computer (recommended, skippable, ON-16), Registries (optional, ON-19), Network, Agents (starter packs). Every step after Email has **Back** (Name goes back to Email). The heading says "A few quick steps. You can change all of this later." (no count). A numbered indicator shows done steps with a check; the wizard keeps one width on every step and the step labels wrap rather than cut off ("Na…"), in every language including Arabic. The step reached is saved per Nandi home, so quitting midway resumes there. A resumed setup offers "Skip the rest of setup".
+- **What:** First-run setup has eight steps: Email (skippable), Name, Model, Computer (recommended, skippable, ON-16), Registries (optional, ON-19), Network, Agents (starter packs), Ready (ON-20). Every step after Email has **Back** (Name goes back to Email). The heading says "A few quick steps. You can change all of this later." (no count). A numbered indicator shows done steps with a check; the wizard keeps one width on every step and the step labels wrap rather than cut off ("Na…"), in every language including Arabic. The step reached is saved per Nandi home, so quitting midway resumes there. A resumed setup offers "Skip the rest of setup".
 - **Where:** `src/components/views/OnboardingView.tsx` (`StepIndicator`), `identity-model.ts` (`ONBOARDING_STEPS`, `resumeStep`), `set_onboarding_step` (`POST /api/rpc/set_onboarding_step`, body `{"step":"model"}`). Stored in `local_settings` key `onboarding.step` in `~/.nandi/local/state.db`.
 - **Preconditions:** A home that is not onboarded.
 - **Steps:**
@@ -100,7 +100,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   - A failed step save is only logged ("Onboarding: saving the step failed"). Setup continues.
   - `POST /api/rpc/set_onboarding_step` without `step` returns 400 "Body needs a \"step\"".
   - An unknown stored value counts as unset.
-- **Automation:** Covered by: `src/components/views/OnboardingView.test.tsx` ('shows seven steps, Email first', 'opens where an interrupted setup stopped', 'renders nothing on a home that finished setup'), `identity-model.test.ts`, Rust `onboarding_step_is_remembered_per_home` | Layer: api + unit | Gap: none significant.
+- **Automation:** Covered by: `src/components/views/OnboardingView.test.tsx` ('shows eight steps, Email first', 'opens where an interrupted setup stopped', 'renders nothing on a home that finished setup'), `identity-model.test.ts`, Rust `onboarding_step_is_remembered_per_home` | Layer: api + unit | Gap: none significant.
 - **Needs relay:** no
 - **Status:** Shipped
 
@@ -318,7 +318,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   2. With Docker stopped, look at the step, then click Skip for now.
   3. Click Back on Registries, start Docker, wait up to 30 seconds.
 - **Expected:**
-  - (1) `onboarding.step = "computer"` is stored; the indicator shows Computer as step 4 of 7.
+  - (1) `onboarding.step = "computer"` is stored; the indicator shows Computer as step 4 of 8.
   - (2) Docker running is "Not running" with Start Docker; Skip for now opens Registries.
   - (3) The step is back; once Docker answers, the summary says agents can act and Continue shows.
 - **Edge / negative cases:**
@@ -347,6 +347,26 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   - A prefilled pip or npm URL without a Lock box entry cannot be saved ("Pick a Lock box entry"); skipping saves nothing.
   - Quitting on this step resumes on it.
 - **Automation:** Covered by: `package-registries-model.test.ts` ('fill from this computer'), `identity-model.test.ts`, `OnboardingView.test.tsx` (steps list, `toNetwork`), Rust `registry_detect.rs` tests | Layer: unit | Gap: the form on a real company laptop is manual (corporate-laptop.md).
+- **Needs relay:** no
+- **Status:** Shipped
+
+### ON-20 — Step 8: getting Nandi ready (images, tools, Claude Agent SDK)
+
+- **What:** The last step, "Getting Nandi ready", lists what agents need: Docker running, the coding-agents image (Harness), Nandi's own agents' image (Runtime), the Claude Code tools and, only when the default model is a `claude:` model through Claude Code, the Claude Agent SDK. The work starts in the background when the Registries step is left (or when setup opens on a later step), so it runs during Network and Agents. Order: Docker check (`check_machine`), then Harness and Runtime pulls (`get_image_status`, `pull_image`, joined when the core already started one), then the Claude Code tools (`get_tools_status`, `install_tools`, after the Harness), and the SDK (`prepare_claude_sdk`, which runs `claude_sdk::ensure_bridge`) in parallel. Without Docker the image and tools rows are Skipped. Each row says Waiting, Working…, Done, Skipped or Failed. A failed row shows the plain error, **Retry** and guide links (install-docker for Docker; agent-images and package-registries for images and tools; claude-sign-in and package-registries for the SDK), which open the built-in guide. The SDK row shows Claude Code's own readiness in words (not installed, no Node, not signed in). Connectors and the headless browser stay lazy. **Finish** is always on.
+- **Where:** `src/components/onboarding/StepReady.tsx`, `ready-model.ts`, `src/store/ready-store.ts`, `prepare_claude_sdk` (`services/llm_keys.rs`), Rust `auth::OnboardingStep::Ready`.
+- **Preconditions:** A home that is not onboarded; Docker running or not; the images present or not.
+- **Steps:**
+  1. Go through the steps with Docker running and the images missing. Leave Registries and watch Network and Agents.
+  2. On the last step, wait, then press Finish.
+  3. Repeat with Docker stopped, with a registry or network that blocks the pull, and with a Claude default model without Claude Code signed in.
+- **Expected:**
+  - (1) `onboarding.step = "ready"` is stored after Agents; the images download while earlier steps are open; progress is not lost when the step is left.
+  - (2) Finish opens the app at once, even with rows still working; they keep going.
+  - (3) Docker stopped: image and tools rows Skipped, Docker row Failed with the install-docker link. A blocked pull: Failed with the error and Retry. No Claude Code sign-in: the SDK row Failed with "run `claude` once and sign in" and the claude-sign-in link.
+- **Edge / negative cases:**
+  - Quitting on this step resumes on it; the downloads start again from what is missing.
+  - A pull the core already started (a run needed it) is joined, not started twice.
+- **Automation:** Covered by: `ready-model.test.ts`, `OnboardingView.test.tsx` ('shows a failed download with a way out, and Finish stays on', the packs tests that end on Finish) | Layer: unit | Gap: the real downloads and the SDK install are manual.
 - **Needs relay:** no
 - **Status:** Shipped
 

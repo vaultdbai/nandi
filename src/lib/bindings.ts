@@ -792,6 +792,17 @@ async getLlmKeyStatus() : Promise<Result<LlmKeyStatus[], string>> {
 }
 },
 /**
+ * First-time setup: installs Nandi's Claude Agent SDK now when the default model goes through Claude Code (so the first call doesn't wait), and says what is missing if Claude Code can't be used yet
+ */
+async prepareClaudeSdk() : Promise<Result<ClaudeSdkPrep, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("prepare_claude_sdk") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The default model and the model calls actually use with the keys set
  */
 async getDefaultModel() : Promise<Result<DefaultModelStatus, string>> {
@@ -6928,6 +6939,19 @@ device: string | null;
  */
 chatExists: boolean }
 /**
+ * What [`prepare_claude_sdk`] found
+ */
+export type ClaudeSdkPrep = { 
+/**
+ * The default model is a `claude:` model that goes through Claude Code
+ */
+applies: boolean; 
+/**
+ * Why Claude Code can't be used yet, in words (not installed, not
+ * signed in, no Node), or why the install failed
+ */
+problem: string | null }
+/**
  * The default model from settings (`<provider>:<model>`) and the model
  * calls actually use with the keys set now
  */
@@ -9015,7 +9039,11 @@ export type OnboardingStep = "name" | "model" |
 /**
  * The company's Docker, pip and npm registries (optional)
  */
-"registries" | "network" | "packs" | "done"
+"registries" | "network" | "packs" | 
+/**
+ * Getting Nandi ready: images, tools, the Claude Agent SDK (skippable)
+ */
+"ready" | "done"
 /**
  * `devices://changed`: a device was claimed, confirmed, locked, unlocked
  * or revoked

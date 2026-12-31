@@ -228,6 +228,7 @@ export const ONBOARDING_STEPS = [
   'registries',
   'network',
   'packs',
+  'ready',
 ] as const
 export type OnboardingStepKey = (typeof ONBOARDING_STEPS)[number]
 

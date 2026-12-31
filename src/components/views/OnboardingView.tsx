@@ -14,6 +14,7 @@ import { Step2Model } from '@/components/onboarding/Step2_Model'
 import { Step3Network } from '@/components/onboarding/Step3_Network'
 import { StepComputer } from '@/components/onboarding/StepComputer'
 import { StepEmail } from '@/components/onboarding/StepEmail'
+import { StepReady } from '@/components/onboarding/StepReady'
 import { StepRegistries } from '@/components/onboarding/StepRegistries'
 import {
   defaultRelayDraft,
@@ -38,6 +39,7 @@ import { unwrapResult } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 import { cn } from '@/lib/utils'
 import { useNavigationStore } from '@/store/navigation-store'
+import { useReadyStore } from '@/store/ready-store'
 import { plainError, toastError } from '@/lib/toast-error'
 
 export interface OnboardingViewProps {
@@ -58,7 +60,8 @@ export interface OnboardingViewProps {
 /**
  * First launch: email (1, skippable), name (2), model (3), this computer
  * (4, recommended, skippable), company registries (5, optional, prefilled
- * from this computer), network (6, optional), starter packs (7),
+ * from this computer), network (6, optional), starter packs (7), getting Nandi ready (8, the
+ * downloads started after step 5; Finish is always on),
  * then the Dashboard. A connected mailbox fills in the name step
  * ("You're Dev Chechi · Change"); skipping it leaves the name step to ask. Finishing starts the first email check at
  * once, so Nandi has notes to work from before the first
@@ -108,6 +111,8 @@ export function OnboardingView({
     defaultRelayDraft(publicRelayUrl)
   const [savingName, setSavingName] = useState(false)
   const [finishing, setFinishing] = useState(false)
+  // The packs chosen on the packs step, welcomed when setup finishes
+  const [chosenPacks, setChosenPacks] = useState<string[]>([])
   const published = useRef(false)
   const left = useRef(false)
 
@@ -127,6 +132,14 @@ export function OnboardingView({
       )
     onComplete?.()
   }
+
+  // The downloads start as soon as the registries step is left, so they run
+  // while the person does the network and packs steps
+  const afterRegistries =
+    step === 'network' || step === 'packs' || step === 'ready'
+  useEffect(() => {
+    if (afterRegistries) useReadyStore.getState().start()
+  }, [afterRegistries])
 
   const alreadyOnboarded =
     !again &&
@@ -298,12 +311,23 @@ export function OnboardingView({
               ) : (
                 <StarterPackPicker
                   compact
-                  onDone={packIds => void finish(packIds)}
-                  onSkip={() => void finish([])}
+                  onDone={packIds => {
+                    setChosenPacks(packIds)
+                    advance('ready')
+                  }}
+                  onSkip={() => advance('ready')}
                   onBack={() => setStep('network')}
                 />
               )}
             </div>
+          )}
+          {step === 'ready' && (
+            <StepReady
+              finishing={finishing}
+              withHelp={!again}
+              onFinish={() => void finish(chosenPacks)}
+              onBack={() => setStep('packs')}
+            />
           )}
         </section>
 
