@@ -222,7 +222,10 @@ fn host_npm_env(proxy_address: &str) -> Vec<(String, String)> {
             proxy_address.to_string(),
         ),
         // Names no real host, so the host's own list can't skip the proxy
-        ("npm_config_noproxy".to_string(), "nandi.invalid".to_string()),
+        (
+            "npm_config_noproxy".to_string(),
+            "nandi.invalid".to_string(),
+        ),
     ]
 }
 
@@ -398,8 +401,9 @@ mod tests {
 
     #[test]
     fn host_npm_env_sends_everything_through_the_proxy() {
-        let env: HashMap<String, String> =
-            host_npm_env("http://nandi:tok@127.0.0.1:9").into_iter().collect();
+        let env: HashMap<String, String> = host_npm_env("http://nandi:tok@127.0.0.1:9")
+            .into_iter()
+            .collect();
         assert_eq!(env["npm_config_registry"], "http://npm.nandi.internal/");
         assert_eq!(env["npm_config_proxy"], "http://nandi:tok@127.0.0.1:9");
         assert_eq!(env["npm_config_https_proxy"], env["npm_config_proxy"]);

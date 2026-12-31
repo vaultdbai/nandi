@@ -1758,7 +1758,10 @@ fn a_registry_entry_form_names_the_header_or_basic_never_a_value() {
         entry_form(false, Some(&bearer)).as_deref(),
         Some("Authorization: Bearer")
     );
-    assert_eq!(entry_form(true, Some(&bearer)).as_deref(), Some("HTTP basic"));
+    assert_eq!(
+        entry_form(true, Some(&bearer)).as_deref(),
+        Some("HTTP basic")
+    );
     let bare = KeyHeader {
         name: "x-api-key".to_string(),
         prefix: String::new(),

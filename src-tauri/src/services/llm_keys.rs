@@ -418,7 +418,10 @@ pub async fn prepare_claude_sdk(state: &AppState) -> Result<ClaudeSdkPrep, Strin
             problem: None,
         });
     };
-    if !matches!(claude_route::sign_in(model), Some((ClaudeRoute::Cli, _)) | None) {
+    if !matches!(
+        claude_route::sign_in(model),
+        Some((ClaudeRoute::Cli, _)) | None
+    ) {
         return Ok(ClaudeSdkPrep {
             applies: false,
             problem: None,
