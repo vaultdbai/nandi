@@ -49,7 +49,7 @@ Both go through Nandi's internet proxy, so the agent can open only the sites you
 | A page needs sites that only track people | **Allow once** or **Always** for that exact site. Trackers are blocked until you choose                   |
 | A click, a typed value or a form          | **Approve** or **Reject**                                                                                 |
 
-Choose **Allow *.example.com** to cover its subdomains too (not offered for a whole public suffix such as `co.uk`). The same card appears when an agent's own web request (reading a page, a command's download) is refused a site. IP addresses, local names such as `printer.local` and other ports are refused without asking.
+Choose *_Allow *.example.com*_ to cover its subdomains too (not offered for a whole public suffix such as `co.uk`). The same card appears when an agent's own web request (reading a page, a command's download) is refused a site. IP addresses, local names such as `printer.local` and other ports are refused without asking.
 
 Signing in to sites: give the agent a secret on its **Permissions** tab (the agent types the secret's name, the browser fills in the value), or let it use [My Nandi browser](./userguide.md#my-nandi-browser). More in [Tools, connectors and pilots](./userguide.md#tools-connectors-and-pilots).
 
