@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useNavigationStore } from '@/store/navigation-store'
-import { isSettingsSection, openSettings } from './settings-nav'
+import {
+  isSettingsSection,
+  openSettings,
+  settingsLinkSection,
+} from './settings-nav'
 
 describe('openSettings', () => {
   beforeEach(() => {
@@ -34,5 +38,19 @@ describe('openSettings', () => {
     expect(isSettingsSection('access')).toBe(true)
     expect(isSettingsSection('identity')).toBe(false)
     expect(isSettingsSection(3)).toBe(false)
+  })
+})
+
+describe('settingsLinkSection', () => {
+  it('names the section of a nandi://settings link, and only a known one', () => {
+    expect(settingsLinkSection('nandi://settings/appearance')).toBe(
+      'appearance'
+    )
+    expect(settingsLinkSection('nandi://settings/lockBox')).toBe('lockBox')
+    expect(settingsLinkSection('nandi://settings/nope')).toBeNull()
+    expect(settingsLinkSection('nandi://settings/')).toBeNull()
+    expect(settingsLinkSection('nandi://settings/appearance/x')).toBeNull()
+    expect(settingsLinkSection('nandi://request/appearance')).toBeNull()
+    expect(settingsLinkSection('https://nandi://settings/models')).toBeNull()
   })
 })

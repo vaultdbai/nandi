@@ -131,6 +131,20 @@ describe('approvalSummary', () => {
       },
     ],
     [
+      'settings_change',
+      {
+        section: 'appearance',
+        reason: 'Easier at night',
+        before: { theme: 'light' },
+        after: { theme: 'dark' },
+      },
+      'settingsAppearance',
+      { reason: 'Easier at night' },
+    ],
+    ['settings_change', { section: 'models' }, 'settingsModels', { reason: '' }],
+    ['settings_change', { section: 'budget' }, 'settingsBudget', { reason: '' }],
+    ['settings_change', { section: 'trust' }, 'settingsOther', { reason: '' }],
+    [
       'github__create_issue',
       {},
       'connector',

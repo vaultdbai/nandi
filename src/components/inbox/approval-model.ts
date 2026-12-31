@@ -14,6 +14,10 @@ import {
   PROPOSE_PLAYBOOK_TOOL,
 } from '@/components/agent-console/playbook-proposal-model'
 import { AWS_CALL_TOOL } from '@/components/agent-console/aws-call-model'
+import {
+  SETTINGS_CHANGE_TOOL,
+  settingsChangeSection,
+} from '@/components/agent-console/settings-change-model'
 
 type Args = unknown
 
@@ -43,6 +47,10 @@ export interface ApprovalSummary {
     | 'handOver'
     | 'pilotSetup'
     | 'requestPilot'
+    | 'settingsAppearance'
+    | 'settingsModels'
+    | 'settingsBudget'
+    | 'settingsOther'
     | 'proposePlaybook'
     | 'updatePlaybook'
     | 'inboxApprove'
@@ -107,6 +115,13 @@ const REQUEST_PILOT_TOOL = 'request_pilot'
 const PILOT_NAMES: Record<string, string> = {
   browser: 'Browser',
   'browser-headless': 'Browser (headless)',
+}
+
+/** The summary of a settings change, by the section it names */
+const SETTINGS_SUMMARY: Record<string, ApprovalSummary['key']> = {
+  appearance: 'settingsAppearance',
+  models: 'settingsModels',
+  budget: 'settingsBudget',
 }
 
 /**
@@ -329,6 +344,13 @@ export function approvalSummary(tool: string, args: Args): ApprovalSummary {
         pilot: value('pilotName') || (PILOT_NAMES[pilot] ?? pilot),
         reason: value('reason'),
       },
+    }
+  }
+  if (tool === SETTINGS_CHANGE_TOOL) {
+    const section = settingsChangeSection(tool, args)
+    return {
+      key: SETTINGS_SUMMARY[section] ?? 'settingsOther',
+      values: { reason: value('reason') },
     }
   }
   const setup = PILOT_SETUP_TOOL.exec(tool)?.[1]

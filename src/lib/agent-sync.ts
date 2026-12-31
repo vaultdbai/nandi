@@ -14,7 +14,9 @@ import { auditQueryKeys } from '@/hooks/useAuditLog'
 import { memberQueryKeys } from '@/hooks/useNetwork'
 import { policiesQueryKeys } from '@/hooks/usePolicies'
 import { runPlanQueryKeys } from '@/hooks/useRunPlan'
+import { budgetQueryKeys } from '@/hooks/useBudget'
 import { chatsQueryKey } from '@/hooks/useChats'
+import { llmKeyStatusQueryKey } from '@/hooks/useLlmKeyStatus'
 import { runsQueryKeys } from '@/hooks/useRuns'
 import { sharedQueryKeys } from '@/hooks/useSharedAgents'
 import i18n from '@/i18n/config'
@@ -31,6 +33,7 @@ import {
   type DashboardEvent,
   type StoreEvent,
 } from '@/lib/store-reducers'
+import { preferencesQueryKeys } from '@/services/preferences'
 import { useAgentStore } from '@/store/agent-store'
 import { installKey, useMarketplaceStore } from '@/store/marketplace-store'
 
@@ -408,6 +411,15 @@ export function handleNandiEvent(event: NandiEvent) {
         })
         void queryClient.invalidateQueries({ queryKey: policiesQueryKeys.all })
       }
+      return
+    // Settings changed (also by Nandi from the chat): theme, palette,
+    // language, the default model and the budget follow, live
+    case 'repo://settings-updated':
+      void queryClient.invalidateQueries({
+        queryKey: preferencesQueryKeys.all,
+      })
+      void queryClient.invalidateQueries({ queryKey: llmKeyStatusQueryKey })
+      void queryClient.invalidateQueries({ queryKey: budgetQueryKeys.all })
       return
     case 'repo://validation_failed':
       logger.warn('Repo file failed validation', event.payload)

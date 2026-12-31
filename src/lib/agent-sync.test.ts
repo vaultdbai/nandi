@@ -382,6 +382,30 @@ describe('agent-sync', () => {
     invalidate.mockRestore()
   })
 
+  it('refreshes preferences, the default model and the budget when settings change', () => {
+    const invalidate = vi
+      .spyOn(queryClient, 'invalidateQueries')
+      .mockResolvedValue()
+    handleNandiEvent({
+      event: 'repo://settings-updated',
+      payload: {
+        kind: 'settings',
+        id: 'settings',
+        action: 'updated',
+        sourcePath: 'settings.yaml',
+        changedBy: 'user',
+      },
+    })
+    expect(invalidate.mock.calls.map(([f]) => f?.queryKey)).toEqual(
+      expect.arrayContaining([
+        ['preferences'],
+        ['llmKeyStatus'],
+        ['budget-settings'],
+      ])
+    )
+    invalidate.mockRestore()
+  })
+
   it('keeps an agent warning until the container is running', async () => {
     await loadAgent('writer')
     handleNandiEvent({

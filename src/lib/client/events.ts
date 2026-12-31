@@ -116,6 +116,14 @@ interface NandiEventMap {
   'repo://validation_failed': RepoValidationFailed
   'repo://rebuild_started': RepoRebuildStarted
   'repo://rebuild_completed': RepoRebuildCompleted
+  /** Settings changed (Settings, a git pull, or Nandi from the chat) */
+  'repo://settings-updated': {
+    kind: string
+    id: string
+    action: string
+    sourcePath: string
+    changedBy: string
+  }
   /** A file the app shows changed on disk, and who changed it */
   'live://changed': LiveChange
   /** A run's plan was set or one of its steps changed */
@@ -414,6 +422,7 @@ const CORE_EVENTS: Record<CoreEventName, true> = {
   'retro://changed': true,
   'repo://rebuild_started': true,
   'repo://rebuild_completed': true,
+  'repo://settings-updated': true,
 }
 
 export const CORE_EVENT_NAMES = Object.keys(CORE_EVENTS) as CoreEventName[]

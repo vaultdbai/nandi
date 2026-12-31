@@ -44,6 +44,16 @@ export function isSettingsSection(value: unknown): value is SettingsSection {
   )
 }
 
+/**
+ * The section a `nandi://settings/<section>` link in a chat message opens,
+ * or `null` for any other link or a section that doesn't exist: agent
+ * output is untrusted, so only known sections ever open.
+ */
+export function settingsLinkSection(href: string): SettingsSection | null {
+  const section = /^nandi:\/\/settings\/([A-Za-z]+)$/.exec(href)?.[1]
+  return isSettingsSection(section) ? section : null
+}
+
 export interface SettingsOptions {
   /** Scroll to and highlight one item: a provider, a runtime id, a URL */
   focus?: string

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useRef } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { emit } from '@tauri-apps/api/event'
 import { useWindowIconEffect } from '@/hooks/useWindowIconEffect'
 import { applyBisonMotion } from '@/lib/bison-motion'
@@ -32,14 +32,13 @@ export function ThemeProvider({
 
   // Load theme from persistent preferences
   const { data: preferences } = usePreferences()
-  const hasSyncedPreferences = useRef(false)
 
-  // Sync theme with preferences when they load
+  // Follow the saved theme and palette: when they load, and when they change
+  // (Nandi changing them from the chat, or another window). Runs only when
+  // a saved value changes, so a theme set in this window is not undone.
   // This is a legitimate case of syncing with external async state (persistent preferences)
-  // The ref ensures this only happens once when preferences first load
   useLayoutEffect(() => {
-    if (preferences?.theme && !hasSyncedPreferences.current) {
-      hasSyncedPreferences.current = true
+    if (preferences?.theme) {
       setTheme(preferences.theme as Theme)
       const saved = resolvePalette(preferences.palette)
       localStorage.setItem(PALETTE_STORAGE_KEY, saved)
