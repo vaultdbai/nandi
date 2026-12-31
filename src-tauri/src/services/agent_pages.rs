@@ -270,6 +270,11 @@ pub fn respond(
     let Ok(root) = root_of(agent_id) else {
         return plain(StatusCode::NOT_FOUND, "No such page");
     };
+    // `runs/<run id>/...`: the run's own folder, next to `pages/`
+    let (root, rel) = match rel.strip_prefix("runs/") {
+        Some(rest) => (root.with_file_name(crate::services::run_outputs::FOLDER), rest),
+        None => (root, rel),
+    };
     let file = match resolve(&root, rel) {
         Ok(file) => file,
         Err(PageError::Refused) => return plain(StatusCode::FORBIDDEN, "Not a page"),
@@ -351,7 +356,7 @@ pub fn spec() -> crate::llm::ToolSpec {
 `{FOLDER}/` in your workdir first, for example with write_file `{FOLDER}/index.html`, then call \
 this with its path. It returns the page's address on this computer. If you have a browser, \
 open that address with browser_navigate to show it; otherwise give the person the link. Pages \
-can't fetch anything or load files from other sites, so put everything in the folder and embed libraries instead of CDN links (Plotly: `write_html(include_plotlyjs=True)`)."
+can't fetch anything or load files from other sites, so put everything in the folder and embed libraries instead of CDN links (Plotly: `write_html(include_plotlyjs=True)`). Save this run's outputs in runs/<run_id>/ and link them as nandi://run/<run_id>/files/<name>; use my-notes only for lasting notes."
         ),
         input_schema: serde_json::json!({
             "type": "object",
@@ -467,6 +472,32 @@ mod tests {
             .await
             .unwrap();
         String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_run_s_own_folder_is_served_with_the_same_policy_and_stays_inside() {
+        let (dir, _) = site();
+        let run = dir.path().join("writer").join("runs").join("r1");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("report.html"), "<h1>Run</h1>").unwrap();
+        let token = page_token(SECRET, "writer");
+        let page = get(dir.path(), "writer", &token, "runs/r1/report.html");
+        assert_eq!(page.status(), StatusCode::OK);
+        assert_eq!(page.headers()[header::CONTENT_SECURITY_POLICY], CSP);
+        assert_eq!(body(page).await, "<h1>Run</h1>");
+        for rel in ["runs/r1/../../pages/data.json", "runs/../secret.txt", "runs/r2/x.html"] {
+            assert_ne!(
+                get(dir.path(), "writer", &token, rel).status(),
+                StatusCode::OK,
+                "{rel}"
+            );
+        }
+        // Another agent's token never opens it
+        let other = page_token(SECRET, "reviewer");
+        assert_ne!(
+            get(dir.path(), "writer", &other, "runs/r1/report.html").status(),
+            StatusCode::OK
+        );
     }
 
     #[tokio::test]

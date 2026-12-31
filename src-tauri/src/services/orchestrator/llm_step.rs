@@ -226,7 +226,12 @@ pub(super) fn add_harness_situation(
     );
     let block = situation_block(&Situation::new(skill, ctx, source, None, &model));
     let prompt = plan.config.system_prompt.take().unwrap_or_default();
-    plan.config.system_prompt = Some(format!("{prompt}{block}").trim_start().to_string());
+    let outputs = crate::services::run_outputs::prompt(&ctx.run_id);
+    plan.config.system_prompt = Some(
+        format!("{prompt}{block}{outputs}")
+            .trim_start()
+            .to_string(),
+    );
 }
 
 /// The start of an agent's system prompt: its instructions, the base
@@ -250,6 +255,7 @@ fn agent_head(
         parent_chat,
         model,
     )));
+    system.push_str(&crate::services::run_outputs::prompt(&ctx.run_id));
     system.push_str(&connectors::folders::tools_prompt(
         &skill.folders,
         crate::runtime::FOLDERS_MOUNT,
@@ -347,6 +353,8 @@ pub(super) async fn llm_step(
                 None
             };
             let model = replay_model.clone().unwrap_or_else(|| skill.model.clone());
+            // This run's own folder, next to the agent's pages
+            crate::services::run_outputs::ensure(&ctx.agent_id, &ctx.run_id).await;
             let mut system = agent_head(skill, ctx, source, parent_chat.as_deref(), &model);
             // The Lock box keys it may use: names and sites, never values
             if let Some(state) = app_state(deps) {

@@ -626,6 +626,29 @@ async getRunConversation(runId: string) : Promise<Result<ConversationSnapshot, s
 }
 },
 /**
+ * The files in a run's own folder (`runs/<run id>/` in its work folder)
+ */
+async listRunFiles(runId: string) : Promise<Result<RunOutputs, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_run_files", { runId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The pages-route address of a run's web page or SVG, to open in its
+ * agent's browser
+ */
+async runFilePageUrl(agentId: string, runId: string, name: string) : Promise<Result<string | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("run_file_page_url", { agentId, runId, name }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The host path of a file a run touched, if it exists
  */
 async resolveRunFile(runId: string, path: string) : Promise<Result<string | null, string>> {
@@ -10810,6 +10833,23 @@ export type RunPlan = { runId: string;
  * 1 for the first `plan_set`; each later one adds a revision
  */
 revision: number; steps: RunPlanStep[]; updatedAt: number }
+/**
+ * One file of a run's folder
+ */
+export type RunOutput = {
+/**
+ * Path inside the run's folder, `/`-separated
+ */
+name: string; size: number;
+/**
+ * A web page or SVG: opens in the agent's browser through the pages
+ * route with the strict policy (never with the OS)
+ */
+page: boolean }
+/**
+ * A run's folder and the agent it belongs to
+ */
+export type RunOutputs = { agentId: string; files: RunOutput[] }
 export type RunPlanStep = { title: string; kind: RunStepKind; evidence: RunStepEvidence; note: string | null; status: RunStepStatus; 
 /**
  * A short result, set by `plan_update`

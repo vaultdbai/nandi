@@ -2117,6 +2117,8 @@
   "runDetail.outputs.final": "المخرجات النهائية",
   "runDetail.outputs.attachments": "المرفقات",
   "runDetail.outputs.conversation": "المحادثة الكاملة ({{count}})",
+  "runDetail.outputs.title": "ملفات هذا التشغيل",
+  "runDetail.outputs.notFound": "لم يتم العثور على هذا الملف أو التشغيل.",
   "runDetail.files.emptyTitle": "لا توجد ملفات",
   "runDetail.files.emptyDescription": "لم يقرأ التشغيل أو يكتب أي ملفات.",
   "runDetail.files.operation": "العملية",

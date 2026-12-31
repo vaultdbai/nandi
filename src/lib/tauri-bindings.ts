@@ -70,6 +70,8 @@ export type {
   RecoveryError,
   RunDetail,
   RunEventRecord,
+  RunOutput,
+  RunOutputs,
   RunStatus,
   RunSummary,
   SavedTrigger,

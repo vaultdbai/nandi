@@ -7,10 +7,12 @@ import remarkGfm from 'remark-gfm'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { isDesktop } from '@/lib/client'
 import { logger } from '@/lib/logger'
+import { parseRunFileLink } from '@/lib/run-file-link'
 import { MarkdownLinkContext } from './markdown-link-context'
+import { RunFileChip } from './RunFileChip'
 
 /** In-app links the default transform would blank (`nandi://request/<id>`) */
-const IN_APP_LINK = /^nandi:\/\/request\//
+const IN_APP_LINK = /^nandi:\/\/(?:request|run)\//
 
 function MarkdownLink({
   href,
@@ -22,6 +24,10 @@ function MarkdownLink({
   const render = useContext(MarkdownLinkContext)
   const custom = href && render ? render(href, children) : null
   if (custom) return custom
+  // A file this run made (`nandi://run/<id>/files/<name>`): a chip, never a
+  // navigation
+  const file = href ? parseRunFileLink(href) : null
+  if (file) return <RunFileChip runId={file.runId} name={file.name} />
   return (
     <a
       href={href}

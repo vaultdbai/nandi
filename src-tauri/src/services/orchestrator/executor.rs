@@ -124,6 +124,7 @@ async fn harness_run(deps: &RunDeps, agent_id: &str, run_id: &str) -> Result<boo
         RuntimeDecision::Harness(mut plan) => {
             if let Ok(skill) = deps.store.skill(agent_id) {
                 let source = llm_step::run_source(deps, run_id).await;
+                crate::services::run_outputs::ensure(agent_id, run_id).await;
                 llm_step::add_harness_situation(&mut plan, &skill, &ctx, source);
             }
             let service = app.harnesses();

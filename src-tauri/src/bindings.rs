@@ -114,6 +114,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
             snapshots::get_run_detail,
             snapshots::get_run_conversation,
             snapshots::resolve_run_file,
+            snapshots::list_run_files,
+            snapshots::run_file_page_url,
             snapshots::get_run_plan,
             snapshots::get_run_screenshot,
             desktop::run_files::open_run_file,

@@ -2117,6 +2117,8 @@
   "runDetail.outputs.final": "Salida final",
   "runDetail.outputs.attachments": "Adjuntos",
   "runDetail.outputs.conversation": "Conversación completa ({{count}})",
+  "runDetail.outputs.title": "Los archivos de esta ejecución",
+  "runDetail.outputs.notFound": "No se encontró ese archivo o esa ejecución.",
   "runDetail.files.emptyTitle": "Sin archivos",
   "runDetail.files.emptyDescription": "La ejecución no leyó ni escribió ningún archivo.",
   "runDetail.files.operation": "Operación",

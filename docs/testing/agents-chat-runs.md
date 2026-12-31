@@ -1611,6 +1611,18 @@ Shared preconditions used below:
 - **Needs relay:** no
 - **Status:** Shipped
 
+### RN-05a — A run keeps its own files, linked from chat
+
+- **What:** Each run (and chat turn) has its own folder, `runs/<run id>/` in the agent's work folder (`/agent/workdir/runs/<id>/`), created at run start. The agent is told the run id and the folder, to save this run's outputs there and link them in its reply as `nandi://run/<run id>/files/<name>`; `my-notes` is only for lasting notes. A link shows as a file chip in chat (main chat and companion). Click opens a web page or SVG in the agent's own browser pilot through the pages route (strict CSP, its allowed sites), any other file with the safe open. An unknown run or file says "That file or run wasn't found." The Files tab lists the folder as "This run's own files" next to what the tools touched.
+- **Where:** `src-tauri/src/services/run_outputs.rs` (`prompt`, `ensure`, `list_in`, `page_url`), `services/agent_pages.rs` (`respond`: `runs/` next to `pages/`), `services/orchestrator/llm_step.rs` (`agent_head`, `add_harness_situation`), `rpc/snapshots.rs` (`list_run_files`, `run_file_page_url`), `src/lib/run-file-link.ts`, `src/lib/open-run-output.ts`, `src/components/agent-console/RunFileChip.tsx`, `MarkdownContent.tsx`, `RunDetailTabs.tsx` (`RunFiles`).
+- **Preconditions:** Docker + image, model key; an agent with `write_file`; for a page, the `browser` pilot allowed.
+- **Steps:** 1. Ask the agent to make a report page and link it. 2. Click the chip. 3. Ask for a CSV and click its chip. 4. Open the run's Files tab. 5. Write `nandi://run/nope/files/x.txt` in a reply or ask for a link to a missing file.
+- **Expected:** 1. The file is in `runs/<id>/`; the reply has the chip. 2. The page opens in the agent's browser window, not the system browser; a CDN it asks for raises the site card. 3. The CSV opens with its app. 4. Both files listed under "This run's own files". 5. A calm "not found", no error toast.
+- **Edge / negative cases:** `..`, absolute or backslash names are never a chip; symlinks out of the folder aren't listed or served; a run id with a slash is refused; no browser pilot gives the "Allow its browser" reason.
+- **Automation:** Covered by: `run_outputs.rs` tests (run id, listing, symlinks, prompt), `agent_pages.rs` (`a_run_s_own_folder_is_served_with_the_same_policy_and_stays_inside`), `run-file-link.test.ts` | Layer: unit | Gap: the chip click and the browser window are manual.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ### RN-05 — Files tab
 
 - **What:** Files the run touched (from tool arguments and attachments) with operation (read, write, list, shell, attached), path and size; **Open** and **Show in folder** (desktop only) and **Copy path** (everywhere). Paths under `/agent/workdir` or relative resolve to `~/.nandi/local/work/<agent-id>/…`; `..` escapes are refused; a missing file says "That file isn't on this computer anymore".
