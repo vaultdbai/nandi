@@ -360,7 +360,7 @@ describe('RunDetailView', () => {
     expect(useNavigationStore.getState().current.kind).toBe('run-detail')
   })
 
-  it('opens the run\x27s chat from Actions', async () => {
+  it('opens the chat of a run from Actions', async () => {
     const user = userEvent.setup()
     render(<RunDetailView runId="run-1" />)
     await user.click(await screen.findByRole('button', { name: 'Actions' }))
