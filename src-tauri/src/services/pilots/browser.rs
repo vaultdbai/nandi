@@ -359,24 +359,36 @@ fn start_reaper() {
     });
 }
 
-/// Closes visible windows nobody has used for too long ([`should_close`])
+/// Whether a browser's server (its container, for the headless one) is
+/// stopped for being left alone: no window open for the person and idle
+/// past the limit. The profile is a bind mount, so the next call restarts it.
+pub fn should_stop_server(window_open: bool, idle_for: Duration) -> bool {
+    !window_open && idle_for >= IDLE_LIMIT
+}
+
+/// Closes visible windows nobody has used for too long ([`should_close`]),
+/// then stops the servers (containers) that sat idle without a window
 async fn reap_idle() {
-    let mut pool = POOL.lock().await;
-    for ((agent, pilot), instance) in pool.iter_mut() {
-        if pilot != BROWSER
-            || !should_close(
-                after_error(agent),
-                window_open(agent),
-                instance.last_used.elapsed(),
-            )
-        {
-            continue;
+    let mut idle = Vec::new();
+    {
+        let mut pool = POOL.lock().await;
+        for ((agent, pilot), instance) in pool.iter_mut() {
+            let idle_for = instance.last_used.elapsed();
+            if pilot == BROWSER && should_close(after_error(agent), window_open(agent), idle_for) {
+                set_pages_open(agent, BROWSER, false);
+                match run_tool(instance, "browser_close", &json!({})).await {
+                    Ok(_) => log::info!("Closed the idle browser of '{agent}'"),
+                    Err(e) => log::warn!("Couldn't close the idle browser of '{agent}': {e}"),
+                }
+            }
+            if should_stop_server(window_open(agent), idle_for) {
+                idle.push((agent.clone(), pilot.clone()));
+            }
         }
-        set_pages_open(agent, BROWSER, false);
-        match run_tool(instance, "browser_close", &json!({})).await {
-            Ok(_) => log::info!("Closed the idle browser of '{agent}'"),
-            Err(e) => log::warn!("Couldn't close the idle browser of '{agent}': {e}"),
-        }
+    }
+    for (agent, pilot) in idle {
+        log::info!("Stopping the idle {pilot} of '{agent}'");
+        stop(&agent, &pilot).await;
     }
 }
 
