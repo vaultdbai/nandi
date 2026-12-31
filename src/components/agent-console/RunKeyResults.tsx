@@ -192,7 +192,7 @@ export function RunKeyResults({
       ) : (
         <section className="flex flex-col gap-1 rounded-lg border p-3">
           <h3 className="text-sm font-semibold">
-            {t('runDetail.overview.summary')}
+            {t('runDetail.overview.result')}
           </h3>
           {output ? (
             <div className="line-clamp-[12] text-sm">
