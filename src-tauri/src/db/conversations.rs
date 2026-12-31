@@ -76,6 +76,56 @@ pub fn ensure_task_conversation(
     Ok(id)
 }
 
+/// `trigger:<trigger id>`: what one trigger's runs said and did. Never the
+/// agent's long-lived chat: unattended work gets no chat-only tools, never
+/// reads (or is read by) the person's chats, and a failed fire doesn't
+/// turn their chat "Failed". Titled with the trigger's name.
+pub fn trigger_conversation_id(trigger_id: &str) -> String {
+    format!("trigger:{trigger_id}")
+}
+
+pub fn ensure_trigger_conversation(
+    conn: &Connection,
+    agent_id: &str,
+    trigger_id: &str,
+    title: &str,
+) -> rusqlite::Result<String> {
+    let id = trigger_conversation_id(trigger_id);
+    conn.execute(
+        "INSERT OR IGNORE INTO conversations (id, agent_id, created_at, title) VALUES (?1, ?2, ?3, ?4)",
+        params![id, agent_id, now_ms(), title],
+    )?;
+    Ok(id)
+}
+
+/// `workflow:<workflow run id>`: the steps of one workflow run, for the
+/// same reasons as `trigger:`. Titled with the workflow's name. Its steps
+/// may belong to different agents: the first step's agent owns the row and
+/// each step's runs carry their own agent.
+pub fn workflow_conversation_id(workflow_run_id: &str) -> String {
+    format!("workflow:{workflow_run_id}")
+}
+
+pub fn ensure_workflow_conversation(
+    conn: &Connection,
+    agent_id: &str,
+    workflow_run_id: &str,
+    title: &str,
+) -> rusqlite::Result<String> {
+    let id = workflow_conversation_id(workflow_run_id);
+    conn.execute(
+        "INSERT OR IGNORE INTO conversations (id, agent_id, created_at, title) VALUES (?1, ?2, ?3, ?4)",
+        params![id, agent_id, now_ms(), title],
+    )?;
+    Ok(id)
+}
+
+/// Whether a conversation is an automation's (`trigger:` or `workflow:`):
+/// listed so the person can read it, never typed into, never a chat
+pub fn is_automation_chat(conversation_id: &str) -> bool {
+    conversation_id.starts_with("trigger:") || conversation_id.starts_with("workflow:")
+}
+
 /// `child:<tool call id>`: the child chat a `delegate_to_agent` call
 /// started (`a2a::children`). Named for the call, so the parent's card
 /// finds its chat with no lookup.
@@ -241,7 +291,8 @@ pub fn insert_chat_conversation(
 }
 
 /// The person's chats with every agent, latest first: each new chat, each
-/// agent's long-lived chat once it has a message, and each child chat
+/// agent's long-lived chat once it has a message, each automation's
+/// (`trigger:`, `workflow:`: read, never typed into) and each child chat
 /// (with its `parent_id`; the UI nests it under its parent). Each carries
 /// its `ChatState`, derived in the same query (two passes over `runs`, none
 /// per chat): waiting if a live run is awaiting approval, has a pending
@@ -283,6 +334,7 @@ pub fn list_chats(conn: &Connection) -> rusqlite::Result<Vec<ChatSummary>> {
            LEFT JOIN live ON live.conversation_id = c.id
           WHERE c.agent_id != ?1
             AND (c.id LIKE 'chat:%' OR c.id LIKE 'phone:%' OR c.id LIKE 'child:%'
+                 OR c.id LIKE 'trigger:%' OR c.id LIKE 'workflow:%'
                  OR (c.id = 'agent:' || c.agent_id
                      AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)))
           ORDER BY 5 DESC",

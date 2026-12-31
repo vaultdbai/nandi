@@ -289,10 +289,17 @@ async fn dispatch(
             if !cfg!(test) {
                 engine.store.require_agent(&trigger.target_id)?;
             }
-            let agent_id = trigger.target_id.clone();
+            // Its own conversation, never the agent's chat
+            let (agent_id, trigger_id, title) = (
+                trigger.target_id.clone(),
+                trigger.id.clone(),
+                trigger.name.clone(),
+            );
             let conversation = engine
                 .db
-                .call(move |conn| db::ensure_agent_conversation(conn, &agent_id))
+                .call(move |conn| {
+                    db::ensure_trigger_conversation(conn, &agent_id, &trigger_id, &title)
+                })
                 .await?;
             let source = RunSource {
                 source_type: trigger.source_type.run_source(),

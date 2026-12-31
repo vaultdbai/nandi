@@ -995,3 +995,47 @@ fn next_runs_are_each_enabled_schedule_soonest_first() {
     assert_eq!(runs[0].at, eleven.timestamp_millis() as f64);
     assert_eq!(runs[0].target_id, "bills");
 }
+
+#[tokio::test]
+async fn a_trigger_run_lands_in_its_own_conversation_not_the_agents_chat() {
+    let (state, _recorder) = app().await;
+    let hook = input("Morning digest", TriggerSourceType::Webhook, json!({}));
+    let saved = create_trigger(&state, hook).await.unwrap();
+    let secret = saved.secret.clone().unwrap();
+    let id = saved.trigger.id.clone();
+    state
+        .triggers()
+        .receive_webhook(&id, Some(&secret), json!({}))
+        .unwrap();
+    let [fire] = &wait_for_fires(&state, &id, 1).await[..] else {
+        unreachable!()
+    };
+    let run_id = fire.run_id.clone().unwrap();
+    let run = run(&state, &run_id).await;
+    let own = db::trigger_conversation_id(&id);
+    assert_eq!(run.conversation_id, own);
+    assert_ne!(run.conversation_id, db::agent_conversation_id("writer"));
+    // Not a chat: no chat-only tools, nothing the person can type into
+    assert!(!db::is_chat(&own, "writer"));
+    assert!(db::is_automation_chat(&own));
+
+    // A failed fire turns its own conversation "Failed", never the chat
+    let failing = run_id.clone();
+    state
+        .db()
+        .call(move |conn| {
+            db::set_run_status(conn, &failing, RunStatus::Failed, Some("boom"))?;
+            db::ensure_agent_conversation(conn, "writer")
+        })
+        .await
+        .unwrap();
+    let chats = state.db().call(|conn| db::list_chats(conn)).await.unwrap();
+    let listed = chats.iter().find(|c| c.id == own).expect("listed");
+    assert_eq!(listed.title, "Morning digest");
+    assert_eq!(listed.state, crate::model::ChatState::Failed);
+    assert!(chats
+        .iter()
+        .all(|c| c.id != db::agent_conversation_id("writer")
+            || c.state != crate::model::ChatState::Failed));
+    state.shutdown();
+}
