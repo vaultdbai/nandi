@@ -106,7 +106,7 @@ use crate::services::requests;
 use crate::services::runtimes::AgentRuntimes;
 use crate::services::secrets::Secrets;
 use crate::services::studio;
-use call_gate::{CallGate, Clearance, LiveChecks, Verdict};
+use call_gate::{ask_access_card, AccessGate, CallGate, Clearance, LiveChecks, Verdict};
 use middleware::{
     AgentTurnAborted, ExitReason, MiddlewareDecision, ToolResultSummary, TurnContext,
     TurnMiddleware, TurnPolicy, TurnResult,

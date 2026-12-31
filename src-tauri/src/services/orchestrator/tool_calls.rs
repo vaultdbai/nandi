@@ -412,6 +412,12 @@ pub(super) async fn run_call(
             return Ok(Called::OnPerson);
         }
     }
+    // The agent's own web call reached for a site it may not open: the card
+    // comes now, right here in the run
+    let mut outcome = outcome;
+    if let Some(called) = ask_web_sites(deps, ctx, call, &mut outcome).await? {
+        return Ok(called);
+    }
     bus.tool_result(ctx, call, &outcome).await?;
     if let (Some((_, file)), false) = (&screenshot, outcome.is_error) {
         crate::services::run_plan::tool::link_screenshot(bus, ctx, file).await;
@@ -503,6 +509,69 @@ pub(super) async fn refuse_call(
         is_error: true,
     };
     bus.tool_result(ctx, call, &outcome).await
+}
+
+/// Whether `call` is Nandi's own page reader, which runs on the host and
+/// changes nothing: when a site it was refused is allowed, it just runs again
+fn reads_a_page(call: &PlannedCall) -> bool {
+    call.tool.rsplit("__").next() == Some("read_page")
+}
+
+/// The card for hosts `call` (not a browser's) was refused: `read_page`
+/// asks first and runs again once the person answers; any other tool
+/// (its `/fetch`, a command's `curl` or `pip` through the proxy) has its
+/// result delivered with a note, and the card follows, so the agent
+/// tries again after the answer. `None`: nothing to ask.
+async fn ask_web_sites(
+    deps: &RunDeps,
+    ctx: &RunContext,
+    call: &PlannedCall,
+    outcome: &mut ToolOutcome,
+) -> Result<Option<Called>, String> {
+    use crate::services::access::{self, Decision};
+    if ctx.agent_id == STUDIO_AGENT_ID
+        || pilots::tools::parse_tool_name(&call.tool).is_some()
+        || !access::web_needs_sites(&ctx.agent_id)
+    {
+        return Ok(None);
+    }
+    let Some(state) = app_state(deps) else {
+        return Ok(None);
+    };
+    let skill = deps.store.skill(&ctx.agent_id).ok();
+    let Some(Decision::Ask(request)) = access::web_decision(
+        &state,
+        skill.as_ref(),
+        &ctx.agent_id,
+        &ctx.run_id,
+        &call.tool,
+    )
+    .await
+    else {
+        return Ok(None);
+    };
+    let again = reads_a_page(call);
+    if !again {
+        let hosts = request
+            .site
+            .iter()
+            .flat_map(|site| std::iter::once(&site.host).chain(&site.also))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        outcome.result.push_str(&format!(
+            "
+
+Nandi couldn't reach {hosts} from this call: not one of this agent's allowed sites.              The person is being asked to allow it. Once they answer, try again; if they say no, carry on without it."
+        ));
+        deps.bus.tool_result(ctx, call, outcome).await?;
+    }
+    match ask_access_card(deps, ctx, call, &request).await? {
+        AccessGate::Wait => Ok(Some(Called::OnPerson)),
+        // Asked before and answered (it runs again, or not): as it stands
+        _ if again => Ok(None),
+        _ => Ok(Some(Called::Done)),
+    }
 }
 
 /// Whether `call` opened no page and its browser needs hosts nobody was

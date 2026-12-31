@@ -33,6 +33,10 @@ export interface SiteAccess {
   subdomains: boolean
   /** More hosts the same yes allows: the others the page needed */
   also: string[]
+  /** The registrable domain a wildcard yes covers; null: none is offered */
+  wildcard: string | null
+  /** `wildcard` as people read it */
+  wildcardDisplay: string | null
 }
 
 /** The args of a `connector_access` approval */
@@ -87,6 +91,8 @@ function parseSite(value: unknown): SiteAccess | null {
     also: Array.isArray(raw.also)
       ? raw.also.filter((h): h is string => typeof h === 'string' && h !== '')
       : [],
+    wildcard: text(raw.wildcard) || null,
+    wildcardDisplay: text(raw.wildcardDisplay) || text(raw.wildcard) || null,
   }
 }
 
@@ -241,6 +247,56 @@ export function agentLabel(id: string): string {
         : `${word[0]?.toUpperCase() ?? ''}${word.slice(1)}`
     )
     .join(' ')
+}
+
+/** One button of a site card: a choice, for the host or its whole domain */
+export interface SiteAnswer {
+  choice: AccessChoice
+  /** The yes covers the registrable domain and its subdomains */
+  subdomains: boolean
+  /** The label's i18n key, taking `host` or `domain` */
+  labelKey:
+    | 'access.site.allowHostOnce'
+    | 'access.site.allowWildcardOnce'
+    | 'access.site.allowHostAlways'
+    | 'access.site.allowWildcardAlways'
+}
+
+/**
+ * The one-click answers a site card offers: the host, and `*.` its
+ * registrable domain when the core offered it (never a public suffix or an
+ * internal name), each once and, for an agent whose file can change, always
+ */
+export function siteAnswers(site: SiteAccess, always: boolean): SiteAnswer[] {
+  const answers: SiteAnswer[] = [
+    {
+      choice: 'allowOnce',
+      subdomains: false,
+      labelKey: 'access.site.allowHostOnce',
+    },
+  ]
+  if (site.wildcard) {
+    answers.push({
+      choice: 'allowOnce',
+      subdomains: true,
+      labelKey: 'access.site.allowWildcardOnce',
+    })
+  }
+  if (always) {
+    answers.push({
+      choice: 'allowSaved',
+      subdomains: false,
+      labelKey: 'access.site.allowHostAlways',
+    })
+    if (site.wildcard) {
+      answers.push({
+        choice: 'allowSaved',
+        subdomains: true,
+        labelKey: 'access.site.allowWildcardAlways',
+      })
+    }
+  }
+  return answers
 }
 
 /**

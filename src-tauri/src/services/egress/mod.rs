@@ -627,9 +627,10 @@ pub trait KeyRelease: Send + Sync {
     }
 }
 
-/// Who hears about a tunnel the rules refused, so an agent's browser can
-/// ask the person about the hosts a page needed (`pilots::sites`). It
-/// returns at once; the tunnel is refused either way.
+/// Who hears about a tunnel or `/fetch` the rules refused, so a run can
+/// ask the person about the site (`pilots::sites`): an agent's browser for
+/// the hosts a page needed, its other tools for the host they reached for.
+/// It returns at once; the call is refused either way.
 pub trait RefusedSite: Send + Sync {
     fn refused(&self, identity: &str, host: &str, port: u16);
 }

@@ -214,18 +214,16 @@ pub async fn stop_run(state: &AppState, run_id: String, by: String) -> Result<St
             .by(by),
     );
     if crate::services::pilots::browser::window_open(&first.agent_id) {
-        outcome.browser_after_error = crate::services::pilots::browser::after_error(&first.agent_id);
+        outcome.browser_after_error =
+            crate::services::pilots::browser::after_error(&first.agent_id);
         let wait = if outcome.browser_after_error {
             BROWSER_WAIT_AFTER_ERROR
         } else {
             BROWSER_WAIT
         };
-        outcome.browser_question =
-            Some(ask_browser(first.agent_id.clone(), wait, |agent| {
-                Box::pin(
-                    async move { crate::services::pilots::browser::close_window(&agent).await },
-                )
-            }));
+        outcome.browser_question = Some(ask_browser(first.agent_id.clone(), wait, |agent| {
+            Box::pin(async move { crate::services::pilots::browser::close_window(&agent).await })
+        }));
     }
     Ok(outcome)
 }

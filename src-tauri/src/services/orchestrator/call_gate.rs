@@ -354,53 +354,63 @@ async fn access_gate(
     match decision {
         Decision::Allowed(ids) => Ok(AccessGate::Go(Some(ids))),
         Decision::Refused(reason) => Ok(AccessGate::Refused(reason)),
-        Decision::Ask(request) => {
-            let ids: Vec<String> = request.connectors.iter().map(|c| c.id.clone()).collect();
-            let args = serde_json::to_value(&request).map_err(|e| e.to_string())?;
-            let (run_id, base) = (ctx.run_id.clone(), format!("{}#access", call.id));
-            // One call can need a second card: a page that didn't open
-            // because it needed other sites asks again for those
-            let site = request.site.as_ref().map(|site| site.host.clone());
-            let approval = deps
-                .bus
-                .db
-                .call(move |conn| {
-                    let first = db::approval_for_call(conn, &run_id, &base)?;
-                    let asked_about = |row: &db::ApprovalRow| {
-                        row.args
-                            .pointer("/site/host")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_string)
-                    };
-                    match (first, &site) {
-                        (Some(row), Some(host)) if asked_about(&row).as_ref() != Some(host) => {
-                            let id = format!("{base}:{host}");
-                            Ok((id.clone(), db::approval_for_call(conn, &run_id, &id)?))
-                        }
-                        (first, _) => Ok((base, first)),
-                    }
-                })
-                .await?;
-            let (access_id, approval) = approval;
-            let access_call = PlannedCall {
-                id: access_id,
-                tool: access::ACCESS_TOOL.to_string(),
-                args,
-                requires_approval: true,
+        Decision::Ask(request) => ask_access_card(deps, ctx, call, &request).await,
+    }
+}
+
+/// Puts `request` on a card for `call` (once: an answered or pending card
+/// is read, not asked again) and says where the call stands
+pub(super) async fn ask_access_card(
+    deps: &RunDeps,
+    ctx: &RunContext,
+    call: &PlannedCall,
+    request: &crate::services::access::AccessRequest,
+) -> Result<AccessGate, String> {
+    use crate::services::access;
+    let ids: Vec<String> = request.connectors.iter().map(|c| c.id.clone()).collect();
+    let args = serde_json::to_value(request).map_err(|e| e.to_string())?;
+    let (run_id, base) = (ctx.run_id.clone(), format!("{}#access", call.id));
+    // One call can need a second card: a page that didn't open
+    // because it needed other sites asks again for those
+    let site = request.site.as_ref().map(|site| site.host.clone());
+    let approval = deps
+        .bus
+        .db
+        .call(move |conn| {
+            let first = db::approval_for_call(conn, &run_id, &base)?;
+            let asked_about = |row: &db::ApprovalRow| {
+                row.args
+                    .pointer("/site/host")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
             };
-            match approval.map(|a| a.status) {
-                None => {
-                    deps.bus.approval_request(ctx, &access_call).await?;
-                    Ok(AccessGate::Wait)
+            match (first, &site) {
+                (Some(row), Some(host)) if asked_about(&row).as_ref() != Some(host) => {
+                    let id = format!("{base}:{host}");
+                    Ok((id.clone(), db::approval_for_call(conn, &run_id, &id)?))
                 }
-                Some(ApprovalStatus::Pending) => Ok(AccessGate::Wait),
-                Some(ApprovalStatus::Approved) => Ok(AccessGate::Go(Some(ids))),
-                Some(_) => Ok(AccessGate::Refused(format!(
-                    "Tool '{}' is not allowed: the person didn't allow it",
-                    call.tool
-                ))),
+                (first, _) => Ok((base, first)),
             }
+        })
+        .await?;
+    let (access_id, approval) = approval;
+    let access_call = PlannedCall {
+        id: access_id,
+        tool: access::ACCESS_TOOL.to_string(),
+        args,
+        requires_approval: true,
+    };
+    match approval.map(|a| a.status) {
+        None => {
+            deps.bus.approval_request(ctx, &access_call).await?;
+            Ok(AccessGate::Wait)
         }
+        Some(ApprovalStatus::Pending) => Ok(AccessGate::Wait),
+        Some(ApprovalStatus::Approved) => Ok(AccessGate::Go(Some(ids))),
+        Some(_) => Ok(AccessGate::Refused(format!(
+            "Tool '{}' is not allowed: the person didn't allow it",
+            call.tool
+        ))),
     }
 }
 

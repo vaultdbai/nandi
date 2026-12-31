@@ -421,7 +421,21 @@ impl WebSearchConnector {
             let sites = Sites::from_options(options);
             match name {
                 "search" => self.search(args, &sites).await,
-                "read_page" => self.read_page(args, &sites, caller).await,
+                "read_page" => {
+                    let page = self.read_page(args, &sites, caller).await;
+                    // A page outside its sites: noted, so the run asks the
+                    // person once and reads it again (`pilots::sites`)
+                    if let (Err(_), Some(caller)) = (&page, caller) {
+                        if let Some((host, port)) = sites.refused_host(args) {
+                            crate::services::pilots::sites::note_web_refused(
+                                &caller.agent_id,
+                                &host,
+                                port,
+                            );
+                        }
+                    }
+                    page
+                }
                 other => Err(format!("Unknown tool '{other}'")),
             }
         })
@@ -532,6 +546,18 @@ impl Sites {
     /// Whether `url` is on an allowed site, by the egress rules (host,
     /// `*.domain`, port). Where its name points is judged after it
     /// resolves (`WebSearchConnector::reachable`)
+    /// The host (and port) of the page `args` asks to read when it isn't
+    /// one of the sites: what a person may be asked to allow
+    fn refused_host(&self, args: &Value) -> Option<(String, u16)> {
+        let url = reqwest::Url::parse(string_arg(args, "url").ok()?).ok()?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return None;
+        }
+        let host = url.host_str().filter(|h| !h.is_empty())?;
+        (!self.rules.allows_request(host, url.port(), "GET"))
+            .then(|| (host.to_string(), url.port_or_known_default().unwrap_or(443)))
+    }
+
     fn check_url(&self, url: &reqwest::Url) -> Result<(), String> {
         if self.rules().is_empty() {
             return Err(no_sites());
