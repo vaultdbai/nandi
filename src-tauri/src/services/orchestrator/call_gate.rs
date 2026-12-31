@@ -287,6 +287,18 @@ impl CallChecks for LiveChecks<'_> {
     /// agent may ask for now (`pilots::request`)
     async fn proposal_refusal(&self, call: &PlannedCall) -> Option<String> {
         let (deps, ctx) = (self.deps, self.ctx);
+        // Settings from the chat: Nandi's own chat only (`settings_chat`)
+        if crate::services::settings_chat::is_settings_tool(&call.tool) {
+            let source = run_source(deps, &ctx.run_id).await;
+            return crate::services::settings_chat::refusal(
+                &deps.store,
+                &ctx.agent_id,
+                &ctx.conversation_id,
+                source,
+                &call.tool,
+                &call.args,
+            );
+        }
         if pilots::request::is_request(&call.tool) {
             let source = run_source(deps, &ctx.run_id).await;
             if !pilots::request::offered_in(&ctx.agent_id, &ctx.conversation_id, source) {

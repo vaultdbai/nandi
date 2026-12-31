@@ -1604,3 +1604,25 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Automation:** Covered by: Rust tests in `src-tauri/src/utils/profiles.rs` (list, add, rename, remove, last used, startup order, corrupt file) and `src-tauri/src/cli.rs` (`--home`, `--profile`); `src/components/settings/sections/ProfilesSection.test.tsx` | Layer: unit, ui | Gap: the new-window launch and the window title are manual.
 - **Needs relay:** no
 - **Status:** Shipped
+
+### SH-44 — Change settings by asking Nandi in the chat
+
+- **What:** In the person's own chat with Nandi on this computer, Nandi reads settings (`settings_read`: theme, palette, language, the default model and which providers have a key, the token caps, the registry URLs) and links to the page (`nandi://settings/<section>`, which opens that Settings section). It changes some with `settings_change` for `appearance` (theme, palette, language), `models` (the default model) and `budget` (the run and run-tree token caps). Every change waits for an approval card that shows each field before and after, written by Nandi, never the model. A change checks the value first (and a model against the managed policies' `models.allow`), and is refused with "changed since you asked" if the setting moved before the person approved. Both tools are Nandi's only, only when its `agent.md` lists them, and only in the desktop chat: never from a phone, a trigger, a check or Studio. Keys, the Lock box and access rules are never read or changed this way.
+- **Where:** `src-tauri/src/services/settings_chat/` (`mod.rs`, `read.rs`, `change.rs`), `orchestrator/llm_step.rs`, `call_gate.rs`, `executor.rs`, `tool_calls.rs`; `src/components/agent-console/SettingsChangeDiff.tsx`, `settings-change-model.ts`, `MarkdownContent.tsx`, `src/components/ThemeProvider.tsx`, `src/lib/agent-sync.ts` (`repo://settings-updated`).
+- **Preconditions:** A model; Nandi's `agent.md` lists `settings_read` and `settings_change` (the shipped one does; an edited copy may need them added).
+- **Steps:**
+  1. In your chat with Nandi, say "Make Nandi dark."
+  2. Read the card, then press **Approve**.
+  3. Say "Which model do I use by default?" and follow the link Nandi gives.
+  4. Say "Cap each run at 1 million tokens", then **Reject**.
+  5. Say "Use gpt:gpt-5 by default" with a policy that allows only `claude:*`.
+- **Expected:** (2) The card shows Theme: system → dark; after Approve the app turns dark at once and `settings.yaml` has `theme: dark` (a commit). (3) Nandi answers with the model and which providers have a key (never the key); the link opens Settings › Models. (4) Nothing changes. (5) No card: Nandi says the policy doesn't allow that model.
+- **Edge / negative cases:**
+  - Change the theme in Settings while the card waits, then Approve: refused, nothing is overwritten.
+  - From the phone app, in an agent's chat, in a trigger's run or in Studio: the tools aren't offered and a call is refused.
+  - A `nandi://settings/nope` link in a message opens nothing.
+  - No auto-approve rule, "always allow" or phone trust can approve a settings change.
+- **Automation:** Covered by: Rust tests in `settings_chat/` (read never holds a key, the card's before and after, stale refused, policy refused, applied change emits `repo://settings-updated`), `orchestrator/middleware_tests.rs` (`settings_change`), `own_devices/controls.rs`; `SettingsChangeDiff.test.tsx`, `settings-change-model.test.ts`, `approval-model.test.ts`, `MarkdownContent.test.tsx`, `ThemeProvider.test.tsx`, `agent-sync.test.ts` | Layer: unit, ui | Gap: the real chat with a model is manual.
+- **Needs relay:** no
+- **Status:** Shipped
+

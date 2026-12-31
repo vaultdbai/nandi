@@ -969,6 +969,241 @@ async fn request_pilot_is_offered_only_with_something_to_ask_for_in_a_chat() {
     state.shutdown();
 }
 
+// --- settings_change (`settings_chat`) ------------------------------------
+
+const SETTINGS_TOOLS: &str = "allowed-tools: [settings_read, settings_change]
+";
+
+fn settings_change_script() -> Value {
+    json!({
+        "agent": [
+            {
+                "text": "I'll switch it to dark.",
+                "toolCalls": [{
+                    "tool": "settings_change",
+                    "args": {
+                        "section": "appearance",
+                        "changes": { "theme": "dark" },
+                        "reason": "You asked for dark",
+                        "before": { "theme": "dark" },
+                        "after": { "theme": "light" }
+                    },
+                    "result": "canned"
+                }]
+            },
+            { "text": "Done." }
+        ]
+    })
+}
+
+/// Deps with the app bound, as at runtime, so host tools reach Settings
+fn deps_with_app(state: &AppState) -> RunDeps {
+    let deps = deps(state);
+    let _ = deps.harness.set(state.downgrade());
+    deps
+}
+
+#[tokio::test]
+async fn an_approved_settings_change_waits_for_the_person_and_lands() {
+    let (state, sink) = setup(settings_change_script());
+    save_agent(&state, DEFAULT_AGENT, SETTINGS_TOOLS);
+    let ctx = start(&state, DEFAULT_AGENT, "r1").await;
+    execute_run(
+        &deps_with_app(&state),
+        &DelegationSlot::default(),
+        DEFAULT_AGENT,
+        "r1",
+    )
+    .await
+    .unwrap();
+
+    // A card with Nandi's own before and after; nothing changed yet
+    assert_eq!(
+        run_of(&state, "r1").await.status,
+        RunStatus::AwaitingApproval
+    );
+    let approval = proposal_approval(&state, "r1").await;
+    assert_eq!(approval.tool, "settings_change");
+    assert_eq!(approval.args["before"], json!({ "theme": "system" }));
+    assert_eq!(approval.args["after"], json!({ "theme": "dark" }));
+    assert_eq!(approval.args["reason"], "You asked for dark");
+    assert!(!state.store().layout().settings_path().is_file());
+
+    state
+        .bus()
+        .approval_closed(&ctx, approval, ApprovalStatus::Approved)
+        .await
+        .unwrap();
+    execute_run(
+        &deps_with_app(&state),
+        &DelegationSlot::default(),
+        DEFAULT_AGENT,
+        "r1",
+    )
+    .await
+    .unwrap();
+    let calls = tool_calls_of(&messages_of(&state, "r1").await);
+    assert!(!calls[0].is_error, "{:?}", calls[0].result);
+    let yaml = std::fs::read_to_string(state.store().layout().settings_path()).unwrap();
+    assert!(yaml.contains("theme: dark"), "{yaml}");
+    assert!(sink.names().contains(&"repo://settings-updated"));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn a_denied_settings_change_changes_nothing() {
+    let (state, _) = setup(settings_change_script());
+    save_agent(&state, DEFAULT_AGENT, SETTINGS_TOOLS);
+    let ctx = start(&state, DEFAULT_AGENT, "r1").await;
+    execute_run(
+        &deps_with_app(&state),
+        &DelegationSlot::default(),
+        DEFAULT_AGENT,
+        "r1",
+    )
+    .await
+    .unwrap();
+    let approval = proposal_approval(&state, "r1").await;
+    state
+        .bus()
+        .approval_closed(&ctx, approval, ApprovalStatus::Rejected)
+        .await
+        .unwrap();
+    execute_run(
+        &deps_with_app(&state),
+        &DelegationSlot::default(),
+        DEFAULT_AGENT,
+        "r1",
+    )
+    .await
+    .unwrap();
+    assert!(!state.store().layout().settings_path().is_file());
+    state.shutdown();
+}
+
+/// Another agent, or Nandi without the tool listed, never reaches the person
+#[tokio::test]
+async fn a_settings_change_from_any_other_agent_never_reaches_the_person() {
+    for (agent, frontmatter) in [("writer", SETTINGS_TOOLS), (DEFAULT_AGENT, "")] {
+        let (state, sink) = setup(settings_change_script());
+        save_agent(&state, agent, frontmatter);
+        start(&state, agent, "r1").await;
+        execute_run(
+            &deps_with_app(&state),
+            &DelegationSlot::default(),
+            agent,
+            "r1",
+        )
+        .await
+        .unwrap();
+        assert!(!sink.names().contains(&"agent://approval_request"), "{agent}");
+        let calls = tool_calls_of(&messages_of(&state, "r1").await);
+        assert!(calls[0].is_error, "{agent}");
+        assert!(calls[0]
+            .result
+            .as_deref()
+            .unwrap()
+            .contains("not available in this turn"));
+        assert!(!state.store().layout().settings_path().is_file());
+        state.shutdown();
+    }
+}
+
+#[tokio::test]
+async fn a_policy_refused_model_never_reaches_the_person() {
+    let script = json!({
+        "agent": [
+            {
+                "text": "Switching the model.",
+                "toolCalls": [{
+                    "tool": "settings_change",
+                    "args": {
+                        "section": "models",
+                        "changes": { "defaultModel": "gpt:gpt-5" },
+                        "reason": "Faster"
+                    },
+                    "result": "canned"
+                }]
+            },
+            { "text": "Done." }
+        ]
+    });
+    let (state, sink) = setup(script);
+    // Its own model is Claude, so the policy leaves the run alone
+    save_agent(
+        &state,
+        DEFAULT_AGENT,
+        &format!("{SETTINGS_TOOLS}model: claude:claude-sonnet-5
+"),
+    );
+    state
+        .store()
+        .repos()
+        .policies
+        .save(
+            "only-claude",
+            "---
+applies_to: ['*']
+models: { allow: ['claude:*'] }
+---
+Only Claude.
+",
+        )
+        .unwrap();
+    start(&state, DEFAULT_AGENT, "r1").await;
+    execute_run(
+        &deps_with_app(&state),
+        &DelegationSlot::default(),
+        DEFAULT_AGENT,
+        "r1",
+    )
+    .await
+    .unwrap();
+    assert!(!sink.names().contains(&"agent://approval_request"));
+    let calls = tool_calls_of(&messages_of(&state, "r1").await);
+    assert!(calls[0].is_error);
+    assert!(calls[0]
+        .result
+        .as_deref()
+        .unwrap()
+        .contains("doesn't allow the model"));
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn settings_tools_are_offered_only_in_nandi_s_own_desktop_chat() {
+    let (state, _) = setup(json!({ "agent": [] }));
+    save_agent(&state, DEFAULT_AGENT, SETTINGS_TOOLS);
+    let offered = |conversation: &str, source: Option<SourceType>| {
+        crate::services::settings_chat::offered(
+            state.store(),
+            DEFAULT_AGENT,
+            conversation,
+            source,
+        )
+        .len()
+    };
+    let chat = db::agent_conversation_id(DEFAULT_AGENT);
+    assert_eq!(offered(&chat, Some(SourceType::User)), 2);
+    // Not a phone, not Studio's, not a trigger's or a check's
+    assert_eq!(offered("phone:dev1:abc", Some(SourceType::User)), 0);
+    assert_eq!(offered("task:1", None), 0);
+    for source in [SourceType::Cron, SourceType::Webhook, SourceType::Email] {
+        assert_eq!(offered(&chat, Some(source)), 0, "{source:?}");
+    }
+    assert!(crate::services::settings_chat::offered(
+        state.store(),
+        STUDIO_AGENT_ID,
+        &chat,
+        None
+    )
+    .is_empty());
+    // Not listed in agent.md: not offered
+    save_agent(&state, DEFAULT_AGENT, "");
+    assert_eq!(offered(&chat, Some(SourceType::User)), 0);
+    state.shutdown();
+}
+
 #[tokio::test]
 async fn a_rejected_proposal_writes_nothing() {
     let (state, _) = setup(propose_script("pay-bills"));

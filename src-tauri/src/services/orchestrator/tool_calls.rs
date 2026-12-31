@@ -227,6 +227,20 @@ pub(super) async fn run_call(
         {
             crate::services::help::tool::call(&call.args)
         }
+        // Settings from the chat: on the host, Nandi's own chat only
+        _ if crate::services::settings_chat::is_settings_tool(&call.tool) => {
+            let source = run_source(deps, &ctx.run_id).await;
+            crate::services::settings_chat::call(
+                &deps.store,
+                app_state(deps).as_ref(),
+                &ctx.agent_id,
+                &ctx.conversation_id,
+                source,
+                &call.tool,
+                &call.args,
+            )
+            .await
+        }
         // The weekly retro's tools: on the host, in that run only
         _ if ctx.agent_id == DEFAULT_AGENT
             && crate::services::retro::tool::is_retro_tool(&call.tool) =>

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
 import { AskComposer } from '@/components/ask/AskComposer'
@@ -14,6 +15,7 @@ import { useRequest } from '@/hooks/useRequests'
 import { useViewOpener } from '@/hooks/useViewOpener'
 import { decideApproval } from '@/lib/agent-actions'
 import { displayAgent, STUDIO_AGENT_ID } from '@/lib/agent-identity'
+import { settingsLinkSection } from '@/lib/settings-nav'
 import { cn } from '@/lib/utils'
 import {
   CARD_LIMITS,
@@ -22,6 +24,7 @@ import {
   type SummaryCounts,
 } from './companion-model'
 import { CompanionHeader } from './CompanionHeader'
+import { openSettingsInMain } from './companion-window'
 import { RequestCard } from './RequestCard'
 import { handlePhrase } from '@/hooks/useMascot'
 
@@ -88,8 +91,24 @@ export function CompanionPanel({
   const chatting =
     companion.messages.length > 0 || companion.scopeRequestId !== null
 
-  // Requests cited in chat render as live cards
-  const renderLink = (href: string) => {
+  // Requests cited in chat render as live cards; a Settings link opens
+  // that section in the main window
+  const renderLink = (href: string, children: ReactNode) => {
+    const section = settingsLinkSection(href)
+    if (section) {
+      return (
+        <a
+          href={href}
+          className="font-medium text-primary underline underline-offset-4"
+          onClick={event => {
+            event.preventDefault()
+            void openSettingsInMain(section)
+          }}
+        >
+          {children}
+        </a>
+      )
+    }
     const id = requestIdFromLink(href)
     return id ? <RequestCard requestId={id} onAsk={companion.setScope} /> : null
   }

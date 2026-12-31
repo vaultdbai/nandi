@@ -58,6 +58,8 @@ import { BudgetWaitCard } from './BudgetWaitCard'
 import { HandOverCard } from './HandOverCard'
 import { parsePlaybookProposal } from './playbook-proposal-model'
 import { PlaybookProposalPreview } from './PlaybookProposalPreview'
+import { parseSettingsChange } from './settings-change-model'
+import { SettingsChangeDiff } from './SettingsChangeDiff'
 import { SAVE_TOOL, saveDraft } from './save-preview-model'
 import { SavePreviewSection } from './SavePreviewSection'
 
@@ -181,6 +183,8 @@ function ToolApprovalCard({
   const plan = approvalPlan(message.tool, message.args)
   // An agent proposing a playbook: the playbook, and what it replaces
   const playbook = parsePlaybookProposal(message.tool, message.args)
+  // Nandi changing a setting: each field, before and after
+  const settingsChange = parseSettingsChange(message.tool, message.args)
   // A changing AWS call: what, where, on what, with which parameters
   const awsCall = parseAwsCall(message.tool, message.args)
   // Saving a definition: what it creates and may reach; Create, Edit, No
@@ -314,6 +318,12 @@ function ToolApprovalCard({
       {playbook && (
         <section aria-label={t('approval.playbook.label')}>
           <PlaybookProposalPreview proposal={playbook} />
+        </section>
+      )}
+
+      {settingsChange && (
+        <section aria-label={t('approval.settings.label')}>
+          <SettingsChangeDiff change={settingsChange} />
         </section>
       )}
 

@@ -263,6 +263,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | SH-40 | A chat sent with no model also gets the help guide                       | Shipped                                              | unit       | no          |                                        |
 | SH-41 | Help window from the no-model and Docker notices                         | Shipped                                              | unit       | no          |                                        |
 | SH-43 | Profiles: separate homes, switch in a new window                         | Shipped                                              | unit       | no          |                                        |
+| SH-44 | Change settings by asking Nandi in the chat                              | Shipped                                              | unit       | no          |                                        |
 
 ### Agents, chat and runs
 

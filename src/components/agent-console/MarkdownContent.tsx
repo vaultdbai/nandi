@@ -7,10 +7,14 @@ import remarkGfm from 'remark-gfm'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { isDesktop } from '@/lib/client'
 import { logger } from '@/lib/logger'
+import { openSettings, settingsLinkSection } from '@/lib/settings-nav'
 import { MarkdownLinkContext } from './markdown-link-context'
 
-/** In-app links the default transform would blank (`nandi://request/<id>`) */
-const IN_APP_LINK = /^nandi:\/\/request\//
+/**
+ * In-app links the default transform would blank (`nandi://request/<id>`,
+ * `nandi://settings/<section>`)
+ */
+const IN_APP_LINK = /^nandi:\/\/(request|settings)\//
 
 function MarkdownLink({
   href,
@@ -28,6 +32,12 @@ function MarkdownLink({
       className="font-medium text-primary underline underline-offset-4"
       onClick={event => {
         event.preventDefault()
+        // Nandi pointing at a Settings page: only known sections open
+        const section = href ? settingsLinkSection(href) : null
+        if (section) {
+          openSettings(section)
+          return
+        }
         if (href && /^https?:\/\//i.test(href)) {
           if (!isDesktop()) {
             window.open(href, '_blank', 'noopener,noreferrer')
@@ -48,7 +58,8 @@ function MarkdownLink({
  * Agent output is untrusted (it can echo prompt-injected tool output), so:
  * - raw HTML is never rendered (react-markdown's default);
  * - links open in the system browser, never inside the app webview
- *   (in-app `nandi://request/` links are only ever shown as Request cards);
+ *   (in-app `nandi://request/` links are only ever shown as Request cards, and
+ *   `nandi://settings/` links open a known Settings section);
  * - images are not loaded, so a crafted URL can't exfiltrate data.
  */
 const COMPONENTS: Components = {

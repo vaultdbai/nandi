@@ -15,6 +15,8 @@ allowed-tools:
     todo_done,
     problems_list,
     help_topics,
+    settings_read,
+    settings_change,
   ]
 requires_approval: [delegate_to_agent, write_file]
 accepts_delegation: true
