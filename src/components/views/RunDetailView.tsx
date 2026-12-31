@@ -77,8 +77,11 @@ import { AskedBlock } from '@/components/requests/AskedBlock'
 import { useRequest, useRequestForRun } from '@/hooks/useRequests'
 import { analysisErrorMessage, useRunAnalysis } from '@/hooks/useRunAnalysis'
 import { useRunDetail } from '@/hooks/useSnapshots'
-import { replyToRun } from '@/lib/agent-actions'
-import { conversationView } from '@/components/nandi/nandi-home-model'
+import { replyToRun, sendAgentMessage } from '@/lib/agent-actions'
+import {
+  conversationView,
+  isTypedConversation,
+} from '@/components/nandi/nandi-home-model'
 import { displayAgent } from '@/lib/agent-identity'
 import { formatDuration } from '@/lib/format-time'
 import { RUN_STATUS_CLASSES } from '@/lib/run-status'
@@ -219,7 +222,13 @@ function RerunButton({ detail }: { detail: RunDetail }) {
   const { t } = useTranslation()
   const { run, agentName } = detail
   const rerun = () => {
-    void replyToRun(run.id, run.conversationId, run.input).then(sent => {
+    // A chat the person types in takes the re-run as its next turn; trigger,
+    // workflow and other read-only conversations can't, so the agent's own
+    // chat gets it
+    const sending = isTypedConversation(run.conversationId)
+      ? replyToRun(run.id, run.conversationId, run.input)
+      : sendAgentMessage(run.agentId, run.input)
+    void sending.then(sent => {
       if (!sent) return
       toast.success(t('runs.rerunStarted', { agentName }), {
         action: {

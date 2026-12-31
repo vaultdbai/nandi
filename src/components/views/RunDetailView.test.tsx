@@ -41,6 +41,7 @@ const actions = vi.hoisted(() => ({
   answerBrowserQuestion: vi.fn(() => Promise.resolve()),
   cancelQueuedRun: vi.fn(() => Promise.resolve()),
   replyToRun: vi.fn(() => Promise.resolve({ runId: 'r2' })),
+  sendAgentMessage: vi.fn(() => Promise.resolve(true)),
   decideApproval: vi.fn(() => Promise.resolve(true)),
 }))
 vi.mock('@/lib/agent-actions', () => actions)
@@ -369,6 +370,25 @@ describe('RunDetailView', () => {
       kind: 'nandi',
       conversationId: 'agent:writer',
     })
+  })
+
+  it('re-runs a trigger run in the agent chat', async () => {
+    const user = userEvent.setup()
+    mockClient.getRunDetail.mockResolvedValue(
+      ok(
+        fixture({
+          run: run('run-1', 'writer', {
+            status: 'completed',
+            conversationId: 'trigger:t1',
+          }),
+          messages: [agentMessage('m1', 'Nothing to do', 'run-1')],
+        })
+      )
+    )
+    render(<RunDetailView runId="run-1" />)
+    await user.click(await screen.findByRole('button', { name: 'Re-run' }))
+    await waitFor(() => expect(actions.sendAgentMessage).toHaveBeenCalled())
+    expect(actions.replyToRun).not.toHaveBeenCalled()
   })
 
   it('re-runs a read-only run at once', async () => {

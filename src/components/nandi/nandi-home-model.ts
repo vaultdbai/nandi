@@ -180,9 +180,18 @@ export function parentChat(
   return chats.find(other => other.id === chat.parentId) ?? null
 }
 
+/** Conversations the person types in (a reply goes to their own run) */
+const TYPED_PREFIXES = ['agent:', 'chat:', 'child:', 'inbox:', 'intake:']
+
+/** Whether the person can reply in this conversation. Pure. */
+export function isTypedConversation(conversationId: string): boolean {
+  return TYPED_PREFIXES.some(prefix => conversationId.startsWith(prefix))
+}
+
 /**
  * The screen that shows a conversation, or `null` when none does (email,
- * task, trigger and workflow conversations have no chat screen). Pure.
+ * calendar and task conversations have no chat screen). Trigger and workflow
+ * conversations open read-only in Nandi's chat view. Pure.
  */
 export function conversationView(conversationId: string): View | null {
   if (conversationId.startsWith('inbox:')) {
@@ -191,8 +200,8 @@ export function conversationView(conversationId: string): View | null {
   if (conversationId.startsWith('intake:')) {
     return { kind: 'intake-thread', conversationId }
   }
-  return ['agent:', 'chat:', 'child:'].some(prefix =>
-    conversationId.startsWith(prefix)
+  return ['agent:', 'chat:', 'child:', 'trigger:', 'workflow:'].some(
+    prefix => conversationId.startsWith(prefix)
   )
     ? { kind: 'nandi', conversationId }
     : null
