@@ -1437,6 +1437,61 @@
       ]
     },
     {
+      "id": "settings-from-chat",
+      "keywords": {
+        "en": [
+          "change settings",
+          "settings from chat",
+          "change theme",
+          "dark mode",
+          "change default model",
+          "token budget",
+          "token cap",
+          "change language"
+        ],
+        "fr": [
+          "changer les réglages",
+          "mode sombre",
+          "changer le thème",
+          "changer le modèle par défaut",
+          "budget de jetons",
+          "changer la langue"
+        ],
+        "es": [
+          "cambiar los ajustes",
+          "modo oscuro",
+          "cambiar el tema",
+          "cambiar el modelo predeterminado",
+          "presupuesto de tokens",
+          "cambiar el idioma"
+        ],
+        "ar": [
+          "تغيير الإعدادات",
+          "الوضع الداكن",
+          "تغيير النموذج الافتراضي",
+          "ميزانية الرموز",
+          "تغيير اللغة"
+        ],
+        "ja": [
+          "設定を変更",
+          "ダークモード",
+          "既定のモデルを変更",
+          "トークン予算",
+          "言語を変更"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:appearance",
+          "label": "appearance"
+        },
+        {
+          "target": "settings:models",
+          "label": "models"
+        }
+      ]
+    },
+    {
       "id": "first-time-setup",
       "keywords": {
         "en": [

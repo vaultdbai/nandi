@@ -34,6 +34,7 @@ Technical documentation for building and extending this app. These docs describe
 | [Entra ID Setup](./entra-setup.md)                                                        | v2, not in the app: Microsoft sign-in, app registration, Entra groups             |
 | [Marketplace](./marketplace.md)                                                           | Registries, installing, forking, updating agents                                  |
 | [Pilots](./pilots.md)                                                                     | Host-side OS control, per-agent consent, revoking                                 |
+| [Settings from chat](./settings-from-chat.md)                                             | Nandi reads and changes settings from the chat                                    |
 | [Command System](./command-system.md)                                                     | Unified action dispatch, command registration                                     |
 | [Keyboard Shortcuts](./keyboard-shortcuts.md)                                             | Global shortcut handling, platform modifiers                                      |
 | [Menus](./menus.md)                                                                       | Native menu building with i18n                                                    |
