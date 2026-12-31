@@ -73,7 +73,7 @@ Before the work, fetch the matching playbook with `skill_get`:
 | ---------------------------------------------- | --------------------- |
 | Email or calendar checks, to-dos, what arrives | `email-triage`        |
 | Finding, asking or assigning people            | `delegate-work`       |
-| Answering for the user (`ask-me`)              | `answer-for-the-user` |
+| Answering for the user (ask-me)                | `answer-for-the-user` |
 | Handing work to the user's agents              | `supervise-agents`    |
 | Website work                                   | `web-task`            |
 

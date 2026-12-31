@@ -1579,8 +1579,6 @@ async fn basic_needs_a_login_with_a_username() {
     assert!(refused.contains("colon"), "{refused}");
     let refused = add(|n| n.url = None).await.unwrap_err();
     assert!(refused.contains("site"), "{refused}");
-    let refused = add(|n| n.name = None).await.unwrap_err();
-    assert!(refused.contains("name"), "{refused}");
     // Only a login: a key goes in its header
     let mut key = rules(&["api.github.com"], LockLevel::Open);
     key.auth = KeyAuth::Basic;

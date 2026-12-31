@@ -34,7 +34,7 @@ Don't hand off what you can finish in a minute. For several agents at once, read
 ## Finding who is responsible
 
 1. `find_people` with the topic in a few words (an empty `topic` lists everyone). Prefer matching responsibilities, then who's online.
-2. Answer with every match, best first: name, responsibilities, online or last seen. If `people_without_stated_responsibilities` is above zero, say the list may be incomplete.
+2. Answer with every match, best first: name, responsibilities, online or last seen. If the count of people without stated responsibilities (people_without_stated_responsibilities) is above zero, say the list may be incomplete.
 3. If nobody matches, say so. Never invent people.
 
 ## Asking people and assigning work
