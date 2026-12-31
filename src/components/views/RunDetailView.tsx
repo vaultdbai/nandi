@@ -76,7 +76,7 @@ import { AskedBlock } from '@/components/requests/AskedBlock'
 import { useRequest, useRequestForRun } from '@/hooks/useRequests'
 import { analysisErrorMessage, useRunAnalysis } from '@/hooks/useRunAnalysis'
 import { useRunDetail } from '@/hooks/useSnapshots'
-import { sendAgentMessage } from '@/lib/agent-actions'
+import { replyToRun } from '@/lib/agent-actions'
 import { displayAgent } from '@/lib/agent-identity'
 import { formatDuration } from '@/lib/format-time'
 import { RUN_STATUS_CLASSES } from '@/lib/run-status'
@@ -203,14 +203,15 @@ function RunActions({ detail }: { detail: RunDetail }) {
 }
 
 /**
- * Re-run once the run has ended: the same input to the same agent, staying
+ * Re-run once the run has ended: the same input in the run's own chat, staying
  * on this page; asks first when the run wrote, sent or delegated
  */
 function RerunButton({ detail }: { detail: RunDetail }) {
   const { t } = useTranslation()
   const { run, agentName } = detail
   const rerun = () => {
-    void sendAgentMessage(run.agentId, run.input).then(() =>
+    void replyToRun(run.id, run.conversationId, run.input).then(sent => {
+      if (!sent) return
       toast.success(t('runs.rerunStarted', { agentName }), {
         action: {
           label: t('runDetail.rerun.viewRuns'),
@@ -220,7 +221,7 @@ function RerunButton({ detail }: { detail: RunDetail }) {
               .navigate({ kind: 'agent', agentId: run.agentId, tab: 'runs' }),
         },
       })
-    )
+    })
   }
   return (
     <ConfirmingButton

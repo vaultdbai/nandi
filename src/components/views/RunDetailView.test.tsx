@@ -40,7 +40,7 @@ const actions = vi.hoisted(() => ({
   stopRun: vi.fn(() => Promise.resolve()),
   answerBrowserQuestion: vi.fn(() => Promise.resolve()),
   cancelQueuedRun: vi.fn(() => Promise.resolve()),
-  sendAgentMessage: vi.fn(() => Promise.resolve()),
+  replyToRun: vi.fn(() => Promise.resolve({ runId: 'r2' })),
   decideApproval: vi.fn(() => Promise.resolve(true)),
 }))
 vi.mock('@/lib/agent-actions', () => actions)
@@ -336,15 +336,17 @@ describe('RunDetailView', () => {
     // Ended: Re-run, no Stop
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
     await user.click(await screen.findByRole('button', { name: 'Re-run' }))
-    expect(actions.sendAgentMessage).not.toHaveBeenCalled()
+    expect(actions.replyToRun).not.toHaveBeenCalled()
     expect(
       screen.getByText('Send the same input to Writer again?')
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Re-run' }))
 
     await waitFor(() =>
-      expect(actions.sendAgentMessage).toHaveBeenCalledWith(
-        'writer',
+      // In the run's own conversation
+      expect(actions.replyToRun).toHaveBeenCalledWith(
+        'run-1',
+        'agent:writer',
         'Do the thing'
       )
     )
@@ -365,7 +367,7 @@ describe('RunDetailView', () => {
     )
     render(<RunDetailView runId="run-1" />)
     await user.click(await screen.findByRole('button', { name: 'Re-run' }))
-    await waitFor(() => expect(actions.sendAgentMessage).toHaveBeenCalled())
+    await waitFor(() => expect(actions.replyToRun).toHaveBeenCalled())
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
