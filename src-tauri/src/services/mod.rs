@@ -1045,7 +1045,7 @@ impl AppState {
                     pilots::browser::stop_all(pilots::browser::HEADLESS),
                 )
             };
-            if tokio::time::timeout(std::time::Duration::from_secs(8), containers)
+            if tokio::time::timeout(std::time::Duration::from_secs(4), containers)
                 .await
                 .is_err()
             {
