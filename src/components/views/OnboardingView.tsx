@@ -135,6 +135,10 @@ export function OnboardingView({
 
   // The downloads start as soon as the registries step is left, so they run
   // while the person does the network and packs steps
+  // Run again from Settings: the checks start over, not from the last round
+  useEffect(() => {
+    if (again) useReadyStore.getState().reset()
+  }, [again])
   const afterRegistries =
     step === 'network' || step === 'packs' || step === 'ready'
   useEffect(() => {

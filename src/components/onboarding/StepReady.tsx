@@ -7,7 +7,11 @@ import {
 } from '@/components/onboarding/ready-model'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { DOCKER_NOT_READY, useReadyStore } from '@/store/ready-store'
+import {
+  DOCKER_NOT_READY,
+  STATUS_UNREADABLE,
+  useReadyStore,
+} from '@/store/ready-store'
 import { useUIStore } from '@/store/ui-store'
 
 export interface StepReadyProps {
@@ -53,7 +57,9 @@ export function StepReady({
         ))}
       </ul>
       <p className="text-xs text-muted-foreground">
-        {busy ? t('onboarding.ready.keepsGoing') : t('onboarding.ready.laterNote')}
+        {busy
+          ? t('onboarding.ready.keepsGoing')
+          : t('onboarding.ready.laterNote')}
       </p>
       <div className="flex items-center justify-between gap-2">
         <Button variant="ghost" disabled={finishing} onClick={onBack}>
@@ -69,19 +75,15 @@ export function StepReady({
   )
 }
 
-function ReadyRow({
-  item,
-  onRetry,
-}: {
-  item: ReadyItem
-  onRetry: () => void
-}) {
+function ReadyRow({ item, onRetry }: { item: ReadyItem; onRetry: () => void }) {
   const { t } = useTranslation()
   const failed = item.state === 'failed'
   const words =
     item.error === DOCKER_NOT_READY
       ? t('onboarding.ready.dockerMissing')
-      : item.error
+      : item.error === STATUS_UNREADABLE
+        ? t('onboarding.ready.statusUnreadable')
+        : item.error
   return (
     <li className="flex flex-col gap-1 rounded-md border p-3">
       <div className="flex items-center gap-2 text-sm">

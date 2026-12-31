@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -42,11 +42,21 @@ export function RegistriesForm({
   saved,
   prefill = false,
   onSaved,
+  onDraft,
 }: {
   saved: PackageRegistries
   /** Start with the empty fields filled from this computer (setup does) */
   prefill?: boolean
   onSaved?: () => void
+  /**
+   * Told what the form holds as it changes: the registries to save (`null`
+   * while the form has a problem) and whether the person edited anything
+   * (the prefill alone is not an edit)
+   */
+  onDraft?: (state: {
+    registries: PackageRegistries | null
+    edited: boolean
+  }) => void
 }) {
   const { t } = useTranslation()
   const save = useSavePackageRegistries()
@@ -68,6 +78,11 @@ export function RegistriesForm({
   }
   const found = problems(draft)
   const ready = registriesFrom(draft)
+  const [initial] = useState(() => JSON.stringify(draft))
+  const edited = JSON.stringify(draft) !== initial
+  useEffect(() => {
+    onDraft?.({ registries: registriesFrom(draft), edited })
+  }, [draft, edited, onDraft])
   const set = (patch: Partial<RegistriesDraft>) =>
     setDraft(current => ({ ...current, ...patch }))
 
@@ -107,11 +122,7 @@ export function RegistriesForm({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex justify-end">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={fillFromComputer}
-        >
+        <Button variant="outline" size="sm" onClick={fillFromComputer}>
           {t('registries.detect.fill')}
         </Button>
       </div>

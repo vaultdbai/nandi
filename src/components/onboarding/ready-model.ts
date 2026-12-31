@@ -28,14 +28,16 @@ export interface ReadyItem {
  * (without Docker there is nothing to pull). `after`: only the order, the
  * item still runs when these failed.
  */
-const PLAN: Record<ReadyItemId, { needs: ReadyItemId[]; after: ReadyItemId[] }> =
-  {
-    docker: { needs: [], after: [] },
-    harness: { needs: ['docker'], after: [] },
-    runtime: { needs: ['docker'], after: ['harness'] },
-    tools: { needs: ['harness'], after: [] },
-    sdk: { needs: [], after: [] },
-  }
+const PLAN: Record<
+  ReadyItemId,
+  { needs: ReadyItemId[]; after: ReadyItemId[] }
+> = {
+  docker: { needs: [], after: [] },
+  harness: { needs: ['docker'], after: [] },
+  runtime: { needs: ['docker'], after: ['harness'] },
+  tools: { needs: ['harness'], after: [] },
+  sdk: { needs: [], after: [] },
+}
 
 /** The guide topics a failed item points to (`help.topics.<id>`) */
 export const READY_TOPICS: Record<ReadyItemId, string[]> = {
@@ -98,27 +100,6 @@ export function withState(
   error: string | null = null
 ): ReadyItem[] {
   return items.map(item => (item.id === id ? { ...item, state, error } : item))
-}
-
-export function allFinished(items: ReadyItem[]): boolean {
-  return settle(items).every(item => isFinished(item.state))
-}
-
-export function anyRunning(items: ReadyItem[]): boolean {
-  return items.some(item => item.state === 'running')
-}
-
-/**
- * Items to run again: everything that is not `done`, back to pending (a
- * retry of one item, or setup run again)
- */
-export function reopen(items: ReadyItem[], only?: ReadyItemId): ReadyItem[] {
-  return items.map(item =>
-    (only ? item.id === only : item.state !== 'done') &&
-    item.state !== 'running'
-      ? { ...item, state: 'pending', error: null }
-      : item
-  )
 }
 
 /** Retrying one item also reopens what was skipped for want of it */

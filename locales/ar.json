@@ -5889,6 +5889,7 @@
   "onboarding.ready.skipped.tools": "يحتاج إلى صورة وكلاء البرمجة.",
   "onboarding.ready.skipped.sdk": "نموذجك الافتراضي لا يمر عبر Claude Code.",
   "onboarding.ready.dockerMissing": "Docker غير مثبّت أو لا يعمل. لا يستطيع الوكلاء سوى الحديث حتى ذلك الحين. ثبّته أو شغّله من خطوة الكمبيوتر أو الإعدادات › هذا الكمبيوتر.",
+  "onboarding.ready.statusUnreadable": "تعذّر فحص الصورة. هل Docker قيد التشغيل؟",
   "onboarding.ready.ask.install-docker": "الدليل: تثبيت Docker",
   "onboarding.ready.ask.agent-images": "الدليل: صور الوكلاء",
   "onboarding.ready.ask.package-registries": "الدليل: سجلات الشركة",

@@ -5889,6 +5889,7 @@
   "onboarding.ready.skipped.tools": "コーディングエージェント用イメージが必要です。",
   "onboarding.ready.skipped.sdk": "既定のモデルは Claude Code を通りません。",
   "onboarding.ready.dockerMissing": "Docker がインストールされていないか、動いていません。動くまでエージェントは話すだけです。コンピューターの手順、または設定 › このコンピューターからインストールまたは起動してください。",
+  "onboarding.ready.statusUnreadable": "イメージを確認できませんでした。Docker は起動していますか?",
   "onboarding.ready.ask.install-docker": "ガイド: Docker のインストール",
   "onboarding.ready.ask.agent-images": "ガイド: エージェントのイメージ",
   "onboarding.ready.ask.package-registries": "ガイド: 会社のレジストリ",

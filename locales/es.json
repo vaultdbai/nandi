@@ -5889,6 +5889,7 @@
   "onboarding.ready.skipped.tools": "Necesita la imagen de los agentes de código.",
   "onboarding.ready.skipped.sdk": "Tu modelo predeterminado no pasa por Claude Code.",
   "onboarding.ready.dockerMissing": "Docker no está instalado o no está en marcha. Los agentes solo pueden hablar hasta entonces. Instálalo o inícialo desde el paso Equipo o Ajustes › Este equipo.",
+  "onboarding.ready.statusUnreadable": "No se pudo comprobar la imagen. ¿Docker está en marcha?",
   "onboarding.ready.ask.install-docker": "Guía: instalar Docker",
   "onboarding.ready.ask.agent-images": "Guía: imágenes de agentes",
   "onboarding.ready.ask.package-registries": "Guía: registros de la empresa",

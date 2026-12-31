@@ -169,7 +169,11 @@ describe('fill from this computer', () => {
   })
 
   it('never overwrites what is set', () => {
-    const set = { ...empty, docker: 'mine.example.com', npmUrl: 'https://x.io/' }
+    const set = {
+      ...empty,
+      docker: 'mine.example.com',
+      npmUrl: 'https://x.io/',
+    }
     const filled = fillFromDetected(set, detected)
     expect(filled.docker).toBe('mine.example.com')
     expect(filled.npmUrl).toBe('https://x.io/')

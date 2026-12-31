@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  allFinished,
   initialItems,
   jobOutcome,
-  reopen,
   retryItem,
   settle,
   startable,
@@ -48,31 +46,6 @@ describe('getting Nandi ready', () => {
     )
     expect(startable(items)).toContain('runtime')
     expect(items.find(i => i.id === 'tools')?.state).toBe('skipped')
-  })
-
-  it('is finished when nothing is pending or running', () => {
-    let items = initialItems()
-    expect(allFinished(items)).toBe(false)
-    for (const id of ['docker', 'harness', 'runtime', 'tools', 'sdk'] as const)
-      items = withState(items, id, 'done')
-    expect(allFinished(items)).toBe(true)
-  })
-
-  it('reopens failed and skipped items, or only the one retried', () => {
-    const items = withState(
-      withState(initialItems(), 'docker', 'done'),
-      'sdk',
-      'failed',
-      'Claude Code is not installed'
-    )
-    expect(reopen(items).find(i => i.id === 'sdk')).toMatchObject({
-      state: 'pending',
-      error: null,
-    })
-    expect(reopen(items).find(i => i.id === 'docker')?.state).toBe('done')
-    expect(reopen(items, 'docker').find(i => i.id === 'sdk')?.state).toBe(
-      'failed'
-    )
   })
 
   it('retrying Docker also reopens what was skipped for it', () => {

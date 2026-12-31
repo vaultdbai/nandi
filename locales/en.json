@@ -5889,6 +5889,7 @@
   "onboarding.ready.skipped.tools": "Needs the coding-agents image.",
   "onboarding.ready.skipped.sdk": "Your default model doesn't go through Claude Code.",
   "onboarding.ready.dockerMissing": "Docker isn't installed or isn't running. Agents can only talk until it is. Install or start it from the Computer step or Settings › This computer.",
+  "onboarding.ready.statusUnreadable": "Couldn't check the image. Is Docker running?",
   "onboarding.ready.ask.install-docker": "Guide: install Docker",
   "onboarding.ready.ask.agent-images": "Guide: agent images",
   "onboarding.ready.ask.package-registries": "Guide: company registries",
