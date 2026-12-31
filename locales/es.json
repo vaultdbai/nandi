@@ -5651,6 +5651,7 @@
   "nandiHome.children_one": "{{count}} chat hijo",
   "nandiHome.children_other": "{{count}} chats hijos",
   "nandiHome.workFor": "Este chat es trabajo para",
+  "nandiHome.workForThread": "su hilo de tarea",
   "nandiHome.workForGone": "Este chat es trabajo que pidió otro chat.",
   "liveWork.childChat": "Chat hijo de {{name}}: {{title}}",
   "savePreview.label": "Lo que crea",

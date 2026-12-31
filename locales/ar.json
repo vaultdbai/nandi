@@ -5651,6 +5651,7 @@
   "nandiHome.children_one": "{{count}} محادثة فرعية",
   "nandiHome.children_other": "{{count}} محادثات فرعية",
   "nandiHome.workFor": "هذه المحادثة عمل من أجل",
+  "nandiHome.workForThread": "سلسلة مهمتها",
   "nandiHome.workForGone": "هذه المحادثة عمل طلبته محادثة أخرى.",
   "liveWork.childChat": "محادثة {{name}} الفرعية: {{title}}",
   "savePreview.label": "ما سيتم إنشاؤه",

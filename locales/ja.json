@@ -5651,6 +5651,7 @@
   "nandiHome.children_one": "子チャット {{count}} 件",
   "nandiHome.children_other": "子チャット {{count}} 件",
   "nandiHome.workFor": "このチャットは次のチャットの作業です:",
+  "nandiHome.workForThread": "そのToDoのスレッド",
   "nandiHome.workForGone": "このチャットは別のチャットから頼まれた作業です。",
   "liveWork.childChat": "{{name}} の子チャット: {{title}}",
   "savePreview.label": "作成されるもの",

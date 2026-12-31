@@ -5651,6 +5651,7 @@
   "nandiHome.children_one": "{{count}} sous-discussion",
   "nandiHome.children_other": "{{count}} sous-discussions",
   "nandiHome.workFor": "Cette discussion est un travail pour",
+  "nandiHome.workForThread": "son fil de tâche",
   "nandiHome.workForGone": "Cette discussion est un travail demandé par une autre discussion.",
   "liveWork.childChat": "Sous-discussion de {{name}} : {{title}}",
   "savePreview.label": "Ce qui sera créé",

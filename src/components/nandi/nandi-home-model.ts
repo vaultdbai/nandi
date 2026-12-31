@@ -5,6 +5,7 @@
  */
 import type { AgentInfo, ChatState, ChatSummary } from '@/lib/bindings'
 import type { LiveLabel } from '@/components/live-runs/live-run-model'
+import type { View } from '@/store/navigation-store'
 
 /** Chats under Recent; the rest are in History */
 export const RECENT_LIMIT = 10
@@ -177,4 +178,22 @@ export function parentChat(
 ): ChatSummary | null {
   if (!chat.parentId) return null
   return chats.find(other => other.id === chat.parentId) ?? null
+}
+
+/**
+ * The screen that shows a conversation, or `null` when none does (email,
+ * task, trigger and workflow conversations have no chat screen). Pure.
+ */
+export function conversationView(conversationId: string): View | null {
+  if (conversationId.startsWith('inbox:')) {
+    return { kind: 'inbox-thread', conversationId }
+  }
+  if (conversationId.startsWith('intake:')) {
+    return { kind: 'intake-thread', conversationId }
+  }
+  return ['agent:', 'chat:', 'child:'].some(prefix =>
+    conversationId.startsWith(prefix)
+  )
+    ? { kind: 'nandi', conversationId }
+    : null
 }
