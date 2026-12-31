@@ -15,7 +15,10 @@ const agent = (id: string, runId: string | null): ChatMessage => ({
   content: 'hi',
 })
 
-const approval = (id: string, status: 'approved' | 'rejected' | 'pending' | 'expired'): ChatMessage => ({
+const approval = (
+  id: string,
+  status: 'approved' | 'rejected' | 'pending' | 'expired'
+): ChatMessage => ({
   kind: 'approval',
   id,
   runId: 'r1',
@@ -90,7 +93,9 @@ describe('buildReceipt', () => {
 })
 
 describe('workStartRequestId', () => {
-  const call = (over: Partial<Extract<ChatMessage, { kind: 'toolCall' }>>): ChatMessage => ({
+  const call = (
+    over: Partial<Extract<ChatMessage, { kind: 'toolCall' }>>
+  ): ChatMessage => ({
     kind: 'toolCall',
     id: 'm',
     runId: 'r1',

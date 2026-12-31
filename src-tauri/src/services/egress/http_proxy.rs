@@ -525,10 +525,7 @@ mod tests {
         let port = start_upstream().await;
         let tokens = ProxyTokens::default();
         let token = tokens.issue("writer");
-        let app = router(context(
-            tokens,
-            allow_hosts(&[&format!("localhost:{port}"), "*"]),
-        ));
+        let app = router(context(tokens, allow_hosts(&["*"])));
 
         for url in [
             format!("http://localhost:{port}/echo"),
@@ -540,10 +537,17 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{url}");
-            assert!(json_body(response).await["error"]
+            let error = json_body(response).await["error"]
                 .as_str()
                 .unwrap()
-                .contains("internal address"));
+                .to_string();
+            // A `*` never names this computer, so `localhost` isn't allowed
+            // at all; the metadata address is allowed by `*` but internal
+            if url.contains("169.254") {
+                assert!(error.contains("internal address"), "{error}");
+            } else {
+                assert!(error.contains("network.allow"), "{error}");
+            }
         }
     }
 

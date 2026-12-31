@@ -32,7 +32,7 @@ pub fn prompt(run_id: &str) -> String {
 /// One file of a run's folder
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct RunOutput {
+pub struct RunOutputFile {
     /// Path inside the run's folder, `/`-separated
     pub name: String,
     pub size: f64,
@@ -46,7 +46,7 @@ pub struct RunOutput {
 #[serde(rename_all = "camelCase")]
 pub struct RunOutputs {
     pub agent_id: String,
-    pub files: Vec<RunOutput>,
+    pub files: Vec<RunOutputFile>,
 }
 
 /// A run ID is a plain name: it becomes a folder name
@@ -87,7 +87,7 @@ pub fn is_page(name: &str) -> bool {
 
 /// The files under `dir`, plain files only: a symlink is skipped, and so is
 /// anything whose real path leaves `dir`
-pub fn list_in(dir: &Path) -> Vec<RunOutput> {
+pub fn list_in(dir: &Path) -> Vec<RunOutputFile> {
     let Ok(root) = dir.canonicalize() else {
         return Vec::new();
     };
@@ -97,7 +97,7 @@ pub fn list_in(dir: &Path) -> Vec<RunOutput> {
     files
 }
 
-fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<RunOutput>) {
+fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<RunOutputFile>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -127,7 +127,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<RunOutput>) {
                 .collect::<Vec<_>>()
                 .join("/");
             let size = entry.metadata().map_or(0, |m| m.len());
-            files.push(RunOutput {
+            files.push(RunOutputFile {
                 page: is_page(&name),
                 name,
                 size: size as f64,

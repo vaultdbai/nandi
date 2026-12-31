@@ -188,7 +188,9 @@ describe('AccessRequestCard for a port on this computer', () => {
       screen.getByText('Nandi wants to reach this computer, port 3000')
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Allow this computer, port 3000 once' })
+      screen.getByRole('button', {
+        name: 'Allow this computer, port 3000 once',
+      })
     ).toBeInTheDocument()
     expect(
       screen.getByRole('button', {

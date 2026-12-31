@@ -10927,10 +10927,11 @@ sourceType?: string | null; agentId?: string | null;
  * name, workflow, and trigger name)
  */
 search?: string | null }
+export type RunOutput = { run: RunSummary; agentName: string }
 /**
  * One file of a run's folder
  */
-export type RunOutput = { 
+export type RunOutputFile = { 
 /**
  * Path inside the run's folder, `/`-separated
  */
@@ -10940,11 +10941,10 @@ name: string; size: number;
  * route with the strict policy (never with the OS)
  */
 page: boolean }
-export type RunOutput = { run: RunSummary; agentName: string }
 /**
  * A run's folder and the agent it belongs to
  */
-export type RunOutputs = { agentId: string; files: RunOutput[] }
+export type RunOutputs = { agentId: string; files: RunOutputFile[] }
 export type RunPage = { rows: RunSummary[]; 
 /**
  * Matching runs across all pages

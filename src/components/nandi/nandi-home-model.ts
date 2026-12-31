@@ -200,8 +200,8 @@ export function conversationView(conversationId: string): View | null {
   if (conversationId.startsWith('intake:')) {
     return { kind: 'intake-thread', conversationId }
   }
-  return ['agent:', 'chat:', 'child:', 'trigger:', 'workflow:'].some(
-    prefix => conversationId.startsWith(prefix)
+  return ['agent:', 'chat:', 'child:', 'trigger:', 'workflow:'].some(prefix =>
+    conversationId.startsWith(prefix)
   )
     ? { kind: 'nandi', conversationId }
     : null

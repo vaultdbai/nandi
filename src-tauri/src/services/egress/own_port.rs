@@ -162,6 +162,7 @@ fn own_url(context: &ProxyContext, request: &Request<Body>) -> Option<(String, S
 
 /// A plain http request of the agent's own port: forwarded, any method.
 /// `Err`: not one (the request is handed back).
+#[allow(clippy::result_large_err)]
 pub async fn plain(
     context: &ProxyContext,
     request: Request<Body>,
@@ -182,6 +183,7 @@ pub async fn plain(
 /// `CONNECT 127.0.0.1:<own port>` (a WebSocket): a byte tunnel to the
 /// agent's port. `Err`: not one, so the normal tunnel (which refuses
 /// loopback) decides.
+#[allow(clippy::result_large_err)]
 pub async fn connect(
     context: &ProxyContext,
     mut request: Request<Body>,

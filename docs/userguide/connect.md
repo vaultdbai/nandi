@@ -105,9 +105,9 @@ A folder that can't be mounted is left out and shows on Inbox. See [section 3](#
 | Local folder, `D:\work   |
 | eports`                  | Works                                                                                                                                                                                  |
 | Mapped drive letter, `Z: |
-| eports`                  | Not mounted. Inbox shows the problem                                                                                                                                                    |
+| eports`                  | Not mounted. Inbox shows the problem                                                                                                                                                   |
 | UNC path, `\server\share |
-| eports`                  | Not mounted. Inbox shows the problem                                                                                                                                                    |
+| eports`                  | Not mounted. Inbox shows the problem                                                                                                                                                   |
 | Mac or Linux mount point | Expected to work like a local folder if Docker can see the path. Nandi's network-share check only looks for Windows UNC paths <!-- verify: not tested on a real Mac or Linux mount --> |
 
 When a shared folder can't be mounted (it is missing, or it is a network share or mapped drive), the agent still runs, without that folder. **Inbox** shows "A shared folder isn't in the agent" with the folder's name and the reason, and links to the help topic `shared-folder-unavailable`. The problem goes away when the folder mounts on a later run.

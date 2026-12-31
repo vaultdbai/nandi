@@ -1309,7 +1309,11 @@ mod tests {
         assert!(prompt.starts_with("You write."));
         assert_eq!(prompt.matches("## Your situation").count(), 1);
         assert!(prompt.contains("Model sonnet via claude-code;"), "{prompt}");
-        assert!(!prompt.contains(RUN));
+        // The situation block has no run id (it would break the prompt
+        // cache); only the run's folder note after it names the run
+        let folder_note = crate::services::run_outputs::prompt(RUN);
+        assert!(prompt.ends_with(&folder_note), "{prompt}");
+        assert!(!prompt.replace(&folder_note, "").contains(RUN));
     }
 
     #[test]

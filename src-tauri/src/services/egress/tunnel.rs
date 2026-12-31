@@ -279,7 +279,7 @@ mod tests {
         let tokens = ProxyTokens::default();
         let token = tokens.issue("writer");
         let echo = start_echo().await;
-        let proxy = start_proxy(tokens, &[&format!("localhost:{echo}"), "*"]).await;
+        let proxy = start_proxy(tokens, &["*"]).await;
 
         for target in [
             format!("localhost:{echo}"),

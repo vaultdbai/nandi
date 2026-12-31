@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { useNow } from '@/components/agents/task-utils'
 import { Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
@@ -25,6 +26,7 @@ export function RunningContainers() {
   const containers = useContainers()
   const stop = useStopContainer()
   const stopIdle = useStopIdleContainers()
+  const now = useNow(true, 30_000)
   const rows = containers.data ?? []
   return (
     <Field>
@@ -58,10 +60,12 @@ export function RunningContainers() {
             return (
               <li key={row.id} className="flex items-center gap-3 px-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm">{t(label.key, label.params)}</p>
+                  <p className="truncate text-sm">
+                    {t(label.key, label.params)}
+                  </p>
                   <p className="text-xs text-muted-foreground">
                     {t('machine.containers.runningFor', {
-                      time: formatDuration(runningForMs(row, Date.now())),
+                      time: formatDuration(runningForMs(row, now)),
                     })}
                     {row.idleForSecs !== null &&
                       ` · ${t('machine.containers.idleFor', {

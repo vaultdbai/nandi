@@ -167,7 +167,10 @@ export function RunFiles({ detail }: { detail: RunDetail }) {
   const outputs = useQuery({
     queryKey: ['runs', detail.run.id, 'outputs'],
     queryFn: async () => {
-      const result = await client.listRunFiles(detail.run.id, detail.run.agentId)
+      const result = await client.listRunFiles(
+        detail.run.id,
+        detail.run.agentId
+      )
       return result.status === 'ok' ? result.data.files : []
     },
   }).data
@@ -177,18 +180,18 @@ export function RunFiles({ detail }: { detail: RunDetail }) {
   }
   const own = (
     <RunFileScopeContext value={scope}>
-    <div className="space-y-1.5" data-testid="run-outputs">
-      <p className="text-sm font-medium">{t('runDetail.files.ownTitle')}</p>
-      <p className="flex flex-wrap gap-2">
-        {(outputs ?? []).map(file => (
-          <RunFileChip
-            key={file.name}
-            runId={detail.run.id}
-            name={file.name}
-          />
-        ))}
-      </p>
-    </div>
+      <div className="space-y-1.5" data-testid="run-outputs">
+        <p className="text-sm font-medium">{t('runDetail.files.ownTitle')}</p>
+        <p className="flex flex-wrap gap-2">
+          {(outputs ?? []).map(file => (
+            <RunFileChip
+              key={file.name}
+              runId={detail.run.id}
+              name={file.name}
+            />
+          ))}
+        </p>
+      </div>
     </RunFileScopeContext>
   )
   const hasOutputs = (outputs ?? []).length > 0
@@ -205,53 +208,53 @@ export function RunFiles({ detail }: { detail: RunDetail }) {
   return (
     <div className="space-y-3">
       {hasOutputs && own}
-    <div className="overflow-x-auto rounded-lg border">
-      <table className="w-full text-sm">
-        <thead className="bg-muted/40 text-xs text-muted-foreground">
-          <tr className="[&_th]:px-3 [&_th]:py-2 [&_th]:text-start [&_th]:font-medium">
-            <th scope="col">{t('runDetail.files.operation')}</th>
-            <th scope="col">{t('runDetail.files.path')}</th>
-            <th scope="col">{t('runDetail.files.size')}</th>
-            <th scope="col">
-              <span className="sr-only">{t('runDetail.files.actions')}</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {files.map(file => (
-            <tr key={file.key} className="border-t [&_td]:px-3 [&_td]:py-2">
-              <td className="whitespace-nowrap">
-                <Badge
-                  variant="outline"
-                  className={cn(file.isError && 'text-destructive')}
-                >
-                  {t(`runDetail.files.op.${file.op}`)}
-                </Badge>
-              </td>
-              <td className="max-w-96">
-                <code
-                  dir="ltr"
-                  className="block truncate font-mono text-xs"
-                  title={file.path}
-                >
-                  {file.path}
-                </code>
-              </td>
-              <td className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                {file.sizeBytes === null
-                  ? '—'
-                  : formatBytes(file.sizeBytes, i18n.language)}
-              </td>
-              <td className="whitespace-nowrap text-end">
-                {HAS_FILE_PATH.includes(file.op) && (
-                  <FileActions runId={detail.run.id} path={file.path} />
-                )}
-              </td>
+      <div className="overflow-x-auto rounded-lg border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/40 text-xs text-muted-foreground">
+            <tr className="[&_th]:px-3 [&_th]:py-2 [&_th]:text-start [&_th]:font-medium">
+              <th scope="col">{t('runDetail.files.operation')}</th>
+              <th scope="col">{t('runDetail.files.path')}</th>
+              <th scope="col">{t('runDetail.files.size')}</th>
+              <th scope="col">
+                <span className="sr-only">{t('runDetail.files.actions')}</span>
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {files.map(file => (
+              <tr key={file.key} className="border-t [&_td]:px-3 [&_td]:py-2">
+                <td className="whitespace-nowrap">
+                  <Badge
+                    variant="outline"
+                    className={cn(file.isError && 'text-destructive')}
+                  >
+                    {t(`runDetail.files.op.${file.op}`)}
+                  </Badge>
+                </td>
+                <td className="max-w-96">
+                  <code
+                    dir="ltr"
+                    className="block truncate font-mono text-xs"
+                    title={file.path}
+                  >
+                    {file.path}
+                  </code>
+                </td>
+                <td className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+                  {file.sizeBytes === null
+                    ? '—'
+                    : formatBytes(file.sizeBytes, i18n.language)}
+                </td>
+                <td className="whitespace-nowrap text-end">
+                  {HAS_FILE_PATH.includes(file.op) && (
+                    <FileActions runId={detail.run.id} path={file.path} />
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

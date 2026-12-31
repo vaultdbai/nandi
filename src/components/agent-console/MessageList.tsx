@@ -163,43 +163,43 @@ export function MessageList({
 
   return (
     <RunFileScopeContext value={runFileScope}>
-    <ScrollArea className="min-h-0 flex-1">
-      {/* The app turns selection off; chat text can be selected and copied */}
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6 select-text">
-        {items.map(item => {
-          if (item.kind === 'message') {
+      <ScrollArea className="min-h-0 flex-1">
+        {/* The app turns selection off; chat text can be selected and copied */}
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6 select-text">
+          {items.map(item => {
+            if (item.kind === 'message') {
+              return (
+                <Fragment key={item.message.id}>
+                  {renderMessage(item.message)}
+                  {receiptsAfter([item.message])}
+                </Fragment>
+              )
+            }
+            const open = item.messages.some(m => m.id === focusMessageId)
             return (
-              <Fragment key={item.message.id}>
-                {renderMessage(item.message)}
-                {receiptsAfter([item.message])}
+              <Fragment key={item.id}>
+                <Collapsible defaultOpen={open}>
+                  <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+                    <ChevronRight
+                      aria-hidden
+                      className="size-3.5 transition-transform group-data-[state=open]:rotate-90 rtl:rotate-180"
+                    />
+                    {t('chat.showSteps', { count: item.messages.length })}
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="mt-3 flex flex-col gap-6">
+                    {item.messages.map(renderMessage)}
+                  </CollapsibleContent>
+                </Collapsible>
+                {receiptsAfter(item.messages)}
               </Fragment>
             )
-          }
-          const open = item.messages.some(m => m.id === focusMessageId)
-          return (
-            <Fragment key={item.id}>
-              <Collapsible defaultOpen={open}>
-                <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-                  <ChevronRight
-                    aria-hidden
-                    className="size-3.5 transition-transform group-data-[state=open]:rotate-90 rtl:rotate-180"
-                  />
-                  {t('chat.showSteps', { count: item.messages.length })}
-                </CollapsibleTrigger>
-                <CollapsibleContent className="mt-3 flex flex-col gap-6">
-                  {item.messages.map(renderMessage)}
-                </CollapsibleContent>
-              </Collapsible>
-              {receiptsAfter(item.messages)}
-            </Fragment>
-          )
-        })}
-        {dots && (
-          <WorkingRow agent={assistant} since={turnStartedAt(messages)} />
-        )}
-        <div ref={endRef} />
-      </div>
-    </ScrollArea>
+          })}
+          {dots && (
+            <WorkingRow agent={assistant} since={turnStartedAt(messages)} />
+          )}
+          <div ref={endRef} />
+        </div>
+      </ScrollArea>
     </RunFileScopeContext>
   )
 }

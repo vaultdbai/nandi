@@ -244,11 +244,24 @@ async fn a_site_is_never_allowed_for_this_computer_only() {
     state.shutdown();
 }
 
+/// A port on this computer is asked about, on its own card: that port, never
+/// a wildcard (a site's tracker or sign-in host is never a local port)
+#[tokio::test]
+async fn a_port_on_this_computer_is_asked_on_its_own_card() {
+    let (state, router) = start("http://127.0.0.1:8080/").await;
+    let (_, detail) = run(&router).await;
+    assert_eq!(detail["run"]["status"], "awaitingApproval", "{detail}");
+    let request = pending_site(&router).await;
+    let site = &request["args"]["site"];
+    assert_eq!(site["localPort"], 8080, "{site}");
+    assert_eq!(site["wildcard"], Value::Null, "{site}");
+    state.shutdown();
+}
+
 #[tokio::test]
 async fn allowed_sites_and_never_asked_targets_dont_prompt() {
     for url in [
         "https://example.com/orders",
-        "http://127.0.0.1:8080/",
         "http://169.254.169.254/latest/meta-data",
         "http://localhost/",
         "http://printer.local/",

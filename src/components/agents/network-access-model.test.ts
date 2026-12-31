@@ -82,7 +82,12 @@ describe('localPortOf', () => {
   it('reads only the rule that allows one port on this computer', () => {
     expect(localPortOf('127.0.0.1:3000')).toBe(3000)
     expect(localPortOf(' http://127.0.0.1:8080/ ')).toBe(8080)
-    for (const other of ['127.0.0.1', 'localhost:3000', '*', 'a.example.com:3000']) {
+    for (const other of [
+      '127.0.0.1',
+      'localhost:3000',
+      '*',
+      'a.example.com:3000',
+    ]) {
       expect(localPortOf(other)).toBeNull()
     }
   })

@@ -11,7 +11,9 @@ export async function openRunOutput(
   runId: string,
   name: string,
   agentId: string
-): Promise<{ status: 'opened' | 'missing' } | { status: 'error'; error: string }> {
+): Promise<
+  { status: 'opened' | 'missing' } | { status: 'error'; error: string }
+> {
   const listed = await client.listRunFiles(runId, agentId)
   if (listed.status === 'error') return { status: 'missing' }
   const { files } = listed.data

@@ -18,13 +18,7 @@ function splitExtension(name: string): [string, string] {
  * other link stays plain text. Click opens it (a web page in the agent's own
  * browser); an unknown file says so calmly.
  */
-export function RunFileChip({
-  runId,
-  name,
-}: {
-  runId: string
-  name: string
-}) {
+export function RunFileChip({ runId, name }: { runId: string; name: string }) {
   const { t } = useTranslation()
   const scope = useContext(RunFileScopeContext)
   const [problem, setProblem] = useState<string | null>(null)

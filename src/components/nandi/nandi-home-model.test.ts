@@ -272,7 +272,13 @@ describe('conversation kinds', () => {
   })
 
   it('lets the person type only in their own chats', () => {
-    for (const id of ['agent:a', 'chat:x', 'child:c', 'inbox:a:1', 'intake:q']) {
+    for (const id of [
+      'agent:a',
+      'chat:x',
+      'child:c',
+      'inbox:a:1',
+      'intake:q',
+    ]) {
       expect(isTypedConversation(id)).toBe(true)
     }
     for (const id of ['trigger:t', 'workflow:r:a', 'email:c', 'task:t']) {

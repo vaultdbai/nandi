@@ -78,7 +78,10 @@ describe('NetworkAccess', () => {
       .spyOn(commands, 'checkLocalPort')
       .mockResolvedValue({ status: 'ok', data: '127.0.0.1:3000' })
     const onChange = show(['a.example.com'])
-    await userEvent.type(screen.getByLabelText('Allow a port on this computer'), '3000{Enter}')
+    await userEvent.type(
+      screen.getByLabelText('Allow a port on this computer'),
+      '3000{Enter}'
+    )
     expect(check).toHaveBeenCalledWith('3000')
     expect(onChange).toHaveBeenLastCalledWith([
       'a.example.com',
@@ -88,13 +91,16 @@ describe('NetworkAccess', () => {
     check.mockRestore()
   })
 
-  it('shows the core's reason when a port is refused', async () => {
+  it("shows the core's reason when a port is refused", async () => {
     const check = vi.spyOn(commands, 'checkLocalPort').mockResolvedValue({
       status: 'error',
       error: "Not allowed: port 2375 is Docker's API",
     })
     const onChange = show(['a.example.com'])
-    await userEvent.type(screen.getByLabelText('Allow a port on this computer'), '2375{Enter}')
+    await userEvent.type(
+      screen.getByLabelText('Allow a port on this computer'),
+      '2375{Enter}'
+    )
     expect(await screen.findByRole('alert')).toHaveTextContent(/Docker/)
     expect(onChange).not.toHaveBeenCalled()
     check.mockRestore()

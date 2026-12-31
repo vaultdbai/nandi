@@ -898,6 +898,7 @@ fn proxy_failed(message: String) {
 /// that agent's own pages (`services::agent_pages`). A request of the
 /// agent's own open port goes to [`own_port`] first. Anything else on the
 /// computer stays refused. `Err`: not such a request (handed back).
+#[allow(clippy::result_large_err)]
 async fn agent_page(
     context: &ProxyContext,
     request: Request<Body>,

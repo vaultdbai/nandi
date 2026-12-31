@@ -300,7 +300,7 @@ export function siteAnswers(site: SiteAccess, always: boolean): SiteAnswer[] {
       })
     }
     return local
-}
+  }
 
   // A page that needs more hosts: one yes allows every host the card lists,
   // so it says so, and no wildcard is offered over several sites
