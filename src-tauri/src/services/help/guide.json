@@ -1225,7 +1225,10 @@
           "let an agent use the browser",
           "control my computer",
           "allow a pilot",
-          "browse the web"
+          "browse the web",
+          "http sign-in",
+          "browser sign-in popup",
+          "basic auth"
         ],
         "fr": [
           "pilote",

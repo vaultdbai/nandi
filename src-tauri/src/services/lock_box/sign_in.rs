@@ -15,6 +15,11 @@
 //!          agent's run, waits ≤ 10 min; never for a phone's run
 //!        opened with the box key ─▶ recorded ─▶ the browser fills it
 //! ```
+//!
+//! The same login serves a site behind HTTP basic auth: the browser answers
+//! its sign-in popup instead of filling a form (`SignInUse::HttpBasic`). The
+//! checks are the same, and so is the entry: a plain login, with or without
+//! its "HTTP basic" switch (that one is for agents' fetches and registries).
 
 use std::time::Duration;
 
@@ -26,7 +31,7 @@ use crate::db;
 use crate::services::domain::lock_box::{host_matches, normalize_bound_host, page_is_site};
 use crate::services::domain::lock_box_vault::{self as crypto, SealedKind};
 use crate::services::inbox::audit::{self, Decided};
-use crate::services::pilots::fill_login::{Login, SignIn};
+use crate::services::pilots::fill_login::{Login, SignIn, SignInUse};
 use crate::services::{AppState, WeakAppState};
 
 /// The tool of a sign-in's card
@@ -139,6 +144,7 @@ pub async fn login(
     agent: &str,
     site: &str,
     page: &reqwest::Url,
+    purpose: SignInUse,
 ) -> Result<Login, String> {
     let shown = site.trim().to_string();
     let site = site_name(site).map_err(|why| refused(&shown, &why))?;
@@ -259,7 +265,10 @@ pub async fn login(
         agent,
         &site,
         &by,
-        "the browser fills the username and password",
+        match purpose {
+            SignInUse::Form => "the browser fills the username and password",
+            SignInUse::HttpBasic => "the browser answers the site's HTTP sign-in",
+        },
     );
     Ok(Login { username, password })
 }
@@ -360,9 +369,15 @@ pub struct SignInDesk(pub WeakAppState);
 
 #[async_trait::async_trait]
 impl SignIn for SignInDesk {
-    async fn login(&self, agent: &str, site: &str, page: &reqwest::Url) -> Result<Login, String> {
+    async fn login(
+        &self,
+        agent: &str,
+        site: &str,
+        page: &reqwest::Url,
+        purpose: SignInUse,
+    ) -> Result<Login, String> {
         let state = self.0.upgrade().ok_or("Nandi is closing")?;
-        login(&state, agent, site, page).await
+        login(&state, agent, site, page, purpose).await
     }
 }
 

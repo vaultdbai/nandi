@@ -17,6 +17,7 @@ use crate::services::domain::lock_box::{EntryKind, KeyAuth, KeyHeader};
 use crate::services::domain::lock_box_vault::SealedKind;
 use crate::services::domain::{Agent, AgentId, EntityKind};
 use crate::services::events::RunContext;
+use crate::services::pilots::fill_login::SignInUse;
 use crate::services::repos::Repository;
 
 /// The agent the helpers set up, and the one `events::tests::started` runs
@@ -970,7 +971,7 @@ async fn a_migrated_key_and_password_still_open_with_the_box_key() {
         .await
         .unwrap();
     let page = url("https://github.com/login");
-    let login = sign_in::login(&state, AGENT, "github.com", &page)
+    let login = sign_in::login(&state, AGENT, "github.com", &page, SignInUse::Form)
         .await
         .unwrap();
     assert_eq!(
@@ -1091,7 +1092,7 @@ async fn a_login_with_no_site_is_never_filled() {
         .await
         .unwrap();
     let page = url("https://bank.example/login");
-    let refused = sign_in::login(&state, AGENT, "bank.example", &page)
+    let refused = sign_in::login(&state, AGENT, "bank.example", &page, SignInUse::Form)
         .await
         .unwrap_err();
     assert!(refused.contains("no password for it is saved"), "{refused}");
@@ -1101,7 +1102,7 @@ async fn a_login_with_no_site_is_never_filled() {
     add_entry(&state, plain_login(Some("bank.example/login")))
         .await
         .unwrap();
-    let login = sign_in::login(&state, AGENT, "bank.example", &page)
+    let login = sign_in::login(&state, AGENT, "bank.example", &page, SignInUse::Form)
         .await
         .unwrap();
     assert_eq!(
@@ -1109,9 +1110,11 @@ async fn a_login_with_no_site_is_never_filled() {
         ("ada".to_string(), "pw-bank".to_string())
     );
     let elsewhere = url("https://evil.example/login");
-    assert!(sign_in::login(&state, AGENT, "bank.example", &elsewhere)
-        .await
-        .is_err());
+    assert!(
+        sign_in::login(&state, AGENT, "bank.example", &elsewhere, SignInUse::Form)
+            .await
+            .is_err()
+    );
     state.shutdown();
 }
 
@@ -1347,7 +1350,7 @@ async fn a_blank_secret_keeps_it_and_notes_change_only_when_sent() {
     blank.value = Some("  ".into());
     update_entry(&state, blank).await.unwrap();
     let page = url("https://bank.example/login");
-    let login = sign_in::login(&state, AGENT, "bank.example", &page)
+    let login = sign_in::login(&state, AGENT, "bank.example", &page, SignInUse::Form)
         .await
         .unwrap();
     assert_eq!(
@@ -1758,7 +1761,10 @@ fn a_registry_entry_form_names_the_header_or_basic_never_a_value() {
         entry_form(false, Some(&bearer)).as_deref(),
         Some("Authorization: Bearer")
     );
-    assert_eq!(entry_form(true, Some(&bearer)).as_deref(), Some("HTTP basic"));
+    assert_eq!(
+        entry_form(true, Some(&bearer)).as_deref(),
+        Some("HTTP basic")
+    );
     let bare = KeyHeader {
         name: "x-api-key".to_string(),
         prefix: String::new(),

@@ -9,6 +9,7 @@ use super::tests::{
 };
 use super::*;
 use crate::model::ApprovalDecision;
+use crate::services::pilots::fill_login::SignInUse;
 
 const USERNAME: &str = "ada-signin-71";
 const PASSWORD: &str = "pw-signin-5c1e9d";
@@ -35,7 +36,7 @@ async fn with_a_saved_password() -> AppState {
 }
 
 async fn fill(state: &AppState, url: &str) -> Result<(String, String), String> {
-    sign_in::login(state, AGENT, "github.com", &page(url))
+    sign_in::login(state, AGENT, "github.com", &page(url), SignInUse::Form)
         .await
         .map(|login| sign_in::plain(&login))
 }
@@ -73,9 +74,15 @@ async fn a_password_fills_only_on_its_own_site_while_the_box_is_unlocked() {
         no_value_in(&refused);
     }
     // Another site with no password saved, and not a site at all
-    let none = sign_in::login(&state, AGENT, "gitlab.com", &page("https://gitlab.com/"))
-        .await
-        .unwrap_err();
+    let none = sign_in::login(
+        &state,
+        AGENT,
+        "gitlab.com",
+        &page("https://gitlab.com/"),
+        SignInUse::Form,
+    )
+    .await
+    .unwrap_err();
     assert!(none.contains("no password"), "{none}");
     // A `*.` site is a site name, but the login saved is for github.com
     let pattern = sign_in::login(
@@ -83,16 +90,21 @@ async fn a_password_fills_only_on_its_own_site_while_the_box_is_unlocked() {
         AGENT,
         "*.github.com",
         &page("https://a.github.com/"),
+        SignInUse::Form,
     )
     .await
     .unwrap_err();
     assert!(pattern.contains("no password"), "{pattern}");
     // A public suffix is never a site
-    assert!(
-        sign_in::login(&state, AGENT, "*.co.uk", &page("https://a.co.uk/"))
-            .await
-            .is_err()
-    );
+    assert!(sign_in::login(
+        &state,
+        AGENT,
+        "*.co.uk",
+        &page("https://a.co.uk/"),
+        SignInUse::Form
+    )
+    .await
+    .is_err());
     // A pasted address is reduced to its site
     assert!(
         sign_in::allow(&state, AGENT.into(), "https://*.github.com/x?y=1".into())
@@ -113,6 +125,48 @@ async fn a_password_fills_only_on_its_own_site_while_the_box_is_unlocked() {
     assert!(record.contains("- **Decision:** filled"), "{record}");
     assert!(
         record.contains("the page was github.com.evil.com"),
+        "{record}"
+    );
+    no_value_in(&record);
+    state.shutdown();
+}
+
+#[tokio::test]
+async fn the_browser_answering_a_sites_http_sign_in_uses_the_same_login_and_says_so() {
+    let state = with_a_saved_password().await;
+    sign_in::allow(&state, AGENT.into(), "github.com".into())
+        .await
+        .unwrap();
+    let login = sign_in::login(
+        &state,
+        AGENT,
+        "github.com",
+        &page("https://github.com/"),
+        SignInUse::HttpBasic,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        sign_in::plain(&login),
+        (USERNAME.to_string(), PASSWORD.to_string())
+    );
+    // The same site rules: another site, or http, gets nothing
+    for wrong in ["https://evil.example/", "http://github.com/"] {
+        let refused = sign_in::login(
+            &state,
+            AGENT,
+            "github.com",
+            &page(wrong),
+            SignInUse::HttpBasic,
+        )
+        .await
+        .unwrap_err();
+        assert!(refused.contains("fills only on its own site"), "{refused}");
+        no_value_in(&refused);
+    }
+    let record = decisions(&state);
+    assert!(
+        record.contains("the browser answers the site's HTTP sign-in"),
         "{record}"
     );
     no_value_in(&record);
