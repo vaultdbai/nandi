@@ -23,12 +23,27 @@ fn page(section: &str) -> &'static str {
     }
 }
 
+/// A registry address without what may carry a secret: no sign-in in the
+/// address (`user:token@`), no query string, no fragment
+fn plain_address(address: &str) -> String {
+    match reqwest::Url::parse(address.trim()) {
+        Ok(mut url) => {
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_query(None);
+            url.set_fragment(None);
+            url.to_string()
+        }
+        Err(_) => "(an address Nandi can't read)".to_string(),
+    }
+}
+
 /// The registries, by URL and kind (never their sign-in)
 fn registries(store: &RepoStore) -> Value {
     let list = store.read(|repo| repo.settings().registries());
     json!(list
         .iter()
-        .map(|r| json!({ "url": r.url, "kind": r.kind.as_str() }))
+        .map(|r| json!({ "url": plain_address(&r.url), "kind": r.kind.as_str() }))
         .collect::<Vec<_>>())
 }
 
@@ -133,6 +148,19 @@ mod tests {
             .unwrap()
             .contains("nandi-registry"));
         state.shutdown();
+    }
+
+    #[test]
+    fn a_registry_address_loses_its_sign_in_query_and_fragment() {
+        assert_eq!(
+            plain_address("https://bot:s3cret@registry.example.com/index.json?token=abc#x"),
+            "https://registry.example.com/index.json"
+        );
+        assert_eq!(
+            plain_address("https://registry.example.com/a/b"),
+            "https://registry.example.com/a/b"
+        );
+        assert!(!plain_address("not a url?token=abc").contains("abc"));
     }
 
     #[tokio::test]

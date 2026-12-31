@@ -31,6 +31,19 @@ export interface SettingsFieldChange {
 export interface SettingsChange {
   section: string
   fields: SettingsFieldChange[]
+  /** Nandi's own words for why, one line, capped; '' when it gave none */
+  reason: string
+}
+
+/** The most of Nandi's reason a card shows */
+export const MAX_REASON_CHARS = 200
+
+function oneLine(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const text = value.replace(/\s+/g, ' ').trim()
+  return text.length > MAX_REASON_CHARS
+    ? `${text.slice(0, MAX_REASON_CHARS)}…`
+    : text
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -67,6 +80,10 @@ export function parseSettingsChange(
     after: scalar(after[field]),
   }))
   return fields.length > 0
-    ? { section: settingsChangeSection(tool, args), fields }
+    ? {
+        section: settingsChangeSection(tool, args),
+        fields,
+        reason: oneLine(args.reason),
+      }
     : null
 }

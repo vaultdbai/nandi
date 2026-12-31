@@ -115,23 +115,34 @@ fn tokens(field: &str, value: &Value) -> Result<u32, String> {
         .ok_or_else(|| format!("'{field}' must be a whole number of tokens."))
 }
 
-/// The managed policies' model ceiling: Nandi's own subject stands for the
-/// person's default model
+/// The managed policies' model ceiling, for every agent that follows the
+/// default model (Nandi and each agent that sets none): one the policy
+/// refuses would break that agent's next run
 fn model_allowed(store: &RepoStore, model: &str) -> Result<(), String> {
     let policies = store.policies()?;
-    let tags = store.agent(DEFAULT_AGENT)?.tags();
-    let subject = Subject {
-        agent: DEFAULT_AGENT,
-        tags: &tags,
-    };
     let request = Request {
         model: Some(model.to_string()),
         ..Request::default()
     };
-    policies
-        .effective(&request, &subject)?
-        .allows_model(model)
-        .map_err(|by| format!("The policy '{by}' doesn't allow the model {model}."))
+    let followers: Vec<(String, Vec<String>)> = store.read(|repo| {
+        repo.agents()
+            .filter(|agent| agent.id() == DEFAULT_AGENT || agent.model().is_none())
+            .map(|agent| (agent.id().to_string(), agent.tags()))
+            .collect()
+    });
+    for (id, tags) in &followers {
+        let subject = Subject {
+            agent: id,
+            tags,
+        };
+        policies
+            .effective(&request, &subject)?
+            .allows_model(model)
+            .map_err(|by| {
+                format!("The policy '{by}' doesn't allow the model {model} (for the agent {id}).")
+            })?;
+    }
+    Ok(())
 }
 
 /// The fields of `changes` that differ from now, validated. Errors say
@@ -225,8 +236,8 @@ pub fn plan(store: &RepoStore, args: &Value) -> Result<Plan, String> {
 }
 
 /// Every `settings_change` call waits for the person, and its card shows
-/// Nandi's own `before` and `after`, whatever the model sent. For both
-/// engines, once the step is planned.
+/// Nandi's own `before` and `after`, whatever the model sent. Called once
+/// the step is planned, before any call runs.
 pub fn gate(store: &RepoStore, calls: &mut [PlannedCall]) {
     for call in calls.iter_mut().filter(|c| super::is_change(&c.tool)) {
         call.requires_approval = true;
@@ -438,6 +449,44 @@ Only Claude models.
             &json!({ "section": "models", "changes": { "defaultModel": "claude:claude-sonnet-5" } }),
         );
         assert!(allowed.is_ok(), "{allowed:?}");
+        state.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_policy_for_other_agents_still_bounds_the_default_model() {
+        let state = AppState::for_tests(vec![]);
+        // Not Nandi: an agent that follows the default model
+        let path = state.store().layout().agent_md_path("writer");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "---
+name: Writer
+---
+Write.
+").unwrap();
+        state
+            .store()
+            .commit(crate::services::domain::EntityKind::Agent, "writer")
+            .unwrap();
+        state
+            .store()
+            .repos()
+            .policies
+            .save(
+                "writers-claude-only",
+                "---
+applies_to: [writer]
+models: { allow: ['claude:*'] }
+---
+Writers use Claude.
+",
+            )
+            .unwrap();
+        let refused = plan(
+            state.store(),
+            &json!({ "section": "models", "changes": { "defaultModel": "gpt:gpt-5" } }),
+        );
+        let why = refused.unwrap_err();
+        assert!(why.contains("writers-claude-only") && why.contains("writer"), "{why}");
         state.shutdown();
     }
 

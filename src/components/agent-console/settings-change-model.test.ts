@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_REASON_CHARS,
   parseSettingsChange,
   settingsChangeSection,
 } from './settings-change-model'
@@ -19,6 +20,7 @@ describe('parseSettingsChange', () => {
         { field: 'theme', before: 'system', after: 'dark' },
         { field: 'palette', before: null, after: 'aurora' },
       ],
+      reason: '',
     })
   })
 
@@ -48,5 +50,17 @@ describe('parseSettingsChange', () => {
       settingsChangeSection('settings_change', { section: 'models' })
     ).toBe('models')
     expect(settingsChangeSection('shell', { section: 'models' })).toBe('')
+  })
+
+  it("keeps Nandi's reason to one capped line", () => {
+    const change = parseSettingsChange('settings_change', {
+      section: 'appearance',
+      reason: `First line
+${'x'.repeat(400)}`,
+      after: { theme: 'dark' },
+    })
+    expect(change?.reason.startsWith('First line xxx')).toBe(true)
+    expect(change?.reason.length).toBe(MAX_REASON_CHARS + 1)
+    expect(change?.reason.endsWith('…')).toBe(true)
   })
 })

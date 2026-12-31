@@ -74,6 +74,11 @@ pub fn reason(tool: &str, args: &Value) -> Option<&'static str> {
     if tool == crate::services::lock_box::sign_in::CARD_TOOL {
         return Some("It signs an agent in to a site with a saved password");
     }
+    // A change to the app's settings: the card holds the details, and a
+    // phone approves nothing it can't show in full
+    if crate::services::settings_chat::is_change(tool) {
+        return Some("It changes the app's settings");
+    }
     // A new or changed agent, workflow or trigger: what may run, and reach
     if tool == crate::services::studio::save::SAVE_ARTIFACT {
         return Some("It creates or changes an agent or an automation");
@@ -120,6 +125,7 @@ mod tests {
             "lock_box_key",
             "lock_box_sign_in",
             "nandi_save_artifact",
+            "settings_change",
             "work_start",
             "delegate_to_agent",
             "send_email",

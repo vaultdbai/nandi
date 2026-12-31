@@ -5,10 +5,24 @@ import { ThemeProviderContext } from '@/lib/theme-context'
 import { ThemeProvider } from './ThemeProvider'
 
 const saved = vi.hoisted(() => ({
-  preferences: { theme: 'light', palette: null } as {
+  preferences: { theme: 'light', palette: null, language: null } as {
     theme: string
     palette: string | null
+    language: string | null
   },
+  initializeLanguage: vi.fn(),
+  current: 'en',
+}))
+
+vi.mock('@/i18n/config', () => ({
+  default: {
+    get language() {
+      return saved.current
+    },
+  },
+}))
+vi.mock('@/i18n/language-init', () => ({
+  initializeLanguage: saved.initializeLanguage,
 }))
 
 vi.mock('@/services/preferences', () => ({
@@ -38,7 +52,9 @@ const mount = () =>
 describe('ThemeProvider and the saved preferences', () => {
   beforeEach(() => {
     localStorage.clear()
-    saved.preferences = { theme: 'light', palette: null }
+    saved.preferences = { theme: 'light', palette: null, language: null }
+    saved.current = 'en'
+    saved.initializeLanguage.mockClear()
   })
 
   it('takes the saved theme when it loads', () => {
@@ -51,7 +67,7 @@ describe('ThemeProvider and the saved preferences', () => {
     const { rerender } = mount()
     expect(screen.getByTestId('theme')).toHaveTextContent('light')
 
-    saved.preferences = { theme: 'dark', palette: null }
+    saved.preferences = { theme: 'dark', palette: null, language: null }
     rerender(
       <ThemeProvider>
         <Reader />
@@ -72,5 +88,29 @@ describe('ThemeProvider and the saved preferences', () => {
       </ThemeProvider>
     )
     expect(screen.getByTestId('theme')).toHaveTextContent('system')
+  })
+
+  it('applies a language saved from the chat, and leaves one already showing', () => {
+    const { rerender } = mount()
+    saved.initializeLanguage.mockClear()
+
+    saved.preferences = { theme: 'light', palette: null, language: 'fr' }
+    rerender(
+      <ThemeProvider>
+        <Reader />
+      </ThemeProvider>
+    )
+    expect(saved.initializeLanguage).toHaveBeenCalledWith('fr')
+
+    // Picked in Settings: it is showing already
+    saved.initializeLanguage.mockClear()
+    saved.current = 'ja'
+    saved.preferences = { theme: 'light', palette: null, language: 'ja' }
+    rerender(
+      <ThemeProvider>
+        <Reader />
+      </ThemeProvider>
+    )
+    expect(saved.initializeLanguage).not.toHaveBeenCalled()
   })
 })

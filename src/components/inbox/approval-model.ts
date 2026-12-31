@@ -350,7 +350,7 @@ export function approvalSummary(tool: string, args: Args): ApprovalSummary {
     const section = settingsChangeSection(tool, args)
     return {
       key: SETTINGS_SUMMARY[section] ?? 'settingsOther',
-      values: { reason: value('reason') },
+      values: {},
     }
   }
   const setup = PILOT_SETUP_TOOL.exec(tool)?.[1]

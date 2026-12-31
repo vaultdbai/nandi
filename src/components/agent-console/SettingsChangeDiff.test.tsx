@@ -33,8 +33,12 @@ describe('SettingsChangeDiff on the approval card', () => {
       />
     )
     expect(
-      screen.getByText('Change your appearance settings? Easier at night')
+      screen.getByText('Change your appearance settings?')
     ).toBeInTheDocument()
+    // Nandi's words stand apart from the heading
+    expect(screen.getByTestId('settings-change-reason')).toHaveTextContent(
+      "Nandi's reason: Easier at night"
+    )
     const diff = screen.getByTestId('settings-change')
     expect(diff).toHaveTextContent('Theme')
     expect(diff).toHaveTextContent('light')

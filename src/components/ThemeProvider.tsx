@@ -3,6 +3,8 @@ import { emit } from '@tauri-apps/api/event'
 import { useWindowIconEffect } from '@/hooks/useWindowIconEffect'
 import { applyBisonMotion } from '@/lib/bison-motion'
 import { isDesktop } from '@/lib/client'
+import i18n from '@/i18n/config'
+import { initializeLanguage } from '@/i18n/language-init'
 import { ThemeProviderContext, type Theme } from '@/lib/theme-context'
 import { usePreferences } from '@/services/preferences'
 import {
@@ -45,6 +47,16 @@ export function ThemeProvider({
       setPalette(saved)
     }
   }, [preferences?.theme, preferences?.palette])
+
+  // Follow the saved language too, as when Nandi changes it from the chat
+  // (the same change, with right-to-left, as picking it in Settings). A
+  // language picked in Settings is already showing, so nothing moves twice.
+  const savedLanguage = preferences?.language
+  const loaded = preferences !== undefined
+  useEffect(() => {
+    if (!loaded || (savedLanguage && i18n.language === savedLanguage)) return
+    void initializeLanguage(savedLanguage ?? null)
+  }, [loaded, savedLanguage])
 
   useLayoutEffect(() => {
     applyPalette(palette)
