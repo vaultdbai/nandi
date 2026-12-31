@@ -37,6 +37,7 @@ pub mod door;
 pub mod host_registries;
 mod http_proxy;
 mod llm_proxy;
+mod own_port;
 pub mod model_proxy;
 pub mod registry_detect;
 pub mod registry_proxy;
@@ -886,85 +887,44 @@ fn proxy_failed(message: String) {
 
 /// An agent's browser asking the proxy for a page of Nandi's
 /// (`http://127.0.0.1:<web port>/pages/...`): answered here, and only with
-/// that agent's own pages (`services::agent_pages`), or a `GET`/`HEAD` of a
-/// page on one of its own open ports (`services::agent_ports`), fetched
-/// here. Anything else on the computer stays refused. `None`: not such a
-/// request.
-async fn agent_page(context: &ProxyContext, request: &Request<Body>) -> Option<Response> {
+/// that agent's own pages (`services::agent_pages`). A request of the
+/// agent's own open port goes to [`own_port`] first. Anything else on the
+/// computer stays refused. `Err`: not such a request (handed back).
+async fn agent_page(
+    context: &ProxyContext,
+    request: Request<Body>,
+) -> Result<Response, Request<Body>> {
     let uri = request.uri();
     let pages = uri.path().starts_with(crate::services::agent_pages::ROUTE);
-    if uri.scheme().is_none() || !(pages || is_loopback_host(uri.host())) {
-        return None;
+    let loopback = matches!(uri.host(), Some("127.0.0.1" | "localhost"));
+    if uri.scheme().is_none() || !(pages || loopback) {
+        return Err(request);
     }
+    let request = match own_port::plain(context, request).await {
+        Ok(response) => return Ok(response),
+        Err(request) => request,
+    };
     let Some(identity) =
         tunnel::proxy_token(request.headers()).and_then(|token| context.tokens.agent_for(&token))
     else {
-        return Some(
-            Response::builder()
-                .status(StatusCode::PROXY_AUTHENTICATION_REQUIRED)
-                .header(
-                    axum::http::header::PROXY_AUTHENTICATE,
-                    "Basic realm=\"nandi\"",
-                )
-                .body(Body::empty())
-                .unwrap_or_default(),
-        );
+        return Ok(Response::builder()
+            .status(StatusCode::PROXY_AUTHENTICATION_REQUIRED)
+            .header(
+                axum::http::header::PROXY_AUTHENTICATE,
+                "Basic realm=\"nandi\"",
+            )
+            .body(Body::empty())
+            .unwrap_or_default());
     };
     let agent = crate::services::pilots::browser::agent_of_identity(&identity).unwrap_or(&identity);
-    let url = uri.to_string();
-    let answer = match crate::services::agent_pages::serve_own(agent, request.method(), &url) {
-        Some(page) => Some(page),
-        None if crate::services::agent_ports::own_port(agent, &url)
-            && matches!(*request.method(), Method::GET | Method::HEAD) =>
-        {
-            Some(fetch_own_port(request.method(), &url).await)
-        }
-        None => None,
-    };
-    Some(answer.unwrap_or_else(|| {
+    let answer =
+        crate::services::agent_pages::serve_own(agent, request.method(), &request.uri().to_string());
+    Ok(answer.unwrap_or_else(|| {
         Response::builder()
             .status(StatusCode::FORBIDDEN)
             .body(Body::from("Only this agent's own pages and ports"))
             .unwrap_or_default()
     }))
-}
-
-fn is_loopback_host(host: Option<&str>) -> bool {
-    matches!(host, Some("127.0.0.1" | "localhost"))
-}
-
-/// A plain `GET`/`HEAD` of a page on the agent's own open port, straight to
-/// 127.0.0.1 (no proxy, no cookies, no redirects: a redirect is the
-/// browser's to ask for again, through this check)
-async fn fetch_own_port(method: &Method, url: &str) -> Response {
-    let unavailable = || {
-        Response::builder()
-            .status(StatusCode::BAD_GATEWAY)
-            .body(Body::from("The agent's port didn't answer"))
-            .unwrap_or_default()
-    };
-    let Ok(client) = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-    else {
-        return unavailable();
-    };
-    let Ok(reply) = client.request(method.clone(), url).send().await else {
-        return unavailable();
-    };
-    let mut builder = Response::builder().status(reply.status());
-    for (name, value) in reply.headers() {
-        if !matches!(
-            name.as_str(),
-            "connection" | "transfer-encoding" | "keep-alive" | "content-length"
-        ) {
-            builder = builder.header(name, value);
-        }
-    }
-    let body = reply.bytes().await.unwrap_or_default();
-    builder.body(Body::from(body)).unwrap_or_else(|_| unavailable())
 }
 
 /// Serves `router`, plus CONNECT tunnels (which can't be routed by path).
@@ -978,13 +938,19 @@ async fn serve(
         let context = context.clone();
         async move {
             if request.method() == Method::CONNECT {
-                Ok::<_, Infallible>(tunnel::handle_connect(context, request).await)
+                // The agent's own port (a WebSocket) first; the tunnel
+                // refuses loopback
+                Ok::<_, Infallible>(match own_port::connect(&context, request).await {
+                    Ok(response) => response,
+                    Err(request) => tunnel::handle_connect(context, request).await,
+                })
             } else if let Some(registry) = registry_proxy::registry_of(&request) {
                 Ok(registry_proxy::handle(context, registry, request).await)
-            } else if let Some(page) = agent_page(&context, &request).await {
-                Ok(page)
             } else {
-                router.oneshot(request).await
+                match agent_page(&context, request).await {
+                    Ok(page) => Ok(page),
+                    Err(request) => router.oneshot(request).await,
+                }
             }
         }
     });
