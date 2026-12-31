@@ -1618,8 +1618,8 @@ Shared preconditions used below:
 - **Preconditions:** Docker + image, model key; a run that wrote a file.
 - **Steps:** Open Files; click Open, Show in folder, Copy path; delete the file on disk and click Open.
 - **Expected:** File opens in its default app; folder revealed; clipboard holds the host path; after deletion the error message above.
-- **Edge / negative cases:** Shell rows show the command and no file actions. Empty: "No files" ("The run didn't read or write any files.").
-- **Automation:** Covered by: `RunDetailView.test.tsx`, Rust tests in `services/snapshots.rs` | Layer: api + manual (OS open) | Gap: none.
+- **Edge / negative cases:** A `.html`, `.htm`, `.xhtml`, `.mhtml` or `.svg` file is never opened with the OS (the system browser would run what the agent wrote with no proxy and no CSP): **Open** only shows it in its folder (`desktop/run_files.rs::is_active_document`); view it as an agent page instead. Shell rows show the command and no file actions. Empty: "No files" ("The run didn't read or write any files.").
+- **Automation:** Covered by: `RunDetailView.test.tsx`, Rust tests in `services/snapshots.rs`, `desktop/run_files.rs` (the extension rule; the pages' CSP header is `agent_pages` `pages_are_served_with_the_csp`-style tests) | Layer: api + manual (OS open) | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 
