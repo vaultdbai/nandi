@@ -367,12 +367,13 @@ fn fresh(list: &mut Vec<Seen>, now: Instant, within: Duration) {
 /// Notes that the proxy refused `identity` a tunnel to `host:port`. Only a
 /// site a person may be asked about counts.
 pub fn note_refused(identity: &str, host: &str, port: u16) {
-    let site = if port == 443 {
-        askable(&format!("https://{host}/"))
-    } else {
-        local_port_site(host, port)
-    };
-    let Some(site) = site else {
+    // Never a port on this computer: a page of some site may ask for any
+    // (a fetch to localhost:6379), and that isn't the agent's doing. Only
+    // the page the agent opens itself, or its own tools, ask for one.
+    let Some(site) = (port == 443)
+        .then(|| askable(&format!("https://{host}/")))
+        .flatten()
+    else {
         return;
     };
     let now = Instant::now();
@@ -796,6 +797,16 @@ mod tests {
         assert!(!covers(&hosts, "127.0.0.1:3001"));
         assert!(!covers(&hosts, "127.0.0.1"));
         assert!(!covers(&hosts, "example.com"));
+    }
+
+    #[test]
+    fn a_page_asking_for_this_computer_is_not_the_agents_ask() {
+        let identity = "browser-headless:page-agent";
+        let since = Instant::now() - Duration::from_secs(1);
+        SiteRefusals.refused(identity, "localhost", 6379);
+        SiteRefusals.refused(identity, "127.0.0.1", 3000);
+        assert!(refused_since(identity, since).is_empty());
+        assert!(!has_needed(identity));
     }
 
     #[test]

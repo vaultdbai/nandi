@@ -114,6 +114,13 @@ fn port_covers(pattern: &str, rule_port: Option<&str>, port: Option<u16>) -> boo
 /// address is reached.
 pub fn names_exactly(rule: &str, literal: &str, port: Option<u16>) -> bool {
     let (name, rule_port) = split_port(rule);
+    // `host.docker.internal` and `localhost` are this computer's names for
+    // its loopback address (`address::resolve` dials it)
+    let name = if literal == THIS_COMPUTER && is_this_computer_name(name) {
+        THIS_COMPUTER
+    } else {
+        name
+    };
     name == literal && rule_port.and_then(|p| p.parse().ok()) == port
 }
 

@@ -701,6 +701,14 @@ fn register(server: Server) {
     let _ = SERVER.set(server);
 }
 
+/// Whether `ip` is a bridge gateway this process's proxy also listens on
+pub(crate) fn is_bridge_gateway(ip: std::net::IpAddr) -> bool {
+    GATEWAYS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&ip)
+}
+
 /// Also listens on `gateway` (Docker's bridge gateway, where a Linux
 /// engine's `host.docker.internal` lands), on this process's proxy port,
 /// so the relay reaches the proxy there. Only that one address, never all

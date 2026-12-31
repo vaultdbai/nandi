@@ -240,8 +240,6 @@ pub fn run() {
                         options.bind(),
                         token.clone(),
                     ))?;
-                    // No agent reaches it, whatever its network.allow says
-                    services::egress::address::note_server_port(addr.port());
                     Ok((addr, token))
                 });
             match web {

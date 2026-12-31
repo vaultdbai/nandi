@@ -699,6 +699,10 @@ async fn site_decision(
         wanted.push(page.clone());
     }
     for host in sites::take_needed(&crate::services::pilots::browser::identity(&pilot, agent)) {
+        // What a page asked of this computer isn't the agent's to ask about
+        if sites::local_port_of(&host).is_some() {
+            continue;
+        }
         if !open(&host) && !wanted.iter().any(|w: &sites::AskableSite| w.host == host) {
             wanted.extend(sites::askable(&format!("https://{host}/")));
         }

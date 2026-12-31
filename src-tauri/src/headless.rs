@@ -63,8 +63,6 @@ pub fn run(options: CliOptions) -> Result<(), String> {
 
         let token = WebToken::load_or_create(&nandi_config::nandi_dir()?.join("web_token"))?;
         let addr = http::serve(state.clone(), options.bind(), token.clone()).await?;
-        // No agent reaches it, whatever its network.allow says
-        crate::services::egress::address::note_server_port(addr.port());
         let url = access_url(addr, token.as_str());
         let mascot = crate::services::mascot::read(&nandi_config::nandi_dir()?);
         let agents = state.store().read(|repo| repo.agents().count());

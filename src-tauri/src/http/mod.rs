@@ -61,6 +61,8 @@ pub async fn serve(
         .map_err(|e| format!("Web server could not bind {bind}: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     state.set_http_port(addr.port());
+    // Before anything runs: no agent reaches this port, whatever its rules say
+    crate::services::egress::address::note_server_port(addr.port());
     crate::services::agent_pages::init(token.as_str(), addr.port());
 
     let app = router(state.clone(), token);

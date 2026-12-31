@@ -32,6 +32,8 @@ use super::{tunnel, ProxyContext, SERVER};
 pub struct Door {
     port: u16,
     task: tokio::task::JoinHandle<()>,
+    /// The door's port is Nandi's own: no agent reaches it
+    _own: super::address::OwnPort,
 }
 
 impl Door {
@@ -116,7 +118,11 @@ pub(super) fn open_on(
             log::warn!("A browser's door into the egress proxy closed: {e}");
         }
     });
-    Ok(Door { port, task })
+    Ok(Door {
+        port,
+        task,
+        _own: super::address::hold_port(port),
+    })
 }
 
 #[cfg(test)]

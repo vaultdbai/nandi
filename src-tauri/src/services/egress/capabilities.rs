@@ -236,7 +236,7 @@ impl Capabilities {
     /// dials the same address (`address::resolve`), so a rule for
     /// `127.0.0.1:3000` covers `localhost:3000` and nothing more.
     fn as_address(host: &str) -> String {
-        if site_pattern::is_this_computer_name(host) && !host.contains(':') {
+        if site_pattern::is_this_computer_name(host) {
             site_pattern::THIS_COMPUTER.to_string()
         } else {
             host.to_string()
@@ -814,7 +814,7 @@ network:
         use std::net::IpAddr;
         let loopback: IpAddr = "127.0.0.1".parse().unwrap();
         let caps = under("127.0.0.1:3000", &[]);
-        for host in ["127.0.0.1", "localhost", "host.docker.internal"] {
+        for host in ["127.0.0.1", "localhost", "host.docker.internal", "[::1]"] {
             assert!(caps.allows_request(host, Some(3000), "GET"), "{host}");
             assert!(caps.allows_tunnel(host, 3000), "{host}");
             assert!(!caps.allows_request(host, Some(3001), "GET"), "{host}");
@@ -823,6 +823,11 @@ network:
         assert!(caps.names_address(loopback, Some(3000)));
         assert!(!caps.names_address(loopback, Some(3001)));
         assert!(!caps.names_address(loopback, None));
+        // A rule that names this computer by Docker's name keeps working
+        let docker = under("host.docker.internal:3000", &[]);
+        assert!(docker.names_address(loopback, Some(3000)));
+        assert!(!docker.names_address(loopback, Some(3001)));
+        assert!(under("localhost:3000", &[]).names_address(loopback, Some(3000)));
         for wild in ["*", "*.localhost", "*:3000"] {
             let caps = under(wild, &[]);
             assert!(!caps.names_address(loopback, Some(3000)), "{wild}");
