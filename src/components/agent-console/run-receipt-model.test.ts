@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ChatMessage, RunDetail, RunStatus } from '@/lib/bindings'
 import {
   buildReceipt,
+  failedRuns,
   receiptAnchors,
   workStartRequestId,
 } from './run-receipt-model'
@@ -114,5 +115,20 @@ describe('workStartRequestId', () => {
     expect(workStartRequestId(call({ result: '{"request_id":3}' }))).toBeNull()
     expect(workStartRequestId(call({ result: null }))).toBeNull()
     expect(workStartRequestId(agent('a', 'r1'))).toBeNull()
+  })
+})
+
+describe('failedRuns', () => {
+  it('names the runs that have an error message', () => {
+    const error: ChatMessage = {
+      kind: 'error',
+      id: 'e',
+      runId: 'r2',
+      createdAt: 1,
+      content: 'boom',
+    }
+    expect(failedRuns([agent('a', 'r1'), error, agent('b', null)])).toEqual(
+      new Set(['r2'])
+    )
   })
 })

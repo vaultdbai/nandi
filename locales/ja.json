@@ -5653,6 +5653,7 @@
   "nandiHome.workFor": "このチャットは次のチャットの作業です:",
   "nandiHome.workForGone": "このチャットは別のチャットから頼まれた作業です。",
   "nandiHome.automationNote": "自動化が実行しました。ここで読むことはできますが、返信はできません。",
+  "chat.receipt.title": "レシート",
   "chat.receipt.completed": "完了",
   "chat.receipt.failed": "失敗",
   "chat.receipt.cancelled": "停止",

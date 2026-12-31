@@ -98,12 +98,12 @@ pub fn ensure_trigger_conversation(
     Ok(id)
 }
 
-/// `workflow:<workflow run id>`: the steps of one workflow run, for the
-/// same reasons as `trigger:`. Titled with the workflow's name. Its steps
-/// may belong to different agents: the first step's agent owns the row and
-/// each step's runs carry their own agent.
-pub fn workflow_conversation_id(workflow_run_id: &str) -> String {
-    format!("workflow:{workflow_run_id}")
+/// `workflow:<workflow run id>:<agent id>`: one agent's steps of one workflow run, for the
+/// same reasons as `trigger:`. Titled with the workflow's name. One per agent, so
+/// a later step's agent never reads an earlier agent's tool results (history is
+/// per conversation).
+pub fn workflow_conversation_id(workflow_run_id: &str, agent_id: &str) -> String {
+    format!("workflow:{workflow_run_id}:{agent_id}")
 }
 
 pub fn ensure_workflow_conversation(
@@ -112,7 +112,7 @@ pub fn ensure_workflow_conversation(
     workflow_run_id: &str,
     title: &str,
 ) -> rusqlite::Result<String> {
-    let id = workflow_conversation_id(workflow_run_id);
+    let id = workflow_conversation_id(workflow_run_id, agent_id);
     conn.execute(
         "INSERT OR IGNORE INTO conversations (id, agent_id, created_at, title) VALUES (?1, ?2, ?3, ?4)",
         params![id, agent_id, now_ms(), title],

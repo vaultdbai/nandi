@@ -83,3 +83,14 @@ export function workStartRequestId(message: ChatMessage): string | null {
     return null
   }
 }
+
+/** Runs with an error message in the list: shown without any lookup */
+export function failedRuns(messages: readonly ChatMessage[]): Set<string> {
+  const failed = new Set<string>()
+  for (const message of messages) {
+    if (message.kind === 'error' && message.runId !== null) {
+      failed.add(message.runId)
+    }
+  }
+  return failed
+}

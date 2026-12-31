@@ -1769,7 +1769,7 @@ Shared preconditions used below:
 
 ### RN-17 — Unattended runs have their own conversations
 
-- **What:** A trigger's runs land in `trigger:<trigger id>` and a workflow run's steps in `workflow:<workflow run id>`, never in the agent's `agent:<id>` chat. They are not chats: no chat-only tools (Nandi's build tools, pilot requests), no mail or digest text in the person's later chats, and a failed fire doesn't turn the chat "Failed". They are listed on the Nandi home, titled with the trigger's or workflow's name, and read-only (a note replaces the composer). Old messages stay in `agent:nandi`; nothing is moved.
+- **What:** A trigger's runs land in `trigger:<trigger id>` and a workflow run's steps in `workflow:<workflow run id>:<agent id>`, never in the agent's `agent:<id>` chat. They are not chats: no chat-only tools (Nandi's build tools, pilot requests), no mail or digest text in the person's later chats, and a failed fire doesn't turn the chat "Failed". They are listed on the Nandi home, titled with the trigger's or workflow's name, and read-only (a note replaces the composer). Old messages stay in `agent:nandi`; nothing is moved.
 - **Where:** `db/conversations.rs` (`ensure_trigger_conversation`, `ensure_workflow_conversation`, `is_automation_chat`, `list_chats`), `triggers/dispatch.rs`, `workflows/driver.rs`, `snapshots.rs` (`readable`), `NandiView.tsx`, `nandi-home-model.ts`
 - **Preconditions:** A trigger on an agent (the morning digest, say) and a workflow.
 - **Steps:** Fire the trigger and run the workflow. Open the Nandi home, then a new chat with the same agent.

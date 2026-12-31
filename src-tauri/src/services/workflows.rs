@@ -1421,10 +1421,16 @@ steps:
             // In the workflow run's own conversation, never the agent's chat
             assert_eq!(
                 agent_run.conversation_id,
-                db::workflow_conversation_id(&run_id)
+                db::workflow_conversation_id(&run_id, &step.agent_id)
             );
             assert_eq!(Some(&agent_run.input), step.input.as_ref());
         }
+
+        // Each agent has its own conversation: B never reads A's tool results
+        assert_ne!(
+            db::workflow_conversation_id(&run_id, &research.agent_id),
+            db::workflow_conversation_id(&run_id, &summarize.agent_id)
+        );
 
         let s = |name: &str, step: &str| (name.to_string(), step.to_string());
         assert_eq!(

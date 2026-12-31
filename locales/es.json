@@ -5653,6 +5653,7 @@
   "nandiHome.workFor": "Este chat es trabajo para",
   "nandiHome.workForGone": "Este chat es trabajo que pidió otro chat.",
   "nandiHome.automationNote": "Una automatización ejecutó esto. Puedes leerlo aquí, no responder.",
+  "chat.receipt.title": "Recibo",
   "chat.receipt.completed": "Hecho",
   "chat.receipt.failed": "Falló",
   "chat.receipt.cancelled": "Detenido",

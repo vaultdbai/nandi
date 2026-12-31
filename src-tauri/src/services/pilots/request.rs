@@ -284,6 +284,9 @@ mod tests {
         assert!(!offered_in(STUDIO_AGENT_ID, chat, None));
         assert!(!offered_in("writer", "phone:dev1:abc", None));
         assert!(!offered_in("writer", "task:123", None));
+        // Not an automation's conversation (a trigger's, a workflow step's)
+        assert!(!offered_in("writer", "trigger:t1", None));
+        assert!(!offered_in("writer", "workflow:r1:writer", None));
     }
 
     #[test]
