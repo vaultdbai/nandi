@@ -31,6 +31,7 @@ Nandi is the desktop agent runner (Apache-2.0): Tauri v2, React 19, Rust, pnpm. 
 10. **Clean OOP/OOD, MVC in the UI**: Clear objects and responsibilities, as pure as possible
 11. **Documentation**: Update relevant `docs/developer/` files for new patterns
 12. **Feature Test Catalog**: When user-visible behavior is added, changed or removed, update its entry in `docs/testing/` in the same change (see `docs/testing/README.md`)
+12a. **Keep the Guide Current**: When a user-visible setup step, Settings section or error the user must act on is added or changed, update its topic in `src-tauri/src/services/help/guide.json` (and its words in `locales/*.json`, `help.topics.<id>`) in the same change, so Nandi can walk the person through it
 13. **Removing files**: Always use `rm -f`
 
 **CRITICAL:** Use Tauri v2 docs only. Always use modern Rust formatting: `format!("{variable}")`

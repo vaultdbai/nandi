@@ -93,7 +93,13 @@
           "لا يوجد نموذج",
           "النموذج الافتراضي"
         ],
-        "ja": ["モデル", "llm", "モデルを接続", "モデルがない", "既定のモデル"],
+        "ja": [
+          "モデル",
+          "llm",
+          "モデルを接続",
+          "モデルがない",
+          "既定のモデル"
+        ],
         "es": [
           "modelo",
           "modelos",
@@ -228,9 +234,27 @@
           "run a model locally",
           "llama"
         ],
-        "fr": ["ollama", "modèle local", "modele local", "hors ligne", "llama"],
-        "ar": ["ollama", "أولاما", "نموذج محلي", "بدون إنترنت", "llama"],
-        "ja": ["ollama", "オラマ", "ローカルモデル", "オフライン", "llama"],
+        "fr": [
+          "ollama",
+          "modèle local",
+          "modele local",
+          "hors ligne",
+          "llama"
+        ],
+        "ar": [
+          "ollama",
+          "أولاما",
+          "نموذج محلي",
+          "بدون إنترنت",
+          "llama"
+        ],
+        "ja": [
+          "ollama",
+          "オラマ",
+          "ローカルモデル",
+          "オフライン",
+          "llama"
+        ],
         "es": [
           "ollama",
           "modelo local",
@@ -263,8 +287,20 @@
           "tokens left",
           "paused"
         ],
-        "fr": ["essai", "essai gratuit", "jetons gratuits", "jetons", "épuisé"],
-        "ar": ["تجربة", "التجربة المجانية", "رموز مجانية", "رموز", "نفدت"],
+        "fr": [
+          "essai",
+          "essai gratuit",
+          "jetons gratuits",
+          "jetons",
+          "épuisé"
+        ],
+        "ar": [
+          "تجربة",
+          "التجربة المجانية",
+          "رموز مجانية",
+          "رموز",
+          "نفدت"
+        ],
         "ja": [
           "トライアル",
           "無料トライアル",
@@ -354,11 +390,27 @@
       "id": "public-relay",
       "needs": "publicRelay",
       "keywords": {
-        "en": ["public relay", "no company relay", "join the public relay"],
-        "fr": ["relais public", "rejoindre le relais public"],
-        "ar": ["المرحّل العام", "الانضمام إلى المرحّل العام"],
-        "ja": ["公開リレー", "公開リレーに参加"],
-        "es": ["retransmisor público", "unirme al retransmisor público"]
+        "en": [
+          "public relay",
+          "no company relay",
+          "join the public relay"
+        ],
+        "fr": [
+          "relais public",
+          "rejoindre le relais public"
+        ],
+        "ar": [
+          "المرحّل العام",
+          "الانضمام إلى المرحّل العام"
+        ],
+        "ja": [
+          "公開リレー",
+          "公開リレーに参加"
+        ],
+        "es": [
+          "retransmisor público",
+          "unirme al retransmisor público"
+        ]
       },
       "links": [
         {
@@ -447,8 +499,17 @@
           "qu'est-ce qu'un groupe",
           "créer un groupe"
         ],
-        "ar": ["مجموعة", "مجموعات", "ما هي المجموعة", "إنشاء مجموعة"],
-        "ja": ["グループ", "グループとは", "グループを作成"],
+        "ar": [
+          "مجموعة",
+          "مجموعات",
+          "ما هي المجموعة",
+          "إنشاء مجموعة"
+        ],
+        "ja": [
+          "グループ",
+          "グループとは",
+          "グループを作成"
+        ],
         "es": [
           "grupo",
           "grupos",
@@ -492,7 +553,13 @@
           "قرارات",
           "طلبات"
         ],
-        "ja": ["受信トレイ", "インボックス", "承認", "決定", "リクエスト"],
+        "ja": [
+          "受信トレイ",
+          "インボックス",
+          "承認",
+          "決定",
+          "リクエスト"
+        ],
         "es": [
           "bandeja de entrada",
           "aprobación",
@@ -580,7 +647,10 @@
           "docker absent",
           "docker introuvable"
         ],
-        "ar": ["دوكر غير مثبت", "دوكر غير موجود"],
+        "ar": [
+          "دوكر غير مثبت",
+          "دوكر غير موجود"
+        ],
         "ja": [
           "dockerがインストールされていません",
           "dockerが見つかりません",
@@ -621,7 +691,11 @@
           "docker ne démarre pas",
           "démon docker"
         ],
-        "ar": ["دوكر لا يعمل", "دوكر متوقف", "تشغيل دوكر"],
+        "ar": [
+          "دوكر لا يعمل",
+          "دوكر متوقف",
+          "تشغيل دوكر"
+        ],
         "ja": [
           "dockerが起動していません",
           "dockerが動いていません",
@@ -661,8 +735,14 @@
           "image introuvable",
           "téléchargement de l'image"
         ],
-        "ar": ["فشل تنزيل الصورة", "تعذر تنزيل الصورة"],
-        "ja": ["イメージのダウンロードに失敗", "イメージを取得できません"],
+        "ar": [
+          "فشل تنزيل الصورة",
+          "تعذر تنزيل الصورة"
+        ],
+        "ja": [
+          "イメージのダウンロードに失敗",
+          "イメージを取得できません"
+        ],
         "es": [
           "falló la descarga de la imagen",
           "no se pudo descargar la imagen",
@@ -693,8 +773,14 @@
           "réseau docker",
           "échec de création du réseau"
         ],
-        "ar": ["تعذر إنشاء الشبكة", "شبكة دوكر"],
-        "ja": ["ネットワークを作成できません", "dockerネットワーク"],
+        "ar": [
+          "تعذر إنشاء الشبكة",
+          "شبكة دوكر"
+        ],
+        "ja": [
+          "ネットワークを作成できません",
+          "dockerネットワーク"
+        ],
         "es": [
           "no se pudo crear la red",
           "red de docker",
@@ -719,9 +805,19 @@
           "port is already allocated",
           "port conflict"
         ],
-        "fr": ["port déjà utilisé", "port occupé", "adresse déjà utilisée"],
-        "ar": ["المنفذ مستخدم", "المنفذ قيد الاستخدام"],
-        "ja": ["ポートが使用中", "ポートは既に使用されています"],
+        "fr": [
+          "port déjà utilisé",
+          "port occupé",
+          "adresse déjà utilisée"
+        ],
+        "ar": [
+          "المنفذ مستخدم",
+          "المنفذ قيد الاستخدام"
+        ],
+        "ja": [
+          "ポートが使用中",
+          "ポートは既に使用されています"
+        ],
         "es": [
           "puerto en uso",
           "el puerto ya está en uso",
@@ -753,7 +849,11 @@
           "lecteur réseau",
           "partage réseau"
         ],
-        "ar": ["المجلد المشترك مفقود", "محرك أقراص الشبكة", "مشاركة الشبكة"],
+        "ar": [
+          "المجلد المشترك مفقود",
+          "محرك أقراص الشبكة",
+          "مشاركة الشبكة"
+        ],
         "ja": [
           "共有フォルダが見つかりません",
           "ネットワークドライブ",
@@ -789,7 +889,11 @@
           "disque plein",
           "espace disque insuffisant"
         ],
-        "ar": ["لا توجد مساحة", "القرص ممتلئ", "مساحة القرص غير كافية"],
+        "ar": [
+          "لا توجد مساحة",
+          "القرص ممتلئ",
+          "مساحة القرص غير كافية"
+        ],
         "ja": [
           "ディスクの空きがありません",
           "ディスクがいっぱい",
@@ -1378,6 +1482,108 @@
         {
           "target": "automations",
           "label": "automations"
+        }
+      ]
+    },
+    {
+      "id": "package-registries",
+      "keywords": {
+        "en": [
+          "package registry",
+          "package registries",
+          "artifactory",
+          "nexus",
+          "company registry",
+          "pip index",
+          "npm registry",
+          "docker registry",
+          "private registry"
+        ],
+        "fr": [
+          "registre de paquets",
+          "registres de paquets",
+          "registre de l'entreprise",
+          "registre privé",
+          "registre docker",
+          "registre npm"
+        ],
+        "es": [
+          "registro de paquetes",
+          "registros de paquetes",
+          "registro de la empresa",
+          "registro privado",
+          "registro de docker",
+          "registro npm"
+        ],
+        "ar": [
+          "سجلات الحزم",
+          "سجل الحزم",
+          "سجل الشركة",
+          "سجل خاص",
+          "سجل docker"
+        ],
+        "ja": [
+          "パッケージレジストリ",
+          "会社のレジストリ",
+          "プライベートレジストリ",
+          "社内レジストリ"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:packages",
+          "label": "packages"
+        },
+        {
+          "target": "settings:lockBox",
+          "label": "lockBox"
+        }
+      ]
+    },
+    {
+      "id": "first-time-setup",
+      "keywords": {
+        "en": [
+          "first-time setup",
+          "first time setup",
+          "setup steps",
+          "run setup again",
+          "setup wizard",
+          "onboarding",
+          "set up nandi",
+          "getting started"
+        ],
+        "fr": [
+          "première configuration",
+          "étapes de configuration",
+          "refaire la configuration",
+          "assistant de configuration",
+          "démarrer avec nandi"
+        ],
+        "es": [
+          "primera configuración",
+          "pasos de configuración",
+          "repetir la configuración",
+          "asistente de configuración",
+          "empezar con nandi"
+        ],
+        "ar": [
+          "الإعداد الأول",
+          "خطوات الإعداد",
+          "إعادة الإعداد",
+          "معالج الإعداد"
+        ],
+        "ja": [
+          "初回セットアップ",
+          "セットアップの手順",
+          "セットアップをやり直す",
+          "はじめかた"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings:account",
+          "label": "account"
         }
       ]
     }
