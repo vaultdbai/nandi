@@ -9,11 +9,12 @@ import { isPageFile } from '@/lib/run-file-link'
  */
 export async function openRunOutput(
   runId: string,
-  name: string
+  name: string,
+  agentId: string
 ): Promise<{ status: 'opened' | 'missing' } | { status: 'error'; error: string }> {
-  const listed = await client.listRunFiles(runId)
+  const listed = await client.listRunFiles(runId, agentId)
   if (listed.status === 'error') return { status: 'missing' }
-  const { agentId, files } = listed.data
+  const { files } = listed.data
   if (!files.some(file => file.name === name)) return { status: 'missing' }
   if (isPageFile(name)) {
     const url = await client.runFilePageUrl(agentId, runId, name)

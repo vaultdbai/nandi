@@ -492,6 +492,10 @@ pub async fn call(
     outcome
 }
 
+/// Starts the error of [`open_page`] when the agent's browser pilot isn't
+/// listed, installed or allowed: the app offers to allow it (only then)
+pub const ACCESS_DENIED: &str = "access-denied: ";
+
 /// Opens `url`, one of `agent`'s own pages or open ports, in the agent's
 /// visible browser (its allowed sites, the egress proxy and its cards), when
 /// the browser pilot is listed, installed and allowed for it. Never the
@@ -507,7 +511,7 @@ pub async fn open_page(bus: &EventBus, agent: &Agent, url: &str) -> Result<(), S
     let pilot = catalog::find(browser::BROWSER)?;
     match check(&bus.db, agent_id, &declared(agent), &pilot).await? {
         Access::Allowed => {}
-        denied => return Err(denied.reason(&pilot)),
+        denied => return Err(format!("{ACCESS_DENIED}{}", denied.reason(&pilot))),
     }
     let outcome = call(
         bus,

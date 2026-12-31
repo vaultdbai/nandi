@@ -626,11 +626,12 @@ async getRunConversation(runId: string) : Promise<Result<ConversationSnapshot, s
 }
 },
 /**
- * The files in a run's own folder (`runs/<run id>/` in its work folder)
+ * The files in a run's own folder (`runs/<run id>/` in its work folder),
+ * when the run is `agent_id`'s
  */
-async listRunFiles(runId: string) : Promise<Result<RunOutputs, string>> {
+async listRunFiles(runId: string, agentId: string) : Promise<Result<RunOutputs, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("list_run_files", { runId }) };
+    return { status: "ok", data: await TAURI_INVOKE("list_run_files", { runId, agentId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

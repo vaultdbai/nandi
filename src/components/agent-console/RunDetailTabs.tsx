@@ -36,6 +36,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { displayAgent } from '@/lib/agent-identity'
 import { RunFileChip } from './RunFileChip'
+import { RunFileScopeContext } from './run-file-scope'
 import { client, isDesktop } from '@/lib/client'
 import { modelLabel } from '@/lib/models'
 import { openSettings } from '@/lib/settings-nav'
@@ -166,11 +167,16 @@ export function RunFiles({ detail }: { detail: RunDetail }) {
   const outputs = useQuery({
     queryKey: ['runs', detail.run.id, 'outputs'],
     queryFn: async () => {
-      const result = await client.listRunFiles(detail.run.id)
+      const result = await client.listRunFiles(detail.run.id, detail.run.agentId)
       return result.status === 'ok' ? result.data.files : []
     },
   }).data
+  const scope = {
+    agentId: detail.run.agentId,
+    runIds: new Set([detail.run.id]),
+  }
   const own = (
+    <RunFileScopeContext value={scope}>
     <div className="space-y-1.5" data-testid="run-outputs">
       <p className="text-sm font-medium">{t('runDetail.outputs.title')}</p>
       <p className="flex flex-wrap gap-2">
@@ -183,6 +189,7 @@ export function RunFiles({ detail }: { detail: RunDetail }) {
         ))}
       </p>
     </div>
+    </RunFileScopeContext>
   )
   const hasOutputs = (outputs ?? []).length > 0
   if (files.length === 0 && !hasOutputs) {

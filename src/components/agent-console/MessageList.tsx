@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight } from 'lucide-react'
 import {
@@ -16,6 +16,7 @@ import { PersonAskCard } from './PersonAskCard'
 import { delegationWindows } from './delegation-model'
 import { hiddenPlanCalls } from './run-plan-model'
 import { foldSteps, type ChatItem } from './steps-model'
+import { RunFileScopeContext } from './run-file-scope'
 import { showsWorking, turnStartedAt } from './working'
 
 interface MessageListProps {
@@ -61,6 +62,18 @@ export function MessageList({
   const hasFocusTarget = messages.some(m => m.id === focusMessageId)
   // One checklist card per run stands for its plan tool calls
   const hiddenPlan = hiddenPlanCalls(messages)
+
+  const runFileScope = useMemo(
+    () => ({
+      agentId: assistant.id,
+      runIds: new Set(
+        messages.flatMap(m =>
+          'runId' in m && typeof m.runId === 'string' ? [m.runId] : []
+        )
+      ),
+    }),
+    [assistant.id, messages]
+  )
 
   useEffect(() => {
     if (hasFocusTarget) {
@@ -117,6 +130,7 @@ export function MessageList({
   }
 
   return (
+    <RunFileScopeContext value={runFileScope}>
     <ScrollArea className="min-h-0 flex-1">
       {/* The app turns selection off; chat text can be selected and copied */}
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6 select-text">
@@ -144,5 +158,6 @@ export function MessageList({
         <div ref={endRef} />
       </div>
     </ScrollArea>
+    </RunFileScopeContext>
   )
 }

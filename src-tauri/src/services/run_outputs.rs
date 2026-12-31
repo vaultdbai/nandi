@@ -137,12 +137,18 @@ fn walk(root: &Path, dir: &Path, depth: usize, files: &mut Vec<RunOutput>) {
 }
 
 /// The run's files and its agent
-pub async fn list(state: &AppState, run_id: String) -> Result<RunOutputs, String> {
+/// when the run is `agent_id`'s: a link naming another agent's run is not found
+pub async fn list(
+    state: &AppState,
+    run_id: String,
+    agent_id: String,
+) -> Result<RunOutputs, String> {
     let id = run_id.clone();
     let run = state
         .db()
         .call(move |conn| crate::db::get_run(conn, &id))
         .await?
+        .filter(|run| run.agent_id == agent_id)
         .ok_or_else(|| format!("Run {run_id} not found"))?;
     let work = crate::utils::nandi_config::work_dir()?.join(&run.agent_id);
     let files = dir_in(&work, &run_id)

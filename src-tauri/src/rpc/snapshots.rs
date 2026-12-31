@@ -33,8 +33,9 @@ super::commands! {
     /// The host path of a file a run touched, if it exists
     fn resolve_run_file(state, run_id: String, path: String) -> Option<String> => snapshots::run_file_path(&state, run_id, path).await;
 
-    /// The files in a run's own folder (`runs/<run id>/` in its work folder)
-    fn list_run_files(state, run_id: String) -> crate::services::run_outputs::RunOutputs => crate::services::run_outputs::list(&state, run_id).await;
+    /// The files in a run's own folder (`runs/<run id>/` in its work folder),
+    /// when the run is `agent_id`'s
+    fn list_run_files(state, run_id: String, agent_id: String) -> crate::services::run_outputs::RunOutputs => crate::services::run_outputs::list(&state, run_id, agent_id).await;
 
     /// The pages-route address of a run's web page or SVG, to open in its
     /// agent's browser
