@@ -159,7 +159,7 @@ the agent's next browser_navigate / browser_tabs new ─▶ site_decision
        "open" is decided as the browser decides: https needs a tunnel rule (a GET-only rule
        doesn't open it), http a GET
        past a policy's ceiling ─▶ left out
-  ─▶ one card: site.host = the first, site.also = the rest; reason "The page on <host> needs them to load"
+  ─▶ one card: site.host = the first, site.also = the rest (the card says one answer allows all N: `siteAnswers` offers only Allow all once / Always allow all, never a wildcard over several sites); reason "The page on <host> needs them to load"
 one yes ─▶ SiteAccess::grant_hosts (every host, with *.domain if subdomains): once for the run, or all into agent.md
 ```
 
