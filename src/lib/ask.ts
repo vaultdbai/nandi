@@ -83,7 +83,6 @@ export function askContextForView(view: View): AskContext {
       })
     case 'member-profile':
       return context(`member:${view.instanceId}`)
-    case 'run':
     case 'run-detail':
       return { ...context(view.kind), recentRuns: [view.runId] }
     default:

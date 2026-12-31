@@ -11,24 +11,30 @@ import {
 } from '@/lib/run-status'
 import { unwrapResult } from '@/lib/tauri-bindings'
 import { cn } from '@/lib/utils'
-import { useNavigationStore } from '@/store/navigation-store'
+import { useNavigationStore, type RunDetailTab } from '@/store/navigation-store'
 import { RunDetailView } from './RunDetailView'
 
 /** Enough of an agent's history to hold a compaction chain */
 const LINEAGE_RUN_LIMIT = 200
 
 /**
- * `{ kind: 'run' }` links (dashboard, workflows, triggers, All runs) open
- * the tabbed run detail view; the agent ID in the link isn't needed. A run
+ * `{ kind: 'run-detail' }` links (dashboard, workflows, triggers, All runs) open
+ * the tabbed run detail view. A run
  * that's part of a compaction chain also shows the chain as a tree, each
  * child run indented under the run it continues.
  */
-export function RunHistoryView({ runId }: { runId: string }) {
+export function RunHistoryView({
+  runId,
+  tab,
+}: {
+  runId: string
+  tab?: RunDetailTab
+}) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <RunLineage runId={runId} />
       <div className="min-h-0 flex-1">
-        <RunDetailView runId={runId} />
+        <RunDetailView runId={runId} tab={tab} />
       </div>
     </div>
   )

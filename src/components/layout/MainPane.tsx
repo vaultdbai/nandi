@@ -8,7 +8,6 @@ import { IntakeThreadView } from '@/components/views/IntakeThreadView'
 import { InboxItemThreadView } from '@/components/views/InboxItemThreadView'
 import { MemberProfileView } from '@/components/views/MemberProfileView'
 import { OnboardingView } from '@/components/views/OnboardingView'
-import { RunDetailView } from '@/components/views/RunDetailView'
 import { RunHistoryView } from '@/components/views/RunHistoryView'
 import { StarterPacksView } from '@/components/views/StarterPacksView'
 import { StudioView } from '@/components/views/StudioView'
@@ -98,15 +97,13 @@ function CurrentView({ view }: { view: View }) {
           draft={view.draft === true}
         />
       )
-    case 'run':
-      return <RunHistoryView key={view.runId} runId={view.runId} />
     case 'onboarding':
       return <OnboardingView again={view.again === true} />
     case 'starter-packs':
       return <StarterPacksView />
     case 'run-detail':
       return (
-        <RunDetailView key={view.runId} runId={view.runId} tab={view.tab} />
+        <RunHistoryView key={view.runId} runId={view.runId} tab={view.tab} />
       )
     case 'workflow-builder':
       return (
