@@ -297,7 +297,8 @@ describe('Workflows views', () => {
     if (!firstOpenRun) throw new Error('no Open run button')
     await user.click(firstOpenRun)
     expect(useNavigationStore.getState().current).toEqual({
-      kind: 'run-detail',
+      kind: 'run',
+      agentId: 'research-agent',
       runId: 'run-a',
     })
   })

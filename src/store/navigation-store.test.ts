@@ -109,9 +109,11 @@ describe('the seven pages', () => {
       // History: past runs and decisions
       [{ kind: 'decisions' }, 'history'],
       [{ kind: 'agent', agentId: 'a' }, 'agents'],
+      [{ kind: 'run', agentId: 'a', runId: 'r' }, 'agents'],
       [{ kind: 'run-detail', runId: 'r' }, 'history'],
       // Nandi's page and runs are its own item, not Agents'
       [{ kind: 'agent', agentId: DEFAULT_AGENT, tab: 'settings' }, 'nandi'],
+      [{ kind: 'run', agentId: DEFAULT_AGENT, runId: 'r' }, 'nandi'],
       // Nandi keeps My notes
       [{ kind: 'notes', note: 'n' }, 'nandi'],
       [{ kind: 'workflow', workflowId: 'w' }, 'automations'],

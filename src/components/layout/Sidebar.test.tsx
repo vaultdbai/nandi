@@ -217,6 +217,14 @@ describe('Sidebar', () => {
     )
     expect(navButton('Network')).toHaveAttribute('aria-current', 'page')
     expect(navButton('Agents')).not.toHaveAttribute('aria-current')
+    // Nandi's runs light Nandi, never Agents
+    act(() =>
+      useNavigationStore
+        .getState()
+        .navigate({ kind: 'run', agentId: DEFAULT_AGENT, runId: 'r' })
+    )
+    expect(navButton('Nandi')).toHaveAttribute('aria-current', 'page')
+    expect(navButton('Agents')).not.toHaveAttribute('aria-current')
   })
 
   it('pins Library, Network and Settings to the bottom of the panel', () => {

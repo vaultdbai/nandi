@@ -1073,7 +1073,8 @@ function StepTranscript({
                 className="h-7"
                 onClick={() =>
                   navigate({
-                    kind: 'run-detail',
+                    kind: 'run',
+                    agentId: step.agentId,
                     runId: agentRunId,
                   })
                 }

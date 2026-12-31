@@ -81,6 +81,8 @@ export type View =
    * that's created when its first message is sent
    */
   | { kind: 'studio'; conversationId: string | null; draft?: boolean }
+  /** A historical run of an agent */
+  | { kind: 'run'; agentId: string; runId: string }
   // First-launch setup
   /**
    * Name, relay, and optional remote (local identity). `again`: Settings ›
@@ -177,6 +179,7 @@ export function navSection(view: View): NavSection | null {
     case 'run-detail':
       return 'history'
     case 'agent':
+    case 'run':
       return isDefaultAgentId(view.agentId) ? 'nandi' : 'agents'
     case 'agents':
       return 'agents'
@@ -358,6 +361,7 @@ const VIEW_KINDS: Record<View['kind'], true> = {
   workflow: true,
   trigger: true,
   studio: true,
+  run: true,
   onboarding: true,
   'starter-packs': true,
   notes: true,
@@ -412,8 +416,8 @@ export function isActiveView(current: View, target: View): boolean {
         current.kind === 'studio' &&
         current.conversationId === target.conversationId
       )
-    case 'run-detail':
-      return current.kind === 'run-detail' && current.runId === target.runId
+    case 'run':
+      return current.kind === 'run' && current.runId === target.runId
     case 'member-profile':
       return (
         current.kind === 'member-profile' &&
