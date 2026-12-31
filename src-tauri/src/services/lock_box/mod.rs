@@ -863,6 +863,33 @@ pub async fn check_registry_entry(state: &AppState, name: &str, url: &Url) -> Re
     Ok(())
 }
 
+/// How a registry's entry is sent, for the registry Test's messages: `HTTP
+/// basic` for a login, else the header and its prefix (`Authorization:
+/// Bearer`). Never the value. `None` when the entry isn't there or can't
+/// be a registry's.
+pub async fn registry_entry_form(state: &AppState, name: &str) -> Option<String> {
+    let name = rules::validate_name(name).ok()?;
+    let row = row(state, &name).await.ok()??.filter(is_agent_key)?;
+    entry_form(is_basic_login(&row), row.rules.header.as_ref())
+}
+
+fn entry_form(basic: bool, header: Option<&KeyHeader>) -> Option<String> {
+    if basic {
+        return Some("HTTP basic".to_string());
+    }
+    let header = header?;
+    let mut name = header.name.clone();
+    if let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let prefix = header.prefix.trim();
+    Some(if prefix.is_empty() {
+        name
+    } else {
+        format!("{name}: {prefix}")
+    })
+}
+
 /// A login's `Authorization: Basic base64(user:pass)` value, and the three
 /// forms the proxy must hide in the reply: the password, the base64 and
 /// `user:pass`

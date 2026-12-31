@@ -1747,3 +1747,22 @@ async fn switching_basic_back_to_header_needs_the_unlocked_box() {
     assert_eq!(kept.rules.auth, KeyAuth::Basic);
     state.shutdown();
 }
+
+#[test]
+fn a_registry_entry_form_names_the_header_or_basic_never_a_value() {
+    let bearer = KeyHeader {
+        name: "authorization".to_string(),
+        prefix: "Bearer ".to_string(),
+    };
+    assert_eq!(
+        entry_form(false, Some(&bearer)).as_deref(),
+        Some("Authorization: Bearer")
+    );
+    assert_eq!(entry_form(true, Some(&bearer)).as_deref(), Some("HTTP basic"));
+    let bare = KeyHeader {
+        name: "x-api-key".to_string(),
+        prefix: String::new(),
+    };
+    assert_eq!(entry_form(false, Some(&bare)).as_deref(), Some("X-api-key"));
+    assert_eq!(entry_form(false, None), None);
+}
