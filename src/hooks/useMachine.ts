@@ -21,6 +21,7 @@ export const machineQueryKeys = {
   report: ['machine', 'report'] as const,
   ready: ['machine', 'ready'] as const,
   settings: ['machine', 'settings'] as const,
+  containers: ['machine', 'containers'] as const,
 }
 
 /**
@@ -145,6 +146,41 @@ export function useResetSandbox() {
       toastError(
         error,
         t('machine.reset.failed', { error: plainError(error) })
+      ),
+  })
+}
+
+/** The containers Nandi runs on this computer (Settings › This computer) */
+export function useContainers() {
+  return useClientQuery(
+    machineQueryKeys.containers,
+    () => client.listContainers(),
+    { refetchInterval: 10_000 }
+  )
+}
+
+/** Stops one container by ID */
+export function useStopContainer() {
+  const { t } = useTranslation()
+  return useClientMutation((id: string) => client.stopContainer(id), {
+    invalidates: machineQueryKeys.containers,
+    onError: error =>
+      toastError(
+        error,
+        t('machine.containers.failed', { error: plainError(error) })
+      ),
+  })
+}
+
+/** Stops the sandboxes and browsers nobody is using */
+export function useStopIdleContainers() {
+  const { t } = useTranslation()
+  return useClientMutation(() => client.stopIdleContainers(), {
+    invalidates: machineQueryKeys.containers,
+    onError: error =>
+      toastError(
+        error,
+        t('machine.containers.failed', { error: plainError(error) })
       ),
   })
 }

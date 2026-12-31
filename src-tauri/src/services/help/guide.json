@@ -13,6 +13,8 @@
           "wsl",
           "virtualization",
           "need docker to act",
+          "running containers",
+          "stop containers",
           "tools don't run"
         ],
         "fr": [

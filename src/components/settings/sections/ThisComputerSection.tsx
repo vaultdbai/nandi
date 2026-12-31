@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { MachineChecklist } from '@/components/machine/MachineChecklist'
 import { MachineSummary } from '@/components/machine/MachineSummary'
+import { RunningContainers } from '@/components/machine/RunningContainers'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Spinner } from '@/components/ui/spinner'
@@ -56,6 +57,7 @@ export function ThisComputerSection() {
       {(report.data?.os === 'windows' || report.data?.os === 'macos') && (
         <StartOnOpenSwitch />
       )}
+      <RunningContainers />
       <ResetSandbox />
     </SettingsSectionFrame>
   )

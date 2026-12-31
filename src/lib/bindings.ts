@@ -925,6 +925,39 @@ async prepareClaudeSdk() : Promise<Result<ClaudeSdkPrep, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * This home's Nandi containers: agents' sandboxes and browsers, port relays and the network relay
+ */
+async listContainers() : Promise<Result<ContainerRow[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("list_containers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops one of this home's Nandi containers by ID. Refuses any other container
+ */
+async stopContainer(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_container", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stops the sandboxes and browsers nobody is using: no run, open port or window
+ */
+async stopIdleContainers() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("stop_idle_containers") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getEgressStatus() : Promise<Result<EgressStatus, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_egress_status") };
@@ -6814,6 +6847,30 @@ satisfied: boolean;
  * The categories it requests (empty ones left out)
  */
 categories: ConsentCategory[] }
+/**
+ * One Nandi container, for the Settings list
+ */
+export type ContainerRow = { id: string; name: string; kind: ContainerKind; agentId: string | null; 
+/**
+ * The agent's port a [`ContainerKind::Port`] relay opens
+ */
+port: number | null; 
+/**
+ * Which pilot a browser belongs to (`browser-headless`)
+ */
+pilot: string | null; 
+/**
+ * When it was created, seconds since the Unix epoch
+ */
+startedAt: number; 
+/**
+ * How long its agent's sandbox has had no call, when known
+ */
+idleForSecs: number | null }
+/**
+ * What a Nandi container is for
+ */
+export type ContainerKind = "sandbox" | "browser" | "port" | "networkRelay" | "toolsInstall" | "other"
 /**
  * An agent's container as last seen by Nandi. A container stopped outside
  * Nandi is noticed by the reconciler (see [`AgentRuntimes::reconcile`]).

@@ -982,3 +982,15 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - `verify` does not consider Claude Code sign-in, the trial, or CLI runtimes/harness image (`src-tauri/src/verify.rs`).
 - `scripts/e2e-smoke.ps1` only checks for a DeepSeek key (paths, schema and identifier were fixed on 2026-10-22).
 - Model error messages from the core still say "Settings › Models" rather than "Settings › Models & runtimes" (`llm_trial` `TRIAL_USED_UP`, `llm_keys.rs` `NO_KEY`, `requests/blocker.rs`, `studio/validate.rs`).
+
+### SB-20 — Running containers: idle stop, exit stop, startup sweep and the Settings list
+
+- **What:** Settings › This computer › Running containers lists this home's Nandi containers ("Agent X's sandbox", "Agent X's browser", "Port 3000 for agent X", "Nandi's network relay") with how long each has run (and idle time for sandboxes), a Stop button per row (stopping the relay asks first and says every agent loses internet access until it starts again) and Stop idle. An agent's sandbox stops after 30 minutes with no tool call, unless it has a run or approval pending, an open port or a browser window open; the headless browser's container stops after the same idle time; quitting Nandi stops them (bounded to 8 s); the next start removes leftovers.
+- **Where:** `services/containers.rs`, `services/runtimes.rs` (`should_stop_runtime`, `stop_idle`), `services/pilots/browser.rs` (`should_stop_server`, `reap_idle`), `AppState::shutdown`, `rpc/containers.rs`, `components/machine/RunningContainers.tsx`.
+- **Preconditions:** Docker, two agents that have used tools.
+- **Steps:** 1. Open the list: one row per container. 2. Click Stop on a sandbox: the row goes, the agent shows stopped; a later chat starts it again. 3. Run an agent with a port: Stop idle leaves it. 4. Leave a sandbox untouched 30 minutes: it stops. 5. Quit Nandi and run `docker ps`: no `nandi-agent-*` or `nandi-browser-*`. 6. Kill Nandi, leave a container, start it: the container is removed; `nandi-egress` stays.
+- **Expected:** As above; another Nandi home's containers and non-Nandi containers never appear and cannot be stopped.
+- **Edge / negative cases:** Docker stopped: the list says it cannot list. A run live at startup: no sweep.
+- **Automation:** `services/containers.rs` (classification and sweep selection), `runtimes.rs` and `browser.rs` (idle rules), `containers-model.test.ts`.
+- **Needs relay:** no
+- **Status:** Shipped
