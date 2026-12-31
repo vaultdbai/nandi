@@ -202,7 +202,7 @@ pub fn answered_401(requests: &str, url: &str) -> bool {
             let address = before.split_whitespace().last()?;
             (same_page_key(address)? == wanted).then(|| after.split(']').next().unwrap_or(""))
         })
-        .last();
+        .next_back();
     status == Some("401")
 }
 

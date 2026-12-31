@@ -780,8 +780,11 @@ pub async fn web_decision(
         let Some(site) = sites::askable(&format!("https://{host}/")) else {
             continue;
         };
-        let admitted =
-            crate::services::policies::admits_hosts(state.store(), agent, &[site.host.clone()]);
+        let admitted = crate::services::policies::admits_hosts(
+            state.store(),
+            agent,
+            std::slice::from_ref(&site.host),
+        );
         if allowed.allows_tunnel(&site.host, 443)
             || trackers::is_listed(&site.host)
             || !admitted
