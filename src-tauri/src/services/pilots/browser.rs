@@ -2062,6 +2062,14 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_server_stops_only_without_a_window_open() {
+        let minutes = |m| Duration::from_secs(m * 60);
+        assert!(!should_stop_server(false, minutes(29)));
+        assert!(should_stop_server(false, minutes(30)));
+        assert!(!should_stop_server(true, minutes(500)));
+    }
+
+    #[test]
     fn a_failed_call_is_remembered_until_one_works() {
         note_call("err-agent", true);
         assert!(after_error("err-agent"));
