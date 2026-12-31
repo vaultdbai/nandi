@@ -17,6 +17,7 @@ import {
   History,
   Layers,
   List,
+  MessageSquare,
   Radio,
   RotateCcw,
 } from 'lucide-react'
@@ -76,7 +77,11 @@ import { AskedBlock } from '@/components/requests/AskedBlock'
 import { useRequest, useRequestForRun } from '@/hooks/useRequests'
 import { analysisErrorMessage, useRunAnalysis } from '@/hooks/useRunAnalysis'
 import { useRunDetail } from '@/hooks/useSnapshots'
-import { sendAgentMessage } from '@/lib/agent-actions'
+import { replyToRun, sendAgentMessage } from '@/lib/agent-actions'
+import {
+  conversationView,
+  isTypedConversation,
+} from '@/components/nandi/nandi-home-model'
 import { displayAgent } from '@/lib/agent-identity'
 import { formatDuration } from '@/lib/format-time'
 import { RUN_STATUS_CLASSES } from '@/lib/run-status'
@@ -162,6 +167,7 @@ function RunActions({ detail }: { detail: RunDetail }) {
   const { t } = useTranslation()
   const { run } = detail
   const navigate = useNavigationStore(state => state.navigate)
+  const chat = conversationView(run.conversationId)
 
   const copyId = () => {
     void navigator.clipboard.writeText(run.id).then(
@@ -179,6 +185,12 @@ function RunActions({ detail }: { detail: RunDetail }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {chat && (
+          <DropdownMenuItem onSelect={() => navigate(chat)}>
+            <MessageSquare />
+            {t('liveWork.openChat')}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={copyId}>
           <Copy />
           {t('runDetail.actions.copyId')}
@@ -203,14 +215,21 @@ function RunActions({ detail }: { detail: RunDetail }) {
 }
 
 /**
- * Re-run once the run has ended: the same input to the same agent, staying
+ * Re-run once the run has ended: the same input in the run's own chat, staying
  * on this page; asks first when the run wrote, sent or delegated
  */
 function RerunButton({ detail }: { detail: RunDetail }) {
   const { t } = useTranslation()
   const { run, agentName } = detail
   const rerun = () => {
-    void sendAgentMessage(run.agentId, run.input).then(() =>
+    // A chat the person types in takes the re-run as its next turn; trigger,
+    // workflow and other read-only conversations can't, so the agent's own
+    // chat gets it
+    const sending = isTypedConversation(run.conversationId)
+      ? replyToRun(run.id, run.conversationId, run.input)
+      : sendAgentMessage(run.agentId, run.input)
+    void sending.then(sent => {
+      if (!sent) return
       toast.success(t('runs.rerunStarted', { agentName }), {
         action: {
           label: t('runDetail.rerun.viewRuns'),
@@ -220,7 +239,7 @@ function RerunButton({ detail }: { detail: RunDetail }) {
               .navigate({ kind: 'agent', agentId: run.agentId, tab: 'runs' }),
         },
       })
-    )
+    })
   }
   return (
     <ConfirmingButton

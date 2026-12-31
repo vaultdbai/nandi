@@ -6,6 +6,8 @@ import {
   chatLabel,
   childChatId,
   childChats,
+  conversationView,
+  isTypedConversation,
   groupChatsByState,
   isChildChat,
   isLongChat,
@@ -219,5 +221,58 @@ describe('child chats', () => {
     expect(chatForCall(all, 'call-7')?.id).toBe('child:call-1')
     expect(chatForCall(all, 'call-2')?.id).toBe('child:call-2')
     expect(chatForCall(all, 'call-9')).toBeUndefined()
+  })
+})
+
+describe('conversationView', () => {
+  it('opens each conversation kind in the screen that shows it', () => {
+    expect(conversationView('chat:x')).toEqual({
+      kind: 'nandi',
+      conversationId: 'chat:x',
+    })
+    expect(conversationView('agent:nandi')).toEqual({
+      kind: 'nandi',
+      conversationId: 'agent:nandi',
+    })
+    expect(conversationView('child:c1')).toEqual({
+      kind: 'nandi',
+      conversationId: 'child:c1',
+    })
+    expect(conversationView('inbox:assignment:t1')).toEqual({
+      kind: 'inbox-thread',
+      conversationId: 'inbox:assignment:t1',
+    })
+    expect(conversationView('intake:q')).toEqual({
+      kind: 'intake-thread',
+      conversationId: 'intake:q',
+    })
+  })
+
+  it('has no screen for conversations no chat shows', () => {
+    expect(conversationView('calendar:c1')).toBeNull()
+    expect(conversationView('email:c1')).toBeNull()
+    expect(conversationView('task:t1')).toBeNull()
+  })
+})
+
+describe('conversation kinds', () => {
+  it('opens trigger and workflow conversations read-only in Nandi', () => {
+    expect(conversationView('trigger:t1')).toEqual({
+      kind: 'nandi',
+      conversationId: 'trigger:t1',
+    })
+    expect(conversationView('workflow:r1:writer')).toEqual({
+      kind: 'nandi',
+      conversationId: 'workflow:r1:writer',
+    })
+  })
+
+  it('lets the person type only in their own chats', () => {
+    for (const id of ['agent:a', 'chat:x', 'child:c', 'inbox:a:1', 'intake:q']) {
+      expect(isTypedConversation(id)).toBe(true)
+    }
+    for (const id of ['trigger:t', 'workflow:r:a', 'email:c', 'task:t']) {
+      expect(isTypedConversation(id)).toBe(false)
+    }
   })
 })

@@ -27,13 +27,13 @@ import { EmailTodo } from './EmailTodo'
 const navigate = (view: View) => useNavigationStore.getState().navigate(view)
 
 /**
- * Home: does anything need me? Problems on this computer first (a download
- * that failed, Docker off), then Ask Nandi, Nandi's digest and
- * email to-do, then the Inbox (fix it here) with my to-dos in full,
- * grouped Do now, Check and close, Reminders. Until Docker answers, a calm
- * line says agents can talk but not act, with Set up. Running and finished
- * work live in the work tray on every page, and All activity in the
- * sidebar. A fresh install shows what to do first instead of empty
+ * The Inbox page (`HomeView`): does anything need me? Problems on this
+ * computer first (a download that failed, Docker off), then nudges, Nandi's
+ * digest and email to-do, then the Inbox (fix it here) with my to-dos in
+ * full, grouped Do now, Check and close, Reminders, then Recent changes.
+ * Until Docker answers, a calm line says agents can talk but not act, with
+ * Set up. Running and finished work live in the work tray on every page, and
+ * in History. A fresh install shows what to do first instead of empty
  * sections.
  */
 export function HomeView({

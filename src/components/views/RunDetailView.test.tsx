@@ -40,7 +40,8 @@ const actions = vi.hoisted(() => ({
   stopRun: vi.fn(() => Promise.resolve()),
   answerBrowserQuestion: vi.fn(() => Promise.resolve()),
   cancelQueuedRun: vi.fn(() => Promise.resolve()),
-  sendAgentMessage: vi.fn(() => Promise.resolve()),
+  replyToRun: vi.fn(() => Promise.resolve({ runId: 'r2' })),
+  sendAgentMessage: vi.fn(() => Promise.resolve(true)),
   decideApproval: vi.fn(() => Promise.resolve(true)),
 }))
 vi.mock('@/lib/agent-actions', () => actions)
@@ -336,15 +337,17 @@ describe('RunDetailView', () => {
     // Ended: Re-run, no Stop
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
     await user.click(await screen.findByRole('button', { name: 'Re-run' }))
-    expect(actions.sendAgentMessage).not.toHaveBeenCalled()
+    expect(actions.replyToRun).not.toHaveBeenCalled()
     expect(
       screen.getByText('Send the same input to Writer again?')
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Re-run' }))
 
     await waitFor(() =>
-      expect(actions.sendAgentMessage).toHaveBeenCalledWith(
-        'writer',
+      // In the run's own conversation
+      expect(actions.replyToRun).toHaveBeenCalledWith(
+        'run-1',
+        'agent:writer',
         'Do the thing'
       )
     )
@@ -358,6 +361,36 @@ describe('RunDetailView', () => {
     expect(useNavigationStore.getState().current.kind).toBe('run-detail')
   })
 
+  it('opens the chat of a run from Actions', async () => {
+    const user = userEvent.setup()
+    render(<RunDetailView runId="run-1" />)
+    await user.click(await screen.findByRole('button', { name: 'Actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Open chat' }))
+    expect(useNavigationStore.getState().current).toEqual({
+      kind: 'nandi',
+      conversationId: 'agent:writer',
+    })
+  })
+
+  it('re-runs a trigger run in the agent chat', async () => {
+    const user = userEvent.setup()
+    mockClient.getRunDetail.mockResolvedValue(
+      ok(
+        fixture({
+          run: run('run-1', 'writer', {
+            status: 'completed',
+            conversationId: 'trigger:t1',
+          }),
+          messages: [agentMessage('m1', 'Nothing to do', 'run-1')],
+        })
+      )
+    )
+    render(<RunDetailView runId="run-1" />)
+    await user.click(await screen.findByRole('button', { name: 'Re-run' }))
+    await waitFor(() => expect(actions.sendAgentMessage).toHaveBeenCalled())
+    expect(actions.replyToRun).not.toHaveBeenCalled()
+  })
+
   it('re-runs a read-only run at once', async () => {
     const user = userEvent.setup()
     mockClient.getRunDetail.mockResolvedValue(
@@ -365,7 +398,7 @@ describe('RunDetailView', () => {
     )
     render(<RunDetailView runId="run-1" />)
     await user.click(await screen.findByRole('button', { name: 'Re-run' }))
-    await waitFor(() => expect(actions.sendAgentMessage).toHaveBeenCalled())
+    await waitFor(() => expect(actions.replyToRun).toHaveBeenCalled())
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 

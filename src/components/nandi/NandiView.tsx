@@ -57,6 +57,7 @@ import { Examples } from './Examples'
 import {
   chatAgentId,
   chatLabel,
+  conversationView,
   groupChatsByState,
   isChildChat,
   isPhoneChat,
@@ -459,7 +460,11 @@ function ChatView({ conversationId }: { conversationId: string }) {
               />
             </div>
           )}
-          <WorkFor parent={parent} agents={agents} />
+          <WorkFor
+            parent={parent}
+            parentId={summary?.parentId ?? null}
+            agents={agents}
+          />
         </div>
       ) : (
         <div className="shrink-0 space-y-3 border-t p-3">
@@ -482,30 +487,35 @@ function ChatView({ conversationId }: { conversationId: string }) {
   )
 }
 
-/** Where a child chat's composer would be: whose work it is, and the way back */
+/**
+ * Where a child chat's composer would be: whose work it is, and the way
+ * back. The parent resolves by its ID, so a to-do's thread (`inbox:`, which
+ * no chat list holds) still opens.
+ */
 function WorkFor({
   parent,
+  parentId,
   agents,
 }: {
   parent: ChatSummary | null
+  parentId: string | null
   agents: readonly AgentInfo[]
 }) {
   const { t } = useTranslation()
+  const view = parentId ? conversationView(parentId) : null
   return (
     <p className="p-3 text-center text-sm text-muted-foreground">
-      {parent ? (
+      {view ? (
         <>
           {t('nandiHome.workFor')}{' '}
           <button
             type="button"
             className="font-medium text-foreground underline-offset-4 hover:underline"
-            onClick={() =>
-              useNavigationStore
-                .getState()
-                .navigate({ kind: 'nandi', conversationId: parent.id })
-            }
+            onClick={() => useNavigationStore.getState().navigate(view)}
           >
-            {labelText(chatLabel(parent, agents), t)}
+            {parent
+              ? labelText(chatLabel(parent, agents), t)
+              : t('nandiHome.workForThread')}
           </button>
         </>
       ) : (

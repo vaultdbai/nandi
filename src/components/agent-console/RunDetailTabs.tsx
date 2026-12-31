@@ -178,7 +178,7 @@ export function RunFiles({ detail }: { detail: RunDetail }) {
   const own = (
     <RunFileScopeContext value={scope}>
     <div className="space-y-1.5" data-testid="run-outputs">
-      <p className="text-sm font-medium">{t('runDetail.outputs.title')}</p>
+      <p className="text-sm font-medium">{t('runDetail.files.ownTitle')}</p>
       <p className="flex flex-wrap gap-2">
         {(outputs ?? []).map(file => (
           <RunFileChip

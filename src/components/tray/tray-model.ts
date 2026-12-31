@@ -30,7 +30,8 @@ import {
   workingTodos,
   type TodoTone,
 } from '@/components/inbox/todo-model'
-import type { GatewayAssignment } from '@/lib/bindings'
+import { childChatId } from '@/components/nandi/nandi-home-model'
+import { DEFAULT_AGENT, type GatewayAssignment } from '@/lib/bindings'
 import type { View } from '@/store/navigation-store'
 
 /**
@@ -199,7 +200,11 @@ export function todoTrayRow(todo: GatewayAssignment, now: number): TrayRow {
   }
 }
 
-/** A to-do an agent works on: "<agent> is on it", opening its chat */
+/**
+ * A to-do an agent works on: "<agent> is on it", opening the chat the
+ * hand-off runs in (Nandi: the to-do's own thread; another agent: the
+ * `child:<to-do>` chat under it)
+ */
 function workingTodoRow(
   todo: GatewayAssignment,
   agentName: (id: string) => string
@@ -209,7 +214,13 @@ function workingTodoRow(
     id: `todo-working-${todo.taskId}`,
     label: { text: firstLine(todo.request) },
     tone: 'working',
-    view: { kind: 'agent', agentId: agent, tab: 'chat' },
+    view:
+      agent === DEFAULT_AGENT
+        ? {
+            kind: 'inbox-thread',
+            conversationId: `inbox:assignment:${todo.taskId}`,
+          }
+        : { kind: 'nandi', conversationId: childChatId(todo.taskId) },
     meta: key('tray.todoWorking', { agent: agentName(agent) }),
     approval: null,
   }

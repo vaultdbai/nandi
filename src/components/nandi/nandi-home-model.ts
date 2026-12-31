@@ -5,6 +5,7 @@
  */
 import type { AgentInfo, ChatState, ChatSummary } from '@/lib/bindings'
 import type { LiveLabel } from '@/components/live-runs/live-run-model'
+import type { View } from '@/store/navigation-store'
 
 /** Chats under Recent; the rest are in History */
 export const RECENT_LIMIT = 10
@@ -177,4 +178,31 @@ export function parentChat(
 ): ChatSummary | null {
   if (!chat.parentId) return null
   return chats.find(other => other.id === chat.parentId) ?? null
+}
+
+/** Conversations the person types in (a reply goes to their own run) */
+const TYPED_PREFIXES = ['agent:', 'chat:', 'child:', 'inbox:', 'intake:']
+
+/** Whether the person can reply in this conversation. Pure. */
+export function isTypedConversation(conversationId: string): boolean {
+  return TYPED_PREFIXES.some(prefix => conversationId.startsWith(prefix))
+}
+
+/**
+ * The screen that shows a conversation, or `null` when none does (email,
+ * calendar and task conversations have no chat screen). Trigger and workflow
+ * conversations open read-only in Nandi's chat view. Pure.
+ */
+export function conversationView(conversationId: string): View | null {
+  if (conversationId.startsWith('inbox:')) {
+    return { kind: 'inbox-thread', conversationId }
+  }
+  if (conversationId.startsWith('intake:')) {
+    return { kind: 'intake-thread', conversationId }
+  }
+  return ['agent:', 'chat:', 'child:', 'trigger:', 'workflow:'].some(
+    prefix => conversationId.startsWith(prefix)
+  )
+    ? { kind: 'nandi', conversationId }
+    : null
 }

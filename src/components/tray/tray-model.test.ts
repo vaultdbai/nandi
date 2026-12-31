@@ -356,6 +356,11 @@ describe('to-dos in the tray', () => {
       key: 'tray.todoWorking',
       values: { agent: 'Writer' },
     })
+    // It opens the chat the hand-off runs in: a child chat under the to-do
+    expect(workingGroup?.rows[0]?.view).toEqual({
+      kind: 'nandi',
+      conversationId: 'child:todo-1',
+    })
     expect(doneGroup?.rows.map(row => row.id)).toEqual(['todo-done-todo-2'])
   })
 })

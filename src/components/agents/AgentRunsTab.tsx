@@ -12,6 +12,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { conversationView } from '@/components/nandi/nandi-home-model'
 import { runDurationMs, useRuns } from '@/hooks/useRuns'
 import { client } from '@/lib/client'
 import { formatDuration, formatRelativeTime } from '@/lib/format-time'
@@ -52,8 +53,26 @@ export function RunOriginLink({ run }: { run: RunSummary }) {
   const { t } = useTranslation()
   const origin = runOrigin(run)
   if (origin.kind === 'chat') {
+    const chat = conversationView(run.conversationId)
+    if (!chat) {
+      return (
+        <span className="text-muted-foreground">
+          {t('agentPage.runs.chat')}
+        </span>
+      )
+    }
     return (
-      <span className="text-muted-foreground">{t('agentPage.runs.chat')}</span>
+      <button
+        type="button"
+        className="truncate text-start underline-offset-2 hover:underline"
+        onClick={event => {
+          // The row itself opens the run
+          event.stopPropagation()
+          navigate(chat)
+        }}
+      >
+        {t('agentPage.runs.chat')}
+      </button>
     )
   }
   const label =
