@@ -1823,6 +1823,8 @@
   "audit.previous": "Page précédente",
   "audit.next": "Page suivante",
   "audit.page": "Page {{page}}",
+  "audit.outcome.refused": "Refusé, non visité",
+  "audit.outcome.allowed": "Autorisé",
   "audit.tab.llm": "Appels de modèles",
   "audit.tab.egress": "Internet",
   "audit.tab.triggers": "Déclencheurs",

@@ -1823,6 +1823,8 @@
   "audit.previous": "前のページ",
   "audit.next": "次のページ",
   "audit.page": "{{page}} ページ",
+  "audit.outcome.refused": "拒否（未アクセス）",
+  "audit.outcome.allowed": "許可",
   "audit.tab.llm": "モデルの呼び出し",
   "audit.tab.egress": "インターネット",
   "audit.tab.triggers": "トリガー",

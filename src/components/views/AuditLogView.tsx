@@ -389,6 +389,7 @@ function AuditTable({
                   {entry.tool ?? '—'}
                 </td>
                 <td>
+                  {/* A refused request was never made: not a visit */}
                   <Badge
                     variant="outline"
                     className={cn(
@@ -397,7 +398,11 @@ function AuditTable({
                         : 'text-muted-foreground'
                     )}
                   >
-                    {entry.outcome}
+                    {kind === 'egress' && entry.outcome === 'denied'
+                      ? t('audit.outcome.refused')
+                      : kind === 'egress' && entry.outcome === 'allowed'
+                        ? t('audit.outcome.allowed')
+                        : entry.outcome}
                   </Badge>
                 </td>
                 <td className="text-xs whitespace-nowrap tabular-nums">

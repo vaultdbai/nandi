@@ -1823,6 +1823,8 @@
   "audit.previous": "الصفحة السابقة",
   "audit.next": "الصفحة التالية",
   "audit.page": "الصفحة {{page}}",
+  "audit.outcome.refused": "مرفوض، لم تتم الزيارة",
+  "audit.outcome.allowed": "مسموح",
   "audit.tab.llm": "استدعاءات النماذج",
   "audit.tab.egress": "الإنترنت",
   "audit.tab.triggers": "المُشغِّلات",

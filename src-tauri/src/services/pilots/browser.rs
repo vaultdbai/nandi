@@ -585,6 +585,11 @@ fn config(
             "--proxy-bypass-list=<-loopback>",
             // WebRTC could otherwise reach the network around the proxy
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            // Nothing from the browser itself (updates, sync, field trials,
+            // QUIC over UDP, DNS over HTTPS) goes around the proxy
+            "--disable-background-networking",
+            "--disable-quic",
+            "--dns-over-https-mode=off",
         ],
     });
     if let ProxySignIn::Token(token) = sign_in {
@@ -1836,7 +1841,7 @@ fn needed_note(tool: &str, needed: &[String], is_error: bool, content: &str) -> 
             "Parts of the page didn't load"
         };
         return Some(format!(
-            "\n### Sites this page needs\n{what}: it also needs {list}, which this agent may not open yet. \
+            "\n### Sites this page needs\n{what}: it also needs {list}. Nandi refused those requests: they were not made, and the agent hasn't visited them. \
              Open the page again (the same browser_navigate call) and Nandi asks the person to allow them all in one card. \
              If they don't, carry on without them and say what was missing."
         ));
@@ -2260,6 +2265,13 @@ mod tests {
             .filter_map(Value::as_str)
             .collect();
         assert!(args.contains(&"--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+        for flag in [
+            "--disable-background-networking",
+            "--disable-quic",
+            "--dns-over-https-mode=off",
+        ] {
+            assert!(args.contains(&flag), "{flag}");
+        }
         assert!(!args.contains(&"--test-type"), "no window, no warning bar");
         assert_eq!(settings["browser"]["userDataDir"], "/profile");
         assert_eq!(settings["secrets"]["SITE_PASSWORD"], "hunter2");
