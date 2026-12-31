@@ -352,19 +352,6 @@ export async function askPeople(
   void queryClient.invalidateQueries({ queryKey: chatsQueryKey })
 }
 
-/** How long the browser question waits (`stop::BROWSER_WAIT`) */
-const BROWSER_WAIT_MS = 120_000
-
-/** The same after a failed browser call (`stop::BROWSER_WAIT_AFTER_ERROR`) */
-const BROWSER_WAIT_AFTER_ERROR_MS = 15 * 60_000
-
-/** How long the browser question waits for this outcome */
-export function browserWaitMs(outcome: StopOutcome): number {
-  return outcome.browserAfterError
-    ? BROWSER_WAIT_AFTER_ERROR_MS
-    : BROWSER_WAIT_MS
-}
-
 /** Says what a stop did, and asks about the browser if it's open */
 export function onStopped(outcome: StopOutcome): void {
   toast.success(
@@ -375,8 +362,6 @@ export function onStopped(outcome: StopOutcome): void {
   if (outcome.browserQuestion) {
     useStopStore.getState().ask({
       id: outcome.browserQuestion,
-      until: Date.now() + browserWaitMs(outcome),
-      afterError: outcome.browserAfterError,
     })
   }
 }

@@ -124,17 +124,22 @@ fn model_allowed(store: &RepoStore, model: &str) -> Result<(), String> {
         model: Some(model.to_string()),
         ..Request::default()
     };
-    let followers: Vec<(String, Vec<String>)> = store.read(|repo| {
+    // Nandi first (always one), then every other agent that sets no model
+    let mut followers: Vec<(String, Vec<String>)> = vec![(
+        DEFAULT_AGENT.to_string(),
+        store
+            .agent(DEFAULT_AGENT)
+            .map(|agent| agent.tags())
+            .unwrap_or_default(),
+    )];
+    followers.extend(store.read(|repo| {
         repo.agents()
-            .filter(|agent| agent.id() == DEFAULT_AGENT || agent.model().is_none())
+            .filter(|agent| agent.id().as_str() != DEFAULT_AGENT && agent.model().is_none())
             .map(|agent| (agent.id().to_string(), agent.tags()))
-            .collect()
-    });
+            .collect::<Vec<_>>()
+    }));
     for (id, tags) in &followers {
-        let subject = Subject {
-            agent: id,
-            tags,
-        };
+        let subject = Subject { agent: id, tags };
         policies
             .effective(&request, &subject)?
             .allows_model(model)
@@ -443,10 +448,11 @@ Only Claude models.
             &json!({ "section": "models", "changes": { "defaultModel": "gpt:gpt-5" } }),
         );
         assert!(refused.is_err(), "{refused:?}");
-        assert!(refused.unwrap_err().contains("doesn't allow the model"));
+        let why = refused.unwrap_err();
+        assert!(why.contains("doesn't allow the model"), "{why}");
         let allowed = plan(
             state.store(),
-            &json!({ "section": "models", "changes": { "defaultModel": "claude:claude-sonnet-5" } }),
+            &json!({ "section": "models", "changes": { "defaultModel": "claude:claude-haiku-4-5" } }),
         );
         assert!(allowed.is_ok(), "{allowed:?}");
         state.shutdown();
@@ -458,11 +464,15 @@ Only Claude models.
         // Not Nandi: an agent that follows the default model
         let path = state.store().layout().agent_md_path("writer");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "---
+        std::fs::write(
+            &path,
+            "---
 name: Writer
 ---
 Write.
-").unwrap();
+",
+        )
+        .unwrap();
         state
             .store()
             .commit(crate::services::domain::EntityKind::Agent, "writer")
@@ -486,7 +496,10 @@ Writers use Claude.
             &json!({ "section": "models", "changes": { "defaultModel": "gpt:gpt-5" } }),
         );
         let why = refused.unwrap_err();
-        assert!(why.contains("writers-claude-only") && why.contains("writer"), "{why}");
+        assert!(
+            why.contains("writers-claude-only") && why.contains("writer"),
+            "{why}"
+        );
         state.shutdown();
     }
 
@@ -522,7 +535,7 @@ Writers use Claude.
         );
         let mut calls = vec![call(json!({
             "section": "models",
-            "changes": { "defaultModel": "claude:claude-sonnet-5" }
+            "changes": { "defaultModel": "claude:claude-haiku-4-5" }
         }))];
         gate(state.store(), &mut calls);
         assert!(!apply(&state, &calls[0].args).await.is_error);
@@ -530,7 +543,7 @@ Writers use Claude.
             state
                 .store()
                 .read(|repo| repo.settings().default_model().to_string()),
-            "claude:claude-sonnet-5"
+            "claude:claude-haiku-4-5"
         );
         state.shutdown();
     }

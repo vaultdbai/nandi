@@ -1096,7 +1096,10 @@ async fn a_settings_change_from_any_other_agent_never_reaches_the_person() {
         )
         .await
         .unwrap();
-        assert!(!sink.names().contains(&"agent://approval_request"), "{agent}");
+        assert!(
+            !sink.names().contains(&"agent://approval_request"),
+            "{agent}"
+        );
         let calls = tool_calls_of(&messages_of(&state, "r1").await);
         assert!(calls[0].is_error, "{agent}");
         assert!(calls[0]
@@ -1133,8 +1136,10 @@ async fn a_policy_refused_model_never_reaches_the_person() {
     save_agent(
         &state,
         DEFAULT_AGENT,
-        &format!("{SETTINGS_TOOLS}model: claude:claude-sonnet-5
-"),
+        &format!(
+            "{SETTINGS_TOOLS}model: claude:claude-sonnet-5
+"
+        ),
     );
     state
         .store()
@@ -1175,13 +1180,8 @@ async fn settings_tools_are_offered_only_in_nandi_s_own_desktop_chat() {
     let (state, _) = setup(json!({ "agent": [] }));
     save_agent(&state, DEFAULT_AGENT, SETTINGS_TOOLS);
     let offered = |conversation: &str, source: Option<SourceType>| {
-        crate::services::settings_chat::offered(
-            state.store(),
-            DEFAULT_AGENT,
-            conversation,
-            source,
-        )
-        .len()
+        crate::services::settings_chat::offered(state.store(), DEFAULT_AGENT, conversation, source)
+            .len()
     };
     let chat = db::agent_conversation_id(DEFAULT_AGENT);
     assert_eq!(offered(&chat, Some(SourceType::User)), 2);
@@ -1191,13 +1191,10 @@ async fn settings_tools_are_offered_only_in_nandi_s_own_desktop_chat() {
     for source in [SourceType::Cron, SourceType::Webhook, SourceType::Email] {
         assert_eq!(offered(&chat, Some(source)), 0, "{source:?}");
     }
-    assert!(crate::services::settings_chat::offered(
-        state.store(),
-        STUDIO_AGENT_ID,
-        &chat,
-        None
-    )
-    .is_empty());
+    assert!(
+        crate::services::settings_chat::offered(state.store(), STUDIO_AGENT_ID, &chat, None)
+            .is_empty()
+    );
     // Not listed in agent.md: not offered
     save_agent(&state, DEFAULT_AGENT, "");
     assert_eq!(offered(&chat, Some(SourceType::User)), 0);

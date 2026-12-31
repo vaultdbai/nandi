@@ -8,19 +8,19 @@
 //!   outcome and the record).
 //!
 //! If that agent's visible browser still has pages open, the person is asked
-//! "Close the browser too?" ([`answer_browser_question`]); with no answer in
-//! [`BROWSER_WAIT`] it closes, and the sites allowed once go with it. Keep it
-//! open leaves the window and its sites (they last until it closes). After a
-//! failed browser call the window waits [`BROWSER_WAIT_AFTER_ERROR`] instead,
-//! so the person can look around. The record says who stopped and which runs.
+//! "Close the browser too?" ([`answer_browser_question`]). Only Close closes
+//! it, and the sites allowed once go with it. With no answer it stays open
+//! (the person may be looking around, or it is a video or a page to read), as
+//! does Keep it open, with its sites (they last until it closes). The idle
+//! reaper (`pilots::browser`) still frees a window nobody has touched for
+//! long, and leaving the app closes it. The record says who stopped and
+//! which runs.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tokio::sync::oneshot;
 
 use crate::db;
 use crate::model::{RunStatus, RunSummary};
@@ -28,13 +28,6 @@ use crate::services::domain::AgentCard;
 use crate::services::inbox::audit::{self, Decided};
 use crate::services::orchestrator::OrchestratorCommand;
 use crate::services::AppState;
-
-/// How long "Close the browser too?" waits before it closes it
-pub const BROWSER_WAIT: Duration = Duration::from_secs(120);
-
-/// The same after the agent's last browser call failed: the person looks
-/// around before answering
-pub const BROWSER_WAIT_AFTER_ERROR: Duration = Duration::from_secs(15 * 60);
 
 /// The record's kind for a stop
 const RECORD_KIND: &str = "stop";
@@ -50,10 +43,6 @@ pub struct StopOutcome {
     /// "Close the browser too?" is waiting for this answer, when the
     /// agent's browser still has pages open
     pub browser_question: Option<String>,
-    /// The browser stays open longer because its last call failed
-    /// ("The browser stays open so you can look around.")
-    #[serde(default)]
-    pub browser_after_error: bool,
 }
 
 /// What a stop of one run touches, read from the database
@@ -214,14 +203,7 @@ pub async fn stop_run(state: &AppState, run_id: String, by: String) -> Result<St
             .by(by),
     );
     if crate::services::pilots::browser::window_open(&first.agent_id) {
-        outcome.browser_after_error =
-            crate::services::pilots::browser::after_error(&first.agent_id);
-        let wait = if outcome.browser_after_error {
-            BROWSER_WAIT_AFTER_ERROR
-        } else {
-            BROWSER_WAIT
-        };
-        outcome.browser_question = Some(ask_browser(first.agent_id.clone(), wait, |agent| {
+        outcome.browser_question = Some(ask_browser(first.agent_id.clone(), |agent| {
             Box::pin(async move { crate::services::pilots::browser::close_window(&agent).await })
         }));
     }
@@ -230,51 +212,48 @@ pub async fn stop_run(state: &AppState, run_id: String, by: String) -> Result<St
 
 type Closer = fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
-/// The questions waiting for an answer: question → Close (`true`) or Keep
-static QUESTIONS: LazyLock<Mutex<HashMap<String, oneshot::Sender<bool>>>> =
-    LazyLock::new(Default::default);
+/// A question waiting for an answer: whose browser, and how to close it
+struct Question {
+    agent: String,
+    close: Closer,
+}
 
-/// Asks "Close the browser too?" for `agent`: closes it on Close or after
-/// `wait` with no answer; Keep it open leaves it. Returns the question's ID.
-pub fn ask_browser(agent: String, wait: Duration, close: Closer) -> String {
+/// The questions waiting for an answer, by ID. A question nobody answers
+/// just waits: it never closes the window.
+static QUESTIONS: LazyLock<Mutex<HashMap<String, Question>>> = LazyLock::new(Default::default);
+
+/// Asks "Close the browser too?" for `agent`: only Close closes it. No
+/// answer, or Keep it open, leaves it. Returns the question's ID.
+pub fn ask_browser(agent: String, close: Closer) -> String {
     let id = uuid::Uuid::new_v4().to_string();
-    let (sender, receiver) = oneshot::channel();
     QUESTIONS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(id.clone(), sender);
-    let question = id.clone();
-    tokio::spawn(async move {
-        let close_it = match tokio::time::timeout(wait, receiver).await {
-            Ok(Ok(close)) => close,
-            // No answer in time: it closes
-            Ok(Err(_)) | Err(_) => true,
-        };
-        QUESTIONS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&question);
-        if close_it {
-            close(agent).await;
-        }
-    });
+        .insert(id.clone(), Question { agent, close });
     id
 }
 
 /// The person's answer to "Close the browser too?": `close` closes it now,
 /// otherwise it stays open with its sites. `false` when the question has
-/// gone (answered, or closed on its own).
+/// gone (already answered).
 pub fn answer_browser_question(question: &str, close: bool) -> bool {
-    QUESTIONS
+    let Some(asked) = QUESTIONS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(question)
-        .is_some_and(|sender| sender.send(close).is_ok())
+    else {
+        return false;
+    };
+    if close {
+        tokio::spawn((asked.close)(asked.agent));
+    }
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     use super::*;
     use crate::model::SourceType;
@@ -373,27 +352,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_browser_closes_unanswered_on_close_and_stays_on_keep() {
+    async fn the_browser_closes_only_on_close_never_unanswered_and_stays_on_keep() {
         let before = CLOSED.load(Ordering::SeqCst);
-        // No answer: it closes when the wait ends
-        let unanswered = ask_browser("a".into(), Duration::from_millis(30), counting_closer);
+        // No answer, however long: it stays open, and the question waits
+        let unanswered = ask_browser("a".into(), counting_closer);
         tokio::time::sleep(Duration::from_millis(150)).await;
-        assert_eq!(CLOSED.load(Ordering::SeqCst), before + 1);
-        assert!(
-            !answer_browser_question(&unanswered, false),
-            "gone once closed"
-        );
+        assert_eq!(CLOSED.load(Ordering::SeqCst), before, "never closes alone");
+        assert!(answer_browser_question(&unanswered, false), "still waiting");
+        assert!(!answer_browser_question(&unanswered, true), "answered once");
 
         // Close: at once
-        let close = ask_browser("a".into(), Duration::from_secs(60), counting_closer);
+        let close = ask_browser("a".into(), counting_closer);
         assert!(answer_browser_question(&close, true));
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(CLOSED.load(Ordering::SeqCst), before + 2);
+        assert_eq!(CLOSED.load(Ordering::SeqCst), before + 1);
 
         // Keep it open: never closed
-        let keep = ask_browser("a".into(), Duration::from_millis(30), counting_closer);
+        let keep = ask_browser("a".into(), counting_closer);
         assert!(answer_browser_question(&keep, false));
         tokio::time::sleep(Duration::from_millis(150)).await;
-        assert_eq!(CLOSED.load(Ordering::SeqCst), before + 2);
+        assert_eq!(CLOSED.load(Ordering::SeqCst), before + 1);
     }
 }

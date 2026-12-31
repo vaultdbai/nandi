@@ -1625,4 +1625,3 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Automation:** Covered by: Rust tests in `settings_chat/` (read never holds a key, the card's before and after, stale refused, policy refused, applied change emits `repo://settings-updated`), `orchestrator/middleware_tests.rs` (`settings_change`), `own_devices/controls.rs`; `SettingsChangeDiff.test.tsx`, `settings-change-model.test.ts`, `approval-model.test.ts`, `MarkdownContent.test.tsx`, `ThemeProvider.test.tsx`, `agent-sync.test.ts` | Layer: unit, ui | Gap: the real chat with a model is manual.
 - **Needs relay:** no
 - **Status:** Shipped
-

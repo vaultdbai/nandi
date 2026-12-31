@@ -24,17 +24,20 @@ fn page(section: &str) -> &'static str {
 }
 
 /// A registry address without what may carry a secret: no sign-in in the
-/// address (`user:token@`), no query string, no fragment
+/// address (`user:token@`), no query string, no fragment. Addresses may
+/// come without a scheme (`github.com/acme/registry`), so it is cut as text.
 fn plain_address(address: &str) -> String {
-    match reqwest::Url::parse(address.trim()) {
-        Ok(mut url) => {
-            let _ = url.set_username("");
-            let _ = url.set_password(None);
-            url.set_query(None);
-            url.set_fragment(None);
-            url.to_string()
-        }
-        Err(_) => "(an address Nandi can't read)".to_string(),
+    let address = address.trim();
+    let address = address.split(['?', '#']).next().unwrap_or_default();
+    let (scheme, rest) = address
+        .split_once("://")
+        .map_or(("", address), |(scheme, rest)| (scheme, rest));
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    if scheme.is_empty() {
+        format!("{host}{path}")
+    } else {
+        format!("{scheme}://{host}{path}")
     }
 }
 
@@ -159,6 +162,11 @@ mod tests {
         assert_eq!(
             plain_address("https://registry.example.com/a/b"),
             "https://registry.example.com/a/b"
+        );
+        // Without a scheme, as the default registry is written
+        assert_eq!(
+            plain_address("bot:s3cret@github.com/acme/registry?x=1"),
+            "github.com/acme/registry"
         );
         assert!(!plain_address("not a url?token=abc").contains("abc"));
     }

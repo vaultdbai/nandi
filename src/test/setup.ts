@@ -180,13 +180,11 @@ vi.mock('@/lib/tauri-bindings', async importOriginal => {
         stopped: [],
         dropped: [],
         browserQuestion: null,
-        browserAfterError: false,
       }),
       stopChildChats: ok({
         stopped: [],
         dropped: [],
         browserQuestion: null,
-        browserAfterError: false,
       }),
       messageChildChat: ok('m-1'),
       getBudgetSettings: ok({ runTokens: 5_000_000, treeTokens: 10_000_000 }),

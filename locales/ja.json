@@ -5704,7 +5704,6 @@
   "stop.stoppedDropped_one": "停止しました。待機中のメッセージ {{count}} 件を取り消しました。",
   "stop.stoppedDropped_other": "停止しました。待機中のメッセージ {{count}} 件を取り消しました。",
   "stop.browserQuestion": "ブラウザも閉じますか?",
-  "stop.browserClosesIn": "応答がなければ {{seconds}} 秒後に閉じます。",
   "stop.browserStays": "ブラウザは開いたままなので、ご確認ください。終わったら閉じてください。",
   "stop.close": "閉じる",
   "stop.keepOpen": "開いたままにする",

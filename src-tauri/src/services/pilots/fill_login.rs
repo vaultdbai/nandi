@@ -271,6 +271,32 @@ pub fn plan(
     Ok((SignInUse::HttpBasic, target))
 }
 
+/// The `### Result` block of an MCP reply (up to the next `### ` heading).
+/// A reply with no headings at all is the bare result; one with headings but
+/// no result block has none.
+fn result_block(reply: &str) -> Option<&str> {
+    const HEADING: &str = "### ";
+    let has_heading = |text: &str| {
+        text.starts_with(HEADING)
+            || text.contains(
+                "
+### ",
+            )
+    };
+    let Some(start) = reply.find("### Result") else {
+        return (!has_heading(reply)).then_some(reply);
+    };
+    let block = &reply[start + "### Result".len()..];
+    Some(
+        block
+            .find(
+                "
+### ",
+            )
+            .map_or(block, |end| &block[..end]),
+    )
+}
+
 /// What happened when the browser opened the page with the login ready
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answered {
@@ -287,8 +313,10 @@ pub enum Answered {
 impl Answered {
     /// From the script's answer, as Playwright reports it: the result is a
     /// quoted string (the echoed code holds the markers in single quotes,
-    /// which never match)
+    /// which never match). Only the `### Result` block is read: a page
+    /// snapshot in the same reply can hold any text, a marker too.
     pub fn of(reply: &str) -> Option<Self> {
+        let reply = result_block(reply)?;
         [
             ("\"nandi-basic:ok\"", Self::Done),
             ("\"nandi-basic:rejected\"", Self::Rejected),
@@ -585,6 +613,35 @@ mod tests {
         assert_eq!(
             Answered::of("\"nandi-basic:failed\""),
             Some(Answered::Failed)
+        );
+        // A page snapshot in the reply is not the script's answer
+        let snapshot = "### Page
+- Page URL: https://wiki.corp.example/
+### Snapshot
+- text: \"nandi-basic:ok\"
+### Result
+\"nandi-basic:rejected\"
+### Ran Playwright code
+```js
+return \"nandi-basic:ok\"
+```";
+        assert_eq!(Answered::of(snapshot), Some(Answered::Rejected));
+        assert_eq!(
+            Answered::of(
+                "### Snapshot
+- text: \"nandi-basic:ok\"
+### Result
+Error: boom"
+            ),
+            None
+        );
+        assert_eq!(
+            Answered::of(
+                "### Snapshot
+- text: \"nandi-basic:ok\""
+            ),
+            None,
+            "no result block, no answer"
         );
         // The echoed code names the markers in single quotes: no answer
         assert_eq!(Answered::of("return 'nandi-basic:ok';"), None);

@@ -552,6 +552,22 @@ async fn ask_web_sites(
     let Some(state) = app_state(deps) else {
         return Ok(None);
     };
+    // Nobody is watching a scheduled or automatic run: no card to answer.
+    // The refusal is noted in the result, and what it needed is dropped.
+    if crate::services::requests::tool::unattended(
+        super::llm_step::run_source(deps, &ctx.run_id).await,
+    ) {
+        let hosts = pilots::sites::take_needed(&pilots::sites::web_identity(&ctx.agent_id));
+        if !hosts.is_empty() {
+            outcome.result.push_str(&format!(
+                "
+
+Nandi couldn't reach {} from this call: not one of this agent's allowed sites. Nobody is watching this run to ask, so carry on without it, or say in your answer what you needed it for.",
+                hosts.join(", ")
+            ));
+        }
+        return Ok(None);
+    }
     let skill = deps.store.skill(&ctx.agent_id).ok();
     let Some(Decision::Ask(request)) = access::web_decision(
         &state,
@@ -559,6 +575,7 @@ async fn ask_web_sites(
         &ctx.agent_id,
         &ctx.run_id,
         &call.tool,
+        &call.args,
     )
     .await
     else {

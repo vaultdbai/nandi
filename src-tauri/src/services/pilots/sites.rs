@@ -214,6 +214,15 @@ pub fn keep_with_window(agent: &str, run_id: &str) {
     }
 }
 
+/// Whether a run left `agent`'s visible browser open for the person
+pub fn is_left_open(agent: &str) -> bool {
+    LEFT_OPEN
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(agent)
+        .is_some_and(|runs| !runs.is_empty())
+}
+
 /// `agent`'s visible browser closed: takes back what the runs that left it
 /// open allowed once
 pub fn window_closed(agent: &str) {

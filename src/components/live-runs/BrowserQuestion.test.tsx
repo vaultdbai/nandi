@@ -17,17 +17,25 @@ describe('BrowserQuestion', () => {
 
   it('asks after a stop and sends the answer', async () => {
     const user = userEvent.setup()
-    useStopStore.getState().ask({ id: 'q1', until: Date.now() + 120_000 })
+    useStopStore.getState().ask({ id: 'q1' })
     render(<BrowserQuestion />)
     expect(screen.getByText('Close the browser too?')).toBeInTheDocument()
+    expect(
+      screen.getByText(/stays open so you can look around/)
+    ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Keep it open' }))
     expect(commands.answerBrowserQuestion).toHaveBeenCalledWith('q1', false)
     expect(screen.queryByText('Close the browser too?')).toBeNull()
   })
 
-  it('is gone once its time is up', () => {
-    useStopStore.getState().ask({ id: 'q2', until: Date.now() - 1 })
+  it('waits as long as it takes and closes only on Close', async () => {
+    const user = userEvent.setup()
+    useStopStore.getState().ask({ id: 'q2' })
     render(<BrowserQuestion />)
-    expect(screen.queryByText('Close the browser too?')).toBeNull()
+    // No countdown: nothing closes it by itself
+    expect(screen.queryByText(/closes in/)).toBeNull()
+    expect(screen.getByText('Close the browser too?')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(commands.answerBrowserQuestion).toHaveBeenCalledWith('q2', true)
   })
 })

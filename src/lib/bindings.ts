@@ -11258,12 +11258,7 @@ dropped: string[];
  * "Close the browser too?" is waiting for this answer, when the
  * agent's browser still has pages open
  */
-browserQuestion: string | null; 
-/**
- * The browser stays open longer because its last call failed
- * ("The browser stays open so you can look around.")
- */
-browserAfterError?: boolean }
+browserQuestion: string | null }
 /**
  * `studio://artifact_loaded`
  */

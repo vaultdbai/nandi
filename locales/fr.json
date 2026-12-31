@@ -5704,7 +5704,6 @@
   "stop.stoppedDropped_one": "Arrêté, avec tout ce qu'il avait lancé. {{count}} message en attente a été abandonné.",
   "stop.stoppedDropped_other": "Arrêté, avec tout ce qu'il avait lancé. {{count}} messages en attente ont été abandonnés.",
   "stop.browserQuestion": "Fermer aussi le navigateur ?",
-  "stop.browserClosesIn": "Il se ferme dans {{seconds}} s sans réponse.",
   "stop.browserStays": "Le navigateur reste ouvert pour que vous puissiez regarder. Fermez-le quand vous avez fini.",
   "stop.close": "Fermer",
   "stop.keepOpen": "Le garder ouvert",

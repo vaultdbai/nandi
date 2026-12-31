@@ -199,7 +199,12 @@ async fn always_allow_saves_the_site_to_the_agent() {
     assert_eq!(detail["run"]["status"], "completed", "{detail}");
     assert_eq!(
         allowed_hosts(&state),
-        ["example.com", "shop.example.org", "example.org", "*.example.org"]
+        [
+            "example.com",
+            "shop.example.org",
+            "example.org",
+            "*.example.org"
+        ]
     );
     let agent_md = std::fs::read_to_string(state.store().layout().agent_md_path(AGENT)).unwrap();
     assert!(agent_md.contains("shop.example.org"), "{agent_md}");
@@ -677,8 +682,8 @@ async fn an_agents_own_refused_site_is_asked_after_the_call_and_not_run_again() 
                 {
                     "text": "Fetching the docs.",
                     "toolCalls": [{
-                        "tool": "fetch_docs",
-                        "args": { "url": "https://api.docs.example.org/v1" },
+                        "tool": "shell",
+                        "args": { "command": "curl https://api.docs.example.org/v1" },
                         "result": "403 not in network.allow"
                     }]
                 },

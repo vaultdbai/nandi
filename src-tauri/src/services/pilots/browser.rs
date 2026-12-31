@@ -314,14 +314,21 @@ const IDLE_LIMIT_AFTER_ERROR: Duration = Duration::from_secs(60 * 60);
 const REAP_EVERY: Duration = Duration::from_secs(60);
 
 /// Whether a visible window is closed for being left alone: only an open
-/// window, and only after `idle_for` passes the limit (longer after an error)
-pub fn should_close(after_error: bool, window_open: bool, idle_for: Duration) -> bool {
+/// window, never one a run left open for the person (a video, a page to
+/// read: it closes when they close it), and only after `idle_for` passes
+/// the limit (longer after an error)
+pub fn should_close(
+    after_error: bool,
+    window_open: bool,
+    left_open: bool,
+    idle_for: Duration,
+) -> bool {
     let limit = if after_error {
         IDLE_LIMIT_AFTER_ERROR
     } else {
         IDLE_LIMIT
     };
-    window_open && idle_for >= limit
+    window_open && !left_open && idle_for >= limit
 }
 
 /// Agents whose last visible-browser call failed
@@ -359,20 +366,41 @@ fn start_reaper() {
     });
 }
 
-/// Closes visible windows nobody has used for too long ([`should_close`])
+/// Closes visible windows nobody has used for too long ([`should_close`]).
+/// The agents are picked with the pool locked only for the look; each
+/// window then closes under its own short lock, so one slow close never
+/// holds up the others' calls.
 async fn reap_idle() {
-    let mut pool = POOL.lock().await;
-    for ((agent, pilot), instance) in pool.iter_mut() {
-        if pilot != BROWSER
-            || !should_close(
-                after_error(agent),
-                window_open(agent),
-                instance.last_used.elapsed(),
-            )
-        {
+    let idle: Vec<String> = {
+        let pool = POOL.lock().await;
+        pool.iter()
+            .filter(|((agent, pilot), instance)| {
+                pilot == BROWSER
+                    && should_close(
+                        after_error(agent),
+                        window_open(agent),
+                        super::sites::is_left_open(agent),
+                        instance.last_used.elapsed(),
+                    )
+            })
+            .map(|((agent, _), _)| agent.clone())
+            .collect()
+    };
+    for agent in idle {
+        let mut pool = POOL.lock().await;
+        let Some(instance) = pool.get_mut(&(agent.clone(), BROWSER.to_string())) else {
+            continue;
+        };
+        // Used again while it waited for the lock
+        if !should_close(
+            after_error(&agent),
+            window_open(&agent),
+            super::sites::is_left_open(&agent),
+            instance.last_used.elapsed(),
+        ) {
             continue;
         }
-        set_pages_open(agent, BROWSER, false);
+        set_pages_open(&agent, BROWSER, false);
         match run_tool(instance, "browser_close", &json!({})).await {
             Ok(_) => log::info!("Closed the idle browser of '{agent}'"),
             Err(e) => log::warn!("Couldn't close the idle browser of '{agent}': {e}"),
@@ -1490,7 +1518,9 @@ pub async fn call(
     let started = std::time::Instant::now();
     let called = run_tool(instance, tool, &args).await;
     if pilot == BROWSER {
-        note_call(agent_id, !matches!(called, Ok((_, false))));
+        // Only a call that didn't come back (it failed or timed out) is an
+        // error; a page's own error text is a result, not a reason to wait
+        note_call(agent_id, called.is_err());
     }
     let (content, is_error) = called.map_err(|e| instance.masks.apply(e))?;
     // Playwright hides the secrets it typed; this is the second lock, and
@@ -2031,14 +2061,17 @@ mod tests {
     #[test]
     fn an_untouched_window_closes_only_after_the_idle_limit() {
         let minutes = |m: u64| Duration::from_secs(m * 60);
-        assert!(!should_close(false, true, minutes(29)));
-        assert!(should_close(false, true, minutes(30)));
+        assert!(!should_close(false, true, false, minutes(29)));
+        assert!(should_close(false, true, false, minutes(30)));
         // After an error the person may be looking around: longer
-        assert!(!should_close(true, true, minutes(30)));
-        assert!(!should_close(true, true, minutes(59)));
-        assert!(should_close(true, true, minutes(60)));
+        assert!(!should_close(true, true, false, minutes(30)));
+        assert!(!should_close(true, true, false, minutes(59)));
+        assert!(should_close(true, true, false, minutes(60)));
         // No window, nothing to close
-        assert!(!should_close(false, false, minutes(500)));
+        assert!(!should_close(false, false, false, minutes(500)));
+        // Left open for the person: never reaped, however long
+        assert!(!should_close(false, true, true, minutes(500)));
+        assert!(!should_close(true, true, true, minutes(500)));
     }
 
     #[test]

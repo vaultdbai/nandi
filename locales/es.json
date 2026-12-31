@@ -5704,7 +5704,6 @@
   "stop.stoppedDropped_one": "Detenido, junto con todo lo que inició. Se descartó {{count}} mensaje en espera.",
   "stop.stoppedDropped_other": "Detenido, junto con todo lo que inició. Se descartaron {{count}} mensajes en espera.",
   "stop.browserQuestion": "¿Cerrar también el navegador?",
-  "stop.browserClosesIn": "Se cierra en {{seconds}} s si no respondes.",
   "stop.browserStays": "El navegador sigue abierto para que puedas revisar. Ciérralo cuando termines.",
   "stop.close": "Cerrar",
   "stop.keepOpen": "Mantenerlo abierto",

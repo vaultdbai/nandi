@@ -150,7 +150,8 @@ pub struct SiteAccess {
 impl SiteAccess {
     /// Every `network.allow` host a yes to this card adds. With
     /// `subdomains`, the page's own site is allowed as `*.` its registrable
-    /// domain.
+    /// domain. The other hosts it needs (`also`) stay exact: the wildcard
+    /// button is about the page's own site.
     pub fn grant_hosts(&self) -> Vec<String> {
         let own = match (&self.wildcard, self.subdomains) {
             (Some(root), true) => {
@@ -164,7 +165,7 @@ impl SiteAccess {
             .chain(
                 self.also
                     .iter()
-                    .flat_map(|host| sites::grant_hosts(host, self.subdomains)),
+                    .flat_map(|host| sites::grant_hosts(host, false)),
             )
             .collect()
     }
@@ -190,6 +191,21 @@ impl SiteAccess {
             wildcard: root.as_ref().map(|r| r.host.clone()),
             wildcard_display: root.map(|r| r.display),
         }
+    }
+}
+
+impl SiteAccess {
+    /// Takes the wildcard off the card unless the policies' ceiling admits
+    /// it: a yes must never be offered what the ceiling would refuse
+    fn within_ceiling(mut self, state: &AppState, agent: &str) -> Self {
+        if let Some(root) = &self.wildcard {
+            let wildcard = format!("*.{root}");
+            if !crate::services::policies::admits_hosts(state.store(), agent, &[wildcard]) {
+                self.wildcard = None;
+                self.wildcard_display = None;
+            }
+        }
+        self
     }
 }
 
@@ -560,6 +576,16 @@ fn answer_site(
 ) -> Result<SiteAccess, String> {
     let site = SiteAccess { subdomains, ..site };
     let hosts = site.grant_hosts();
+    // Whatever the card holds, the ceiling is checked again at the yes
+    if choice != AccessChoice::Deny
+        && !crate::services::policies::admits_hosts(state.store(), agent, &hosts)
+    {
+        return Err(format!(
+            "A policy doesn't let {} reach {}: it can't be allowed here",
+            agent,
+            hosts.join(", ")
+        ));
+    }
     match choice {
         AccessChoice::AllowOnce => sites::allow_for_run(agent, run_id, &hosts),
         AccessChoice::AllowSaved if site.can_save => save_sites(state, agent, &hosts)?,
@@ -751,7 +777,9 @@ async fn site_decision(
         ask_every_time: false,
         choice: None,
         decided_by: None,
-        site: Some(SiteAccess::of(site, more, pilot, reason, can_save)),
+        site: Some(
+            SiteAccess::of(site, more, pilot, reason, can_save).within_ceiling(state, agent),
+        ),
         mailboxes: Vec::new(),
         granted_mailboxes: None,
     })))
@@ -772,6 +800,7 @@ pub async fn web_decision(
     agent: &str,
     run_id: &str,
     tool: &str,
+    args: &Value,
 ) -> Option<Decision> {
     let caps = &skill?.capabilities;
     let allowed = sites::with_run_sites(agent, caps.clone());
@@ -807,20 +836,46 @@ pub async fn web_decision(
         connectors: Vec::new(),
         access: GrantAccess::Read,
         tool: tool.to_string(),
-        details: Vec::new(),
+        details: page_details(tool, args),
         ask_every_time: false,
         choice: None,
         decided_by: None,
-        site: Some(SiteAccess::of(
-            site,
-            more,
-            WEB_PILOT.to_string(),
-            Some(format!("{tool} couldn't reach it")),
-            can_save,
-        )),
+        site: Some(
+            SiteAccess::of(
+                site,
+                more,
+                WEB_PILOT.to_string(),
+                Some(format!("{tool} couldn't reach it")),
+                can_save,
+            )
+            .within_ceiling(state, agent),
+        ),
         mailboxes: Vec::new(),
         granted_mailboxes: None,
     })))
+}
+
+/// The most of an address a card shows
+const MAX_ADDRESS_CHARS: usize = 300;
+
+/// What a `read_page` card shows besides the site: the whole address,
+/// path and query too, so the person sees what will be sent before Allow
+/// once. Other tools name no page.
+fn page_details(tool: &str, args: &Value) -> Vec<String> {
+    if tool.rsplit("__").next() != Some("read_page") {
+        return Vec::new();
+    }
+    let Some(url) = args.get("url").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let url = url.split_whitespace().collect::<Vec<_>>().join(" ");
+    let shown: String = if url.chars().count() > MAX_ADDRESS_CHARS {
+        let head: String = url.chars().take(MAX_ADDRESS_CHARS).collect();
+        format!("{head}…")
+    } else {
+        url
+    };
+    vec![shown]
 }
 
 /// Whether the agent's own web calls were refused hosts nobody was asked
@@ -897,6 +952,80 @@ pub async fn revoke(state: &AppState, grant: GrantInfo) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    /// A core with the agent `shopper` and a policy letting it reach only
+    /// `shop.example.com`
+    fn state_with_a_narrow_ceiling() -> AppState {
+        let state = AppState::for_tests(Vec::new());
+        let path = state.store().layout().agent_md_path("shopper");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "---
+name: Shopper
+---
+Shop.
+",
+        )
+        .unwrap();
+        state
+            .store()
+            .commit(crate::services::domain::EntityKind::Agent, "shopper")
+            .unwrap();
+        state
+            .store()
+            .repos()
+            .policies
+            .save(
+                "one-shop",
+                "---
+applies_to: ['*']
+network: { allow: [{ host: shop.example.com }] }
+---
+One shop.
+",
+            )
+            .unwrap();
+        state
+    }
+
+    #[tokio::test]
+    async fn a_wildcard_past_the_ceiling_is_not_offered_and_a_forged_yes_is_refused() {
+        let state = state_with_a_narrow_ceiling();
+        let asked = sites::askable("https://shop.example.com/").unwrap();
+        let card = SiteAccess::of(&asked, &[], "web".into(), None, true);
+        assert_eq!(card.wildcard.as_deref(), Some("example.com"));
+        let card = card.within_ceiling(&state, "shopper");
+        assert_eq!(card.wildcard, None, "no wildcard past the ceiling");
+        assert_eq!(card.wildcard_display, None);
+        // The site itself is within it
+        assert!(answer_site(
+            &state,
+            "shopper",
+            "run1",
+            card.clone(),
+            AccessChoice::AllowOnce,
+            false
+        )
+        .is_ok());
+        // A card edited to carry the wildcard, with the box ticked: refused
+        let forged = SiteAccess {
+            wildcard: Some("example.com".into()),
+            wildcard_display: Some("example.com".into()),
+            ..card
+        };
+        let refused = answer_site(
+            &state,
+            "shopper",
+            "run1",
+            forged,
+            AccessChoice::AllowOnce,
+            true,
+        );
+        assert!(refused.unwrap_err().contains("policy"));
+        state.shutdown();
+    }
 
     fn site(host: &str, wildcard: Option<&str>, subdomains: bool, also: &[&str]) -> SiteAccess {
         SiteAccess {
@@ -935,9 +1064,40 @@ mod tests {
         let card = site("www.example.co.uk", None, true, &["cdn.example.net"]);
         let hosts = card.grant_hosts();
         assert!(hosts.contains(&"*.example.co.uk".to_string()), "{hosts:?}");
-        assert!(
-            hosts.contains(&"*.cdn.example.net".to_string()),
-            "{hosts:?}"
+    }
+
+    #[test]
+    fn a_read_page_card_shows_the_whole_address_and_other_tools_none() {
+        let args = json!({ "url": "https://shop.example.com/a/b?item=7&ref=mail" });
+        assert_eq!(
+            page_details("read_page", &args),
+            ["https://shop.example.com/a/b?item=7&ref=mail"]
         );
+        assert_eq!(page_details("web__read_page", &args).len(), 1);
+        assert!(page_details("fetch", &args).is_empty());
+        let long = json!({ "url": format!("https://shop.example.com/?q={}", "a".repeat(900)) });
+        let shown = &page_details("read_page", &long)[0];
+        assert_eq!(shown.chars().count(), MAX_ADDRESS_CHARS + 1);
+        assert!(shown.ends_with('…'));
+    }
+
+    #[test]
+    fn the_other_hosts_a_page_needs_stay_exact_whatever_the_button() {
+        for card in [
+            site("www.example.co.uk", None, true, &["cdn.example.net"]),
+            site(
+                "shop.example.com",
+                Some("example.com"),
+                true,
+                &["cdn.example.net"],
+            ),
+        ] {
+            let hosts = card.grant_hosts();
+            assert!(hosts.contains(&"cdn.example.net".to_string()), "{hosts:?}");
+            assert!(
+                !hosts.iter().any(|h| h.starts_with("*.cdn.example.net")),
+                "{hosts:?}"
+            );
+        }
     }
 }
