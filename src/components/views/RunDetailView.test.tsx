@@ -360,6 +360,17 @@ describe('RunDetailView', () => {
     expect(useNavigationStore.getState().current.kind).toBe('run-detail')
   })
 
+  it('opens the run\x27s chat from Actions', async () => {
+    const user = userEvent.setup()
+    render(<RunDetailView runId="run-1" />)
+    await user.click(await screen.findByRole('button', { name: 'Actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Open chat' }))
+    expect(useNavigationStore.getState().current).toEqual({
+      kind: 'nandi',
+      conversationId: 'agent:writer',
+    })
+  })
+
   it('re-runs a read-only run at once', async () => {
     const user = userEvent.setup()
     mockClient.getRunDetail.mockResolvedValue(

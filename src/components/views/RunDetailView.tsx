@@ -17,6 +17,7 @@ import {
   History,
   Layers,
   List,
+  MessageSquare,
   Radio,
   RotateCcw,
 } from 'lucide-react'
@@ -77,6 +78,7 @@ import { useRequest, useRequestForRun } from '@/hooks/useRequests'
 import { analysisErrorMessage, useRunAnalysis } from '@/hooks/useRunAnalysis'
 import { useRunDetail } from '@/hooks/useSnapshots'
 import { replyToRun } from '@/lib/agent-actions'
+import { conversationView } from '@/components/nandi/nandi-home-model'
 import { displayAgent } from '@/lib/agent-identity'
 import { formatDuration } from '@/lib/format-time'
 import { RUN_STATUS_CLASSES } from '@/lib/run-status'
@@ -162,6 +164,7 @@ function RunActions({ detail }: { detail: RunDetail }) {
   const { t } = useTranslation()
   const { run } = detail
   const navigate = useNavigationStore(state => state.navigate)
+  const chat = conversationView(run.conversationId)
 
   const copyId = () => {
     void navigator.clipboard.writeText(run.id).then(
@@ -179,6 +182,12 @@ function RunActions({ detail }: { detail: RunDetail }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {chat && (
+          <DropdownMenuItem onSelect={() => navigate(chat)}>
+            <MessageSquare />
+            {t('liveWork.openChat')}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem onSelect={copyId}>
           <Copy />
           {t('runDetail.actions.copyId')}

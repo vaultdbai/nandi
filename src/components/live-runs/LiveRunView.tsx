@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   ArrowLeft,
   History,
+  MessageSquare,
   Radio,
   RotateCcw,
   TriangleAlert,
@@ -29,6 +30,7 @@ import { useAgents } from '@/hooks/useAgents'
 import { useRunPlan } from '@/hooks/useRunPlan'
 import { useRunDetail } from '@/hooks/useSnapshots'
 import { useRetryRun } from '@/hooks/useWork'
+import { conversationView } from '@/components/nandi/nandi-home-model'
 import { decideApproval, replyToRun } from '@/lib/agent-actions'
 import { displayAgent } from '@/lib/agent-identity'
 import { loadRunConversation } from '@/lib/agent-sync'
@@ -94,6 +96,7 @@ export function LiveRunView({ runId }: { runId: string }) {
 function LiveChat({ detail }: { detail: RunDetail }) {
   const { t } = useTranslation()
   const { run } = detail
+  const chat = conversationView(run.conversationId)
   const conversation = useConversation(run.conversationId)
   const agents = useAgents().data ?? []
   const agent =
@@ -146,6 +149,16 @@ function LiveChat({ detail }: { detail: RunDetail }) {
           <>
             {/* Stop is one tap, at the top, while it works */}
             {current && <LiveStop runId={current.id} />}
+            {chat && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => useNavigationStore.getState().navigate(chat)}
+              >
+                <MessageSquare />
+                {t('liveWork.openChat')}
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"
