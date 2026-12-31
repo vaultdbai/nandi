@@ -17,6 +17,8 @@ use crate::services::{agent_pages, AppState};
 
 /// The folder in the agent's work folder
 pub const FOLDER: &str = "runs";
+/// The pages-route prefix of a run's folder (`pages/runs/` stays a page folder)
+pub const URL_PREFIX: &str = "_runs/";
 const MAX_FILES: usize = 200;
 const MAX_DEPTH: usize = 3;
 
@@ -156,7 +158,7 @@ pub async fn list(state: &AppState, run_id: String) -> Result<RunOutputs, String
 /// isn't a page
 pub fn page_url(agent_id: &str, run_id: &str, name: &str) -> Option<String> {
     (valid_run_id(run_id) && is_page(name))
-        .then(|| agent_pages::url(agent_id, &format!("{FOLDER}/{run_id}/{name}")))
+        .then(|| agent_pages::url(agent_id, &format!("{URL_PREFIX}{run_id}/{name}")))
         .flatten()
 }
 
