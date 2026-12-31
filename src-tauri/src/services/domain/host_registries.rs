@@ -16,7 +16,7 @@ use super::settings::{PackageRegistries, RegistryUpstream};
 
 /// The public registries a company registry replaces. A host config that
 /// names one of these has no company registry.
-const PUBLIC_HOSTS: &[&str] = &[
+pub(crate) const PUBLIC_HOSTS: &[&str] = &[
     "registry.npmjs.org",
     "registry.yarnpkg.com",
     "pypi.org",

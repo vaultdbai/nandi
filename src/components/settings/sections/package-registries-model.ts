@@ -175,12 +175,14 @@ export function entryChoices(entries: EntryView[]) {
     )
 }
 
-/** The public npm and pip defaults mean "nothing to set" */
+/**
+ * The public npm and pip defaults mean "nothing to set". The same list as
+ * `PUBLIC_HOSTS` in `domain/host_registries.rs`.
+ */
 const PUBLIC_UPSTREAMS = [
   'registry.npmjs.org',
   'registry.yarnpkg.com',
   'pypi.org',
-  'pypi.python.org',
   'files.pythonhosted.org',
 ]
 

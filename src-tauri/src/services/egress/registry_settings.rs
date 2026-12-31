@@ -8,6 +8,7 @@ use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::services::domain::host_registries::PUBLIC_HOSTS;
 use crate::services::domain::settings::PackageRegistries;
 use crate::services::AppState;
 
@@ -33,9 +34,6 @@ pub async fn save_settings(state: &AppState, registries: PackageRegistries) -> R
             continue;
         };
         let url = Url::parse(&upstream.url).map_err(|e| format!("The {label} URL: {e}"))?;
-        if let Some(refusal) = public_registry_refusal(label, &url) {
-            return Err(refusal);
-        }
         crate::services::lock_box::check_registry_entry(state, &upstream.entry, &url)
             .await
             .map_err(|e| format!("The {label} registry: {e}"))?;
@@ -267,11 +265,13 @@ pub async fn test_registry(state: &AppState, kind: RegistryKind) -> Result<Regis
         Some(upstream) => {
             let public = Url::parse(&upstream.url)
                 .ok()
-                .and_then(|url| public_registry_refusal(label, &url));
+                .and_then(|url| public_registry_hint(label, &url));
             match public {
                 Some(refusal) => refusal,
                 None => {
-                    let form = crate::services::lock_box::registry_entry_form(state, &upstream.entry).await;
+                    let form =
+                        crate::services::lock_box::registry_entry_form(state, &upstream.entry)
+                            .await;
                     refused_entry_message(label, &upstream.entry, form.as_deref())
                 }
             }
@@ -281,28 +281,16 @@ pub async fn test_registry(state: &AppState, kind: RegistryKind) -> Result<Regis
     Ok(test_through_proxy(label, host, path, &on_401).await)
 }
 
-/// Hosts that are the public registries, never a company's
-const PUBLIC_REGISTRY_HOSTS: [&str; 4] = [
-    "registry.npmjs.org",
-    "registry.yarnpkg.com",
-    "pypi.org",
-    "files.pythonhosted.org",
-];
-
-/// Why a public registry's URL can't be the company's (a company credential
-/// must never go to one). `None` for any other host.
-fn public_registry_refusal(label: &str, url: &Url) -> Option<String> {
+/// What a 401 from a public registry's host adds: a company may keep private
+/// packages there, but a login that fails on it is more often the wrong URL.
+/// `None` for any other host.
+fn public_registry_hint(label: &str, url: &Url) -> Option<String> {
     let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
-    if !PUBLIC_REGISTRY_HOSTS.contains(&host.as_str()) {
+    if !PUBLIC_HOSTS.contains(&host.as_str()) {
         return None;
     }
-    let example = if label == "npm" {
-        "https://<company>.jfrog.io/artifactory/api/npm/<repo>/"
-    } else {
-        "https://<company>.jfrog.io/artifactory/api/pypi/<repo>/simple"
-    };
     Some(format!(
-        "That's the public {label} registry, not your company's. Put your company's {label} URL here (Artifactory: {example}), or leave {label} empty to use public {label} with no credentials."
+        "This is the public {label} registry. If your company uses Artifactory or Nexus, put its URL here; otherwise clear it."
     ))
 }
 
@@ -523,7 +511,10 @@ mod tests {
     #[test]
     fn a_refused_entry_says_how_it_was_sent_and_the_usual_fix() {
         let bearer = refused_entry_message("npm", "corp-npm", Some("Authorization: Bearer"));
-        assert!(bearer.contains("'corp-npm' (sent as Authorization: Bearer)"), "{bearer}");
+        assert!(
+            bearer.contains("'corp-npm' (sent as Authorization: Bearer)"),
+            "{bearer}"
+        );
         assert!(bearer.contains("HTTP basic login") && bearer.contains("_auth="));
         let basic = refused_entry_message("npm", "corp-npm", Some("HTTP basic"));
         assert!(basic.contains("(sent as HTTP basic)") && basic.contains("API token"));
@@ -531,14 +522,20 @@ mod tests {
     }
 
     #[test]
-    fn a_public_registry_is_refused_as_the_company_s() {
+    fn a_public_registry_is_saved_and_its_401_carries_the_hint() {
         let url = |u: &str| Url::parse(u).unwrap();
-        let npm = public_registry_refusal("npm", &url("https://registry.npmjs.org/")).unwrap();
-        assert!(npm.contains("public npm registry") && npm.contains("api/npm/<repo>/"));
-        assert!(public_registry_refusal("pip", &url("https://pypi.org/simple")).unwrap().contains("api/pypi/"));
-        assert!(public_registry_refusal("pip", &url("https://FILES.pythonhosted.org/")).is_some());
-        assert!(public_registry_refusal("npm", &url("https://registry.yarnpkg.com/")).is_some());
-        assert!(public_registry_refusal("npm", &url("https://acme.jfrog.io/artifactory/api/npm/npm/")).is_none());
+        let npm = public_registry_hint("npm", &url("https://registry.npmjs.org/")).unwrap();
+        assert!(npm.starts_with(
+            "This is the public npm registry. If your company uses Artifactory or Nexus"
+        ));
+        assert!(public_registry_hint("pip", &url("https://pypi.org/simple")).is_some());
+        assert!(public_registry_hint("pip", &url("https://FILES.pythonhosted.org/")).is_some());
+        assert!(public_registry_hint("npm", &url("https://registry.yarnpkg.com/")).is_some());
+        assert!(public_registry_hint(
+            "npm",
+            &url("https://acme.jfrog.io/artifactory/api/npm/npm/")
+        )
+        .is_none());
     }
 
     // --- Move to Lock box ---
