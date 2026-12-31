@@ -125,6 +125,8 @@ async function toComputer(user: User) {
 async function toNetwork(user: User) {
   await toComputer(user)
   await user.click(await screen.findByRole('button', { name: 'Continue' }))
+  await screen.findByText('Company registries (optional)')
+  await user.click(await screen.findByRole('button', { name: 'Skip for now' }))
   await screen.findByText('Work with other people? (optional)')
 }
 
@@ -297,11 +299,11 @@ describe('OnboardingView', () => {
       expect(screen.queryByText('Connect a model')).toBeNull()
     })
 
-    it('shows six steps, Email first', async () => {
+    it('shows seven steps, Email first', async () => {
       render(<OnboardingView />)
       const steps = await screen.findByRole('list', { name: 'Setup steps' })
       expect(steps).toHaveTextContent(
-        /Email.*Name.*Model.*Computer.*Network.*Agents/
+        /Email.*Name.*Model.*Computer.*Registries.*Network.*Agents/
       )
       expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent(
         'Email'

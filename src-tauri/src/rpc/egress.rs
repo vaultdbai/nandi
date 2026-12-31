@@ -2,6 +2,7 @@
 
 use crate::services::domain::settings::PackageRegistries;
 use crate::services::egress::host_registries::{self, HostRegistriesFound};
+use crate::services::egress::registry_detect;
 use crate::services::egress::registry_settings::{RegistryKind, RegistryTest};
 use crate::services::egress::{self, registry_settings, EgressStatus};
 
@@ -19,8 +20,8 @@ super::commands! {
     /// The company's Docker registry, pip index and npm registry (settings.yaml)
     fn get_package_registries(state) -> PackageRegistries => Ok(registry_settings::settings(&state));
 
-    /// The pip, uv and npm registries this computer's own config names (`~/.npmrc`, `pip.conf`, `uv.toml`), and where each came from. Never a token. Settings above it is only an override
-    fn get_host_registries(state) -> HostRegistriesFound => Ok(host_registries::describe(&host_registries::DETECTOR.detect(), &registry_settings::settings(&state)));
+    /// The pip, uv and npm registries this computer's own config names (`~/.npmrc`, `pip.conf`, `uv.toml`), and where each came from, plus the private Docker hosts `~/.docker/config.json` names (host names only). Never a token. Settings above it is only an override
+    fn get_host_registries(state) -> HostRegistriesFound => Ok(HostRegistriesFound { docker_hosts: registry_detect::docker_hosts(), ..host_registries::describe(&host_registries::DETECTOR.detect(), &registry_settings::settings(&state)) });
 
     /// Saves the package registries, after checking each named Lock box entry can serve its registry
     fn set_package_registries(state, registries: PackageRegistries) -> () => registry_settings::save_settings(&state, registries).await;

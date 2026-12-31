@@ -3,7 +3,12 @@
  * domain checks it (`domain::settings::PackageRegistries`), and which Lock
  * box entries can serve a registry.
  */
-import type { EntryView, PackageRegistries, RegistryKind } from '@/lib/bindings'
+import type {
+  HostRegistriesFound,
+  EntryView,
+  PackageRegistries,
+  RegistryKind,
+} from '@/lib/bindings'
 
 /** The Lock box's allowed-agent value for the registries (`REGISTRIES_AGENT`) */
 export const REGISTRIES_AGENT = 'nandi:registries'
@@ -168,4 +173,69 @@ export function entryChoices(entries: EntryView[]) {
         Number(b.forRegistries) - Number(a.forRegistries) ||
         a.name.localeCompare(b.name)
     )
+}
+
+/** The public npm and pip defaults mean "nothing to set" */
+const PUBLIC_UPSTREAMS = [
+  'registry.npmjs.org',
+  'registry.yarnpkg.com',
+  'pypi.org',
+  'pypi.python.org',
+  'files.pythonhosted.org',
+]
+
+/** What this computer's own config names for `kind`, public defaults left out */
+export function detectedUrl(
+  found: HostRegistriesFound,
+  kind: 'pip' | 'npm'
+): { url: string; source: string } | null {
+  const registry = found.registries.find(r => r.kind === kind)
+  if (!registry) return null
+  try {
+    const url = new URL(registry.url)
+    if (PUBLIC_UPSTREAMS.includes(url.hostname.toLowerCase())) return null
+    // Addresses only: no user info, no query
+    url.username = ''
+    url.password = ''
+    url.search = ''
+    url.hash = ''
+    return { url: url.toString(), source: registry.source }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Fills the fields still empty from what this computer already uses, and
+ * never overwrites a field that is set. The Lock box entries stay the
+ * person's choice.
+ */
+export function fillFromDetected(
+  draft: RegistriesDraft,
+  found: HostRegistriesFound
+): RegistriesDraft {
+  return {
+    ...draft,
+    docker: draft.docker.trim() ? draft.docker : (found.dockerHosts[0] ?? ''),
+    pipUrl: draft.pipUrl.trim()
+      ? draft.pipUrl
+      : (detectedUrl(found, 'pip')?.url ?? ''),
+    npmUrl: draft.npmUrl.trim()
+      ? draft.npmUrl
+      : (detectedUrl(found, 'npm')?.url ?? ''),
+  }
+}
+
+/** Whether this computer named anything worth filling in */
+export function hasDetected(found: HostRegistriesFound): boolean {
+  return (
+    found.dockerHosts.length > 0 ||
+    detectedUrl(found, 'pip') !== null ||
+    detectedUrl(found, 'npm') !== null
+  )
+}
+
+/** Whether the registry settings name anything yet */
+export function anyRegistrySet(saved: PackageRegistries): boolean {
+  return Boolean(saved.docker || saved.pip || saved.npm)
 }

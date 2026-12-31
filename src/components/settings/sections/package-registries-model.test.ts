@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import type { EntryView } from '@/lib/bindings'
+import type { EntryView, HostRegistriesFound } from '@/lib/bindings'
 import {
   canTest,
   changed,
   draftFrom,
+  anyRegistrySet,
+  detectedUrl,
   entryChoices,
+  fillFromDetected,
+  hasDetected,
   isDockerHost,
   isHttpsUrl,
   problems,
@@ -132,5 +136,58 @@ describe('the Test button', () => {
   it('is off for a registry only typed into the form', () => {
     const draft = { ...draftFrom({}), npmUrl: 'https://art.example.com/npm/' }
     expect(canTest('npm', draft, {})).toBe(false)
+  })
+})
+
+describe('fill from this computer', () => {
+  const found = (
+    registries: HostRegistriesFound['registries'],
+    dockerHosts: string[] = []
+  ): HostRegistriesFound => ({
+    registries,
+    dockerHosts,
+    npmScopes: [],
+    notes: [],
+    companyCa: null,
+  })
+  const npm = {
+    kind: 'npm',
+    url: 'https://art.example.com/api/npm/npm/',
+    source: '~/.npmrc',
+    credential: 'none' as const,
+    credentialSource: null,
+    inEffect: true,
+  }
+  const detected = found([npm], ['docker.art.example.com'])
+
+  it('fills empty fields and leaves the Lock box entries alone', () => {
+    const filled = fillFromDetected(empty, detected)
+    expect(filled.docker).toBe('docker.art.example.com')
+    expect(filled.npmUrl).toBe('https://art.example.com/api/npm/npm/')
+    expect(filled.pipUrl).toBe('')
+    expect(filled.npmEntry).toBe('')
+  })
+
+  it('never overwrites what is set', () => {
+    const set = { ...empty, docker: 'mine.example.com', npmUrl: 'https://x.io/' }
+    const filled = fillFromDetected(set, detected)
+    expect(filled.docker).toBe('mine.example.com')
+    expect(filled.npmUrl).toBe('https://x.io/')
+  })
+
+  it('drops the public defaults and any user info', () => {
+    const publicNpm = { ...npm, url: 'https://registry.npmjs.org/' }
+    expect(detectedUrl(found([publicNpm]), 'npm')).toBeNull()
+    const withUser = { ...npm, url: 'https://bob:pw@art.example.com/npm/?t=1' }
+    expect(detectedUrl(found([withUser]), 'npm')?.url).toBe(
+      'https://art.example.com/npm/'
+    )
+  })
+
+  it('knows whether anything was found or set', () => {
+    expect(hasDetected(detected)).toBe(true)
+    expect(hasDetected(found([]))).toBe(false)
+    expect(anyRegistrySet({})).toBe(false)
+    expect(anyRegistrySet({ docker: 'registry.example.com' })).toBe(true)
   })
 })

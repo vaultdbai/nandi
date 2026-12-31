@@ -14,6 +14,7 @@ import { Step2Model } from '@/components/onboarding/Step2_Model'
 import { Step3Network } from '@/components/onboarding/Step3_Network'
 import { StepComputer } from '@/components/onboarding/StepComputer'
 import { StepEmail } from '@/components/onboarding/StepEmail'
+import { StepRegistries } from '@/components/onboarding/StepRegistries'
 import {
   defaultRelayDraft,
   draftFromMailbox,
@@ -56,7 +57,8 @@ export interface OnboardingViewProps {
 
 /**
  * First launch: email (1, skippable), name (2), model (3), this computer
- * (4, recommended, skippable), network (5, optional), starter packs (6),
+ * (4, recommended, skippable), company registries (5, optional, prefilled
+ * from this computer), network (6, optional), starter packs (7),
  * then the Dashboard. A connected mailbox fills in the name step
  * ("You're Dev Chechi · Change"); skipping it leaves the name step to ask. Finishing starts the first email check at
  * once, so Nandi has notes to work from before the first
@@ -253,8 +255,14 @@ export function OnboardingView({
           )}
           {step === 'computer' && (
             <StepComputer
-              onNext={() => advance('network')}
+              onNext={() => advance('registries')}
               onBack={() => setStep('model')}
+            />
+          )}
+          {step === 'registries' && (
+            <StepRegistries
+              onNext={() => advance('network')}
+              onBack={() => setStep('computer')}
             />
           )}
           {step === 'network' && (
@@ -265,7 +273,7 @@ export function OnboardingView({
                 if (publishesGateway(relay)) void publishGateway()
                 advance('packs')
               }}
-              onBack={() => setStep('computer')}
+              onBack={() => setStep('registries')}
               configuredUrl={configuredRelayUrl}
               configuredSource={relayStatus.data?.relayUrlSource ?? null}
               builtInUrl={builtInRelayUrl}

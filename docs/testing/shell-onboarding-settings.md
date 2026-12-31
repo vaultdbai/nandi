@@ -85,7 +85,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### ON-02 — Onboarding steps, step indicator and resume
 
-- **What:** First-run setup has six steps: Email (skippable), Name, Model, Computer (recommended, skippable, ON-16), Network, Agents (starter packs). Every step after Email has **Back** (Name goes back to Email). The heading says "A few quick steps. You can change all of this later." (no count). A numbered indicator shows done steps with a check; the wizard keeps one width on every step and the step labels wrap rather than cut off ("Na…"), in every language including Arabic. The step reached is saved per Nandi home, so quitting midway resumes there. A resumed setup offers "Skip the rest of setup".
+- **What:** First-run setup has seven steps: Email (skippable), Name, Model, Computer (recommended, skippable, ON-16), Registries (optional, ON-19), Network, Agents (starter packs). Every step after Email has **Back** (Name goes back to Email). The heading says "A few quick steps. You can change all of this later." (no count). A numbered indicator shows done steps with a check; the wizard keeps one width on every step and the step labels wrap rather than cut off ("Na…"), in every language including Arabic. The step reached is saved per Nandi home, so quitting midway resumes there. A resumed setup offers "Skip the rest of setup".
 - **Where:** `src/components/views/OnboardingView.tsx` (`StepIndicator`), `identity-model.ts` (`ONBOARDING_STEPS`, `resumeStep`), `set_onboarding_step` (`POST /api/rpc/set_onboarding_step`, body `{"step":"model"}`). Stored in `local_settings` key `onboarding.step` in `~/.nandi/local/state.db`.
 - **Preconditions:** A home that is not onboarded.
 - **Steps:**
@@ -100,7 +100,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   - A failed step save is only logged ("Onboarding: saving the step failed"). Setup continues.
   - `POST /api/rpc/set_onboarding_step` without `step` returns 400 "Body needs a \"step\"".
   - An unknown stored value counts as unset.
-- **Automation:** Covered by: `src/components/views/OnboardingView.test.tsx` ('shows six steps, Email first', 'opens where an interrupted setup stopped', 'renders nothing on a home that finished setup'), `identity-model.test.ts`, Rust `onboarding_step_is_remembered_per_home` | Layer: api + unit | Gap: none significant.
+- **Automation:** Covered by: `src/components/views/OnboardingView.test.tsx` ('shows seven steps, Email first', 'opens where an interrupted setup stopped', 'renders nothing on a home that finished setup'), `identity-model.test.ts`, Rust `onboarding_step_is_remembered_per_home` | Layer: api + unit | Gap: none significant.
 - **Needs relay:** no
 - **Status:** Shipped
 
@@ -316,15 +316,37 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Steps:**
   1. Go through Email, Name and Model.
   2. With Docker stopped, look at the step, then click Skip for now.
-  3. Click Back on Network, start Docker, wait up to 30 seconds.
+  3. Click Back on Registries, start Docker, wait up to 30 seconds.
 - **Expected:**
-  - (1) `onboarding.step = "computer"` is stored; the indicator shows Computer as step 4 of 6.
-  - (2) Docker running is "Not running" with Start Docker; Skip for now opens Network.
+  - (1) `onboarding.step = "computer"` is stored; the indicator shows Computer as step 4 of 7.
+  - (2) Docker running is "Not running" with Start Docker; Skip for now opens Registries.
   - (3) The step is back; once Docker answers, the summary says agents can act and Continue shows.
 - **Edge / negative cases:**
   - Quitting on this step resumes on it.
   - The check failing (core error) shows "Nandi couldn't check this computer: …"; setup still goes on.
 - **Automation:** Covered by: `src/components/machine/MachineChecklist.test.tsx` ('the onboarding step is skippable…', 'the onboarding step continues once Docker answers'), `OnboardingView.test.tsx` ('shows six steps, Email first', the model step leading to the computer step) | Layer: unit | Gap: the real Docker start, by hand.
+- **Needs relay:** no
+- **Status:** Shipped
+
+### ON-19 — Step 5: company registries (optional, prefilled from this computer)
+
+- **What:** After Computer, setup asks "Does your company use its own Docker, pip or npm registry? Nandi uses it for images, tools and agents' installs. Skip if not." The step shows the same form as Settings › Package registries (`RegistriesForm`): a Docker host, a pip URL and an npm URL, a Lock box entry for pip and npm (Artifactory and Nexus usually want an HTTP basic login: username and API token), a **Test** button per registry and **Save registries**. Empty fields are filled from what this computer already uses (`get_host_registries`: `~/.npmrc`, `NPM_CONFIG_REGISTRY`, `pip.conf`, `PIP_INDEX_URL`, and the keys of `~/.docker/config.json` `auths` and `credHelpers`), with "Found in ~/.npmrc: <url>" under each. Public defaults (registry.npmjs.org, pypi.org, docker.io, ghcr.io, public.ecr.aws, mcr.microsoft.com) are never filled. Only addresses are read, never a token or password. Settings › Package registries has the same **Fill from this computer** button. A field already set is never overwritten, and the Lock box entry is always the person's pick. The button reads **Skip for now** until something is saved, then **Continue**.
+- **Where:** `src/components/onboarding/StepRegistries.tsx`, `src/components/registries/RegistriesForm.tsx`, `package-registries-model.ts` (`fillFromDetected`, `detectedUrl`), `get_host_registries` (`HostRegistriesFound.dockerHosts`), `services/egress/registry_detect.rs`, Rust `auth::OnboardingStep::Registries`.
+- **Preconditions:** A home that is not onboarded. A computer with a company `~/.npmrc` or a `docker login` to a company registry (or none, to see the empty case).
+- **Steps:**
+  1. Go through Email, Name, Model and Computer.
+  2. Look at the step, then press Skip for now.
+  3. Go back, pick a Lock box entry for npm, press Save registries, then Test.
+  4. Settings › Package registries: clear a field and press Fill from this computer.
+- **Expected:**
+  - (1) `onboarding.step = "registries"` is stored; the empty fields hold this computer's company addresses with a "Found in" hint, and no token or password shows anywhere.
+  - (2) Setup goes on to Network and nothing is saved.
+  - (3) The registry saves, Test answers, the button now says Continue.
+  - (4) Only empty fields change; with nothing to fill a toast says so.
+- **Edge / negative cases:**
+  - A prefilled pip or npm URL without a Lock box entry cannot be saved ("Pick a Lock box entry"); skipping saves nothing.
+  - Quitting on this step resumes on it.
+- **Automation:** Covered by: `package-registries-model.test.ts` ('fill from this computer'), `identity-model.test.ts`, `OnboardingView.test.tsx` (steps list, `toNetwork`), Rust `registry_detect.rs` tests | Layer: unit | Gap: the form on a real company laptop is manual (corporate-laptop.md).
 - **Needs relay:** no
 - **Status:** Shipped
 

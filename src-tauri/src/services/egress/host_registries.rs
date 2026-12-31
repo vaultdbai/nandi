@@ -439,6 +439,10 @@ pub struct HostRegistriesFound {
     pub registries: Vec<FoundRegistry>,
     /// `@scope` names found, for npm
     pub npm_scopes: Vec<String>,
+    /// Private registry hosts this computer has signed in to with `docker login`
+    /// (the keys of `~/.docker/config.json`, never a value). Filled by the
+    /// command, not by [`describe`]
+    pub docker_hosts: Vec<String>,
     /// Found but not used, or not readable, in words
     pub notes: Vec<String>,
     /// The company CA file in effect (slice 2.9i), and why it isn't used, if it isn't
@@ -478,6 +482,7 @@ pub fn describe(
         .collect(),
         npm_scopes: found.npm_scopes.keys().cloned().collect(),
         notes: found.notes.clone(),
+        docker_hosts: Vec::new(),
         company_ca: super::company_ca::describe(found, over),
     }
 }

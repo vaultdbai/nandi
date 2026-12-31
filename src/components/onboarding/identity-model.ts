@@ -225,6 +225,7 @@ export const ONBOARDING_STEPS = [
   'name',
   'model',
   'computer',
+  'registries',
   'network',
   'packs',
 ] as const

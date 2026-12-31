@@ -7982,6 +7982,12 @@ export type HoldStatus = "pending" | "approved" | "rejected" | "expired"
  */
 export type HostRegistriesFound = { registries: FoundRegistry[]; 
 /**
+ * Private registry hosts this computer has signed in to with `docker login`
+ * (the keys of `~/.docker/config.json`, never a value). Filled by the
+ * command, not by [`describe`]
+ */
+dockerHosts: string[]; 
+/**
  * `@scope` names found, for npm
  */
 npmScopes: string[]; 
@@ -9005,7 +9011,11 @@ export type OnboardingStep = "name" | "model" |
 /**
  * Get your computer ready (Docker; recommended, skippable)
  */
-"computer" | "network" | "packs" | "done"
+"computer" | 
+/**
+ * The company's Docker, pip and npm registries (optional)
+ */
+"registries" | "network" | "packs" | "done"
 /**
  * `devices://changed`: a device was claimed, confirmed, locked, unlocked
  * or revoked

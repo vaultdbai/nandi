@@ -38,6 +38,8 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
 
 ### 4. Company package registry
 
+0. In first-run setup (or **Settings › Account › Run setup again**) the **Company registries** step comes after Computer. **Expected:** the fields hold your company's addresses from `~/.npmrc`, `pip.conf` and `~/.docker/config.json`, each with a "Found in" hint, no token or password shown; Skip for now continues with nothing saved. Needs relay: no.
+
 1. On a laptop already set up for the company registry (`~/.npmrc`, `pip.conf` or `pip.ini`, or `uv.toml` with the registry and a token), open **Settings › Package registries** without changing anything.
 2. **Expected:** "Found on this computer" lists pip and npm with their addresses and the file each came from. A token is mentioned only as "used by Nandi's proxy only", never shown.
 3. In an agent's chat, ask it to `pip install requests` and `npm install left-pad` (also a `@scope/` package if your `.npmrc` has `@scope:registry`). The agent's `network.allow` may name only `pypi.org` and `registry.npmjs.org`.

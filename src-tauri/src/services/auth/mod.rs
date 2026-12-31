@@ -69,6 +69,8 @@ pub enum OnboardingStep {
     Email,
     /// Get your computer ready (Docker; recommended, skippable)
     Computer,
+    /// The company's Docker, pip and npm registries (optional)
+    Registries,
     Network,
     Packs,
     Done,
