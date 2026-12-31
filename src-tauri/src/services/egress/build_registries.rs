@@ -171,8 +171,15 @@ impl BuildRegistries {
 
     /// The proxy as a host process reaches it (loopback, `port`): for the
     /// registry test, which fetches like a container but without Docker
-    pub(super) fn proxy_address(&self, port: u16) -> String {
+    pub(crate) fn proxy_address(&self, port: u16) -> String {
         format!("http://nandi:{}@127.0.0.1:{port}", self.token.token())
+    }
+
+    /// Environment for an `npm` that runs on the host through the proxy (the
+    /// Claude Agent SDK's install), the token in it and never on a command
+    /// line. `port` is the proxy's loopback port.
+    pub fn host_npm_env(&self, port: u16) -> Vec<(String, String)> {
+        host_npm_env(&self.proxy_address(port))
     }
 
     /// Build arguments for a Docker build ([`build_args`])
@@ -198,6 +205,25 @@ impl BuildRegistries {
         );
         env
     }
+}
+
+/// The registry and the proxy for a host `npm`, overriding what the host's
+/// own config says: the https proxy and the no-proxy list are set too, so
+/// nothing in `~/.npmrc` or the environment routes around the proxy
+fn host_npm_env(proxy_address: &str) -> Vec<(String, String)> {
+    vec![
+        (
+            "npm_config_registry".to_string(),
+            format!("http://{NPM_HOST}/"),
+        ),
+        ("npm_config_proxy".to_string(), proxy_address.to_string()),
+        (
+            "npm_config_https_proxy".to_string(),
+            proxy_address.to_string(),
+        ),
+        // Names no real host, so the host's own list can't skip the proxy
+        ("npm_config_noproxy".to_string(), "nandi.invalid".to_string()),
+    ]
 }
 
 /// `text` with `token` replaced
@@ -368,6 +394,17 @@ mod tests {
         let args = build_args("http://nandi:t@h:1", &pip_only);
         assert_eq!(args["PIP_INDEX_URL"], "http://pip.nandi.internal/simple/");
         assert!(!args.keys().any(|k| k.starts_with("NPM_")));
+    }
+
+    #[test]
+    fn host_npm_env_sends_everything_through_the_proxy() {
+        let env: HashMap<String, String> =
+            host_npm_env("http://nandi:tok@127.0.0.1:9").into_iter().collect();
+        assert_eq!(env["npm_config_registry"], "http://npm.nandi.internal/");
+        assert_eq!(env["npm_config_proxy"], "http://nandi:tok@127.0.0.1:9");
+        assert_eq!(env["npm_config_https_proxy"], env["npm_config_proxy"]);
+        assert_eq!(env["npm_config_noproxy"], "nandi.invalid");
+        assert!(!env.values().any(|v| v.contains("art.example.com")));
     }
 
     #[test]

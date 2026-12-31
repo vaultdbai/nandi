@@ -15,7 +15,10 @@
 //! (`runtimes/claude-sdk/bridge.mjs`, embedded here) under the user's Node.
 //! It is installed on first use into `~/.nandi/local/runtimes/claude-sdk`
 //! (`npm install --omit=optional`: the SDK's bundled CLI is skipped, the
-//! user's `claude` is the one that runs).
+//! user's `claude` is the one that runs). With a company npm registry set
+//! (Settings › Package registries) the install goes through Nandi's egress
+//! proxy like the container tool installs, so one registry and one Lock box
+//! entry serve both; the host's npm config is not used then.
 //!
 //! The bridge speaks JSON lines on stdio: a config line in, then
 //! `AcpSessionUpdate`-shaped lines out (text deltas, then `turnFinished`).
@@ -46,6 +49,7 @@ use tokio::sync::mpsc;
 use super::acp::{AcpSessionUpdate, AcpUsage};
 use super::adapter::{spawn_piped, HarnessError, SpawnedHarness};
 use super::detection::{self, DetectEnv};
+use crate::services::egress::{self, build_registries, registry_proxy::NPM_HOST};
 use crate::services::host_load;
 
 /// The SDK version Nandi is tested with (also in
@@ -307,15 +311,21 @@ async fn install(dir: &Path, env: &DetectEnv) -> Result<(), HarnessError> {
         "Installing {SDK_PACKAGE}@{SDK_VERSION} into {}",
         dir.display()
     );
+    // A company npm registry: through the egress proxy, which adds the Lock
+    // box credential. Held until the install ends (dropping revokes the token).
+    let session = build_registries::start("tools").map_err(HarnessError::Other)?;
     let mut command = tokio::process::Command::new(npm);
+    command.args(install_args(session.is_some()));
+    if let Some(session) = &session {
+        let port = egress::proxy_port();
+        if port == 0 {
+            return Err(HarnessError::Other(format!(
+                "Installing the Claude Agent SDK failed: {PROXY_NOT_RUNNING}"
+            )));
+        }
+        command.envs(session.host_npm_env(port));
+    }
     command
-        .args([
-            "install",
-            "--omit=optional",
-            "--no-audit",
-            "--no-fund",
-            "--loglevel=error",
-        ])
         .current_dir(dir)
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
@@ -329,14 +339,52 @@ async fn install(dir: &Path, env: &DetectEnv) -> Result<(), HarnessError> {
         .map_err(|e| HarnessError::Spawn(format!("npm install: {e}")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = match &session {
+            Some(session) => session.mask(&stderr),
+            None => stderr.into_owned(),
+        };
         let detail: String = stderr.chars().take(600).collect();
-        return Err(HarnessError::Other(format!(
-            "Installing the Claude Agent SDK failed: {}",
-            detail.trim()
-        )));
+        let registry = session
+            .as_ref()
+            .and_then(|s| s.registries().npm.as_ref())
+            .map(|npm| npm.url.as_str());
+        return Err(HarnessError::Other(install_failed(detail.trim(), registry)));
     }
     log::info!("Installed {SDK_PACKAGE}@{SDK_VERSION}");
     Ok(())
+}
+
+const PROXY_NOT_RUNNING: &str =
+    "Nandi's egress proxy isn't running yet, and a company npm registry is set. Restart Nandi and try again.";
+
+/// The `npm install` arguments. Through the company registry the `@anthropic-ai`
+/// scope is pinned to it too, so a scoped line in the user's `~/.npmrc` can't
+/// send the SDK elsewhere (no secret on the command line).
+fn install_args(through_registry: bool) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "install",
+        "--omit=optional",
+        "--no-audit",
+        "--no-fund",
+        "--loglevel=error",
+    ]
+    .map(String::from)
+    .into();
+    if through_registry {
+        args.push(format!("--@anthropic-ai:registry=http://{NPM_HOST}/"));
+    }
+    args
+}
+
+/// What a failed install says. With the company's npm registry set it names
+/// that (Settings › Package registries), as `images::tools` does.
+fn install_failed(detail: &str, registry: Option<&str>) -> String {
+    match registry {
+        Some(url) => format!(
+            "Installing the Claude Agent SDK failed: {detail}. Check the company's npm registry ({url}) and that its Lock box entry works (Settings › Package registries › Test)."
+        ),
+        None => format!("Installing the Claude Agent SDK failed: {detail}"),
+    }
 }
 
 /// The bridge's first line
@@ -625,6 +673,23 @@ fn launchable(claude: &Path) -> Result<PathBuf, HarnessError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_install_pins_the_sdk_scope_only_through_a_company_registry() {
+        assert!(!super::install_args(false).iter().any(|a| a.contains("registry")));
+        let args = super::install_args(true);
+        assert!(args.contains(&"--@anthropic-ai:registry=http://npm.nandi.internal/".to_string()));
+        assert!(args.iter().all(|a| !a.contains('@') || a.starts_with("--@anthropic-ai:registry=")));
+    }
+
+    #[test]
+    fn a_failed_install_names_the_company_registry_when_one_is_set() {
+        let plain = super::install_failed("ENOTFOUND", None);
+        assert!(plain.contains("ENOTFOUND") && !plain.contains("Package registries"));
+        let company = super::install_failed("E401", Some("https://art.example.com/npm/"));
+        assert!(company.contains("https://art.example.com/npm/"));
+        assert!(company.contains("Settings › Package registries › Test"));
+    }
+
     use super::*;
 
     #[test]

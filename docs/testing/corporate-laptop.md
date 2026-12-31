@@ -47,6 +47,7 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
 7. If your registry's certificate is signed by a company CA, make sure `cafile` (npm), `cert` (pip) or `SSL_CERT_FILE` (uv) names its PEM file, or type the path in **Company CA** in the form. **Expected:** "Found on this computer" shows "Company CA: <path>, from <file>". In an agent, `curl https://<your registry host>/` and `pip install` work with no certificate error, and `node` installs too (`NODE_EXTRA_CA_CERTS` is set). `/etc/nandi/company-ca.pem` is there and read-only.
 8. Point the CA at a file that holds a private key. **Expected:** Settings says why it isn't used ("It holds a private key"), saving it in the form is refused, and agents don't get it.
 9. For a registry whose token came from a file ("A token is used by Nandi's proxy only"), unlock the Lock box and press **Move to Lock box**. **Expected:** a toast names the new entry (for example `npm-artifactory.example.com`); the Lock box lists it for Package registries only, on that registry's site; the form now names it; the file on disk is unchanged; the token is not shown anywhere. **Test** on the registry passes.
+10. With public npm blocked and the npm registry set, start a chat on a `claude:` model for the first time. **Expected:** the Claude Agent SDK installs through the company registry (no direct npm traffic); if it fails, the message names the company registry and points to Settings › Package registries › Test.
 
 ### 5. Lock box
 

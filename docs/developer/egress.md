@@ -252,6 +252,8 @@ Settings › Package registries › "Found on this computer" offers **Move to Lo
 
 ### Build tokens
 
+The host's Claude Agent SDK install (`harness::claude_sdk::install`) is a user too: with an npm registry set it runs the host `npm install` through the proxy (`BuildRegistries::host_npm_env`: `npm_config_registry`, `npm_config_proxy`, `npm_config_https_proxy`, `npm_config_noproxy` in the environment, plus `--@anthropic-ai:registry` on the command line), and fails closed when the proxy isn't running.
+
 A build or tool install gets a temporary proxy token (`build:<purpose>:<id>`, revoked when it ends). It reaches only the pip and npm virtual hosts: every other route (`/llm`, model passthrough, `/aws/*` and SigV4, `/fetch`, CONNECT) answers 403 for it. A step uses only the registry it fetches from (`build_registries::Needs`): the layer build's `pip install` needs the pip registry, the Claude Code install (`npm ci`) the npm one. With pip set and npm not, the tool install runs as before, with no proxy session. If the registry a step needs is set and the proxy isn't running, the step fails instead of using the public registries. Output of a build or install hides the token.
 
 The token is in the `HTTP_PROXY` build argument. bollard sends build arguments in the request's query string, so a Docker daemon with debug logging may log the short-lived token. It is dead once the build ends.
