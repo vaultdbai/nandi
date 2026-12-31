@@ -1419,7 +1419,10 @@ steps:
                 .unwrap();
             assert_eq!(agent_run.agent_id, step.agent_id);
             // In the workflow run's own conversation, never the agent's chat
-            assert_eq!(agent_run.conversation_id, db::workflow_conversation_id(&run_id));
+            assert_eq!(
+                agent_run.conversation_id,
+                db::workflow_conversation_id(&run_id)
+            );
             assert_eq!(Some(&agent_run.input), step.input.as_ref());
         }
 
