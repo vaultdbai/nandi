@@ -43,7 +43,7 @@ Open **Shell Helper** and send:
 Run "uname -a && df -h /" and tell me what kind of machine this is.
 ```
 
-The container starts, the model plans, and a `shell` call waits for you. Click **Approve**, then read the answer. Open **Home › All activity** to see the run's timeline, tokens, and cost.
+The container starts, the model plans, and a `shell` call waits for you. Click **Approve**, then read the answer. Open **History** to see the run's timeline, tokens, and cost.
 
 ## 5. Next steps
 

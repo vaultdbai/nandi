@@ -9,9 +9,9 @@ import type { View } from '@/store/navigation-store'
 export const DEFAULT_STEP_MS = 2 * 60 * 1000
 
 /**
- * Where a work item opens: workflow runs as a project (until task 14 makes
- * them Requests), an agent run Nandi started on its own (a trigger's, a
- * failed check's) as that run, delegated tasks on their Request page
+ * Where a work item opens: workflow runs as a project, an agent run Nandi
+ * started on its own (a trigger's, a failed check's) as that run, delegated
+ * tasks on their Request page
  */
 export function workItemView(item: WorkItem): View {
   switch (item.kind) {

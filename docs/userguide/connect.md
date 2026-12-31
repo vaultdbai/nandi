@@ -90,7 +90,7 @@ If an agent asks for files it doesn't have yet, a card reads "<agent> wants to r
 - ✅ Share a folder made for the agent: `~/agent-share`.
 - ❌ Share your whole home folder.
 
-A folder that can't be mounted is left out and shows on Home. See [section 3](#3-network-drives).
+A folder that can't be mounted is left out and shows on Inbox. See [section 3](#3-network-drives).
 
 ---
 
@@ -105,12 +105,12 @@ A folder that can't be mounted is left out and shows on Home. See [section 3](#3
 | Local folder, `D:\work   |
 | eports`                  | Works                                                                                                                                                                                  |
 | Mapped drive letter, `Z: |
-| eports`                  | Not mounted. Home shows the problem                                                                                                                                                    |
+| eports`                  | Not mounted. Inbox shows the problem                                                                                                                                                    |
 | UNC path, `\server\share |
-| eports`                  | Not mounted. Home shows the problem                                                                                                                                                    |
+| eports`                  | Not mounted. Inbox shows the problem                                                                                                                                                    |
 | Mac or Linux mount point | Expected to work like a local folder if Docker can see the path. Nandi's network-share check only looks for Windows UNC paths <!-- verify: not tested on a real Mac or Linux mount --> |
 
-When a shared folder can't be mounted (it is missing, or it is a network share or mapped drive), the agent still runs, without that folder. **Home** shows "A shared folder isn't in the agent" with the folder's name and the reason, and links to the help topic `shared-folder-unavailable`. The problem goes away when the folder mounts on a later run.
+When a shared folder can't be mounted (it is missing, or it is a network share or mapped drive), the agent still runs, without that folder. **Inbox** shows "A shared folder isn't in the agent" with the folder's name and the reason, and links to the help topic `shared-folder-unavailable`. The problem goes away when the folder mounts on a later run.
 
 ### The workaround: a local copy
 
@@ -255,7 +255,7 @@ Nothing found this way runs or gets access until you review it and add it.
 
 ### What the agent can then do
 
-No agent has the server when you add it. Each server in the list shows **Ready**, **Needs sign-in** or **Failing**, its tools and the agents that have access. A server that fails to start also shows on Home.
+No agent has the server when you add it. Each server in the list shows **Ready**, **Needs sign-in** or **Failing**, its tools and the agents that have access. A server that fails to start also shows on Inbox.
 
 ### Approvals you will see
 

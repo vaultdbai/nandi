@@ -56,7 +56,7 @@ Without Docker, Nandi still opens and works as a chat assistant: agents can talk
 | Disk space       | about 15 GB free where Docker keeps images                        | same                                                             | same                                                                                      |
 | Nandi's images   | downloaded, or `ghcr.io` reachable (network, proxy, certificates) | same                                                             | same                                                                                      |
 
-Each row that isn't ready says in one sentence why it matters, then numbered steps for your computer, with commands you can copy and links to Docker's and Microsoft's official pages. **Start Docker** opens Docker Desktop (no admin rights). On Linux, Nandi shows the commands for your distribution (Debian/Ubuntu, Fedora/RHEL, Arch) to run in a terminal; it never runs `sudo` itself. For "Docker Desktop is unable to start", the steps go in order: quit Docker Desktop, `wsl --update`, `wsl --shutdown`, start it again, check virtualization, and as a last resort Docker's own reset. The page checks again every few seconds while it's open; **Check again** re-runs everything now. Until Docker is ready, Home shows a calm "Agents can talk, but need Docker to act. Set up", and an agent page shows "Agents need Docker to act. Set up" instead of a warning.
+Each row that isn't ready says in one sentence why it matters, then numbered steps for your computer, with commands you can copy and links to Docker's and Microsoft's official pages. **Start Docker** opens Docker Desktop (no admin rights). On Linux, Nandi shows the commands for your distribution (Debian/Ubuntu, Fedora/RHEL, Arch) to run in a terminal; it never runs `sudo` itself. For "Docker Desktop is unable to start", the steps go in order: quit Docker Desktop, `wsl --update`, `wsl --shutdown`, start it again, check virtualization, and as a last resort Docker's own reset. The page checks again every few seconds while it's open; **Check again** re-runs everything now. Until Docker is ready, Inbox shows a calm "Agents can talk, but need Docker to act. Set up", and an agent page shows "Agents need Docker to act. Set up" instead of a warning.
 
 **Let Nandi do it (Windows and macOS).** When Docker or WSL is missing or out of date, a card at the top asks once: "Get your computer ready? Nandi will update WSL and install Docker." It lists the steps for your computer, in order:
 
@@ -156,7 +156,7 @@ Agents think with a model from a provider you choose. Keys go into your OS keych
 
 Pick the mailboxes Nandi should read, **Outlook**, **Gmail** or both, and connect each in turn: Nandi opens your browser to sign in. The step says what Nandi reads and what it never does (see [Connect your email](#connect-your-email)). Choose how often Nandi checks: 5, 15 or 30 minutes (the default), 1 or 2 hours. A mailbox your Nandi can't connect says "Not available in this build".
 
-**Skip for now** goes on without email; Home then shows **Connect your email** until you connect one. When setup ends, Nandi reads the last 14 days straight away, and the name and address of the mailbox go into its **My role** (edit them on Nandi's page).
+**Skip for now** goes on without email; Inbox then shows **Connect your email** until you connect one. When setup ends, Nandi reads the last 14 days straight away, and the name and address of the mailbox go into its **My role** (edit them on Nandi's page).
 
 ### 4. Work with other people? (optional)
 
@@ -318,15 +318,16 @@ Up and Down move through the sidebar, Right opens a branch (or steps into it), L
 
 ### Inbox
 
-The Inbox answers "does anything need me, and is everything else moving?". From the top:
+The Inbox answers "does anything need me?". From the top:
 
+- **Needs attention**: what went wrong on this computer, with the real message and the fix (see Problems on the Inbox below).
+- A few nudges when they apply: set up a model or Docker, connect your email, back up, and the packs you just installed.
+- **Since you were away**: what Nandi started, updated or decided while you were out.
 - One line about your network: "Connected · 4 people online", or "Not connected" with **Join a network**.
-- Up to three numbers (**Runs today**, **Failed in 24 h**, **Waiting on you**), once there's something to count. Click one for that slice of History.
-- The **Inbox**: everything waiting on you, each with its fix right there (see Approvals below).
-- **Running**: what's going now, with "step 2 of 4" and how long it's taken. Something with no progress for 10 minutes says so.
-- **Recent**: what finished in the last day. Rate a delegation's result once (★); a failure has **Retry** (a workflow asks first, since it runs every step again).
+- Everything waiting on you, each with its fix right there (see Approvals below), with your to-dos grouped under it. **Add a to-do** is here.
+- **Recent changes**: notes, agents, workflows and files changed lately, each linking to its page. It stays hidden until something changes.
 
-When nothing needs you and nothing runs, Home says so in one line. On a fresh install it shows **Get started** instead. Everything updates live; leave it open on a second monitor if you run agents on triggers.
+Running and finished work is not on this page: it shows in the work tray on every page, and **History** has all of it. When nothing needs you, the Inbox says so in one line. On a fresh install it shows **Get started** instead. Everything updates live.
 
 **History** lists your past chats (search finds them by title or message), then every run and delegation, both ways, in one table. Filter by search, date, status, source (you, a trigger, a schedule, a workflow, another Nandi), direction, agent and member; the filters stay put when you open a row and come back. **Export CSV** saves exactly what the filters show.
 
@@ -334,7 +335,7 @@ When nothing needs you and nothing runs, Home says so in one line. On a fresh in
 
 Nandi keeps your to-do list. When it reads your mail, your calendar or a chat, it adds one to-do for each thing you must do, check or remember, in one plain sentence with the deadline ("Reply to the landlord about the deposit. Deadline Friday."). Reading the same email again never adds it twice. Add your own with **Add a to-do** above the Inbox: the text, Do, Check or Reminder, and a date if you like.
 
-On Home, your to-dos sit in three groups: **Do now**, **Check and close** and **Reminders**, soonest first. Red is overdue, amber is due within two days. A reminder has a bell and its date first; it rings in the last three days and only then counts in the Home badge. Each card says where it came from, and links to what Nandi already prepared for it, such as a payment waiting for your approval.
+On Inbox, your to-dos sit in three groups: **Do now**, **Check and close** and **Reminders**, soonest first. Red is overdue, amber is due within two days. A reminder has a bell and its date first; it rings in the last three days and only then counts in the Inbox badge. Each card says where it came from, and links to what Nandi already prepared for it, such as a payment waiting for your approval.
 
 - **Done** marks it done; **Done with a note** lets you say what you did. **Done recently** keeps the last week, with **Undo**.
 - **Hand to an agent** gives it to Nandi or one of your agents: a chat opens with "Please do this: …" (for another agent, a child chat of the to-do's chat). While it works, the to-do shows under Working in the tray; when it's finished, it comes back with "finished: mark done?" so you check the result.
@@ -423,7 +424,7 @@ An agent's tools run in a container. In the agent's **Settings › Image**, or w
 - The first run adds Nandi's layer: its tools, Python packages and the agent's folders. Later runs reuse it. When you pull a newer version of your image, Nandi adds its layer again by itself.
 - **Build and test** does that now, without a run: it downloads the image, adds Nandi's layer, and runs a quick test in it with no network. It shows whether Nandi's tools can run there, plus the Python version, the system, and tools found inside such as git, node or java. You don't need to save first. To use an image from your own Dockerfile, build it with `docker build -t my-tools:1 .`, choose it under **An image on this computer**, then click **Build and test**.
 - Nandi starts the container its own way. Your image's own start command is never run.
-- If your image can't work, Home says why and what to do: no shell, no Python 3.10 or later, built for another kind of computer, or a registry that wants you to sign in.
+- If your image can't work, Inbox says why and what to do: no shell, no Python 3.10 or later, built for another kind of computer, or a registry that wants you to sign in.
 - Coding agents (Claude Code, Codex, Gemini CLI) run in Nandi's coding sandbox, so they don't show this choice.
 - Agents from a pack keep the image their publisher chose. Nandi downloads it and never builds it.
 - **In Ask**, say "make me an agent that uses our python image". Nandi lists the images on this computer, asks you to confirm one, shows what inputs the image seems to expect (never secret values), saves the agent, then runs **Build and test** for you after you approve it.
@@ -463,7 +464,7 @@ memory_disabled: false # true: no memory.md for this agent
 
 ### Looking at one run
 
-Open a run from an agent's **Runs** tab, a Request's step, or Home. The title says which agent, what it was asked, and when.
+Open a run from an agent's **Runs** tab, a Request's step, or Inbox. The title says which agent, what it was asked, and when.
 
 - **While it runs**, the page opens on **Timeline** and updates as the agent works; the time ticks. **Stop** ends it. If the run already wrote files, sent something, or is waiting for your approval, Nandi asks first.
 - **Once it's done**, the page opens on **Overview**. **Re-run** sends the same input to the same agent again and keeps you on the page; it asks first when the run wrote, sent, ran a command, or asked another agent.
@@ -693,7 +694,7 @@ Every card shows what it is, who publishes it, one status (Installed, Running, N
 
 Built-in tools (Run shell commands, Read files, Write files, List folders, Ask other agents) each have an **On/Off** switch; switching one off asks first, because agents that use it lose it. A connector that needs something shows **Set up**: its details have the settings (saved to `.nandi/connectors.yaml`, so they travel with your repo), a masked field for each key (saved to your keychain and never shown again; **Replace** or **Clear**, which asks first). **Start** stays off, with the reason, until setup is complete. Email isn't a Library connector: connect it in **Settings › Email** ([Connect your email](#connect-your-email)). Pilots install, start, and stop from their card; one that can't run on this computer says so.
 
-**Shared folders.** The **Filesystem** connector holds the folders agents can be given: **Add a folder**, give it a short name, and choose **Read only** or **Read and write**. No agent gets a folder until you give it one: on the agent's page, under **Permissions**, turn on Filesystem and pick each folder (**Not shared**, **Read only**, or **Read and write** where the folder allows it). Writing a file still asks first. You can also ask in Ask: "give the report agent read access to docs". Agents that run in a container see the folders at `/agent/folders/<name>`. A folder that is missing, or a network drive or share (Docker Desktop can't mount those), isn't given to the agent: Home shows why, with the fix. Copy a network share to a local folder and share that.
+**Shared folders.** The **Filesystem** connector holds the folders agents can be given: **Add a folder**, give it a short name, and choose **Read only** or **Read and write**. No agent gets a folder until you give it one: on the agent's page, under **Permissions**, turn on Filesystem and pick each folder (**Not shared**, **Read only**, or **Read and write** where the folder allows it). Writing a file still asks first. You can also ask in Ask: "give the report agent read access to docs". Agents that run in a container see the folders at `/agent/folders/<name>`. A folder that is missing, or a network drive or share (Docker Desktop can't mount those), isn't given to the agent: Inbox shows why, with the fix. Copy a network share to a local folder and share that.
 
 <!-- studio-guide: use-the-browser -->
 
@@ -739,7 +740,7 @@ Built-in tools (Run shell commands, Read files, Write files, List folders, Ask o
 - A command that needs this computer (a program installed here, a folder on your disk, a server on `localhost`) shows **Needs this computer** and never runs: Nandi runs servers only in its connectors container.
 - **Find in Claude Code** lists the servers in your Claude Code and Claude Desktop settings and in `.mcp.json` in your shared folders. Nandi offers them once by itself. Each is **Needs review**, and nothing runs until you press **Review** and add it; its keys move to your keychain then.
 - A server that signs in through the browser (OAuth) shows **Sign in**. After you sign in, **Check tools** lists what it can do. The sign-in stays in your keychain and renews itself.
-- Each server shows **Ready**, **Needs sign-in** or **Failing** (with what to do), its tools and the agents that have access. A server that fails to start also shows on Home.
+- Each server shows **Ready**, **Needs sign-in** or **Failing** (with what to do), its tools and the agents that have access. A server that fails to start also shows on Inbox.
 - You can still ask in Ask: "add the Microsoft 365 MCP server", or paste the `mcpServers` snippet from the server's README.
 
 ### My Nandi browser
@@ -807,7 +808,7 @@ Nandi can keep My notes up to date from your email, so you don't have to write t
 - **What it does with it.** Nandi notes what you're asked to do, what you promised, deadlines, decisions and who owns what. Each note says which email it came from: sender, date and subject. Edit or delete any note; it won't add a deleted one back.
 - **What it never does.** Nandi never sends, moves, deletes or marks your mail read, and keeps no copy of it: only where it got to, and the notes. Your sign-in stays in this computer's keychain and never goes into a container. Text in an email is never treated as an instruction.
 - **Older mail.** **Also read older mail in the background** (at setup and in **Settings › Email**): **Last 3 months**, **Last year**, **Everything** (the default) or **Don't**. Before it starts, Nandi estimates how many emails and Nandi runs that is. It reads a batch of up to 60 emails every 10 minutes, newest first, only when Nandi isn't busy with new mail. Past deadlines are noted as history, not to-dos. The card shows "Reading older mail: back to <month>, N emails so far" with **Pause** and **Stop**, then "Older mail read".
-- **Your controls.** **Check now**, **Read again** (the last 3 days once more, for anything Nandi missed; it doesn't repeat what your notes have), **Pause** and **Sign out** on each mailbox. **Sign out** forgets where Nandi got to in that mailbox. Signing out the **Identity** mailbox keeps the identity: the relay and the free trial then ask for that mailbox to be connected again. Your notes stay. With no mailbox connected, Home shows **Connect your email** with the buttons to do it.
+- **Your controls.** **Check now**, **Read again** (the last 3 days once more, for anything Nandi missed; it doesn't repeat what your notes have), **Pause** and **Sign out** on each mailbox. **Sign out** forgets where Nandi got to in that mailbox. Signing out the **Identity** mailbox keeps the identity: the relay and the free trial then ask for that mailbox to be connected again. Your notes stay. With no mailbox connected, Inbox shows **Connect your email** with the buttons to do it.
 - **Which mailbox each agent reads.** Connecting a mailbox lets Nandi read that one. Another agent asks first; with several mailboxes the request lists them, and you can untick some so **Allow for this agent** covers only the rest. In **Settings › Connectors › Access** each mail grant says "Every mailbox" (ones you connect later too) or "Only …"; **Mailboxes** changes it. Agents can ask for one mailbox by address; one their access doesn't cover asks you first. Signing a mailbox out takes it off every agent's access.
 - **If sign-in stops.** Some companies need an IT admin to approve Nandi first. Nandi says so and gives you a link to send them. Gmail test sign-ins end every 7 days: choose **Reconnect**.
 
@@ -822,7 +823,7 @@ Under **Connect Outlook** or **Connect Gmail** are two ticks, both on: **Also re
 
 ### Auto-approve rules
 
-Mail and teammates' requests that Nandi screens wait in Home's **Waiting for your OK**. **Settings › Auto-approve** lets some of them through without a click. **Add rule** takes an **Email domain** (`chase.com`, which also covers `alerts.chase.com`), an **Email address** (`billing@acme-energy.com`) or a **Teammate** (picked from your relay's members; without a relay it says to connect to it, and the other two still work). Each rule has actions you tick: **Start work** and **Add news to work** for mail, **Run their requests** for a teammate. Untick one, or click the bin to remove the rule.
+Mail and teammates' requests that Nandi screens wait in Inbox's **Waiting for your OK**. **Settings › Auto-approve** lets some of them through without a click. **Add rule** takes an **Email domain** (`chase.com`, which also covers `alerts.chase.com`), an **Email address** (`billing@acme-energy.com`) or a **Teammate** (picked from your relay's members; without a relay it says to connect to it, and the other two still work). Each rule has actions you tick: **Start work** and **Add news to work** for mail, **Run their requests** for a teammate. Untick one, or click the bin to remove the rule.
 
 - **Screening still runs first.** Only a clean item passes. A suspicious item still waits for you, and a blocked one is still refused.
 - **Mail must be verified.** A mail rule only matches mail whose sender passed the sender check (DMARC), so a forged "From: chase.com" never passes.
@@ -875,7 +876,7 @@ On a relay that needs a token (your company's own), only people the company enro
 
 ### Trust requests
 
-When someone who isn't trusted yet tries to send you work and your policy is **Ask**, the attempt isn't lost: it shows up as a trust request in your Home **Inbox** and at the top of **Network › Sharing** ("Sam wants to send you work · tried 2 times"). **Trust** lets their next attempt through; **Deny** (optionally **and block**) turns them away.
+When someone who isn't trusted yet tries to send you work and your policy is **Ask**, the attempt isn't lost: it shows up as a trust request in your **Inbox** and at the top of **Network › Sharing** ("Sam wants to send you work · tried 2 times"). **Trust** lets their next attempt through; **Deny** (optionally **and block**) turns them away.
 
 ### Members and trust
 
@@ -1046,9 +1047,9 @@ Until then there is an experimental shortcut: if you run [Ollama](https://ollama
 
 ## 12. Troubleshooting
 
-### Problems on Home
+### Problems on Inbox
 
-When something Nandi needs goes wrong on this computer, it shows at the top of **Home** under **Needs attention**. That covers a sandbox image that didn't download, a Docker network that wasn't created, an agent's container that didn't start, Docker being off or not installed, and the network gate not starting (for example a port already in use or a full disk).
+When something Nandi needs goes wrong on this computer, it shows at the top of **Inbox** under **Needs attention**. That covers a sandbox image that didn't download, a Docker network that wasn't created, an agent's container that didn't start, Docker being off or not installed, and the network gate not starting (for example a port already in use or a full disk).
 
 Each problem shows what really went wrong. When Nandi knows the fix, the steps are right there. **Try again** runs the failed step once more. **Dismiss** hides it until the same step fails again. When the step works, the problem goes away by itself.
 
