@@ -366,6 +366,10 @@ fn install_args(bundle: ToolBundle, proxy_names: &[String], network: Option<&str
         .remove_on_exit()
         .name(&format!("nandi-tools-install-{}", bundle.id()))
         .label("nandi.tools-install", "1")
+        .label(
+            crate::services::agents::INSTANCE_LABEL,
+            crate::utils::nandi_config::instance_tag(),
+        )
         .pids(512)
         // npm's cache lives in the /tmp tmpfs, which counts as memory
         .memory_mb(INSTALL_MEMORY_MB)

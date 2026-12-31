@@ -35,7 +35,7 @@ use crate::sandbox::{SandboxSpec, BRIDGE_NETWORK};
 /// The only address a port is published on
 pub const BIND_ADDRESS: Ipv4Addr = Ipv4Addr::LOCALHOST;
 /// Names the agent container a relay serves, so it goes with it
-const FOR_LABEL: &str = "org.nandi.port-for";
+pub(crate) const FOR_LABEL: &str = "org.nandi.port-for";
 const RELAY_MEMORY_MB: u32 = 64;
 
 /// One open port: where the person reaches the agent's container port
@@ -70,6 +70,13 @@ fn open() -> std::sync::MutexGuard<'static, OpenPorts> {
 /// Forgets every open port (their relays were removed with a sandbox reset)
 pub fn forget_all() {
     open().clear();
+}
+
+/// Forgets one open port (its relay was stopped from Settings)
+pub fn forget_port(agent_id: &str, container_port: u16) {
+    if let Some((_, ports)) = open().get_mut(agent_id) {
+        ports.retain(|m| m.container_port != container_port);
+    }
 }
 
 /// The agent's open ports, for its page. Empty when its container isn't

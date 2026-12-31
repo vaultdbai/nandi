@@ -1174,8 +1174,23 @@ pub async fn stop_all(pilot: &str) {
     }
 }
 
+/// Stops every browser server that has no window open for the person
+/// (Settings > Running containers > Stop idle)
+pub async fn stop_without_window(busy: &std::collections::HashSet<String>) {
+    let idle: Vec<(String, String)> = POOL
+        .lock()
+        .await
+        .keys()
+        .filter(|(agent, _)| !window_open(agent) && !busy.contains(agent))
+        .cloned()
+        .collect();
+    for (agent, pilot) in idle {
+        stop(&agent, &pilot).await;
+    }
+}
+
 /// Stops `agent`'s `pilot` browser, if it runs, and revokes its proxy token
-pub(super) async fn stop(agent: &str, pilot: &str) {
+pub async fn stop(agent: &str, pilot: &str) {
     let key = (agent.to_string(), pilot.to_string());
     let instance = POOL.lock().await.remove(&key);
     if let Ok(mut pages) = PAGES.lock() {

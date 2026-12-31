@@ -1,4 +1,37 @@
-//! Agent runtimes: each agent's sandboxed container and the MCP session to
+//! Agent async fn stop_idle(&self) {
+        let _ = self.stop_idle_pass(false).await;
+    }
+
+    /// [`Self::stop_idle`] for every agent not busy right now, whatever its
+    /// idle time (Settings > Stop idle)
+    pub async fn stop_unused(&self) -> Result<(), String> {
+        self.stop_idle_pass(true).await
+    }
+
+    /// Agents with a run going or waiting on an approval
+    pub async fn busy_agents(&self) -> Result<HashSet<String>, String> {
+        match &self.db {
+            Some(db) => {
+                let runs = db.call(|conn| crate::db::active_runs(conn)).await?;
+                Ok(runs.into_iter().map(|run| run.agent_id).collect())
+            }
+            None => Ok(HashSet::new()),
+        }
+    }
+
+    /// How long the agent's container has had no tool call
+    pub fn idle_for(&self, agent_id: &str) -> Option<Duration> {
+        self.used
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(agent_id)
+            .map(Instant::elapsed)
+    }
+
+    async fn stop_idle_pass(&self, force: bool) -> Result<(), String> {
+        // Can't tell what is going: stop nothing
+        let busy = self.busy_agents().await?;
+times: each agent's sandboxed container and the MCP session to
 //! its tool server. Started on first use (or by `start_agent`), shared by
 //! the orchestrator and the lifecycle commands.
 
@@ -331,24 +364,46 @@ impl AgentRuntimes {
     /// A container with a call in flight (its session is held by a step) or
     /// a run going stays; so does one that opens ports.
     async fn stop_idle(&self) {
-        let busy: HashSet<String> = match &self.db {
-            Some(db) => match db.call(|conn| crate::db::active_runs(conn)).await {
-                Ok(runs) => runs.into_iter().map(|run| run.agent_id).collect(),
-                // Can't tell what is going: stop nothing
-                Err(_) => return,
-            },
-            None => HashSet::new(),
-        };
+        let _ = self.stop_idle_pass(false).await;
+    }
+
+    /// The same for every agent not busy right now, however short its idle
+    /// time (Settings > Stop idle)
+    pub async fn stop_unused(&self) -> Result<(), String> {
+        self.stop_idle_pass(true).await
+    }
+
+    /// Agents with a run going or waiting on an approval
+    pub async fn busy_agents(&self) -> Result<HashSet<String>, String> {
+        match &self.db {
+            Some(db) => {
+                let runs = db.call(|conn| crate::db::active_runs(conn)).await?;
+                Ok(runs.into_iter().map(|run| run.agent_id).collect())
+            }
+            None => Ok(HashSet::new()),
+        }
+    }
+
+    /// How long the agent's container has had no tool call
+    pub fn idle_for(&self, agent_id: &str) -> Option<Duration> {
+        self.used
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(agent_id)
+            .map(Instant::elapsed)
+    }
+
+    async fn stop_idle_pass(&self, force: bool) -> Result<(), String> {
+        // Can't tell what is going: stop nothing
+        let busy = self.busy_agents().await?;
         for agent_id in self.running_agents() {
-            let idle_for = self
-                .used
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&agent_id)
-                .map(Instant::elapsed)
-                .unwrap_or_default();
+            let idle_for = self.idle_for(&agent_id).unwrap_or_default();
+            // Settings' Stop idle: whatever the idle time
+            let idle_for = if force { RUNTIME_IDLE_LIMIT } else { idle_for };
+            let live = busy.contains(&agent_id)
+                || crate::services::pilots::browser::has_open_pages(&agent_id);
             let has_ports = !crate::services::agent_ports::mappings(&agent_id).is_empty();
-            if !should_stop_runtime(idle_for, has_ports, busy.contains(&agent_id)) {
+            if !should_stop_runtime(idle_for, has_ports, live) {
                 continue;
             }
             let slot = self.slot(&agent_id);
@@ -364,9 +419,10 @@ impl AgentRuntimes {
             drop(current);
             self.teardown(&agent_id, old).await;
         }
+        Ok(())
     }
 
-    fn running_agents(&self) -> Vec<String> {
+    pub(crate) fn running_agents(&self) -> Vec<String> {
         self.states
             .lock()
             .unwrap_or_else(|e| e.into_inner())

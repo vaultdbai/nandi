@@ -17,6 +17,7 @@ pub mod agent_pages;
 pub mod agent_ports;
 pub mod agents;
 pub mod ask;
+pub mod containers;
 pub mod attachments;
 pub mod auth;
 pub mod builtin_agents;
@@ -388,6 +389,13 @@ impl AppState {
         });
         // Screenshots in runs' files are kept 30 days
         run_plan::screenshots::start_cleanup(state.runtime());
+        // Leftover containers of a session that didn't exit cleanly
+        let weak = state.downgrade();
+        state.runtime().spawn(async move {
+            if let Some(state) = weak.upgrade() {
+                containers::sweep_leftovers(&state).await;
+            }
+        });
         // The email check, every few minutes while a mailbox is connected
         email::start_scheduler(&state);
         workspace::start_scheduler(&state);
