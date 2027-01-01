@@ -26,12 +26,14 @@ export function ConfirmingButton({
   children,
   className,
   variant = 'outline',
+  disabled = false,
 }: {
   confirm: { title: string; description: string; action: string } | null
   onConfirm: () => void
   children: React.ReactNode
   className?: string
   variant?: 'outline' | 'destructive'
+  disabled?: boolean
 }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -41,6 +43,7 @@ export function ConfirmingButton({
         size="sm"
         variant={variant}
         className={className}
+        disabled={disabled}
         onClick={() => (confirm ? setOpen(true) : onConfirm())}
       >
         {children}
