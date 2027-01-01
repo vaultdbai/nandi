@@ -155,6 +155,13 @@ vi.mock('@/lib/tauri-bindings', async importOriginal => {
         conversationTitle: null,
         queued: false,
       }),
+      replyToRun: ok({
+        runId: 'run-1',
+        messageId: 'msg-1',
+        conversationTitle: null,
+        queued: false,
+      }),
+      checkLocalPort: ok('127.0.0.1:3000'),
       sendStudioMessage: ok({
         runId: 'run-1',
         messageId: 'msg-1',

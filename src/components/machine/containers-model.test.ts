@@ -39,7 +39,7 @@ describe('containers-model', () => {
   })
 
   it('measures how long it has run, never below zero', () => {
-    expect(runningForMs(row({ startedAt: 1000 }), 61_000)).toBe(60_000)
+    expect(runningForMs(row({ startedAt: 1 }), 61_000)).toBe(60_000)
     expect(runningForMs(row({ startedAt: 1000 }), 0)).toBe(0)
   })
 

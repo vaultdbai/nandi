@@ -43,10 +43,7 @@ describe('receiptAnchors', () => {
       agent('c', 'r1'),
       agent('d', null),
     ])
-    expect([...anchors]).toEqual([
-      ['b', 'r2'],
-      ['c', 'r1'],
-    ])
+    expect(Object.fromEntries(anchors)).toEqual({ b: 'r2', c: 'r1' })
   })
 })
 

@@ -242,8 +242,8 @@ describe('AppShell', () => {
       await user.click(screen.getByRole('button', { name: 'Re-run' }))
 
       await vi.waitFor(() =>
-        expect(commands.sendMessage).toHaveBeenCalledWith(
-          'writer',
+        expect(commands.replyToRun).toHaveBeenCalledWith(
+          'r9',
           'Weekly summary',
           [],
           expect.any(String)
