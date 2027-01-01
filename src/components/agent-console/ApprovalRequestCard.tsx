@@ -40,6 +40,7 @@ import {
 import { useSetDeviceTrust, useTrustOffer } from '@/hooks/useOwnDevices'
 import { useSavePreview } from '@/hooks/useSavePreview'
 import { openEditInStudio } from '@/lib/ask'
+import { toastError } from '@/lib/toast-error'
 import { ActionPlanPreview } from '@/components/ask/ActionPlanPreview'
 import { cn } from '@/lib/utils'
 import type { ChatMessage } from '@/types/agent'
@@ -229,7 +230,8 @@ function ToolApprovalCard({
         tool: trust.tool,
         trusted: true,
       })
-    } catch {
+    } catch (error) {
+      toastError(error)
       setSubmitting(false)
       return
     }
@@ -242,7 +244,8 @@ function ToolApprovalCard({
     setSubmitting(true)
     try {
       await allowSignIn.mutateAsync(signIn)
-    } catch {
+    } catch (error) {
+      toastError(error)
       setSubmitting(false)
       return
     }
@@ -255,7 +258,8 @@ function ToolApprovalCard({
     setSubmitting(true)
     try {
       await allowHandOff.mutateAsync(message.id)
-    } catch {
+    } catch (error) {
+      toastError(error)
       setSubmitting(false)
       return
     }
