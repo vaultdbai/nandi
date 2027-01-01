@@ -42,6 +42,11 @@
 //!   docker: registry.example.com      # uses this computer's `docker login`
 //!   pip: { url: "https://artifactory.example.com/api/pypi/pypi/simple", entry: artifactory }
 //!   npm: { url: "https://artifactory.example.com/api/npm/npm/", entry: artifactory }
+//! aws_login_helper:                   # renews an AWS profile (`LoginHelper`); no secrets
+//!   name: AWS login
+//!   program: aws
+//!   args: [sso, login, --profile, "{profile}"]
+//!   profile: dev
 //! ```
 //!
 //! Machine-specific preferences (the quick pane shortcut) stay in the local
@@ -56,6 +61,7 @@ use strum::{EnumString, IntoStaticStr};
 use super::agent::{model_ref_mapping, ModelRef, Provider};
 use super::automation::{self, Automation};
 use super::grant::Grants;
+use super::login_helper::LoginHelper;
 use super::{DomainError, DomainResult};
 
 /// The model agents use when agent.md doesn't name one.
@@ -650,6 +656,9 @@ pub struct Settings {
     connector_grants: Grants,
     budget: Budget,
     package_registries: PackageRegistries,
+    /// The person approves it in Settings; the approval is kept outside
+    /// this file (`harness::login_helper`). Boxed: most settings have none
+    aws_login_helper: Option<Box<LoginHelper>>,
 }
 
 impl Default for Settings {
@@ -669,6 +678,7 @@ impl Default for Settings {
             connector_grants: Grants::default(),
             budget: Budget::default(),
             package_registries: PackageRegistries::default(),
+            aws_login_helper: None,
         }
     }
 }
@@ -702,6 +712,8 @@ struct SettingsFile {
     budget: Budget,
     #[serde(default, skip_serializing_if = "is_default_package_registries")]
     package_registries: PackageRegistries,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aws_login_helper: Option<LoginHelper>,
 }
 
 fn is_default_delegation(value: &DelegationPrefs) -> bool {
@@ -741,6 +753,11 @@ impl Settings {
             connector_grants: Grants::new(file.connector_grants.iter().cloned().collect())?,
             budget: file.budget,
             package_registries: file.package_registries.validated()?,
+            aws_login_helper: file
+                .aws_login_helper
+                .map(LoginHelper::validated)
+                .transpose()?
+                .map(Box::new),
         };
         settings.check()?;
         Ok(settings)
@@ -817,6 +834,7 @@ impl Settings {
             connector_grants: self.connector_grants.clone(),
             budget: self.budget,
             package_registries: self.package_registries.clone(),
+            aws_login_helper: self.aws_login_helper.as_deref().cloned(),
         };
         serde_yaml::to_string(&file).unwrap_or_default()
     }
@@ -835,6 +853,21 @@ impl Settings {
     /// invalid
     pub fn set_package_registries(&mut self, registries: PackageRegistries) -> DomainResult<()> {
         self.package_registries = registries.validated()?;
+        Ok(())
+    }
+
+    /// The AWS login helper, as the file holds it (approved or not)
+    pub fn aws_login_helper(&self) -> Option<&LoginHelper> {
+        self.aws_login_helper.as_deref()
+    }
+
+    /// Replaces the AWS login helper (`None` removes it); refused (and
+    /// unchanged) when it is invalid
+    pub fn set_aws_login_helper(&mut self, helper: Option<LoginHelper>) -> DomainResult<()> {
+        self.aws_login_helper = helper
+            .map(LoginHelper::validated)
+            .transpose()?
+            .map(Box::new);
         Ok(())
     }
 
@@ -1420,6 +1453,39 @@ secret_refs:
         let loaded = Settings::from_yaml(&yaml).unwrap();
         assert_eq!(loaded.package_registries(), &kept);
         assert!(!Settings::default().to_yaml().contains("package_registries"));
+    }
+
+    #[test]
+    fn aws_login_helper_round_trips_and_is_checked() {
+        use super::super::login_helper::LoginValues;
+        let mut settings = Settings::default();
+        let helper = LoginHelper {
+            name: "AWS login".into(),
+            program: "aws".into(),
+            args: vec![
+                "sso".into(),
+                "login".into(),
+                "--profile".into(),
+                "{profile}".into(),
+            ],
+            profile: "dev".into(),
+            visible: true,
+            timeout_secs: 300,
+            values: LoginValues::default(),
+        };
+        settings.set_aws_login_helper(Some(helper.clone())).unwrap();
+        let yaml = settings.to_yaml();
+        assert!(yaml.contains("aws_login_helper:"), "{yaml}");
+        let loaded = Settings::from_yaml(&yaml).unwrap();
+        assert_eq!(loaded.aws_login_helper(), Some(&helper));
+        assert!(!Settings::default().to_yaml().contains("aws_login_helper"));
+
+        let mut bad = helper;
+        bad.program = "run.cmd".into();
+        assert!(settings.set_aws_login_helper(Some(bad)).is_err());
+        assert!(settings.aws_login_helper().is_some(), "unchanged");
+        settings.set_aws_login_helper(None).unwrap();
+        assert!(settings.aws_login_helper().is_none());
     }
 
     #[test]
