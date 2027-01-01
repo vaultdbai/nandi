@@ -926,10 +926,15 @@ async fn agent_page(
             .unwrap_or_default());
     };
     let agent = crate::services::pilots::browser::agent_of_identity(&identity).unwrap_or(&identity);
+    let dest = request
+        .headers()
+        .get("sec-fetch-dest")
+        .and_then(|value| value.to_str().ok());
     let answer = crate::services::agent_pages::serve_own(
         agent,
         request.method(),
         &request.uri().to_string(),
+        dest,
     );
     Ok(answer.unwrap_or_else(|| {
         Response::builder()
