@@ -22,9 +22,6 @@ pub fn settings(state: &AppState) -> PackageRegistries {
 /// Saves the registries (settings.yaml, validated by the domain), after
 /// checking each named Lock box entry against its registry's URL
 pub async fn save_settings(state: &AppState, registries: PackageRegistries) -> Result<(), String> {
-    use crate::services::domain::EntityKind;
-    use crate::services::repos::SingletonRepository;
-
     let registries = registries.validated().map_err(|e| e.to_string())?;
     if let Some(path) = &registries.ca_file {
         super::company_ca::check_settings_file(path)?;
@@ -38,15 +35,13 @@ pub async fn save_settings(state: &AppState, registries: PackageRegistries) -> R
             .await
             .map_err(|e| format!("The {label} registry: {e}"))?;
     }
-    let mut settings = state.store().read(|repo| repo.settings().clone());
-    settings
-        .set_package_registries(registries)
-        .map_err(|e| e.to_string())?;
     let store = state.store().clone();
     tokio::task::spawn_blocking(move || {
-        store.repos().settings.save(&settings)?;
-        store.commit(EntityKind::Settings, "settings")?;
-        Ok::<_, String>(())
+        store.update_settings(|settings| {
+            settings
+                .set_package_registries(registries)
+                .map_err(|e| e.to_string())
+        })
     })
     .await
     .map_err(|e| format!("Settings write failed: {e}"))?

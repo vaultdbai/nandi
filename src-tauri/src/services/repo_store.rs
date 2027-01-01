@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use crate::db::Db;
 use crate::services::domain::repo::Problem;
 use crate::services::domain::{
-    Agent, AgentRepo, ChangeAction, ChangedBy, DomainEvent, Entity, EntityKind,
+    Agent, AgentRepo, ChangeAction, ChangedBy, DomainEvent, Entity, EntityKind, Settings,
 };
 use crate::services::problems::{self, ProblemCode, Report};
 use crate::services::projection::{Fingerprint, ProjectionSink, ProjectionStats, SqliteProjection};
@@ -101,6 +101,8 @@ struct Inner {
     /// One reload or rebuild at a time, so a file's state and its
     /// projection never interleave with another writer's
     writer: Mutex<()>,
+    /// Held across a settings change's read, change, save and commit
+    settings_writer: Mutex<()>,
 }
 
 impl RepoStore {
@@ -113,6 +115,7 @@ impl RepoStore {
             projection,
             hashes: Mutex::default(),
             writer: Mutex::new(()),
+            settings_writer: Mutex::new(()),
         }))
     }
 
@@ -471,6 +474,39 @@ impl RepoStore {
         changed
     }
 
+    // -- Settings writes --------------------------------------------------------
+
+    /// The one way to change the settings: reads the live settings, lets
+    /// `change` edit them, then saves `settings.yaml` and commits, all under
+    /// one lock, so two changes never write over each other. Saves only
+    /// when `change` changed something. A settings file that failed to
+    /// load is refused (`SettingsRepository::save`). Blocks: async callers
+    /// use `spawn_blocking`, and `change` never awaits.
+    pub fn update_settings<R>(
+        &self,
+        change: impl FnOnce(&mut Settings) -> Result<R, String>,
+    ) -> Result<R, String> {
+        use crate::services::repos::SingletonRepository;
+
+        let _settings = self
+            .0
+            .settings_writer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let before = self.read(|repo| repo.settings().clone());
+        let mut settings = before.clone();
+        let result = change(&mut settings)?;
+        if settings != before {
+            self.0
+                .repos
+                .settings
+                .save(&settings)
+                .map_err(|e| e.to_string())?;
+            self.commit(EntityKind::Settings, SETTINGS_ID)?;
+        }
+        Ok(result)
+    }
+
     // -- Agent reads ----------------------------------------------------------
 
     /// The agent, re-checked against its files.
@@ -598,6 +634,46 @@ secret_refs:
             text.contains("theme: light") && text.contains("deepseek_api_key: nandi.llm.deepseek"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn concurrent_settings_changes_all_land() {
+        use crate::services::repos::SingletonRepository;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store(&tmp.path().join("repo"));
+        store.load().unwrap();
+        let writers: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|who| {
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    for i in 0..10 {
+                        store
+                            .update_settings(|settings| {
+                                settings
+                                    .set_preferred_provider(
+                                        &format!("cap-{who}-{i}"),
+                                        Some("instance/agent"),
+                                    )
+                                    .map_err(|e| e.to_string())
+                            })
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        assert_eq!(store.read(|r| r.settings().preferred_providers().len()), 20);
+        let on_disk = store.repos().settings.load().unwrap();
+        assert_eq!(on_disk.preferred_providers().len(), 20);
+
+        // Nothing changed: nothing written
+        let before = fs::read(store.layout().settings_path()).unwrap();
+        store.update_settings(|_| Ok(())).unwrap();
+        assert_eq!(fs::read(store.layout().settings_path()).unwrap(), before);
     }
 
     #[test]

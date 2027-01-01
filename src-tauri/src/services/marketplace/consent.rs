@@ -20,9 +20,8 @@ use specta::Type;
 use crate::services::connectors::{self, folders::Access};
 use crate::services::domain::capability::NetworkPolicy;
 use crate::services::domain::settings::AgentConsent;
-use crate::services::domain::{Agent, AgentId, EntityKind};
+use crate::services::domain::{Agent, AgentId};
 use crate::services::repo_store::RepoStore;
-use crate::services::repos::SingletonRepository;
 
 /// Every runtime tool (an agent without `allowed-tools`).
 const ALL_TOOLS: &str = "*";
@@ -353,31 +352,28 @@ pub fn grant(
     approved: &[ApprovedCategory],
 ) -> Result<ConsentStatus, String> {
     store.agent(agent_id)?;
-    let mut settings = store.read(|repo| repo.settings().clone());
-    let mut consent = settings.consent(agent_id).cloned().unwrap_or_default();
-    for shown in approved {
-        Category::parse(&shown.key)?.set(&mut consent, shown.items.clone());
-    }
-    settings
-        .set_consent(agent_id, consent)
-        .map_err(|e| e.to_string())?;
-    store.repos().settings.save(&settings)?;
-    store.commit(EntityKind::Settings, "settings")?;
+    store.update_settings(|settings| {
+        let mut consent = settings.consent(agent_id).cloned().unwrap_or_default();
+        for shown in approved {
+            Category::parse(&shown.key)?.set(&mut consent, shown.items.clone());
+        }
+        settings
+            .set_consent(agent_id, consent)
+            .map_err(|e| e.to_string())
+    })?;
     status(store, agent_id)
 }
 
 /// Forgets the agent's consent (it was uninstalled).
 pub fn forget(store: &RepoStore, agent_id: &str) -> Result<(), String> {
-    let mut settings = store.read(|repo| repo.settings().clone());
-    if settings.consent(agent_id).is_none() {
-        return Ok(());
-    }
-    settings
-        .set_consent(agent_id, AgentConsent::default())
-        .map_err(|e| e.to_string())?;
-    store.repos().settings.save(&settings)?;
-    store.commit(EntityKind::Settings, "settings")?;
-    Ok(())
+    store.update_settings(|settings| {
+        if settings.consent(agent_id).is_none() {
+            return Ok(());
+        }
+        settings
+            .set_consent(agent_id, AgentConsent::default())
+            .map_err(|e| e.to_string())
+    })
 }
 
 #[cfg(test)]

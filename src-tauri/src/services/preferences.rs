@@ -64,22 +64,17 @@ async fn save_portable_settings(
     preferences: &AppPreferences,
 ) -> Result<(), String> {
     use crate::services::domain::settings::Theme;
-    use crate::services::domain::EntityKind;
-    use crate::services::repos::SingletonRepository;
 
-    let mut settings = state.store().read(|repo| repo.settings().clone());
-    let before = settings.clone();
-    settings.set_theme(Theme::parse(&preferences.theme)?);
-    settings.set_palette(preferences.palette.clone())?;
-    settings.set_language(preferences.language.clone())?;
-    if settings == before && state.store().layout().settings_path().is_file() {
-        return Ok(());
-    }
+    let theme = Theme::parse(&preferences.theme)?;
+    let (palette, language) = (preferences.palette.clone(), preferences.language.clone());
     let store = state.store().clone();
     tokio::task::spawn_blocking(move || {
-        store.repos().settings.save(&settings)?;
-        store.commit(EntityKind::Settings, "settings")?;
-        Ok::<_, String>(())
+        store.update_settings(|settings| {
+            settings.set_theme(theme);
+            settings.set_palette(palette)?;
+            settings.set_language(language)?;
+            Ok(())
+        })
     })
     .await
     .map_err(|e| format!("Settings write failed: {e}"))?

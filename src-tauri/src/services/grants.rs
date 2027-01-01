@@ -15,11 +15,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::services::domain::grant::{ConnectorGrant, GrantAccess, GrantScope, LocalSettings};
-use crate::services::domain::EntityKind;
 use crate::services::events::NandiEvent;
 use crate::services::repo_store::RepoStore;
 use crate::services::repos::fs_atomic::write_atomic;
-use crate::services::repos::SingletonRepository;
 
 /// Next to `config.json`, outside the repo
 pub const LOCAL_FILE: &str = "settings.local.yaml";
@@ -188,15 +186,9 @@ impl GrantStore {
                 .ok_or_else(missing)
         };
         match grant.scope {
-            GrantScope::Saved => {
-                let mut settings = self.store.read(|repo| repo.settings().clone());
-                if !set(settings.connector_grants_mut())? {
-                    return Ok(false);
-                }
-                self.store.repos().settings.save(&settings)?;
-                self.store.commit(EntityKind::Settings, "settings")?;
-                Ok(true)
-            }
+            GrantScope::Saved => self
+                .store
+                .update_settings(|settings| set(settings.connector_grants_mut())),
             GrantScope::Local => {
                 let mut local = self.load_local()?;
                 if !set(&mut local.connector_grants)? {
@@ -222,14 +214,11 @@ impl GrantStore {
             removed.extend(gone.into_iter().map(|g| GrantInfo::of(g, scope)));
             narrowed.extend(less.into_iter().map(|g| GrantInfo::of(g, scope)));
         };
-        let mut settings = self.store.read(|repo| repo.settings().clone());
-        let saved = settings
-            .connector_grants_mut()
-            .drop_mailbox(connector, mailbox);
-        if !saved.0.is_empty() || !saved.1.is_empty() {
-            self.store.repos().settings.save(&settings)?;
-            self.store.commit(EntityKind::Settings, "settings")?;
-        }
+        let saved = self.store.update_settings(|settings| {
+            Ok(settings
+                .connector_grants_mut()
+                .drop_mailbox(connector, mailbox))
+        })?;
         keep(saved, GrantScope::Saved);
         let mut local = self.load_local()?;
         let here = local.connector_grants.drop_mailbox(connector, mailbox);
@@ -243,15 +232,9 @@ impl GrantStore {
     /// Gives `grant`, kept in `scope`. `false` when it was already there
     pub fn grant(&self, grant: ConnectorGrant, scope: GrantScope) -> Result<bool, String> {
         match scope {
-            GrantScope::Saved => {
-                let mut settings = self.store.read(|repo| repo.settings().clone());
-                if !settings.connector_grants_mut().add(grant) {
-                    return Ok(false);
-                }
-                self.store.repos().settings.save(&settings)?;
-                self.store.commit(EntityKind::Settings, "settings")?;
-                Ok(true)
-            }
+            GrantScope::Saved => self
+                .store
+                .update_settings(|settings| Ok(settings.connector_grants_mut().add(grant))),
             GrantScope::Local => {
                 let mut local = self.load_local()?;
                 if !local.connector_grants.add(grant) {
@@ -272,18 +255,11 @@ impl GrantStore {
         scope: GrantScope,
     ) -> Result<bool, String> {
         match scope {
-            GrantScope::Saved => {
-                let mut settings = self.store.read(|repo| repo.settings().clone());
-                if !settings
+            GrantScope::Saved => self.store.update_settings(|settings| {
+                Ok(settings
                     .connector_grants_mut()
-                    .remove(agent, connector, access)
-                {
-                    return Ok(false);
-                }
-                self.store.repos().settings.save(&settings)?;
-                self.store.commit(EntityKind::Settings, "settings")?;
-                Ok(true)
-            }
+                    .remove(agent, connector, access))
+            }),
             GrantScope::Local => {
                 let mut local = self.load_local()?;
                 if !local.connector_grants.remove(agent, connector, access) {
@@ -299,12 +275,9 @@ impl GrantStore {
     /// uninstalled, or its account signed out)
     pub fn revoke_connector(&self, connector: &str) -> Result<Vec<GrantInfo>, String> {
         let mut gone = Vec::new();
-        let mut settings = self.store.read(|repo| repo.settings().clone());
-        let saved = settings.connector_grants_mut().remove_connector(connector);
-        if !saved.is_empty() {
-            self.store.repos().settings.save(&settings)?;
-            self.store.commit(EntityKind::Settings, "settings")?;
-        }
+        let saved = self.store.update_settings(|settings| {
+            Ok(settings.connector_grants_mut().remove_connector(connector))
+        })?;
         let mut local = self.load_local()?;
         let local_gone = local.connector_grants.remove_connector(connector);
         if !local_gone.is_empty() {
