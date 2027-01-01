@@ -13,6 +13,7 @@
 //! - `detection`, `health_monitor`: which CLIs are installed and signed in
 //! - `event_translation`, `evidence`: ACP updates → run events and rows
 //! - `aws_auth`, `aws_config_parser`, `bedrock_models`, `gateway`: Bedrock
+//! - `login_helper`: the AWS login helper a person runs from Settings
 
 pub mod acp;
 pub mod adapter;
@@ -30,6 +31,7 @@ pub mod evidence;
 pub mod gateway;
 pub mod gemini_cli;
 pub mod health_monitor;
+pub mod login_helper;
 
 use std::collections::HashMap;
 use std::path::Path;

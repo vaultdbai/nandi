@@ -4817,6 +4817,39 @@ async getAwsBedrockApiKeyStatus() : Promise<Result<BedrockApiKeyStatus, string>>
 }
 },
 /**
+ * The login helper, whether it is approved, and its last run
+ */
+async getAwsLoginHelper() : Promise<Result<LoginHelperSettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_aws_login_helper") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Saves the login helper and approves it (`None` removes it)
+ */
+async saveAwsLoginHelper(helper: LoginHelper | null) : Promise<Result<LoginHelperSettings, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_aws_login_helper", { helper }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Renew: runs the approved login helper on the host, then whoami
+ */
+async renewAwsLoginHelper() : Promise<Result<LoginHelperRun, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("renew_aws_login_helper") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * `region`: `None` is the AWS preferences' region
  */
 async listBedrockModels(region: string | null) : Promise<Result<BedrockModel[], string>> {
@@ -8726,6 +8759,62 @@ export type LockLevel =
  * Released only after the OS's own unlock, for a chosen time
  */
 "locked"
+/**
+ * One login helper definition
+ */
+export type LoginHelper = { name: string; 
+/**
+ * An absolute path, or a bare program name found on PATH. Never a
+ * shell line.
+ */
+program: string; 
+/**
+ * One entry per argument; placeholders are filled inside each one
+ */
+args?: string[]; 
+/**
+ * The AWS profile the helper creates or refreshes
+ */
+profile: string; 
+/**
+ * Shows the helper's window (browser or MFA prompts)
+ */
+visible?: boolean; timeout_secs?: number; values: LoginValues }
+export type LoginHelperOutcome = 
+/**
+ * It ran and AWS accepts the profile
+ */
+"ok" | 
+/**
+ * It ran, or tried to, and the profile still doesn't work
+ */
+"failed" | 
+/**
+ * It didn't run: the definition changed since it was approved
+ */
+"refused"
+/**
+ * One run of the helper, as logged and as Settings shows it. No keys, no
+ * tool output.
+ */
+export type LoginHelperRun = { name: string; hash: string; profile: string; startedAt: number; finishedAt: number; exitCode: number | null; outcome: LoginHelperOutcome; accountId: string | null; arn: string | null; 
+/**
+ * Why it failed, in plain words
+ */
+error: string | null }
+/**
+ * Settings › Cloud credentials › Login helper
+ */
+export type LoginHelperSettings = { helper: LoginHelper | null; 
+/**
+ * The saved definition matches the hash the person approved
+ */
+approved: boolean; lastRun: LoginHelperRun | null }
+/**
+ * What `{account}`, `{role}`, `{region}` and `{username}` stand for. The
+ * person fills them in once; `{profile}` is the helper's profile.
+ */
+export type LoginValues = { account?: string | null; role?: string | null; region?: string | null; username?: string | null }
 /**
  * What the user can do about a check, in phase 1. Phase 2 adds the
  * approved installs and fixes.
