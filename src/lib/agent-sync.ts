@@ -154,6 +154,7 @@ export async function loadDashboard(): Promise<void> {
     const result = await client.getDashboardSnapshot(localMidnight())
     if (result.status === 'error') {
       logger.warn('Failed to load dashboard', { error: result.error })
+      useAgentStore.getState().setDashboardError(result.error)
       return
     }
     useAgentStore.getState().setDashboard(result.data)

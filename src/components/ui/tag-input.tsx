@@ -70,7 +70,11 @@ const TagInput = React.forwardRef<HTMLDivElement, TagInputProps>(
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
       if (disabled) return
 
-      if (e.key === 'Enter' && inputValue.trim()) {
+      if (
+        e.key === 'Enter' &&
+        inputValue.trim() &&
+        !e.nativeEvent.isComposing
+      ) {
         e.preventDefault()
         addTag(inputValue)
       } else if (e.key === 'Backspace' && !inputValue && tags.length > 0) {

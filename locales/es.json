@@ -1134,6 +1134,7 @@
   "home.running.on": "En {{agent}}",
   "home.running.working": "Trabajando",
   "home.quiet": "Nada te necesita.",
+  "home.dashboardError": "No se pudo cargar el resumen. Tus elementos de la bandeja están abajo.",
   "home.retry": "Reintentar",
   "home.retried": "Iniciado de nuevo",
   "home.retryConfirm.title": "¿Ejecutar \"{{title}}\" de nuevo?",

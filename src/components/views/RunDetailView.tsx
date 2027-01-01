@@ -221,30 +221,36 @@ function RunActions({ detail }: { detail: RunDetail }) {
 function RerunButton({ detail }: { detail: RunDetail }) {
   const { t } = useTranslation()
   const { run, agentName } = detail
+  const [busy, setBusy] = useState(false)
   const rerun = () => {
+    if (busy) return
+    setBusy(true)
     // A chat the person types in takes the re-run as its next turn; trigger,
     // workflow and other read-only conversations can't, so the agent's own
     // chat gets it
     const sending = isTypedConversation(run.conversationId)
       ? replyToRun(run.id, run.conversationId, run.input)
       : sendAgentMessage(run.agentId, run.input)
-    void sending.then(sent => {
-      if (!sent) return
-      toast.success(t('runs.rerunStarted', { agentName }), {
-        action: {
-          label: t('runDetail.rerun.viewRuns'),
-          onClick: () =>
-            useNavigationStore
-              .getState()
-              .navigate({ kind: 'agent', agentId: run.agentId, tab: 'runs' }),
-        },
+    void sending
+      .finally(() => setBusy(false))
+      .then(sent => {
+        if (!sent) return
+        toast.success(t('runs.rerunStarted', { agentName }), {
+          action: {
+            label: t('runDetail.rerun.viewRuns'),
+            onClick: () =>
+              useNavigationStore
+                .getState()
+                .navigate({ kind: 'agent', agentId: run.agentId, tab: 'runs' }),
+          },
+        })
       })
-    })
   }
   return (
     <ConfirmingButton
       className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary"
       onConfirm={rerun}
+      disabled={busy}
       confirm={
         rerunNeedsConfirm(detail)
           ? {

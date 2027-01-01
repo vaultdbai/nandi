@@ -68,6 +68,8 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     // The hidden phrase is answered before any command runs
+    // An IME composition owns Enter (it picks the candidate)
+    if (e.nativeEvent.isComposing) return
     if (e.key === 'Enter' && handlePhrase(palette.query)) {
       e.preventDefault()
       onClose()

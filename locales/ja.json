@@ -1134,6 +1134,7 @@
   "home.running.on": "{{agent}} で実行中",
   "home.running.working": "作業中",
   "home.quiet": "対応が必要なものはありません。",
+  "home.dashboardError": "概要を読み込めませんでした。受信トレイの項目は下に表示されています。",
   "home.retry": "再試行",
   "home.retried": "もう一度開始しました",
   "home.retryConfirm.title": "「{{title}}」をもう一度実行しますか？",

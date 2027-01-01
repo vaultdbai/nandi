@@ -20,6 +20,7 @@ import {
   useSetLitellmGateway,
 } from '@/hooks/useBedrockModels'
 import { rawError } from '@/lib/friendly-error'
+import { toastError } from '@/lib/toast-error'
 import {
   useDetectHarnesses,
   useHarnesses,
@@ -115,7 +116,10 @@ export function RuntimesPanel() {
                   rechecking={detect.isPending}
                   onRecheck={runDetect}
                   onMakeDefault={() =>
-                    setDefault.mutate({ harnessId: harness.id, model: null })
+                    setDefault.mutate(
+                      { harnessId: harness.id, model: null },
+                      { onError: error => toastError(error) }
+                    )
                   }
                   onDetails={() => setDetails(harness)}
                   installSlot={<HarnessInstall harnessId={harness.id} />}
