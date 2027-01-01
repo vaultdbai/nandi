@@ -15,7 +15,6 @@ export function initializeCommandSystem(): void {
   registerCommands(windowCommands)
   registerCommands(liveCommands)
   // Future command groups will be registered here
-
 }
 
 export { liveCommands, navigationCommands, windowCommands }
