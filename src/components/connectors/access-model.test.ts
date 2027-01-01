@@ -148,6 +148,24 @@ describe('accessChoices', () => {
       'deny',
     ])
   })
+
+  it('offers a shared folder once or always for that folder', () => {
+    const request = parseAccessRequest({
+      ...ARGS,
+      family: 'folder',
+      connectors: [{ id: 'folder__reports', name: 'reports' }],
+      access: 'write',
+      tool: 'write_file',
+      details: ['/home/me/Reports'],
+    })
+    if (!request) throw new Error('parse')
+    expect(request.family).toBe('folder')
+    expect(accessChoices(request)).toEqual(['allowOnce', 'allowSaved', 'deny'])
+    expect(accessSentence(request, 'Writer')).toEqual({
+      key: 'folderWrite',
+      values: { agent: 'Writer', names: 'reports' },
+    })
+  })
 })
 
 describe('decidedKey', () => {

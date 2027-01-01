@@ -35,7 +35,7 @@ Each check says what to do, what you should see, and where the code is. Tick it 
 
 ## 3. Coding agents ask first (#8)
 
-Use a Claude Code agent with no `requires_approval` in agent.md (the default asks for `shell` and `write_file`).
+Use a Claude Code agent with `requires_approval: [shell, write_file]` in agent.md. Without it nothing asks: the CLI runs in the agent's sandbox (`capability::reach`).
 
 | #   | Do                                                                                                       | Expect                                                                                                      | Code                                             |
 | --- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |

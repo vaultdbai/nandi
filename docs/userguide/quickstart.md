@@ -26,7 +26,6 @@ name: Shell Helper
 description: Runs commands in its sandbox and explains the output
 model: deepseek:deepseek-flash
 allowed-tools: [shell, read_file, write_file, list_dir]
-requires_approval: [shell, write_file]
 ---
 
 You are a careful assistant with a Linux sandbox. Before running a command,
@@ -43,7 +42,7 @@ Open **Shell Helper** and send:
 Run "uname -a && df -h /" and tell me what kind of machine this is.
 ```
 
-The container starts, the model plans, and a `shell` call waits for you. Click **Approve**, then read the answer. Open **History** to see the run's timeline, tokens, and cost.
+The container starts, the model plans, and a `shell` call runs inside the agent's sandbox without asking. Read the answer. Open **History** to see the run's timeline, tokens, and cost.
 
 ## 5. Next steps
 

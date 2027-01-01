@@ -31,6 +31,7 @@ pub mod domain;
 pub mod egress;
 pub mod email;
 pub mod events;
+pub mod folder_writes;
 pub mod grants;
 // Protocol 7: groups, their signed policies, my access levels
 pub mod gateway;

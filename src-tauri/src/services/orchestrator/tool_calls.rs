@@ -112,6 +112,30 @@ pub(super) async fn run_call(
             ),
             is_error: true,
         },
+        // A write into a shared folder the person allowed though it's
+        // read-only for the agent (`folder_writes`): on the host, since the
+        // container's mount may be read-only
+        _ if call.tool == crate::services::folder_writes::WRITE_TOOL
+            && allowed_connectors
+                .as_deref()
+                .is_some_and(crate::services::folder_writes::on_host) =>
+        {
+            let folders = deps
+                .store
+                .skill(&ctx.agent_id)
+                .map(|skill| skill.folders)
+                .unwrap_or_default();
+            match crate::services::folder_writes::write_on_host(&folders, &call.args) {
+                Ok(written) => ToolOutcome {
+                    result: written.to_string(),
+                    is_error: false,
+                },
+                Err(error) => ToolOutcome {
+                    result: error,
+                    is_error: true,
+                },
+            }
+        }
         // Calendars and files (read-only): on the host, like mail
         _ if ctx.agent_id != STUDIO_AGENT_ID
             && crate::services::workspace::tool::is_workspace_tool(&call.tool) =>

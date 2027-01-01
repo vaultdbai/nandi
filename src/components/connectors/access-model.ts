@@ -11,7 +11,15 @@ import type { AccessChoice, GrantAccess } from '@/lib/bindings'
 /** The approval tool a call without a grant asks through */
 export const ACCESS_TOOL = 'connector_access'
 
-export type AccessFamily = 'email' | 'calendar' | 'files' | 'connector' | 'site'
+export type AccessFamily =
+  | 'email'
+  | 'calendar'
+  | 'files'
+  | 'connector'
+  | 'site'
+  /** A write into a shared folder the agent may only read; its one
+   *  connector is the folder (`services/folder_writes.rs`) */
+  | 'folder'
 
 export interface AccessConnector {
   id: string
@@ -67,6 +75,7 @@ const FAMILIES: readonly AccessFamily[] = [
   'files',
   'connector',
   'site',
+  'folder',
 ]
 const CHOICES: readonly AccessChoice[] = [
   'allowOnce',
@@ -175,6 +184,7 @@ export interface AccessSentence {
     | 'connectorWrite'
     | 'site'
     | 'siteLocal'
+    | 'folderWrite'
   values: { agent: string; names: string; port?: number }
 }
 
@@ -210,13 +220,20 @@ export function accessSentence(
 
 /**
  * The answers offered: a policy that asks every time allows only once; a
- * site is allowed once or always (when the agent's file can be changed)
+ * site is allowed once or always (when the agent's file can be changed); a
+ * shared folder once or always for that folder
  */
 export function accessChoices(request: AccessRequest): AccessChoice[] {
   if (request.site) {
     return request.site.canSave
       ? ['allowOnce', 'allowSaved', 'deny']
       : ['allowOnce', 'deny']
+  }
+  // A folder: Allow once, or Always for this folder (a saved grant)
+  if (request.family === 'folder') {
+    return request.askEveryTime
+      ? ['allowOnce', 'deny']
+      : ['allowOnce', 'allowSaved', 'deny']
   }
   return request.askEveryTime
     ? ['allowOnce', 'deny']

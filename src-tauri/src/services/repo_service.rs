@@ -1672,7 +1672,7 @@ Body
         assert_eq!(loaded["name"], "Writer");
         assert_eq!(loaded["agentBody"], "Write.");
         assert_eq!(loaded["readOnly"], false);
-        assert_eq!(loaded["requiresApproval"], json!(["shell", "write_file"]));
+        assert_eq!(loaded["requiresApproval"], json!([]));
         let mut edit: AgentDefinitionInput = serde_json::from_value(loaded).unwrap();
 
         // Edit and save

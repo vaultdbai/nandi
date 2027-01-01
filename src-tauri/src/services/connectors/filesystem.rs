@@ -296,25 +296,43 @@ impl Root {
             .map_err(|e| format!("Can't read '{relative}' as text: {e}"))
     }
 
+    /// Refuses `relative` when any part of it that exists under the root
+    /// is a link (a symlink, or a junction on Windows), the file itself
+    /// included, even one pointing nowhere yet
+    fn no_links(&self, relative: &str) -> Result<(), String> {
+        let mut path = self.path.clone();
+        for component in Path::new(relative.trim()).components() {
+            let Component::Normal(part) = component else {
+                continue;
+            };
+            path.push(part);
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if is_link(&meta) => {
+                    return Err(format!(
+                        "Path '{relative}' goes through a link, which could lead outside the shared folder"
+                    ))
+                }
+                Ok(_) => {}
+                // Nothing there yet: nothing below it exists either
+                Err(_) => return Ok(()),
+            }
+        }
+        Ok(())
+    }
+
     fn write_file(&self, relative: &str, content: &str) -> Result<Value, String> {
         let path = self.lexical(relative)?;
         if path == self.path {
             return Err("Give a file path to write".to_string());
         }
         let parent = path.parent().unwrap_or(&self.path);
-        // Check the deepest existing ancestor before creating anything
-        let mut ancestor = parent;
-        while !ancestor.exists() {
-            ancestor = ancestor.parent().unwrap_or(&self.path);
-        }
-        let resolved = std::fs::canonicalize(ancestor).map_err(|e| e.to_string())?;
-        self.contain(relative, resolved)?;
+        self.no_links(relative)?;
         std::fs::create_dir_all(parent).map_err(|e| format!("Can't create folders: {e}"))?;
-        if path.exists() {
-            // Refuse writing through a symlink that points outside
-            self.existing(relative)?;
-        }
-        std::fs::write(&path, content).map_err(|e| format!("Can't write '{relative}': {e}"))?;
+        // Again after creating: a link may have appeared meanwhile
+        self.no_links(relative)?;
+        let resolved = std::fs::canonicalize(parent).map_err(|e| e.to_string())?;
+        self.contain(relative, resolved)?;
+        write_no_follow(&path, content).map_err(|e| format!("Can't write '{relative}': {e}"))?;
         Ok(json!({"written": content.len(), "path": format!("{}/{relative}", self.id)}))
     }
 
@@ -341,6 +359,80 @@ impl Root {
         }
         Ok(Value::String(listing))
     }
+}
+
+/// Whether `meta` (from `symlink_metadata`) is a link: a symlink, or on
+/// Windows a junction (std counts every name-surrogate reparse point as a
+/// symlink). Other reparse points, such as OneDrive's cloud files, are
+/// plain files and folders.
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
+}
+
+/// Writes `content` to `path` without following a link at `path`: a new
+/// file is created exclusively (which never follows a link, even one
+/// pointing nowhere), and an existing one must be a plain file that is
+/// still the same file once opened (checked before anything is written).
+fn write_no_follow(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind, Write};
+    let linked = || Error::new(ErrorKind::InvalidInput, "it is a link");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Open a reparse point itself, never what it points to
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let mut file = match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => options.create_new(true).open(path)?,
+        Err(e) => return Err(e),
+        Ok(meta) if is_link(&meta) || !meta.is_file() => return Err(linked()),
+        Ok(before) => {
+            let file = options.open(path)?;
+            let opened = file.metadata()?;
+            if is_link(&opened) || !opened.is_file() {
+                return Err(linked());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                // Swapped for a link between the check and the open
+                let now = std::fs::symlink_metadata(path)?;
+                let same = |m: &std::fs::Metadata| (m.dev(), m.ino());
+                if is_link(&now) || same(&now) != same(&opened) || same(&before) != same(&opened) {
+                    return Err(linked());
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = before;
+            file.set_len(0)?;
+            file
+        }
+    };
+    file.write_all(content.as_bytes())
+}
+
+/// Writes `content` to `relative` in `folder` on the host, for a write the
+/// person allowed though the folder is shared read-only
+/// (`services::folder_writes`): inside the folder only, never through a
+/// symlink out of it, and never into Nandi's own files ([`open`] refuses a
+/// writable folder holding them).
+pub fn write_allowed(
+    folder: &SharedFolder,
+    relative: &str,
+    content: &str,
+) -> Result<Value, String> {
+    let root = open(&SharedFolder {
+        access: Access::Write,
+        ..folder.clone()
+    })?;
+    // The user's notes never keep card numbers or passwords
+    if root.id == crate::services::notes::NOTES_FOLDER_ID {
+        crate::services::domain::note_guard::check(content)?;
+    }
+    root.write_file(relative, content)
 }
 
 /// A shared folder's path on this computer: `~` is the user's home, and a
@@ -692,6 +784,46 @@ mod tests {
         )
         .await;
         assert!(write.unwrap_err().contains("outside"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_write_never_follows_a_link_even_a_dangling_one() {
+        let (dir, fs) = connector();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("planted.txt");
+        // A link to a file that doesn't exist yet
+        std::os::unix::fs::symlink(&target, dir.path().join("dangling.txt")).unwrap();
+        let write = call_shared(
+            &fs,
+            "write_file",
+            json!({"path": "dangling.txt", "content": "x"}),
+        )
+        .await;
+        assert!(write.unwrap_err().contains("link"));
+        assert!(!target.exists(), "nothing was created outside");
+        // A linked folder on the way
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("sub")).unwrap();
+        let write = call_shared(
+            &fs,
+            "write_file",
+            json!({"path": "sub/deeper/new.txt", "content": "x"}),
+        )
+        .await;
+        assert!(write.is_err());
+        assert!(!outside.path().join("deeper").exists());
+        // A plain write still works, and overwrites
+        for content in ["one", "two"] {
+            call_shared(
+                &fs,
+                "write_file",
+                json!({"path": "plain/a.txt", "content": content}),
+            )
+            .await
+            .unwrap();
+        }
+        let written = std::fs::read_to_string(dir.path().join("plain").join("a.txt")).unwrap();
+        assert_eq!(written, "two");
     }
 
     #[test]

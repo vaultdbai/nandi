@@ -26,7 +26,7 @@ use crate::services::workflows::WorkflowDefinition;
 
 /// Bump when the shape of projected rows changes: every install then
 /// rebuilds its projection on the next start.
-pub const PROJECTION_VERSION: i64 = 2;
+pub const PROJECTION_VERSION: i64 = 3;
 
 /// The kinds projected (the manifest only versions the repo).
 pub const PROJECTED_KINDS: [EntityKind; 5] = [
