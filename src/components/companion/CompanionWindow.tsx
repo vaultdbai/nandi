@@ -95,7 +95,7 @@ function isOverlayHotkey(event: KeyboardEvent): boolean {
  * - expand button or Mod+Shift+F → overlay; minimize (or Escape) → expanded
  * - expanded: Escape or a click outside → collapsed
  *
- * Its lists are Home's (`useHomeFeed`), so the orb's count is the Home
+ * Its lists are Home's (`useHomeFeed`), so the orb's count is the Inbox
  * badge's. Standalone it sizes its own window and hands links to the main
  * window; `docked` it floats in the main window's corner (the browser has
  * no companion window) and navigates there directly.

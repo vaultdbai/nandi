@@ -1,5 +1,5 @@
-//! The client for Nandi's trial gateway (private repo
-//! `nandi-cloud/trial-gateway`), which holds the free trial's DeepSeek key
+//! The client for Nandi's trial gateway (a private service),
+//! which holds the free trial's DeepSeek key
 //! and counts each person's tokens. The app holds no key, and no gateway
 //! address either: a build has the trial only when `NANDI_TRIAL_GATEWAY_URL`
 //! is set ([`configured_url`]).

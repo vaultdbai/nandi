@@ -4,8 +4,8 @@
   "packageManager": "pnpm@12.6.0",
   "version": "0.3.6",
   "type": "module",
-  "author": "Danny Smith",
-  "copyright": "Copyright © 2025 Danny Smith. All rights reserved.",
+  "author": "VaultDB.ai",
+  "copyright": "Copyright 2026 VaultDB.ai",
   "license": "Apache-2.0",
   "overrides": {
     "typescript-eslint": {

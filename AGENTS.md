@@ -77,7 +77,7 @@ const handleAction = () => {
 Definitions (agents, workflows, triggers, portable settings, connectors) are **files** in `~/.nandi/repo/.nandi/`. SQLite is a rebuildable projection of them.
 
 ```rust
-// ❌ BAD: writing a definition into SQLite — the next rebuild erases it
+// ❌ BAD: writing a definition into SQLite: the next rebuild erases it
 conn.execute("UPDATE agents SET name = ?1 WHERE id = ?2", params![name, id])?;
 
 // ✅ GOOD: domain validates → repository writes the file → commit projects + publishes

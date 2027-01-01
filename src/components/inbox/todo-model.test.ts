@@ -142,7 +142,7 @@ describe('todoTone and the colour coding', () => {
   })
 })
 
-describe('what the Home badge counts', () => {
+describe('what the Inbox badge counts', () => {
   it('counts open to-dos and ringing reminders, never far ones or working ones', () => {
     const far = todo({ taskId: 'far', kind: 'reminder', dueAt: NOW + 20 * DAY })
     const near = todo({ taskId: 'near', kind: 'reminder', dueAt: NOW + DAY })

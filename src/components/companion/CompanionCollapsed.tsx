@@ -19,7 +19,7 @@ const DRAG_THRESHOLD = 5
 /**
  * The collapsed companion: the bison on its own, lying down and breathing
  * (`CompanionBison`, white with a dark outline and a soft shadow, so it
- * reads on any wallpaper), with the Inbox count (the Home badge's) or `!`
+ * reads on any wallpaper), with the Inbox count (the Inbox badge's) or `!`
  * for a problem. `pose` is exposed as `data-pose` for styling and tests. A
  * click opens the card; dragging moves the window (`onDragStart`), which
  * snaps to a screen corner when dropped.

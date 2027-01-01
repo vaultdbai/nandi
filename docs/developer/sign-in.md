@@ -131,7 +131,7 @@ Endpoint security scans every process a laptop starts, so launches cost more tha
 ## The free tokens (trial)
 
 A new user can try Nandi before setting up a model: Nandi's trial
-gateway (private repo `nandi-cloud/trial-gateway`) holds the DeepSeek key and counts tokens
+gateway (a private service) holds the DeepSeek key and counts tokens
 (`services::llm_trial`). **The app holds no key**: nothing is baked into
 builds, no CI secret, no fallback.
 

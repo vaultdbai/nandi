@@ -21,7 +21,7 @@ describe('formatCitations', () => {
   })
 })
 
-/** The run page's wiring: the Summary tab plus the ask box under it */
+/** The run page's wiring: the Analysis tab plus the ask box under it */
 function RunAnalysis({
   runId,
   onOpenSource,

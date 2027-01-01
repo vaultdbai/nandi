@@ -2,7 +2,7 @@
 
 **From:** owner, 2026-11-22: "add ability to add multiple gmail and outlook accounts as lot of people have many accounts ... make a campaign for it in next release".
 **Serves:** state (each mailbox keeps its own sign-in, cursor and notes) and trust (a grant names the mailbox it covers)
-**Order:** the next app release after 0.2.2. The campaign waits for it: `nandi-cloud/docs/campaigns/posts/2026-12-21-linkedin-every-inbox.md`.
+**Order:** the next app release after 0.2.2.
 
 ## Today
 
@@ -36,7 +36,7 @@ Each slice lands on its own.
 
 ### 4. Docs and the record
 
-- [ ] The user guide (Settings › Email), `docs/testing/` entries, the changelog. Then mark the campaign post Ready.
+- [ ] The user guide (Settings › Email), `docs/testing/` entries, the changelog.
 
 ## Not in This Task
 

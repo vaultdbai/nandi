@@ -110,7 +110,7 @@ export function reminderRings(todo: GatewayAssignment, now: number): boolean {
 }
 
 /**
- * Whether the to-do counts in the Home badge: an open one waiting on the
+ * Whether the to-do counts in the Inbox badge: an open one waiting on the
  * user, except a reminder that doesn't ring yet (the list still shows it)
  */
 export function countsInBadge(todo: GatewayAssignment, now: number): boolean {

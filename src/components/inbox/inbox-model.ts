@@ -307,7 +307,7 @@ function isOffered(item: InboxItem): boolean {
 }
 
 /**
- * What waits on the user now, the one rule for every count: the Home
+ * What waits on the user now, the one rule for every count: the Inbox
  * badge, the Inbox header and the tray's Needs you (which lists exactly
  * these). Left out: what is only offered (failures, returns, know-me) and
  * a reminder that doesn't ring yet (`countsInBadge`); the Inbox still
