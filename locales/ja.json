@@ -4878,6 +4878,7 @@
   "tray.tone.quiet": "キャンセル",
   "tray.approve": "承認",
   "tray.reject": "拒否",
+  "tray.openApproval": "開く",
   "tray.noModel": "モデルを接続",
   "tray.approval": "{{tool}} を許可しますか？",
   "tray.approvalTool.connector_access": "コネクタへのアクセスを許可しますか？",
