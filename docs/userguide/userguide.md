@@ -391,7 +391,8 @@ Approvals work the same on every runtime. On Claude Code, Codex or Gemini CLI, t
 - **Always for this folder** is kept as a grant for that agent and folder. The folder mounts read-write from the agent's next container. Remove it in **Settings › Connector access**.
 - A company policy (`tools.ask` in `.nandi/policies/`) still makes any tool ask, and so does **Needs approval** on the agent's page (`requires_approval` in its `agent.md`).
 - Every command still lands in the run's record, asked or not.
-- Agents saved before this change listed `shell` and `write_file` under `requires_approval` because the old default did. Nandi takes them off once, when it upgrades the agent's file. Add them back if you want them to ask.
+- After upgrading, agents no longer ask before `shell`, `read_file`, `write_file` or `list_dir` inside the sandbox: Nandi takes them off `requires_approval` once, when it upgrades the agent's file. To keep asking for an agent, add the tool back under its **Needs approval**.
+- **Allow once** lets the agent write files in that folder for the rest of the task, not just the one file. Removing **Always for this folder** turns the folder read-only at once, or after the agent's current run.
 
 **Requests from other Nandis that need your approval.** If you set one of your gateway's capabilities to **Needs my approval**, a request for it waits instead of being turned away. It shows in the Inbox as "Sam asked for finance.risk", with what they asked, when it's due, **Approve** and **Decline**. Approve and the request goes on. Decline asks you first, then Sam sees "You declined this request" and can send it elsewhere. Nobody deciding by its due date counts as no. While it waits, Sam sees "Waiting for you to approve this request" on their Request page. A workflow step waiting for approval can be approved or rejected from the Inbox too.
 

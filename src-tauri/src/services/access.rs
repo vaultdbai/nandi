@@ -499,7 +499,6 @@ async fn folder_decision(
     let earlier = run_decisions(state, run_id).await;
     let gate = folder_writes::gate(
         folder.access,
-        state.grants().allows(agent, &grant, GrantAccess::Write),
         folder_writes::Earlier {
             allowed: earlier.folders.contains(&grant),
             refused: earlier
@@ -525,11 +524,8 @@ async fn folder_decision(
             }],
             access: GrantAccess::Write,
             tool: tool.to_string(),
-            details: vec![format!(
-                "{}/{}",
-                folder.path.trim_end_matches(['/', '\\']),
-                target.relative
-            )],
+            // A yes covers the folder for the task, not one file
+            details: vec![folder.path.clone()],
             ask_every_time: false,
             choice: None,
             decided_by: None,
@@ -1053,8 +1049,32 @@ pub async fn revoke(state: &AppState, grant: GrantInfo) -> Result<(), String> {
     {
         grants::record(state, "removed", &grant, None);
         events::emit(state.bus(), &GrantsChanged {});
+        if crate::services::folder_writes::folder_of_grant(&grant.connector).is_some() {
+            read_only_again(state, &grant.agent).await;
+        }
     }
     Ok(())
+}
+
+/// After "Always for this folder" is removed: the agent's container has
+/// the folder read-write, so it stops now when no run is using it (the
+/// next start mounts it read-only). With a run going, the container is
+/// replaced after that run (`runtimes::container_is_stale`), as the
+/// removal confirmation says.
+async fn read_only_again(state: &AppState, agent: &str) {
+    let id = agent.to_string();
+    let busy = state
+        .db()
+        .call(move |conn| {
+            Ok(db::active_runs(conn)?
+                .iter()
+                .any(|run| run.agent_id == id))
+        })
+        .await
+        .unwrap_or(true);
+    if !busy {
+        state.runtimes().stop(agent).await;
+    }
 }
 
 #[cfg(test)]
@@ -1198,11 +1218,12 @@ One shop.
             .iter()
             .any(|g| g.connector == "folder__docs"));
 
-        // It mounts read-write now, and a later run writes without asking
+        // It mounts read-write now, and a later run doesn't ask: its
+        // container writes the folder itself, never the host
         let skill = state.store().skill("writer").unwrap();
         assert_eq!(skill.folders[0].access, Access::Write);
         let decided = decide(&state, Some(&skill), "writer", "run2", "write_file", &write).await;
-        assert_eq!(decided, Some(Decision::Allowed(vec!["folder__docs".into()])));
+        assert_eq!(decided, None);
         state.shutdown();
     }
 

@@ -59,6 +59,11 @@ export function ConnectorAccessSection() {
   const grants = useConnectorGrants()
   const agents = useAgents()
   const connectors = useConnectors()
+  // A run going: a removed folder grant turns read-only after it
+  const agentBusy = (id: string) => {
+    const status = agents.data?.find(a => a.id === id)?.status
+    return status === 'running' || status === 'waitingApproval'
+  }
   const groups = groupGrants(grants.data ?? [], {
     agent: id => agents.data?.find(a => a.id === id)?.name,
     connector: id => {
@@ -97,6 +102,7 @@ export function ConnectorAccessSection() {
                 key={`${row.grant.connector}-${row.grant.access}-${row.grant.scope}`}
                 row={row}
                 agentName={group.agentName}
+                agentBusy={agentBusy(group.agentId)}
               />
             ))}
           </ul>
@@ -109,9 +115,12 @@ export function ConnectorAccessSection() {
 function GrantRowView({
   row,
   agentName,
+  agentBusy,
 }: {
   row: GrantRow
   agentName: string
+  /** The agent has a run going */
+  agentBusy: boolean
 }) {
   const { t } = useTranslation()
   const change = useChangeGrant()
@@ -168,6 +177,9 @@ function GrantRowView({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t('grants.removeBody')}
+              {agentBusy && folderOfGrant(row.grant.connector) && (
+                <> {t('grants.folderAfterRun')}</>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

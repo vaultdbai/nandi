@@ -424,9 +424,8 @@ mod tests {
                 .declared_approvals()
                 .is_none_or(|tools| tools.iter().any(|t| t == DELEGATE)),
         };
-        let folder_write = |access: Access, granted: bool| {
-            folder_writes::gate(access, granted, Earlier::default(), || true, || false)
-        };
+        let folder_write =
+            |access: Access| folder_writes::gate(access, Earlier::default(), || true, || false);
         let rows: Vec<(&str, bool, bool)> = vec![
             // Runs without asking: inside the agent's own container
             ("shell command", skill.needs_approval("shell"), false),
@@ -435,13 +434,13 @@ mod tests {
             ("list a folder", skill.needs_approval("list_dir"), false),
             (
                 "write a folder shared writable",
-                folder_write(Access::Write, false) != Gate::NotGated,
+                folder_write(Access::Write) != Gate::NotGated,
                 false,
             ),
             // Still asks: crosses the boundary
             (
                 "write a folder shared read-only",
-                folder_write(Access::Read, false) == Gate::Ask,
+                folder_write(Access::Read) == Gate::Ask,
                 true,
             ),
             (
@@ -495,7 +494,6 @@ mod tests {
         // The card is never offered: the policy doesn't admit the write
         let gate = crate::services::folder_writes::gate(
             reports.access,
-            false,
             crate::services::folder_writes::Earlier::default(),
             || false,
             || false,

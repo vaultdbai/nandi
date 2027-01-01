@@ -156,7 +156,7 @@ describe('accessChoices', () => {
       connectors: [{ id: 'folder__reports', name: 'reports' }],
       access: 'write',
       tool: 'write_file',
-      details: ['/home/me/Reports/q4.md'],
+      details: ['/home/me/Reports'],
     })
     if (!request) throw new Error('parse')
     expect(request.family).toBe('folder')

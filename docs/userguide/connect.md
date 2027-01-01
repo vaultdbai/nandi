@@ -93,7 +93,7 @@ An agent's own setting can narrow a folder to read-only. It can never widen it p
 
 If an agent asks for files it doesn't have yet, a card reads "<agent> wants to read your files (docs)". Choose **Allow once**, **Allow for this agent** or **Don't allow**.
 
-If an agent wants to write in a folder it has **Read only**, a card reads "<agent> wants to write in your shared folder docs". Choose **Allow once** (this run), **Always for this folder** (kept for that agent, and the folder mounts read-write from then on) or **Don't allow**. A policy that keeps the folder read-only wins: no card, the write is refused.
+If an agent wants to write in a folder it has **Read only**, a card reads "<agent> wants to write files in your shared folder docs for this task". Choose **Allow once** (any file in the folder, for this task), **Always for this folder** (kept for that agent, and the folder mounts read-write from then on) or **Don't allow**. A policy that keeps the folder read-only wins: no card, the write is refused.
 
 - ✅ Share a folder made for the agent: `~/agent-share`.
 - ❌ Share your whole home folder.

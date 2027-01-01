@@ -116,16 +116,18 @@ pub enum Gate {
 }
 
 /// Decides a write into a folder the agent has at `access` (after the
-/// policies). `granted`: it holds a write grant on the folder. The two
-/// checks are read only when they matter. Pure over its inputs.
+/// policies). A writable folder is the container's to write, a grant from
+/// an earlier run included: its container mounts it read-write. The host
+/// writes only for a yes given in this run, whose container may still have
+/// it read-only. The two checks are read only when they matter. Pure over
+/// its inputs.
 pub fn gate(
     access: Access,
-    granted: bool,
     earlier: Earlier,
     policy_admits: impl FnOnce() -> bool,
     holds_nandi_files: impl FnOnce() -> bool,
 ) -> Gate {
-    if access == Access::Write && !granted {
+    if access == Access::Write && !earlier.allowed {
         return Gate::NotGated;
     }
     if !policy_admits() {
@@ -134,7 +136,7 @@ pub fn gate(
     if holds_nandi_files() {
         return Gate::Refused(folders::NANDI_OWN_WHY.into());
     }
-    if access == Access::Write || earlier.allowed {
+    if earlier.allowed {
         return Gate::OnHost;
     }
     if earlier.refused {
@@ -257,23 +259,26 @@ mod tests {
         let no = || false;
         let policy = Gate::Refused("a policy keeps this folder read-only for this agent".into());
         let own = Gate::Refused(folders::NANDI_OWN_WHY.into());
-        // (case, access, granted, earlier, policy admits, Nandi's files, gate)
-        let cases: Vec<(&str, Access, bool, Earlier, bool, bool, Gate)> = vec![
-            ("read-only: asks", read, false, Earlier::default(), true, false, Gate::Ask),
-            ("allowed in this run", read, false, allowed, true, false, Gate::OnHost),
-            ("shared writable", write, false, Earlier::default(), false, true, Gate::NotGated),
-            ("always: on the host", write, true, Earlier::default(), true, false, Gate::OnHost),
-            ("a policy wins", read, false, Earlier::default(), false, false, policy.clone()),
-            ("a policy wins over once", read, false, allowed, false, false, policy.clone()),
-            ("a policy wins over always", write, true, Earlier::default(), false, false, policy),
-            ("never Nandi's own files", read, false, Earlier::default(), true, true, own),
+        // (case, access, earlier, policy admits, Nandi's files, gate)
+        let none = Earlier::default();
+        let cases: Vec<(&str, Access, Earlier, bool, bool, Gate)> = vec![
+            ("read-only: asks", read, none, true, false, Gate::Ask),
+            ("allowed in this run", read, allowed, true, false, Gate::OnHost),
+            ("shared writable", write, none, false, true, Gate::NotGated),
+            // A grant from an earlier run: the container mounts it writable
+            ("always, before this run", write, none, true, false, Gate::NotGated),
+            ("always, in this run", write, allowed, true, false, Gate::OnHost),
+            ("a policy wins", read, none, false, false, policy.clone()),
+            ("a policy wins over once", read, allowed, false, false, policy.clone()),
+            ("a policy wins over always", write, allowed, false, false, policy),
+            ("never Nandi's own files", read, none, true, true, own),
         ];
-        for (case, access, granted, earlier, admits, nandi, expected) in cases {
-            let got = gate(access, granted, earlier, || admits, || nandi);
+        for (case, access, earlier, admits, nandi, expected) in cases {
+            let got = gate(access, earlier, || admits, || nandi);
             assert_eq!(got, expected, "{case}");
         }
         assert!(matches!(
-            gate(read, false, refused, yes, no),
+            gate(read, refused, yes, no),
             Gate::Refused(why) if why.contains("didn't allow")
         ));
     }
