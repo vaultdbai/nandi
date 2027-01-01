@@ -19,6 +19,15 @@ To connect Nandi to browsers, files, network drives, databases and MCP servers, 
 11. [Local models](#11-local-models)
 12. [Troubleshooting](#12-troubleshooting)
 13. [Security model](#13-security-model)
+14. [For IT and security](#14-for-it-and-security)
+15. [Glossary](#15-glossary)
+
+Jump straight to a part:
+
+- Setting up: [Install Docker](#requires-docker), [Deploy to many machines](#for-it-deploy-to-many-machines), [Sign in with your company](#sign-in-with-your-company), [Company registries](#company-registries-optional), [Where settings live](#where-settings-live), [Token limits](#token-limits), [Profiles](#profiles)
+- Daily use: [Finding your way](#finding-your-way), [Keyboard shortcuts](#keyboard-shortcuts), [Nandi, the built-in agent](#nandi-the-built-in-agent), [Site access cards](#site-access-cards), [Your Nandi from your phone](#your-nandi-from-your-phone)
+- Security: [The Lock box](#the-lock-box-keys-agents-use-but-never-see), [Lock box entry kinds](#lock-box-entry-kinds), [What leaves the machine](#what-leaves-the-machine), [Check what an agent reached](#check-what-an-agent-reached), [Admin policy files](#admin-policy-files), [Proxy and company certificates](#proxy-and-company-certificates), [Uninstall](#uninstall)
+- Trouble: [Common failures](#common-failures), [Where things live](#where-things-live), [How to reset](#how-to-reset)
 
 ---
 
@@ -152,6 +161,23 @@ Agents think with a model from a provider you choose. Keys go into your OS keych
 
 **Skip for now** asks once more, because without a model agents can't run. You can add one any time in **Settings › Models**.
 
+#### Sign in with your company
+
+For a company, use the company's own sign-in first. An API key is the last choice.
+
+| Your company uses                 | What to do                                                                                                                                                                                                                       |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Claude Team or Enterprise**     | Install Claude Code and run `claude` once in a terminal to sign in with your company account. Nandi then uses that sign-in for Claude models, with no key. **Settings › Models & runtimes** shows which sign-in is in use        |
+| **AWS SSO and Amazon Bedrock**    | Set up your AWS profile with SSO. In **Settings › Cloud credentials**, pick the profile (or sign in with SSO). In **Settings › Models & runtimes**, Bedrock models appear under **Coding agents**. Agents never see the AWS keys |
+| **Azure AI Foundry or a gateway** | Your team puts the setup in the agents repo once (`.nandi/llm.yaml`). The company pays as usual                                                                                                                                  |
+
+Where to look afterwards:
+
+- **Settings › Models & runtimes**: which sign-in and model are in use, and the default model.
+- **Settings › Cloud credentials**: the AWS profile or SSO sign-in, and the access key agents' AWS calls use. Only the account's last 4 digits show.
+
+A sign-in that Nandi only finds on the computer doesn't count as working until a call succeeds, so a stale login never leaves you with nothing.
+
 ### 3. Connect your email (optional)
 
 Pick the mailboxes Nandi should read, **Outlook**, **Gmail** or both, and connect each in turn: Nandi opens your browser to sign in. The step says what Nandi reads and what it never does (see [Connect your email](#connect-your-email)). Choose how often Nandi checks: 5, 15 or 30 minutes (the default), 1 or 2 hours. A mailbox your Nandi can't connect says "Not available in this build".
@@ -217,6 +243,21 @@ Each item shows Waiting, Working, Done or Failed. A failed item says why and has
 The relay is not here: it's in **Network › Connection**.
 
 **Change a setting by asking Nandi.** In your own chat on this computer, say "make it dark", "use Claude by default" or "cap a run at 1 million tokens". Nandi reads the setting and links to its page. A change always shows a card with the old and the new value, and nothing changes until you click **Approve**. Nandi can change **Appearance** (theme, palette, language), **Models** (the default model) and the token **Budget**. It never sees or changes keys, the Lock box or access rules: those stay in Settings. If your company's policy refuses a model, Nandi says so and doesn't ask. It doesn't work from your phone. A link in a chat that starts with `nandi://settings/` opens that section of Settings, such as `nandi://settings/appearance`.
+
+### Token limits
+
+**Settings › Models & runtimes** has **Token limits** (the Budget). Two fields, each a whole number of tokens:
+
+| Field                         | What it limits                                                  | Default    |
+| ----------------------------- | --------------------------------------------------------------- | ---------- |
+| **One run**                   | The tokens one run may use                                      | 5,000,000  |
+| **A run and its child chats** | The tokens a run and every child chat under it may use together | 10,000,000 |
+
+Type the numbers and click **Save limits**. The largest value is 4,000,000,000. An agent's `agent.md` can set its own limits (`max_run_tokens`, `max_tree_tokens`).
+
+At a limit the run waits for you. A card shows how many tokens it used and about what it cost so far, and gives two choices: **Allow more** (it names the extra tokens) or **Stop the run**. You can also ask Nandi in a chat: "cap a run at 1 million tokens". A separate cost cap, `max_cost_usd` in `agent.md`, stops a run that has cost that much (default $5).
+
+**Arabic reads right to left.** When you pick **العربية** under **Settings › Appearance**, Nandi mirrors the whole layout: the sidebar, arrows and text run from the right.
 
 ### Profiles
 
@@ -335,6 +376,37 @@ The sidebar has what you come for at the top: **Nandi**, **Automations**, **Agen
 | **Settings**    | **Models & runtimes**, **Account**, **Cloud credentials**, **Internet access**, **Sources** and **Logs**.                                                                                                   |
 
 Up and Down move through the sidebar, Right opens a branch (or steps into it), Left closes it (or goes back up), and Enter opens the page. **Ctrl+K** (⌘K) opens the command palette; its first row, **Ask Nandi: …**, sends what you typed to Nandi.
+
+Some pages have had other names. This is where they are now:
+
+| You may remember | Now                                                                                                                                    |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Dashboard**    | Not in the sidebar any more. Start on the Nandi home: **What should I do?**, **Live** and your chats                                   |
+| **Harnesses**    | **Settings › Models & runtimes › Coding agents**: Claude Code, Codex and Gemini CLI, with their status                                 |
+| **Directory**    | **Network › People**                                                                                                                   |
+| **Gateway**      | **Network › Sharing**                                                                                                                  |
+| **Studio**       | **Ask**: the chat with the workspace that drafts agents and workflows. Open it from **New agent**, or **Open in Ask** in the companion |
+| **Egress**       | The **Internet** tab of **History › Audit log** (also **Settings › Logs**)                                                             |
+
+### Keyboard shortcuts
+
+| Action                                   | Windows and Linux | macOS           |
+| ---------------------------------------- | ----------------- | --------------- |
+| Command palette                          | Ctrl+K            | Cmd+K           |
+| Settings                                 | Ctrl+,            | Cmd+,           |
+| Show or hide the sidebar                 | Ctrl+1            | Cmd+1           |
+| Show or hide the right panel             | Ctrl+2            | Cmd+2           |
+| Refresh the page                         | F5 or Ctrl+R      | F5 or Cmd+R     |
+| Close the window                         | Ctrl+W            | Cmd+W           |
+| Minimize the window                      | Ctrl+M            | Cmd+M           |
+| Full screen                              | F11               | F11             |
+| Show or hide the companion, from any app | Ctrl+Shift+Space  | Cmd+Shift+Space |
+
+**Closing the window hides it.** Nandi keeps running, so agents and triggers carry on. The companion (the bison) stays on screen, and clicking it or pressing its shortcut opens the card again. Use the companion's Quit to end Nandi. On macOS the Dock icon also reopens the window. There is no system tray icon.
+
+### Nandi, the built-in agent
+
+Nandi is the agent that is always there. It comes with the app, not with a pack. It answers the ask box, keeps **My notes**, checks your mail, and answers requests sent to you. It is an ordinary agent in your repo (`.nandi/agents/`), so you can edit it, and Backup keeps its history. You can't delete it: My notes and the requests from your team depend on it. If you remove its folder, Nandi writes it again. Its morning digest, mail check and weekly retro are ordinary triggers that you can edit or remove.
 
 ### Inbox
 
@@ -782,6 +854,21 @@ An agent using My Nandi browser also goes through the proxy, opens only its own 
 
 One browser at a time can have the profile open. If your window or another agent has it, the agent says it's in use and you can try again when that run ends or you close your window. **Sign out everywhere** on the Settings › Browser card closes the window and deletes the profile (cookies, sign-ins, synced passwords); agents that used it need you to sign in again. The profile stays on this computer (`~/.nandi/local/browser/profiles/`) and is never backed up.
 
+### Site access cards
+
+When an agent wants a site that isn't in its allowed list, Nandi shows a card in the run and the Inbox: "<agent> wants to open <site>". Nothing is sent until you answer.
+
+| Choice                       | What it does                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------ |
+| **Allow <site> once**        | This one time. The next time it asks again                                     |
+| **Allow \*.<domain> once**   | The same, for the domain and every name under it                               |
+| **Always allow <site>**      | Adds the site to the agent's allowed list for good                             |
+| **Always allow \*.<domain>** | Adds the domain and every name under it                                        |
+| **Allow all N sites**        | A page that needs several sites shows them together, and one answer covers all |
+| **Don't allow**              | Refuses it                                                                     |
+
+You pick where **Always** is kept: **Saved (backed up)** goes in the agent's `agent.md` and syncs, and **This computer only** stays here. A site on your own computer (`localhost`) is asked for by its port, for example "this computer, port 8080". A `*` rule never covers it. If a policy says to ask every time, only **Allow once** is offered. **Settings › Trust** lists the sites you always allowed, each with **Remove**.
+
 ### Fork
 
 To change an installed agent, **Fork** it from the **⋯** menu. The fork is a normal agent in your repo with a new ID; it no longer receives updates. Anything else that still refers to the original (a pack's workflow, say) is listed so you can point it at the fork.
@@ -1042,6 +1129,8 @@ What a phone can do: see the approvals waiting and your to-dos, approve or decli
 
 **Phone Controls.** In Settings › Your devices, choose for each phone what it may ask: **Do, with your yes** (the default: Nandi may act, and every action waits for your approval, even one it would do here without asking; adding a to-do or reminder to your own list goes straight in). What a phone asks for waits up to a day for you to approve it on the computer; for some actions (marking a to-do done; a new note in My notes, or adding to the end of one) the card also offers **Always allow from <phone>**, and Settings › Your devices lists them with Remove. A phone does at most 20 such actions a day without asking, **Answer only** (Nandi reads what it already may and answers, no actions) or **Off** (the phone only approves). At any setting, a phone never makes agents or automations, gives new access, changes settings or unlocks a Lock box key that asks first.
 
+**What the phone needs.** A relay (your company's or the public one) that both the phone and this computer can reach, and this computer on with Nandi running. Pairing and every message go through the relay as sealed messages. Without a relay, or on the local network alone, there is no pairing.
+
 Five wrong PINs in a row lock the phone. Click **Unlock** here if it was you. **Revoke** removes one phone at once, **Revoke all** every one. Nothing else in Nandi needs a phone or the relay. (The phone app itself, on vaultdb.ai, is on its way: until it ships, pairing has nothing to scan with.)
 
 ### One LLM setup for the whole team
@@ -1082,32 +1171,47 @@ Nandi, the default agent, can see the same list. Tell it "something is broken" a
 
 ### Common failures
 
-| Symptom                                                                          | Cause and fix                                                                                                                                                                                                                                                          |
-| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "Agents need Docker to act. Set up" on an agent page; agent answers in text only | Docker isn't running or the tool sandbox image is missing. **Set up** opens Settings › This computer with the steps for your computer; download the image in Settings › Models & runtimes (see [Installation](#2-installation)). The next message retries.             |
-| "Add your DeepSeek API key to start chatting"                                    | No key for the agent's provider. **Settings › Models**.                                                                                                                                                                                                                |
-| A new agent doesn't appear                                                       | `agent.md` must be at `~/.nandi/repo/.nandi/agents/<id>/agent.md`, and the folder name must be a valid ID. Invalid files are reported; the last good version stays live.                                                                                               |
-| An agent says its network doesn't exist, or its container won't start            | Docker's state drifted (often after `docker network prune`). **Settings › This computer › Reset sandbox** removes Nandi's own containers and networks and makes them again. It never touches other containers, volumes or images, and it waits until no run is active. |
-| An agent seems stuck                                                             | Check the strip above its chat: it's probably waiting for an approval or working through its queue. **Stop** cancels the current turn.                                                                                                                                 |
-| A marketplace agent won't run                                                    | It needs consent: **Review and allow** in its banner.                                                                                                                                                                                                                  |
-| Sync now fails with a conflict                                                   | Nothing was changed. Resolve the listed files with git in `~/.nandi/repo`, then sync again.                                                                                                                                                                            |
-| A webhook returns 401 / 404 / 429                                                | Wrong secret / trigger disabled or unknown / over 60 requests a minute.                                                                                                                                                                                                |
-| Relay says Reconnecting                                                          | The reason line shows the last error. Usually a firewall, or a relay started with `--host 127.0.0.1`. Use **Test connection**.                                                                                                                                         |
-| A run stopped early                                                              | It hit `max_turns` or `max_cost_usd`. Raise them in `agent.md` if that was legitimate.                                                                                                                                                                                 |
+| Symptom                                                                          | Cause and fix                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Agents need Docker to act. Set up" on an agent page; agent answers in text only | Docker isn't running or the tool sandbox image is missing. **Set up** opens Settings › This computer with the steps for your computer; download the image in Settings › Models & runtimes (see [Installation](#2-installation)). The next message retries.                                                                                                                                                                                                    |
+| "Add your DeepSeek API key to start chatting"                                    | No key for the agent's provider. **Settings › Models**.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| A new agent doesn't appear                                                       | `agent.md` must be at `~/.nandi/repo/.nandi/agents/<id>/agent.md`, and the folder name must be a valid ID. Invalid files are reported; the last good version stays live.                                                                                                                                                                                                                                                                                      |
+| An agent says its network doesn't exist, or its container won't start            | Docker's state drifted (often after `docker network prune`). **Settings › This computer › Reset sandbox** removes Nandi's own containers and networks and makes them again. It never touches other containers, volumes or images, and it waits until no run is active.                                                                                                                                                                                        |
+| An agent seems stuck                                                             | Check the strip above its chat: it's probably waiting for an approval or working through its queue. **Stop** cancels the current turn.                                                                                                                                                                                                                                                                                                                        |
+| A marketplace agent won't run                                                    | It needs consent: **Review and allow** in its banner.                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Sync now fails with a conflict                                                   | Nothing was changed. Resolve the listed files with git in `~/.nandi/repo`, then sync again.                                                                                                                                                                                                                                                                                                                                                                   |
+| A webhook returns 401 / 404 / 429                                                | Wrong secret / trigger disabled or unknown / over 60 requests a minute.                                                                                                                                                                                                                                                                                                                                                                                       |
+| Relay says Reconnecting                                                          | The reason line shows the last error. Usually a firewall, or a relay started with `--host 127.0.0.1`. Use **Test connection**.                                                                                                                                                                                                                                                                                                                                |
+| A run stopped early                                                              | It hit `max_turns` or `max_cost_usd`. Raise them in `agent.md` if that was legitimate.                                                                                                                                                                                                                                                                                                                                                                        |
+| A run waits at "Token limit"                                                     | It reached its token limit. **Allow more** or **Stop the run** on the card. Change the limits in [Token limits](#token-limits).                                                                                                                                                                                                                                                                                                                               |
+| `401` or `403` from npm, pip or the Docker registry                              | The registry refused the login. For pip and npm, check the Lock box entry in **Settings › Package registries**: the token may have expired, it must allow **Package registries** among its agents, be bound to the registry's host, and be **Open** or **Locked**, not Ask each time. An old token in `~/.npmrc` or `pip.conf` that Nandi read also fails: renew it there, or override it in Settings. For Docker, run `docker login` again on this computer. |
+| An image didn't download ("image pull failed")                                   | Usually no internet, or a proxy or VPN in the way, or a full disk. If Docker says "denied" or "unauthorized", run `docker logout ghcr.io` and try again: the images are public. Then press **Try again** in Inbox.                                                                                                                                                                                                                                            |
+| The sign-in in the browser fails (Outlook or Gmail)                              | The message says why. "Needs an IT admin to approve Nandi": send IT the link, then connect again. "Cancelled" or "took too long": start again. "Couldn't reach the sign-in page": check the connection and the proxy. "Couldn't save to the keychain": try again.                                                                                                                                                                                             |
+| Calls fail behind a TLS-inspecting proxy ("certificate" or "unknown issuer")     | Give the registry's CA in **Settings › Package registries › Company CA**. For Claude Code calls, set `NODE_EXTRA_CA_CERTS` in `~/.claude/settings.json`. For the image download, fix it in Docker's settings. See [Proxy and company certificates](#proxy-and-company-certificates).                                                                                                                                                                          |
+| "A port is already in use"                                                       | Another program holds a port Nandi needs, often a second copy of Nandi. Close it, give each Nandi home its own `NANDI_HOME`, and restart Nandi. The problem in Inbox names the service.                                                                                                                                                                                                                                                                       |
+| "A Docker network wasn't created"                                                | Make sure Docker is running. If the message says the network exists but isn't internal, run `docker network rm nandi-agents` and press **Try again**. If Docker's address pool is used up, `docker network prune`.                                                                                                                                                                                                                                            |
+| "No space left" or a full disk                                                   | Free space on the disk Docker uses. Run `docker system prune` (it asks first), or use Docker Desktop's Clean up. **Settings › This computer** shows the space left. Then press **Try again**.                                                                                                                                                                                                                                                                 |
+| "A shared folder isn't in the agent"                                             | The folder moved or was deleted: add it again in **Library › Filesystem**. A network share or mapped drive (`\\server\share`, `Z:`) can't be mounted by Docker Desktop: copy it to a local folder and share that. See [Network drives](./connect.md#3-network-drives).                                                                                                                                                                                        |
+| "Docker is not installed"                                                        | Install Docker Desktop, start it, and press **Try again** in Inbox. On Windows and macOS, **Go ahead** in **Settings › This computer** can do it for you.                                                                                                                                                                                                                                                                                                     |
+| A file an agent made is missing or won't open                                    | Files belong to the run: open the chip in the chat, or the run's **Files** tab. A web page opens in the agent's own browser and follows its allowed sites. Other files open only if they are a safe kind. If a file is gone, Nandi says so.                                                                                                                                                                                                                   |
+| Nandi didn't change a setting I asked for                                        | It can change **Appearance**, the default model and the token limit, and only after you click **Approve** on its card. It never touches keys, the Lock box or access rules. If your policy refuses the model, it says so. It doesn't work from your phone.                                                                                                                                                                                                    |
+| An agent ignores how I want a task done                                          | Teach it a **playbook**: the agent's page, **Playbooks › New playbook**, with a name and **When to use it**. Or tell Nandi "remember: …". It proposes one, and nothing is saved until you approve.                                                                                                                                                                                                                                                            |
+| Nandi keeps asking me questions about myself                                     | That is **Getting to know you**. Answer what you like, and **Skip** or **Later** are fine. Nothing is saved until you confirm. Start it any time with **Tell Nandi about you** in **Network › Sharing › What you offer**. It needs a model.                                                                                                                                                                                                                   |
 
 To check an agent's prerequisites (Docker, image, database, API key, `agent.md`) from a terminal, run the app binary with `verify --agent <id>`; it exits non-zero and names what's missing.
 
 ### Where things live
 
-| What                             | Where                                                                                                                            |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Your agents, workflows, triggers | `~/.nandi/repo/.nandi/` (git)                                                                                                    |
-| Run history, approvals, queue    | `~/.nandi/local/state.db`                                                                                                        |
-| Audit logs                       | `~/.nandi/local/logs/`: `llm.log`, `egress.log`, `triggers.log`, `pilots.log`, `connectors.log`, `delegations.log`, `verify.log` |
-| Agent working folders            | `~/.nandi/local/work/<agent-id>/`                                                                                                |
-| Deleted agents, replaced repos   | `~/.nandi/trash/`                                                                                                                |
-| App log                          | macOS: `~/Library/Logs/<app id>/`. Windows and Linux: run Nandi from a terminal to see it                                        |
-| A container's own log            | `docker logs nandi-agent-<tag>-<agent-id>` (`docker ps` shows the full name)                                                     |
+| What                             | Where                                                                                                                                                                                                                                                                                     |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Your agents, workflows, triggers | `~/.nandi/repo/.nandi/` (git)                                                                                                                                                                                                                                                             |
+| Run history, approvals, queue    | `~/.nandi/local/state.db`                                                                                                                                                                                                                                                                 |
+| Audit logs                       | `~/.nandi/local/logs/`: `llm.log`, `egress.log`, `triggers.log`, `pilots.log`, `connectors.log`, `delegations.log`, `verify.log`                                                                                                                                                          |
+| Agent working folders            | `~/.nandi/local/work/<agent-id>/`                                                                                                                                                                                                                                                         |
+| Deleted agents, replaced repos   | `~/.nandi/trash/`                                                                                                                                                                                                                                                                         |
+| App log                          | `nandi.log` in the app's log folder, 3 files of 5 MB. Windows: `%LOCALAPPDATA%\com.nandi.app\logs`. macOS: `~/Library/Logs/com.nandi.app/`. Linux: `~/.local/share/com.nandi.app/logs/`. With `NANDI_HOME` set, it's in `<home>/local/logs/`. Running Nandi from a terminal prints it too |
+| What agents reached              | **History › Audit log** (or **Settings › Logs**): the same files as `~/.nandi/local/logs/`, searchable, with **Download raw log**                                                                                                                                                         |
+| A container's own log            | `docker logs nandi-agent-<tag>-<agent-id>` (`docker ps` shows the full name)                                                                                                                                                                                                              |
 
 Set `NANDI_HOME` to use a different folder than `~/.nandi` (useful for a clean test profile).
 
@@ -1157,7 +1261,7 @@ network:
 **The Lock box has its own password.** Until you set it and unlock the box, Nandi adds no key and gives none to an agent: a call is refused with "unlock the Lock box".
 
 - **Set the password.** 12 characters or more, or 5 words or more, typed twice. Nandi then shows a **recovery phrase** of 24 words, once: write them down and keep them safe, then type back the 3 words it asks for. Setting the password seals every key you already have.
-- **Unlock.** Type the password, then the second step: Windows Hello (face, fingerprint or the computer's PIN) when this computer has it; else **Unlock the Lock box** on your paired phone, approved with its PIN within 3 minutes. With neither, the password alone unlocks it, and the page suggests pairing a phone. If you decline the second step, or it times out, the box stays locked. The box stays unlocked for 15 minutes, or the time you pick under **Stay unlocked for** (5 minutes to 4 hours). **Lock now** locks it at once, and so does quitting Nandi.
+- **Unlock.** Type the password, then the second step: Windows Hello (face, fingerprint or the computer's PIN) on a Windows computer that has it set up (macOS and Linux have no system prompt yet); else **Unlock the Lock box** on your paired phone, approved with its PIN within 3 minutes. With neither, the password alone unlocks it, and the page suggests pairing a phone. If you decline the second step, or it times out, the box stays locked. The box stays unlocked for 15 minutes, or the time you pick under **Stay unlocked for** (5 minutes to 4 hours). **Lock now** locks it at once, and so does quitting Nandi.
 - **Forgot the password?** Type the recovery phrase and a new password. Your keys stay as they are.
 - **Lost both?** **Reset the Lock box** deletes every key and password in it, after you type `RESET`. Nothing can bring them back.
 
@@ -1176,6 +1280,18 @@ Without the password or the phrase, what is in the box is noise, even to a quant
   | Locked        | Goes ahead only after you unlock it with Windows Hello, for the time you pick (5 minutes to 4 hours)        |
 
   **Ask each time** is the default. A Locked key shows the Windows Hello prompt the first time an agent needs it, or you unlock it ahead with **Unlock** on the page; **Lock now** locks it again, and so do changing its rules and quitting Nandi. On a computer without Windows Hello (and on macOS and Linux for now), a Locked key asks each time instead, and the page says so. A key's card is never approved from your phone.
+
+#### Lock box entry kinds
+
+**Add an entry** asks for a kind first. The form then shows only the fields that kind needs. **Show** filters the list by kind.
+
+| Kind        | Fields                                              | Used by agents                                                                             |
+| ----------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| **Login**   | Title, username, password, website, notes           | Only in the browser, by `browser_fill_login`, or for HTTP basic auth when you turn that on |
+| **API key** | Name, value, sites, agents, lock, how Nandi adds it | By name, at its sites                                                                      |
+| **Token**   | The same as an API key                              | By name, at its sites                                                                      |
+| **SSH key** | Name, private key (many lines), notes               | Never by agents. It is kept safe for you                                                   |
+| **Note**    | Title, notes (many lines)                           | Never by agents. It is kept safe for you                                                   |
 
 What an agent sees and doesn't:
 
@@ -1221,3 +1337,136 @@ What does leave: model calls to the provider you chose, network requests you all
 - Pilots, which can control your OS, are host-side only (a container never gets a pilot's address), need per-capability consent, and log every call to `pilots.log`.
 - The web UI (`--server`) needs an access token; webhook and device receivers need their trigger's secret.
 - The relay is the weak spot today: LAN only, open, and unencrypted. Treat anything you share through it as visible to everyone on that network.
+
+---
+
+## 14. For IT and security
+
+This chapter gathers what a security or IT team asks first. Each part says where to look in the app and which file holds the record. The [Security model](#13-security-model) explains the design. There is no central admin console yet: everything here is set on the computer, or in files Nandi syncs through your git repository.
+
+### What leaves the machine
+
+Everything else stays on the computer. These are the outbound paths:
+
+| Path                                       | What goes out                                                                                                                                                                  | Where it is recorded                                                 | How to limit it                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Model calls**                            | The prompt and the reply, sent from the host to the provider you chose (Anthropic, OpenAI, DeepSeek, Bedrock, or Claude Code with your sign-in). Containers never hold the key | `llm.log`: model, tokens, cost and timing. No prompt text            | Pick the provider. A policy can refuse models (see [Admin policy files](#admin-policy-files))         |
+| **Egress proxy** (what agents do online)   | Requests to the sites in the agent's `network.allow` list, and nothing else. A container has no direct network. Redirects are not followed                                     | `egress.log`: every request, allowed or refused                      | The agent's allowed sites, narrowed by policies                                                       |
+| **Relay** (only if you join one)           | Who asked whom and when, and shared agents' cards. Request and result content is sealed end to end, so the relay cannot read it                                                | `delegations.log` on this computer: who called whom, not the content | Don't join. Nothing else in Nandi needs a relay                                                       |
+| **Package registries**                     | pip and npm package requests from agents, read-only (GET and HEAD), through the proxy. Your company registry if you set one, else the public hosts                             | The proxy, with the agent's other requests                           | An agent may use a registry only when the registry host is in its allowed sites                       |
+| **Images and tools**                       | Docker pulls `ghcr.io/vaultdbai/nandi-runtime` and `nandi-harness` the first time they are needed. Claude Code comes from npm on first use                                     | Docker's own log                                                     | Pre-pull the images, or mirror them in your registry                                                  |
+| **Update check**                           | The app asks `github.com/vaultdbai/nandi/releases/latest/download/latest.json` for the newest version                                                                          | None                                                                 | Deploy with your own tooling (see [Deploy to many machines](#for-it-deploy-to-many-machines))         |
+| **Free trial** (only while it is on)       | Model calls go to VaultDB.ai's trial server, which passes them to DeepSeek. The server keeps none of the text. The app signs each call with this computer's device key         | `llm.log`                                                            | It switches off once you use your own model. You can also turn it off in Settings › Models & runtimes |
+| **Git sync and backup**                    | Your agents, workflows and triggers, pushed to the git remote you set                                                                                                          | Your git host                                                        | Use your company's git host                                                                           |
+| **Email and calendar** (only if connected) | Mail and calendar requests to Microsoft or Google, with the sign-in you gave                                                                                                   | Microsoft's or Google's own records                                  | Don't connect                                                                                         |
+
+Nandi has no usage analytics and no crash reporting. Nothing in the app reports what you do to VaultDB.ai. The Claude Code programs Nandi starts run with their non-essential traffic (telemetry, error reports, update checks) switched off.
+
+Secrets never leave: keys, tokens and Lock box entries live in the OS keychain, and no log records them.
+
+### Check what an agent reached
+
+Open **History › Audit log** (the same page as **Settings › Logs**). It has five tabs: **Model calls**, **Internet**, **Triggers**, **Pilots** and **Connectors**. Each row shows the time, the agent, what happened, the outcome (**Allowed** or **Refused**), how long it took and the details. You can search, and **Download raw log** saves the file.
+
+- **Internet** is the egress log: one row per request an agent made through the proxy, with the host and whether it was allowed. A refused row means the site was not in the agent's list.
+- **Settings › Internet access** lists each agent's allowed sites, with the **Recent** requests. **See all in Logs** jumps to the Internet tab.
+- The logs are files in `~/.nandi/local/logs/`. Each line is chained to the one before it. If someone edits the file or removes lines, the page says "Line N doesn't follow the line before it". A line records metadata (who, what, how much), never prompts, tool output, keys or tokens.
+- **History › Decisions** lists every approval, grant and Lock box use, with who decided.
+
+### Admin policy files
+
+A policy is a file in your agents repository: `.nandi/policies/<id>.md` (on the computer, `~/.nandi/repo/.nandi/policies/`). It is in the repo, so it is versioned and reaches every computer that syncs the repo. A policy only ever takes things away. An agent gets what its `agent.md` asks for, narrowed by every policy that applies to it, and a deny anywhere wins.
+
+```markdown
+---
+applies_to: [agent:report-*, tag:finance]
+tools: { deny: [shell] }
+network: { allow: [{ host: '*.amazonaws.com' }] }
+models: { allow: ['claude:*'] }
+---
+
+Finance agents don't run commands and use Claude only.
+```
+
+| Key          | What it narrows                                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `applies_to` | Who it is for: `*` (every agent), `agent:<id or glob>` or `tag:<tag>`. A file without it is prose and enforces nothing |
+| `tools`      | `allow`, `deny` and `ask`: which tools an agent may use, and which always ask first                                    |
+| `files`      | Folders an agent may reach, and whether it reads or writes                                                             |
+| `network`    | The sites an agent may reach                                                                                           |
+| `aws`        | AWS services and actions                                                                                               |
+| `models`     | The models an agent may use                                                                                            |
+| `connectors` | Which connectors are allowed, forbidden or ask first. `run_on_host` lets a connector you trust run on the host         |
+| `pilots`     | Which pilots may be used                                                                                               |
+| `browser`    | Browser controls, and the sites they are refused on                                                                    |
+
+How it shows:
+
+- An agent's page says which policies apply and **What the policies changed** (Removed, Narrowed to, Asks first).
+- A model a policy refuses stops the agent with "The policy '<id>' doesn't allow the model …". Nandi's settings chat says so too and doesn't offer the change.
+- A policy that doesn't parse blocks every agent it may cover, and the app log records it as invalid. Fix the file: the next model call reads it from disk.
+
+Ask can draft a policy for you and shows it before saving. There is no central admin console yet: policies travel through your git repository.
+
+### Proxy and company certificates
+
+- **Nandi's own calls** (such as the model calls Nandi makes itself) follow the computer's system proxy and certificate store.
+- **Claude Code model calls** also follow a proxy and a CA set for Claude Code only: `HTTPS_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS` in the `env` of `~/.claude/settings.json`, or in the environment.
+- **Company registries** can have their own CA. **Settings › Package registries › Company CA** takes a PEM file (certificates only; a file with a private key is refused). Leave it blank and Nandi uses the file your npm, pip or uv config names. Nandi's proxy trusts it for the registry, and containers that use the registry get a read-only copy of the certificates. They never get your own file.
+- **Docker** pulls the images itself, so Docker's proxy and certificate settings apply to that download.
+
+### Company package registries
+
+Set Docker, pip and npm registries in **Settings › Package registries**, or in the **Company registries** step of setup. Nandi finds the ones your computer already uses. See [Company registries](#company-registries-optional). The token stays in Nandi's proxy, and containers never see it.
+
+### Deploy to many machines
+
+See [For IT: deploy to many machines](#for-it-deploy-to-many-machines): the per-machine `.msi`, the silent install, and how updates work without admin rights.
+
+### Host load
+
+On a laptop with endpoint security, every process Nandi starts gets scanned, so Nandi keeps the number low.
+
+- Nandi counts the processes it starts on the host (model bridges, version checks, machine probes) and writes the last hour's counts to the app log once an hour.
+- Model calls through the Claude Agent SDK run two at a time. The rest wait their turn, in order, because each call is a Node process of 250 to 400 MB.
+- A container that nothing uses stops by itself after about 30 minutes. **Settings › This computer** lists the running ones, with **Stop** and **Stop idle**.
+
+### Uninstall
+
+1. Quit Nandi. Closing the window only hides it, so use Quit in the companion, or end the process.
+2. Remove the app: **Apps** in Windows Settings, or drag Nandi out of Applications, or delete the `.AppImage`.
+3. Delete `~/.nandi`. It holds your agents repo, run history, logs and trash. If you used profiles, delete each profile's folder too (**Settings › Profiles** lists them). Back the repo up first if you want the agents.
+4. Remove the keychain entries. They sit under the service `com.nandi.app` (a profile adds its own tag: `com.nandi.app.<tag>`), and their names start with `nandi.`, for example `nandi.llm.anthropic` or `nandi.lockbox.github`.
+5. Remove what Nandi made in Docker. Look first with `docker ps -a` and `docker network ls`:
+
+   | What       | Name                                                                                      |
+   | ---------- | ----------------------------------------------------------------------------------------- |
+   | Containers | `nandi-agent-<tag>-<agent-id>`, and helpers such as `nandi-egress`, all labeled `nandi.*` |
+   | Networks   | `nandi-agents` and `nandi-harness` (a profile adds `-<tag>`)                              |
+   | Volumes    | `nandi-tools-*`, the Claude Code tools                                                    |
+   | Images     | `ghcr.io/vaultdbai/nandi-runtime` and `ghcr.io/vaultdbai/nandi-harness`                   |
+
+   **Settings › This computer › Reset sandbox** removes the containers and networks for you and touches nothing else. Remove the volumes and images yourself with `docker volume rm` and `docker rmi`.
+
+---
+
+## 15. Glossary
+
+| Term                 | Meaning                                                                                                                                               |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Agent**            | A model with a job description (`agent.md`), tools and its own sandbox container. You are its manager                                                 |
+| **Run**              | One piece of work an agent does: a chat turn, a trigger or a workflow step. It has a timeline, tokens and a cost, and History keeps it                |
+| **Pack**             | A bundle of ready-made agents and workflows you install together. Starter packs come from the registry                                                |
+| **Pilot**            | A tool that controls something on your computer, such as a browser window. It runs on the host, needs your consent per capability and logs every call |
+| **Connector**        | A tool that reaches an outside service, such as email, GitHub or AWS                                                                                  |
+| **Capability**       | What an agent offers to other people and agents. **Network › Sharing** lists them                                                                     |
+| **Gold copy**        | The files that define your agents, workflows and triggers: the git repository at `~/.nandi/repo`. It is the source of truth                           |
+| **Grant**            | A yes you gave for good: an agent may use a connector, an account or a pilot capability. **Settings › Trust** lists them                              |
+| **Approval**         | A yes or no you give once, for one action an agent wants to take. It waits in the Inbox or the chat                                                   |
+| **Lock box**         | The encrypted place for keys, tokens, logins, SSH keys and notes. Agents use a key by name and never see its value                                    |
+| **Relay**            | The optional server for teamwork: asking and assigning between people. It sees metadata only. Your company can run its own                            |
+| **Egress**           | Traffic from an agent out to the internet. It goes only through Nandi's proxy, which allows listed sites and logs each request                        |
+| **Harness**          | A coding agent program that runs inside Nandi's sandbox: Claude Code, Codex or Gemini CLI. Nandi's own agents use Nandi's own loop instead            |
+| **Profile**          | A separate Nandi on the same computer, with its own agents, keys and settings                                                                         |
+| **Playbook**         | A step-by-step guide an agent follows for one kind of work. It reads the steps only when a task needs them                                            |
+| **Site access card** | The card that appears when an agent wants a site it isn't allowed yet. You allow it once or for good. See [Site access cards](#site-access-cards)     |
