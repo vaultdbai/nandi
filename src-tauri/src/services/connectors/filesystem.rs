@@ -343,6 +343,27 @@ impl Root {
     }
 }
 
+/// Writes `content` to `relative` in `folder` on the host, for a write the
+/// person allowed though the folder is shared read-only
+/// (`services::folder_writes`): inside the folder only, never through a
+/// symlink out of it, and never into Nandi's own files ([`open`] refuses a
+/// writable folder holding them).
+pub fn write_allowed(
+    folder: &SharedFolder,
+    relative: &str,
+    content: &str,
+) -> Result<Value, String> {
+    let root = open(&SharedFolder {
+        access: Access::Write,
+        ..folder.clone()
+    })?;
+    // The user's notes never keep card numbers or passwords
+    if root.id == crate::services::notes::NOTES_FOLDER_ID {
+        crate::services::domain::note_guard::check(content)?;
+    }
+    root.write_file(relative, content)
+}
+
 /// A shared folder's path on this computer: `~` is the user's home, and a
 /// relative path is under the Nandi home (`notes` is `~/.nandi/notes`),
 /// so the same `connectors.yaml` works on another machine

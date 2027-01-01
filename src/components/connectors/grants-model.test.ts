@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_AGENT, type GrantInfo } from '@/lib/bindings'
 import {
   agentGrants,
+  folderOfGrant,
   grantableConnectors,
   groupGrants,
   isMailConnector,
@@ -113,5 +114,13 @@ describe('mailboxes a mail grant covers', () => {
     expect(mailboxesToSave(true, ['a@x.com'])).toEqual([])
     expect(mailboxesToSave(false, ['a@x.com'])).toEqual(['a@x.com'])
     expect(mailboxesToSave(false, [])).toBeNull()
+  })
+})
+
+describe('folderOfGrant', () => {
+  it('names the folder of an Always for this folder grant', () => {
+    expect(folderOfGrant('folder__reports')).toBe('reports')
+    expect(folderOfGrant('folder__')).toBeNull()
+    expect(folderOfGrant('outlook')).toBeNull()
   })
 })

@@ -47,7 +47,9 @@ interface AccessRequestCardProps {
  * only), or Don't allow. A policy that asks every time offers only once.
  * A browser pilot asking to open a site, or an agent's own web call that
  * was refused one: one click allows the host or `*.` its registrable domain,
- * once or always for the agent, or Don't allow.
+ * once or always for the agent, or Don't allow. A write into a shared
+ * folder the agent may only read: Allow once, Always for this folder, or
+ * Don't allow.
  */
 export function AccessRequestCard({
   approvalId,
@@ -78,8 +80,10 @@ export function AccessRequestCard({
   const choices = accessChoices(request)
   const site = request.site
   const rawHost = site ? rawSiteHost(site) : null
-  const forAgent = !site && choices.includes('allowSaved')
+  const folder = request.family === 'folder'
+  const forAgent = !site && !folder && choices.includes('allowSaved')
   const always = site !== null && choices.includes('allowSaved')
+  const folderAlways = folder && choices.includes('allowSaved')
   const chooseMailboxes = forAgent && canChooseMailboxes(request)
   const mailboxes = answerMailboxes(request, unticked)
   const noMailbox = mailboxes !== null && mailboxes.length === 0
@@ -204,9 +208,13 @@ export function AccessRequestCard({
             ? request.decidedBy
               ? t('access.site.alwaysBy', { who: request.decidedBy })
               : t('access.site.always')
-            : request.decidedBy
-              ? t(`access.decidedBy.${decided}`, { who: request.decidedBy })
-              : t(`access.decided.${decided}`)}
+            : folder && decided === 'allowSaved'
+              ? request.decidedBy
+                ? t('access.folder.alwaysBy', { who: request.decidedBy })
+                : t('access.folder.always')
+              : request.decidedBy
+                ? t(`access.decidedBy.${decided}`, { who: request.decidedBy })
+                : t(`access.decided.${decided}`)}
           {site?.subdomains && decided !== 'deny' && decided !== 'expired' && (
             <span>· {t('access.site.withSubdomains')}</span>
           )}
@@ -311,6 +319,17 @@ export function AccessRequestCard({
                 onClick={() => void answer('allowOnce')}
               >
                 {t('access.allowOnce')}
+              </Button>
+            )}
+            {folderAlways && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={submitting}
+                onClick={() => void answer('allowSaved')}
+              >
+                <Check />
+                {t('access.folder.allowAlways')}
               </Button>
             )}
             {forAgent && (

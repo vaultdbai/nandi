@@ -82,6 +82,31 @@ pub fn admits_hosts(store: &RepoStore, id: &str, hosts: &[String]) -> bool {
         .is_ok_and(|effective| effective.network == wanted)
 }
 
+/// Whether the policies over agent `id` let it write shared folder
+/// `folder` (a `files` rule may keep it read-only), so a card never offers
+/// a write a policy would refuse (`folder_writes`)
+pub fn admits_folder_write(store: &RepoStore, id: &str, folder: &str) -> bool {
+    let (Ok((agent, skill)), Ok(policies)) = (store.declared_skill(id), store.policies()) else {
+        return false;
+    };
+    let mut request = request(&agent, &skill);
+    let Some(wanted) = request.folders.iter_mut().find(|f| f.id == folder) else {
+        return false;
+    };
+    wanted.mode = FileMode::Write;
+    let tags = agent.tags();
+    let subject = Subject {
+        agent: &skill.id,
+        tags: &tags,
+    };
+    policies.effective(&request, &subject).is_ok_and(|effective| {
+        effective
+            .folders
+            .iter()
+            .any(|f| f.id == folder && f.mode == FileMode::Write)
+    })
+}
+
 /// The most browsing that isn't agent `id`'s own may reach under the
 /// policies over `id`, whatever its own list says (`*` when none has a
 /// network ceiling). My Nandi browser's window: the person browses as
@@ -378,6 +403,104 @@ mod tests {
 
     fn set(policies: &[(&str, &str)]) -> PolicySet {
         PolicySet::parse(policies.iter().copied())
+    }
+
+    /// Approvals follow what crosses the sandbox boundary (owner,
+    /// 2027-01-01): each row is a call and whether it waits for the person
+    #[test]
+    fn approvals_follow_what_crosses_the_sandbox() {
+        use crate::services::a2a::tool::{ToolGate, NAME as DELEGATE};
+        use crate::services::folder_writes::{self, Earlier, Gate};
+        use crate::services::pilots::browser::{self, Action};
+
+        let plain = agent("");
+        let skill = narrow(&plain, skill_for(&plain), &PolicySet::default()).unwrap();
+        // The delegation gate as `a2a::tool::policy` builds it
+        let delegation = ToolGate {
+            offered: true,
+            requires_approval: plain
+                .capabilities()
+                .tools()
+                .declared_approvals()
+                .is_none_or(|tools| tools.iter().any(|t| t == DELEGATE)),
+        };
+        let folder_write = |access: Access, granted: bool| {
+            folder_writes::gate(access, granted, Earlier::default(), || true, || false)
+        };
+        let rows: Vec<(&str, bool, bool)> = vec![
+            // Runs without asking: inside the agent's own container
+            ("shell command", skill.needs_approval("shell"), false),
+            ("write in the work folder", skill.needs_approval("write_file"), false),
+            ("read a file", skill.needs_approval("read_file"), false),
+            ("list a folder", skill.needs_approval("list_dir"), false),
+            (
+                "write a folder shared writable",
+                folder_write(Access::Write, false) != Gate::NotGated,
+                false,
+            ),
+            // Still asks: crosses the boundary
+            (
+                "write a folder shared read-only",
+                folder_write(Access::Read, false) == Gate::Ask,
+                true,
+            ),
+            (
+                "hand work to another agent",
+                delegation.asks(DELEGATE, false, false, false),
+                true,
+            ),
+            ("browser submit", browser::needs_approval(Action::Submit, None), true),
+            ("browser pay", browser::needs_approval(Action::Pay, None), true),
+            ("browser types a secret", browser::needs_approval(Action::Secret, None), true),
+            ("browser upload", browser::needs_approval(Action::Upload, None), true),
+        ];
+        for (row, asks, expected) in rows {
+            assert_eq!(asks, expected, "{row}");
+        }
+
+        // A company policy that asks first still wins over the new default
+        let strict = set(&[(
+            "ask-all",
+            "---\napplies_to: ['*']\ntools: { ask: [shell, write_file, read_file, list_dir] }\n---\n",
+        )]);
+        let asked = narrow(&plain, skill_for(&plain), &strict).unwrap();
+        for tool in ["shell", "write_file", "read_file", "list_dir"] {
+            assert!(asked.needs_approval(tool), "the policy asks for {tool}");
+        }
+
+        // So does the person's own choice in the editor (agent.md)
+        let chosen = agent("requires_approval: [shell]\n");
+        let mine = narrow(&chosen, skill_for(&chosen), &PolicySet::default()).unwrap();
+        assert!(mine.needs_approval("shell"));
+        assert!(!mine.needs_approval("write_file"));
+        // Listing only other tools keeps delegation from asking, as before
+        let quiet = agent("requires_approval: [shell]\n");
+        assert!(quiet
+            .capabilities()
+            .tools()
+            .declared_approvals()
+            .is_some_and(|tools| !tools.iter().any(|t| t == DELEGATE)));
+    }
+
+    #[test]
+    fn a_policy_keeping_a_folder_read_only_refuses_the_folder_card() {
+        let plain = agent("");
+        let policies = set(&[(
+            "read-only",
+            "---\napplies_to: ['*']\nfiles: [{ folder: reports, mode: read }, { folder: photos, mode: read }]\n---\n",
+        )]);
+        let skill = narrow(&plain, skill_for(&plain), &policies).unwrap();
+        let reports = skill.folders.iter().find(|f| f.id == "reports").unwrap();
+        assert_eq!(reports.access, Access::Read, "the policy narrowed it");
+        // The card is never offered: the policy doesn't admit the write
+        let gate = crate::services::folder_writes::gate(
+            reports.access,
+            false,
+            crate::services::folder_writes::Earlier::default(),
+            || false,
+            || false,
+        );
+        assert!(matches!(gate, crate::services::folder_writes::Gate::Refused(_)));
     }
 
     #[test]

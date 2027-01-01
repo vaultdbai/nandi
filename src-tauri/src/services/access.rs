@@ -11,6 +11,12 @@
 //!        Don't allow           ─▶ the call fails; not asked again in this run
 //! ```
 //!
+//! A `write_file` into a shared folder the agent may only read asks the
+//! same way (family `folder`, `services::folder_writes`): Allow once lets
+//! this run write there, Always for this folder saves a grant on
+//! `folder__<id>` so the folder mounts read-write from then on. Calls that
+//! stay inside the agent's sandbox never come here.
+//!
 //! A browser pilot opening a site outside the agent's allowed sites asks
 //! the same way (family `site`, [`SiteAccess`]): Allow once lets the
 //! browser and the egress proxy reach it until the run ends
@@ -57,6 +63,9 @@ pub enum AccessFamily {
     Connector,
     /// A website a browser pilot wants to open ([`SiteAccess`])
     Site,
+    /// A write into a shared folder the agent may only read
+    /// (`folder_writes`); its one connector is the folder's grant ID
+    Folder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -316,6 +325,8 @@ struct RunDecisions {
     once: Vec<(String, GrantAccess)>,
     /// (connector, access) refused (or the request expired)
     refused: Vec<(String, GrantAccess)>,
+    /// Folder grant IDs allowed in this run, once or always
+    folders: Vec<String>,
 }
 
 async fn run_decisions(state: &AppState, run_id: &str) -> RunDecisions {
@@ -335,6 +346,9 @@ async fn run_decisions(state: &AppState, run_id: &str) -> RunDecisions {
             .iter()
             .map(|c| (c.id.clone(), request.access));
         match (row.status, request.choice) {
+            (ApprovalStatus::Approved, _) if request.family == AccessFamily::Folder => out
+                .folders
+                .extend(request.connectors.iter().map(|c| c.id.clone())),
             (ApprovalStatus::Approved, Some(AccessChoice::AllowOnce)) => out.once.extend(pairs),
             (ApprovalStatus::Rejected | ApprovalStatus::Expired, _) => out.refused.extend(pairs),
             _ => {}
@@ -363,6 +377,9 @@ pub async fn decide(
     args: &Value,
 ) -> Option<Decision> {
     if let Some(decision) = site_decision(state, skill, agent, run_id, tool, args).await {
+        return Some(decision);
+    }
+    if let Some(decision) = folder_decision(state, skill, agent, run_id, tool, args).await {
         return Some(decision);
     }
     let need = need(state, tool, args)?;
@@ -460,6 +477,69 @@ pub async fn decide(
     Some(Decision::Allowed(usable))
 }
 
+/// A `write_file` into a shared folder the agent may only read
+/// (`folder_writes`); `None` for any other call, and for a write the
+/// container can do itself
+async fn folder_decision(
+    state: &AppState,
+    skill: Option<&SkillConfig>,
+    agent: &str,
+    run_id: &str,
+    tool: &str,
+    args: &Value,
+) -> Option<Decision> {
+    use crate::services::folder_writes::{self, Gate};
+    let target = folder_writes::target(tool, args)?;
+    let folder = skill?
+        .folders
+        .iter()
+        .find(|f| f.id == target.folder)?
+        .clone();
+    let grant = folder_writes::grant_id(&folder.id);
+    let earlier = run_decisions(state, run_id).await;
+    let gate = folder_writes::gate(
+        folder.access,
+        state.grants().allows(agent, &grant, GrantAccess::Write),
+        folder_writes::Earlier {
+            allowed: earlier.folders.contains(&grant),
+            refused: earlier
+                .refused
+                .contains(&(grant.clone(), GrantAccess::Write)),
+        },
+        || crate::services::policies::admits_folder_write(state.store(), agent, &folder.id),
+        || folder_writes::holds_nandi_files(&folder),
+    );
+    match gate {
+        Gate::NotGated => None,
+        Gate::OnHost => Some(Decision::Allowed(vec![grant])),
+        Gate::Refused(why) => Some(Decision::Refused(format!(
+            "Tool '{tool}' can't write to the folder '{}': {why}",
+            folder.id
+        ))),
+        Gate::Ask => Some(Decision::Ask(Box::new(AccessRequest {
+            agent: agent.to_string(),
+            family: AccessFamily::Folder,
+            connectors: vec![AccessConnector {
+                id: grant,
+                name: folder.id.clone(),
+            }],
+            access: GrantAccess::Write,
+            tool: tool.to_string(),
+            details: vec![format!(
+                "{}/{}",
+                folder.path.trim_end_matches(['/', '\\']),
+                target.relative
+            )],
+            ask_every_time: false,
+            choice: None,
+            decided_by: None,
+            site: None,
+            mailboxes: Vec::new(),
+            granted_mailboxes: None,
+        }))),
+    }
+}
+
 /// The person's answer to an access request (in the run, the Inbox or the
 /// companion): records the choice and any grant, then resolves the
 /// approval so the run goes on
@@ -502,6 +582,11 @@ pub async fn answer(
     };
     if scope.is_some() && request.ask_every_time {
         return Err("A policy asks every time for this: allow it once, or don't allow it".into());
+    }
+    // A folder is always allowed in the saved settings, which the
+    // container's mounts read (`folder_writes`)
+    if choice == AccessChoice::AllowLocal && request.family == AccessFamily::Folder {
+        return Err("Allow it once, or always for this folder".into());
     }
     // The choice itself is recorded with the request's decision
     // (`chat::approve_action`): "approved (allowSaved)", "refused (deny)"
@@ -1047,6 +1132,77 @@ One shop.
             true,
         );
         assert!(refused.unwrap_err().contains("policy"));
+        state.shutdown();
+    }
+
+    /// A core with the agent `writer`, given the read-only folder `docs`
+    fn state_with_a_read_only_folder(docs: &std::path::Path) -> AppState {
+        let state = AppState::for_tests(Vec::new());
+        let layout = state.store().layout().clone();
+        let connectors = layout.connectors_path();
+        std::fs::create_dir_all(connectors.parent().unwrap()).unwrap();
+        std::fs::write(
+            &connectors,
+            format!(
+                "connectors:\n  - id: filesystem\n    kind: filesystem\n    config:\n      \
+                 folders: [{{id: docs, path: '{}', access: read}}]\n",
+                docs.display()
+            ),
+        )
+        .unwrap();
+        let agent = layout.agent_md_path("writer");
+        std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+        std::fs::write(
+            &agent,
+            "---\nname: Writer\nconnectors:\n  - {id: filesystem, folders: [docs]}\n---\nWrite.\n",
+        )
+        .unwrap();
+        state.store().load().unwrap();
+        state
+    }
+
+    #[tokio::test]
+    async fn a_read_only_folder_asks_and_always_for_this_folder_stops_asking() {
+        use crate::services::connectors::folders::Access;
+        let docs = tempfile::tempdir().unwrap();
+        let state = state_with_a_read_only_folder(docs.path());
+        let skill = state.store().skill("writer").unwrap();
+        assert_eq!(skill.folders[0].access, Access::Read, "mounted read-only");
+
+        // Inside the sandbox: the work folder and commands never come here
+        let work = json!({"path": "plan.md", "content": "x"});
+        let shell = json!({"cmd": "echo x > /agent/folders/docs/plan.md"});
+        for (tool, args) in [("write_file", &work), ("shell", &shell)] {
+            let decided = decide(&state, Some(&skill), "writer", "run1", tool, args).await;
+            assert_eq!(decided, None, "{tool}");
+        }
+
+        // The read-only folder: a card offering Allow once and Always
+        let write = json!({"path": "/agent/folders/docs/plan.md", "content": "x"});
+        let Some(Decision::Ask(request)) =
+            decide(&state, Some(&skill), "writer", "run1", "write_file", &write).await
+        else {
+            panic!("a write into a read-only folder asks");
+        };
+        assert_eq!(request.family, AccessFamily::Folder);
+        assert!(!request.ask_every_time, "Always for this folder is offered");
+        assert_eq!(request.connectors[0].id, "folder__docs");
+        assert_eq!(request.access, GrantAccess::Write);
+
+        // Always for this folder: the grant `answer` saves for it
+        let grant = ConnectorGrant::new("writer", "folder__docs", GrantAccess::Write).unwrap();
+        state.grants().grant(grant, GrantScope::Saved).unwrap();
+        assert!(state
+            .grants()
+            .list()
+            .iter()
+            .any(|g| g.connector == "folder__docs"));
+
+        // It mounts read-write now, and a later run writes without asking
+        let skill = state.store().skill("writer").unwrap();
+        assert_eq!(skill.folders[0].access, Access::Write);
+        let decided = decide(&state, Some(&skill), "writer", "run2", "write_file", &write).await;
+        assert_eq!(decided, Some(Decision::Allowed(vec!["folder__docs".into()])));
         state.shutdown();
     }
 

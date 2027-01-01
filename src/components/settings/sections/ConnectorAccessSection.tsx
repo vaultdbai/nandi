@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/empty'
 import { Spinner } from '@/components/ui/spinner'
 import {
+  folderOfGrant,
   groupGrants,
   isMailConnector,
   mailboxChoices,
@@ -60,7 +61,12 @@ export function ConnectorAccessSection() {
   const connectors = useConnectors()
   const groups = groupGrants(grants.data ?? [], {
     agent: id => agents.data?.find(a => a.id === id)?.name,
-    connector: id => connectors.data?.find(c => c.id === id)?.name,
+    connector: id => {
+      const folder = folderOfGrant(id)
+      return folder
+        ? t('grants.folder', { folder })
+        : connectors.data?.find(c => c.id === id)?.name
+    },
   })
 
   return (
