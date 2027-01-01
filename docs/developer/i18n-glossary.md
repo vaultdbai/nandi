@@ -4,7 +4,6 @@ One word per product term in each language. The app (`locales/*.json`) and the w
 
 | English     | Español (es)          | Français (fr)       | 日本語 (ja)        | العربية (ar)      |
 | ----------- | --------------------- | ------------------- | ------------------ | ----------------- |
-| Home        | Inicio                | Accueil             | ホーム             | الرئيسية          |
 | Inbox       | Bandeja de entrada    | Boîte de réception  | 受信トレイ         | صندوق الوارد      |
 | Agent       | agente                | agent               | エージェント       | الوكيل            |
 | Workflow    | flujo de trabajo      | workflow            | ワークフロー       | مسار العمل        |

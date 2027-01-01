@@ -401,7 +401,7 @@ Every turn is a **run**. Open **History** (or an agent's **Runs** tab, which sho
 | --------- | ---------------------------------------------------------------- |
 | Overview  | Status, source (you, a workflow, a trigger, another agent), cost |
 | Timeline  | Every step, tool call, and result in order                       |
-| Outputs   | The agent's final reply                                          |
+| Output    | The agent's final reply                                          |
 | Files     | Files it touched                                                 |
 | Logs      | Raw events                                                       |
 | Analysis  | Ask questions about the run ("why did step 3 fail?")             |

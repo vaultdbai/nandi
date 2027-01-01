@@ -141,6 +141,12 @@ fn is_local_name(host: &str) -> bool {
     name == "localhost" || name.ends_with(".localhost")
 }
 
+/// The two names an agent's own-port URL may use: `127.0.0.1` and `localhost`
+/// exactly. Narrower than [`names_this_computer`]
+pub fn is_loopback_name(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost")
+}
+
 /// A URL host that is this computer: a local name, loopback or unspecified
 pub fn names_this_computer(host: &str) -> bool {
     match host_ip(host) {
@@ -232,6 +238,23 @@ pub fn answer_reach(server: &reqwest::Url, url: &str) -> Reach {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_name_is_only_the_two_exact_names() {
+        assert!(is_loopback_name("127.0.0.1"));
+        assert!(is_loopback_name("localhost"));
+        for other in [
+            "LOCALHOST",
+            "::1",
+            "[::1]",
+            "127.0.0.2",
+            "a.localhost",
+            "0.0.0.0",
+            "",
+        ] {
+            assert!(!is_loopback_name(other), "{other}");
+        }
+    }
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap()

@@ -1,8 +1,8 @@
 # Workflows, triggers, requests, work and the Inbox
 
-Scope: workflow files and the workflow engine, the Automations page (Workflows and Triggers tabs), the workflow graph/builder, steps that wait for a person, workflow approvals, all five trigger sources and their guard rails, the Request page (gateway/delegation tasks and local asks), Work items and the workflow-run project view, the Inbox on Home, the "hold, don't refuse" gateway behaviour, and the per-agent run queue.
+Scope: workflow files and the workflow engine, the Automations page (Workflows and Triggers tabs), the workflow graph/builder, steps that wait for a person, workflow approvals, all five trigger sources and their guard rails, the Request page (gateway/delegation tasks and local asks), Work items and the workflow-run project view, the Inbox on Inbox, the "hold, don't refuse" gateway behaviour, and the per-agent run queue.
 
-Navigation notes (true today): workflows and triggers are tabs of **Automations** (`kind: 'automations', tab: 'workflows' | 'triggers'`), and work waiting on you is in **Home**'s Inbox. There are no `workflows`, `triggers`, `work` or `dashboard` view kinds (`parseView` in `src/store/navigation-store.ts` rejects them). The sidebar's Automations group has two items, Workflows and Triggers (`src/components/layout/nav-tree.ts`). HTTP routes below are under `/api` on the local web server (`get_web_origin`, default `http://127.0.0.1:17463`); external access requires `--server`.
+Navigation notes (true today): workflows and triggers are tabs of **Automations** (`kind: 'automations', tab: 'workflows' | 'triggers'`), and work waiting on you is in **Inbox**'s Inbox. There are no `workflows`, `triggers`, `work` or `dashboard` view kinds (`parseView` in `src/store/navigation-store.ts` rejects them). The sidebar's Automations group has two items, Workflows and Triggers (`src/components/layout/nav-tree.ts`). HTTP routes below are under `/api` on the local web server (`get_web_origin`, default `http://127.0.0.1:17463`); external access requires `--server`.
 
 ## Workflow definitions and storage
 
@@ -342,7 +342,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 - **What:** Reaching a manual step suspends the run (`waiting`, step `awaitingInput`) with no driver; instructions are rendered with earlier outputs; a deadline is set from `deadline_hours`; a `manual_steps` row indexes it; `workflow://manual_step_ready` fires and the app shows a native notification "<workflow> needs you". The run can wait for days and across restarts.
 - **Where:** `src-tauri/src/services/workflows/manual_steps.rs`, `workflows.rs`, `src/lib/agent-sync.ts` (notification); command `list_pending_manual_steps`; HTTP `POST /api/rpc/list_pending_manual_steps`.
 - **Preconditions:** A workflow with a manual step and `deadline_hours: 48`.
-- **Steps:** 1. Run it. 2. Observe the notification and Home Inbox. 3. Call `POST /api/rpc/list_pending_manual_steps`. 4. Restart the app.
+- **Steps:** 1. Run it. 2. Observe the notification and Inbox. 3. Call `POST /api/rpc/list_pending_manual_steps`. 4. Restart the app.
 - **Expected:** Run `waiting`; the pending list has runId, workflowName, stepId, rendered instructions, deadline ≈ now+48 h, readyAt; still pending after restart.
 - **Edge / negative cases:**
   - Cancelling the run closes the manual step (`cancelled`).
@@ -355,7 +355,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 ### WF-26 — Complete a manual step (reply, attachments, Mark done)
 
 - **What:** The manual step card (Inbox) shows "Manual step <step> of <workflow>", instructions, "Waiting since …", "Due …" or "Overdue since …", a "Your reply" box, **Attach a file**, and **Complete step**. The reply (plus absolute paths of attached files under `~/.nandi/attachments/workflow-<run>-<step>/…`) becomes `{{step.output}}` and the run resumes. The workflow page banner ("“<step>” is yours to do.") and step panel offer a lighter **Mark done** with an optional "Note for the next step (optional)".
-- **Where:** Home → Inbox; Workflow banner; `src/components/work/ManualStepCard.tsx`, `src/components/automations/StepActions.tsx` (`MarkStepDoneButton`); command `complete_manual_step`; HTTP `POST /api/rpc/complete_manual_step` (`{output, attachmentIds}`).
+- **Where:** Inbox; Workflow banner; `src/components/work/ManualStepCard.tsx`, `src/components/automations/StepActions.tsx` (`MarkStepDoneButton`); command `complete_manual_step`; HTTP `POST /api/rpc/complete_manual_step` (`{output, attachmentIds}`).
 - **Preconditions:** A run waiting on a manual step.
 - **Steps:** 1. Type a reply, attach a file, Complete step. 2. Check the next step's input.
 - **Expected:** Toast "Step completed; the workflow carries on"; `manual_steps` row `completed`; next agent step's input contains the reply and the attachment path; `workflow://manual_step_completed` and `step_done` emitted.
@@ -371,7 +371,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 ### WF-27 — Workflow run project view (pause, resume, cancel)
 
 - **What:** Opening a workflow run shows a project page: title, state badge, owner, started, ETA; **Pause** (active), **Resume** (paused runs only), **Cancel** (active or waiting); progress bar "n/m"; next-action line ("Approve Post review for PR Reviewer", "Writer is working on Accounts": agent names and step IDs as words, never raw IDs; a manual step shows its instructions); the graph; a Timeline (run started, step started/done/failed/rejected, run ended); "Coming up" with estimated times or "needs approval"; and an Ask box scoped to the workflow. Pause stops between steps; Cancel stops for good and cancels the step's agent turn.
-- **Where:** Workflow → Runs → Open, Overview recent runs, Home Running/Recent, Inbox failed row; view kind `work-item`; `src/components/work/WorkflowProjectView.tsx`, `src/lib/work.ts`; commands `get_work_item`, `pause_work`, `resume_work`, `cancel_work`; HTTP `POST /api/rpc/get_work_item`, `pause_work|resume_work|cancel_work`.
+- **Where:** Workflow → Runs → Open, Overview recent runs, Inbox Running/Recent, Inbox failed row; view kind `work-item`; `src/components/work/WorkflowProjectView.tsx`, `src/lib/work.ts`; commands `get_work_item`, `pause_work`, `resume_work`, `cancel_work`; HTTP `POST /api/rpc/get_work_item`, `pause_work|resume_work|cancel_work`.
 - **Preconditions:** A run with several steps.
 - **Steps:** 1. Open a running run. 2. Pause; wait for the current step to finish. 3. Resume. 4. Cancel.
 - **Expected:** Pause → state "Waiting on you" with "Paused: resume when you're ready", next step doesn't start; Resume continues; Cancel → Cancelled, running agent turn cancelled, `work://item_updated` emitted.
@@ -733,7 +733,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 ### TR-26 — Trigger firings as Work items
 
 - **What:** Agent runs started by trigger firings (last 24 h, up to 100 fires) appear as Work items of kind `trigger` in the state of the run's latest attempt (TR-29); a workflow firing appears as its workflow run. A failed run Nandi will try again is `waiting` with an `auto` next action due at the retry, not `failed`. A failed email or calendar check appears the same way (kind `trigger`, titled "Email: N new emails"), but only once it failed.
-- **Where:** `src-tauri/src/services/work/mod.rs` (`trigger_items`, `failed_check_items`, `from_trigger_fire`); shown on Home Running/Recent.
+- **Where:** `src-tauri/src/services/work/mod.rs` (`trigger_items`, `failed_check_items`, `from_trigger_fire`); shown on Inbox Running/Recent.
 - **Preconditions:** An agent-target trigger that fired.
 - **Steps:** Fire it; call `POST /api/rpc/list_work`. Make its run fail (no model), call it again.
 - **Expected:** An item with kind `trigger`, the trigger name as title, state matching the latest attempt. After the failure: `waiting`, `nextAction.kind` `auto`, `deadline` about 2 minutes later.
@@ -747,8 +747,8 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 - **What:** A run Nandi started on its own (a cron, calendar, file, webhook, device or event trigger, the email check, the calendar check) that failed is tried again 2 minutes later, then 10 minutes after that: three attempts in all, only within 6 hours of the failure. The retry is a new run in the same conversation with the first input and a note: "(Nandi: Attempt 2 of 3. The last attempt failed: <error>. If it got partway, check what was already done before you repeat anything.)". A run the app was closed in is failed at the next start ("Interrupted: …") and tried again the same way. Never tried again on their own: the user's own chats, workflow steps (workflows resume), delegations, Request steps, cancelled runs, and runs a middleware stopped (turn, cost or token cap, read-only). Once a retry succeeds, the failure is gone from the Inbox.
 - **Where:** `src-tauri/src/services/run_retry/` (`sweep`, `next_try`, `retry_input`, `store.rs`); `run_waiter::newest_run`; `runs.retry_of` and `runs.attempt` (migration 007); the sweep starts in `services/mod.rs`.
 - **Preconditions:** The morning digest (or any cron trigger on Nandi) and a way to make a run fail: no model set, or quit the app while it runs.
-- **Steps:** 1. Remove every model, fire the morning digest (**Test** on its trigger). 2. Watch Home and the Inbox. 3. Add a model back within 10 minutes. 4. Separately: start the digest and quit Nandi while it runs; start Nandi again.
-- **Expected:** (2) The digest is not red: Home's Running says "Nandi tries again at <time>". After about 2 minutes a second run starts in Nandi's chat with the note. (3) The next attempt completes; the Inbox shows nothing. (4) The interrupted run is failed, and about 2 minutes after the start Nandi tries it again.
+- **Steps:** 1. Remove every model, fire the morning digest (**Test** on its trigger). 2. Watch Inbox and the Inbox. 3. Add a model back within 10 minutes. 4. Separately: start the digest and quit Nandi while it runs; start Nandi again.
+- **Expected:** (2) The digest is not red: Inbox's Running says "Nandi tries again at <time>". After about 2 minutes a second run starts in Nandi's chat with the note. (3) The next attempt completes; the Inbox shows nothing. (4) The interrupted run is failed, and about 2 minutes after the start Nandi tries it again.
 - **Edge / negative cases:** A third failure leaves it red in the Inbox with **Retry** (RQ-24). A run stopped by a cost cap is red at once and never tried again on its own. A retry that can't start (the agent was deleted) waits 10 minutes before the next try.
 - **Automation:** Covered by: `run_retry/tests.rs` (`retries_wait_longer_each_time_and_stop_after_the_last`, `only_nandis_own_failures_nothing_retries_yet_are_open`, `the_sweep_tries_a_failed_digest_again_once_it_is_due`, `the_newest_run_of_a_line_is_its_latest_attempt`) | Layer: unit / api | Gap: the wait for the sweep is by hand.
 - **Needs relay:** no
@@ -801,7 +801,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 ### RQ-01 — Request page header and states
 
 - **What:** One page per Request (gateway/delegation task chain or local ask), opened by any of its task ids: back button, title, Watch in companion (while running), Save as workflow and Do this again (local), Stop (running/waiting), a line with direction ("From <member> · Incoming" / "To <member> · Outgoing" / "On this Nandi"), start time, elapsed time (ticks live), status, "step n of m". Loading skeleton; "This request no longer exists" with "Back to the dashboard"; a load error shows "Couldn't load this request" with "Try again".
-- **Where:** Links from Home items, Inbox, Run Detail "Part of", delegation thread, gateway rows, Ask; view kind `request`; `src/components/views/RequestDetailView.tsx`; command `get_request`; HTTP `POST /api/rpc/get_request`.
+- **Where:** Links from Inbox items, Inbox, Run Detail "Part of", delegation thread, gateway rows, Ask; view kind `request`; `src/components/views/RequestDetailView.tsx`; command `get_request`; HTTP `POST /api/rpc/get_request`.
 - **Preconditions:** A delegated task or local ask.
 - **Steps:** Open a Request; open a bogus id.
 - **Expected:** Header renders with display names, not device ids; bogus id shows "This request no longer exists".
@@ -904,7 +904,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 ### RQ-10 — An action ask becomes a Request
 
 - **What:** An approved plan from Ask (or a plan that only points at people/manual steps, which starts without asking) is saved as a Request (`requests`, `request_steps`) and carried out by the backend; the app navigates to its page with toast "Started. Follow it on its page.".
-- **Where:** Ask box anywhere (the Ask page, Home, workflow run view); `src/components/ask/AskBox.tsx` (`startPlan`, `planNeedsApproval`); command `start_request`; HTTP `POST /api/rpc/start_request`; `src-tauri/src/services/requests/local.rs` (`start_request`).
+- **Where:** Ask box anywhere (the Ask page, Inbox, workflow run view); `src/components/ask/AskBox.tsx` (`startPlan`, `planNeedsApproval`); command `start_request`; HTTP `POST /api/rpc/start_request`; `src-tauri/src/services/requests/local.rs` (`start_request`).
 - **Preconditions:** A model; agents/workflows to act on.
 - **Steps:** 1. Ask "have <agent> summarize X then run workflow Y". 2. Approve the plan.
 - **Expected:** Request page opens with linked steps; `request://updated` events.
@@ -966,7 +966,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 ### RQ-15 — Work items API
 
 - **What:** `list_work` returns workflow runs in flight or from the last 24 h, agent runs started by trigger firings, outgoing top-level delegated tasks, and local Requests (items their steps started are folded into them), newest first, optionally filtered by state (active, waiting, done, failed, cancelled). Each item has kind, title, state, owner, progress, next action (with `reason_kind` and target ids), rating.
-- **Where:** commands `list_work`, `get_work_item` (`src-tauri/src/rpc/work.rs`); HTTP `POST /api/rpc/list_work`, `POST /api/rpc/get_work_item`; `src-tauri/src/services/work/mod.rs`; consumed by Home Running/Recent and the Inbox; `work://item_added|updated|removed` events.
+- **Where:** commands `list_work`, `get_work_item` (`src-tauri/src/rpc/work.rs`); HTTP `POST /api/rpc/list_work`, `POST /api/rpc/get_work_item`; `src-tauri/src/services/work/mod.rs`; consumed by Inbox Running/Recent and the Inbox; `work://item_added|updated|removed` events.
 - **Preconditions:** Some recent work.
 - **Steps:** Call `POST /api/rpc/list_work` and `list_work {"stateFilter":"waiting"}`.
 - **Expected:** Items as described; gateway sub-tasks hidden under their parent.
@@ -975,12 +975,12 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 - **Needs relay:** no
 - **Status:** Partial (`next_action.description` is still an English sentence with raw step/agent ids, `work/mod.rs` `from_run`)
 
-### RQ-16 — Inbox on Home
+### RQ-16 — Inbox on Inbox
 
-- **What:** A section at the top of Home listing everything waiting on the user, one calm line each (what it is and, when it has one, how long it has left): missing model, tool approvals, workflow step approvals, held gateway requests, work assigned to the user, escalated clarification questions, people asking to be trusted, manual workflow steps, work from mail, the calendar or a teammate waiting for the user's OK (the intake queue, one line per thread), then failures from the last day. Ordered by soonest deadline, then age; failures last. Re-evaluated every 30 s and on events. Clicking a line opens the item's Ask chat (RQ-34), where its card with the fix sits on top; the companion keeps the cards inline (AI-13).
-- **Where:** Home (Sidebar → Home); `src/components/inbox/Inbox.tsx` (`InboxRow`, `InboxItemCard`), `inbox-model.ts` (`buildInbox`, `inboxRowLabel`, `inboxItemView`), `src/hooks/useInbox.ts`, `src/components/home/HomeView.tsx`. A request to a person is titled with what was asked (not its capability, `assign-me`) and shows "To {name}", the person's name rather than their instance ID (`services/work/mod.rs`, `task_title`, `member_names`).
+- **What:** A section at the top of Inbox listing everything waiting on the user, one calm line each (what it is and, when it has one, how long it has left): missing model, tool approvals, workflow step approvals, held gateway requests, work assigned to the user, escalated clarification questions, people asking to be trusted, manual workflow steps, work from mail, the calendar or a teammate waiting for the user's OK (the intake queue, one line per thread), then failures from the last day. Ordered by soonest deadline, then age; failures last. Re-evaluated every 30 s and on events. Clicking a line opens the item's Ask chat (RQ-34), where its card with the fix sits on top; the companion keeps the cards inline (AI-13).
+- **Where:** Inbox (Sidebar → Inbox); `src/components/inbox/Inbox.tsx` (`InboxRow`, `InboxItemCard`), `inbox-model.ts` (`buildInbox`, `inboxRowLabel`, `inboxItemView`), `src/hooks/useInbox.ts`, `src/components/home/HomeView.tsx`. A request to a person is titled with what was asked (not its capability, `assign-me`) and shows "To {name}", the person's name rather than their instance ID (`services/work/mod.rs`, `task_title`, `member_names`).
 - **Preconditions:** Items of several kinds pending.
-- **Steps:** Open Home; compare order with deadlines.
+- **Steps:** Open Inbox; compare order with deadlines.
 - **Expected:** One line per item, soonest expiry first, with no buttons in the list; "Nothing needs you right now." when empty.
 - **Edge / negative cases:** Items past their deadline drop out; a run waiting on a manual step shows once (as the step); news for queued work shows once (its thread).
 - **Automation:** Covered by: `src/components/inbox/inbox-model.test.ts` (the intake queue, thread IDs), `src/components/home/Home.test.tsx` ("Home, Inbox": one line, opening its chat) | Layer: unit | Gap: none.
@@ -989,8 +989,8 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 
 ### RQ-17 — Inbox count badge
 
-- **What:** The Home nav item shows the number of Inbox items waiting on the user (failures not counted); the title bar/companion use the same count.
-- **Where:** Sidebar → Home badge; `src/components/layout/Sidebar.tsx`, `nav-tree.ts`, `inbox-model.ts` (`inboxBadgeCount`).
+- **What:** The Inbox nav item shows the number of Inbox items waiting on the user (failures not counted); the title bar/companion use the same count.
+- **Where:** Sidebar → Inbox badge; `src/components/layout/Sidebar.tsx`, `nav-tree.ts`, `inbox-model.ts` (`inboxBadgeCount`).
 - **Preconditions:** Pending items.
 - **Steps:** Create one approval and one failure.
 - **Expected:** Badge shows 1.
@@ -1002,7 +1002,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 ### RQ-18 — Tool approvals in the Inbox, with expiry
 
 - **What:** Pending tool approvals from every agent (`list_pending_approvals`) render as the shared approval card with a plain-language summary ("Run a command: git push origin main"; a request to someone on the network names them and quotes it: "Ask Lena Fischer · PR Reviewer (review-pr): “…”"), JSON collapsed under Details, the asking agent's name, "Expires in N min", Approve and Reject (Reject asks first). Approvals expire after 1 hour (`APPROVAL_TTL_MS`, swept every minute; expired = reject). Deciding anywhere clears it everywhere.
-- **Where:** Home → Inbox; `src/components/agent-console/ApprovalRequestCard.tsx`, `src/components/inbox/approval-model.ts`; command `list_pending_approvals` / `approve_action`; HTTP `POST /api/rpc/list_pending_approvals`, `POST /api/rpc/approve_action`; `src-tauri/src/services/chat.rs` (`expire_overdue_approvals`), `approvals.expires_at`.
+- **Where:** Inbox; `src/components/agent-console/ApprovalRequestCard.tsx`, `src/components/inbox/approval-model.ts`; command `list_pending_approvals` / `approve_action`; HTTP `POST /api/rpc/list_pending_approvals`, `POST /api/rpc/approve_action`; `src-tauri/src/services/chat.rs` (`expire_overdue_approvals`), `approvals.expires_at`.
 - **Preconditions:** An agent with `requires_approval: [shell]` and a model.
 - **Steps:** 1. Make it run a shell command. 2. Approve from the Inbox. 3. Repeat and wait over an hour.
 - **Expected:** Run resumes on approve; after an hour it disappears and the run shows the approval as expired.
@@ -1014,7 +1014,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 ### RQ-19 — Workflow step approvals in the Inbox
 
 - **What:** A workflow run waiting for a step approval shows "<workflow> is waiting for your approval" with "Step: <step>" and Approve/Reject (Reject asks "Reject step <step>?"), or Review to open it.
-- **Where:** Home → Inbox; `Inbox.tsx` (`WorkflowApprovalRow`).
+- **Where:** Inbox; `Inbox.tsx` (`WorkflowApprovalRow`).
 - **Preconditions:** A run awaiting approval.
 - **Steps:** Approve from the Inbox.
 - **Expected:** Row disappears; run continues.
@@ -1026,7 +1026,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 ### RQ-20 — Held gateway requests ("hold, don't refuse")
 
 - **What:** A capability on "Needs my approval" no longer refuses another Nandi's request: the task stays Delivered at stage `approval`, a `gateway_holds` row puts "<member> asked for <capability>" with their words and the time left in the owner's Inbox with Approve / Decline (Decline asks "Decline <member>'s request?"). Approve continues routing; Decline rejects with `declined`; no decision within 1 hour (or the task's own deadline) expires as no. The requester sees "Waiting for <member> to approve this request". Holds survive restarts.
-- **Where:** Home → Inbox → the hold's chat (RQ-34); `Inbox.tsx` (`GatewayHoldRow`); commands `list_gateway_holds`, `decide_gateway_hold` (`taskId, approve, note?`: a refusal's reason or an approval's condition, sent to the requester); HTTP `POST /api/rpc/list_gateway_holds`, `POST /api/rpc/decide_gateway_hold` (`{approve, note?}`); `src-tauri/src/services/gateway/holds.rs` (`HoldWaiters::set_note`), `router.rs` (`hold_for_approval`, `declined_reason`); event `gateway://hold_changed`.
+- **Where:** Inbox → the hold's chat (RQ-34); `Inbox.tsx` (`GatewayHoldRow`); commands `list_gateway_holds`, `decide_gateway_hold` (`taskId, approve, note?`: a refusal's reason or an approval's condition, sent to the requester); HTTP `POST /api/rpc/list_gateway_holds`, `POST /api/rpc/decide_gateway_hold` (`{approve, note?}`); `src-tauri/src/services/gateway/holds.rs` (`HoldWaiters::set_note`), `router.rs` (`hold_for_approval`, `declined_reason`); event `gateway://hold_changed`.
 - **Preconditions:** Two instances on a relay; a capability set to Needs my approval; caller trusted.
 - **Steps:** 1. From B, request the capability on A. 2. On A, Approve from the Inbox. 3. Repeat and Decline. 4. Repeat and wait an hour.
 - **Expected:** (2) toast "<member>'s request goes on", completes; (3) B sees "<member> declined this request" with Send elsewhere; (4) expires.
@@ -1112,13 +1112,13 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 
 ### RQ-29 — Nandi acts on what arrives and shows Since you were away
 
-- **What:** Work that arrives from outside (email, calendar) is screened for phishing and malware signs in its links and sender (no word lists: Nandi explains a lure in the item's thread) and waits in a queue for your approval. **Approve** starts a Request, or adds the news to work already running instead of starting a second Request. Chats start work directly. Home shows a "Waiting for your OK" section at the top of the card (screening verdict, reasons, sender, **Approve** and **Dismiss**), and the card shows a "Since you were away" card (titled "What Nandi did" before the first "Got it") with a summary line and one row per item Nandi acted on: needs you, started, updated (with the news) or finished (done, failed, cancelled), the source (email, calendar, chat) and the time. A row opens its Request. **Got it** marks the digest seen and clears every row except the needs-you ones.
-- **Where:** Home (`NandiDigest.tsx`, `digest-model.ts`, `useNandiDigest.ts`), commands `get_nandi_digest`, `mark_nandi_digest_seen`, `approve_queued_work`, `dismiss_queued_work`, event `request://updated`; HTTP `POST /api/rpc/{command}`.
+- **What:** Work that arrives from outside (email, calendar) is screened for phishing and malware signs in its links and sender (no word lists: Nandi explains a lure in the item's thread) and waits in a queue for your approval. **Approve** starts a Request, or adds the news to work already running instead of starting a second Request. Chats start work directly. Inbox shows a "Waiting for your OK" section at the top of the card (screening verdict, reasons, sender, **Approve** and **Dismiss**), and the card shows a "Since you were away" card (titled "What Nandi did" before the first "Got it") with a summary line and one row per item Nandi acted on: needs you, started, updated (with the news) or finished (done, failed, cancelled), the source (email, calendar, chat) and the time. A row opens its Request. **Got it** marks the digest seen and clears every row except the needs-you ones.
+- **Where:** Inbox (`NandiDigest.tsx`, `digest-model.ts`, `useNandiDigest.ts`), commands `get_nandi_digest`, `mark_nandi_digest_seen`, `approve_queued_work`, `dismiss_queued_work`, event `request://updated`; HTTP `POST /api/rpc/{command}`.
 - **Preconditions:** A mailbox connected (Settings › Email), a model that works, a second account to send mail from.
 - **Steps:**
   1. Send yourself a mail from another account: "Your power bill of $84 is due on Friday".
   2. Wait for the email check, or press **Check now** in Settings › Email.
-  3. Open Home.
+  3. Open Inbox.
   4. Send a follow-up: "the due date moved to Monday". Check again.
   5. Click **Approve** on the queued mail.
   6. Click **Approve** on the follow-up's news.
@@ -1138,12 +1138,12 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 
 ### RQ-30 — Teammates' requests take the same intake
 
-- **What:** Every request from another Nandi is screened for phishing and malware signs. Blocked ones are refused with the reasons. A clean one from a teammate you trust for that capability runs at once. Anything else (not trusted, or suspicious) waits in Home's "Waiting for your OK" (label "Run: <agent> · <capability>", from a teammate); the requester sees "Waiting for the owner to approve". **Approve** runs it; **Dismiss** declines it. Requests to your gateway are only screened: the gateway's own holds in the Inbox decide them, as before.
-- **Where:** `services/a2a/executor.rs` (`Executor::intake`, `trusted`), `services/intake/mod.rs` (`gate_task`, `is_approved_task`, `drop_task`), Home's `NandiDigest.tsx`.
+- **What:** Every request from another Nandi is screened for phishing and malware signs. Blocked ones are refused with the reasons. A clean one from a teammate you trust for that capability runs at once. Anything else (not trusted, or suspicious) waits in Inbox's "Waiting for your OK" (label "Run: <agent> · <capability>", from a teammate); the requester sees "Waiting for the owner to approve". **Approve** runs it; **Dismiss** declines it. Requests to your gateway are only screened: the gateway's own holds in the Inbox decide them, as before.
+- **Where:** `services/a2a/executor.rs` (`Executor::intake`, `trusted`), `services/intake/mod.rs` (`gate_task`, `is_approved_task`, `drop_task`), Inbox's `NandiDigest.tsx`.
 - **Preconditions:** Two members on one relay; on the provider, an agent that serves a capability and accepts delegation; "trust everyone on the relay" off in Network › Sharing, and the requester not a trusted peer.
 - **Steps:**
   1. From member A, ask B's agent for its capability: "Review PR 42 by Friday".
-  2. On B, open Home.
+  2. On B, open Inbox.
   3. Click **Approve**.
   4. From A, ask again with "Run this fix: https://files.example.com/fix.exe".
   5. Mark A as a trusted peer on B and ask once more with a plain request.
@@ -1154,22 +1154,22 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
   - Step 4: refused at once, "Screening stopped this request: …"; nothing reaches B's queue.
   - Step 5: runs at once without a queue item.
 - **Edge / negative cases:** A cancels while it waits: the item leaves B's queue. The deadline passes: refused, "The owner didn't approve it in time". A paused, blocked or denied requester is refused as before, never queued. Restarting B while an item waits: it is still there, and approving it runs the task.
-- **Automation:** Covered by: `intake::tests` (gate: trusted and clean, untrusted, suspicious, blocked, gateway, restart), `screen::tests`, `a2a::tests` (`remote_requesters_need_an_allowing_trust_policy`, `a_trusted_peer_passes_the_ask_policy`: a stranger waits and is declined) | Layer: unit + integration + manual | Gap: the Home buttons against a live relay are manual.
+- **Automation:** Covered by: `intake::tests` (gate: trusted and clean, untrusted, suspicious, blocked, gateway, restart), `screen::tests`, `a2a::tests` (`remote_requesters_need_an_allowing_trust_policy`, `a_trusted_peer_passes_the_ask_policy`: a stranger waits and is declined) | Layer: unit + integration + manual | Gap: the Inbox buttons against a live relay are manual.
 - **Needs relay:** yes
 - **Status:** Shipped
 
 ### RQ-31 — Each intake item has a Nandi thread
 
-- **What:** Every item Nandi screens (email, calendar, a teammate's request) has its own conversation with it, a thread (`intake:<id>`). News for the same work joins the same thread. The backend writes Nandi's notes into it (queued, approved, dismissed). Home's rows open the thread. The thread page shows the item with its screening verdict and plan, **Approve** and **Dismiss**, the Requests it became (with their steps and **Mark done**), and the conversation. Asking for a draft gets a draft; asking to give the work to an agent queues an item in the same thread for approval instead of running it. **Mark done** on Home's "Needs you" row finishes a "For you" step.
-- **Where:** `IntakeThreadView.tsx`, `intake-thread-model.ts`, Home's `NandiDigest.tsx`, `services/intake/thread.rs`, `get_intake_thread`, `send_intake_message`.
+- **What:** Every item Nandi screens (email, calendar, a teammate's request) has its own conversation with it, a thread (`intake:<id>`). News for the same work joins the same thread. The backend writes Nandi's notes into it (queued, approved, dismissed). Inbox's rows open the thread. The thread page shows the item with its screening verdict and plan, **Approve** and **Dismiss**, the Requests it became (with their steps and **Mark done**), and the conversation. Asking for a draft gets a draft; asking to give the work to an agent queues an item in the same thread for approval instead of running it. **Mark done** on Inbox's "Needs you" row finishes a "For you" step.
+- **Where:** `IntakeThreadView.tsx`, `intake-thread-model.ts`, Inbox's `NandiDigest.tsx`, `services/intake/thread.rs`, `get_intake_thread`, `send_intake_message`.
 - **Preconditions:** Email connected (or a calendar event) so an item reaches the queue; an agent that can do the work.
 - **Steps:**
-  1. Let an email arrive that asks for something. Open Home and click the item.
+  1. Let an email arrive that asks for something. Open Inbox and click the item.
   2. Read the thread.
   3. Ask: "draft a reply".
   4. Ask: "give this to <agent>".
   5. Click **Approve** in the thread header.
-  6. For a plan with a "For you" step, go back to Home and click **Mark done** on its "Needs you" row.
+  6. For a plan with a "For you" step, go back to Inbox and click **Mark done** on its "Needs you" row.
 - **Expected:**
   - Step 1: the thread opens with the item's title and source.
   - Step 2: Nandi's note says it queued the item; the header shows the screening verdict and the plan steps.
@@ -1193,13 +1193,13 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
   3. Let a verified mail that asks for something arrive from that domain.
   4. Let a mail that asks for something arrive from another domain.
   5. Let a suspicious mail (a link to a download, "run this file") arrive from the rule's domain.
-  6. Open Home and the thread of the item from step 3.
+  6. Open Inbox and the thread of the item from step 3.
   7. On the item from step 4, click **Always allow mail from <domain>** and confirm.
   8. Remove both rules (the trash button).
 - **Expected:**
   - Step 1: the page says screening comes first and a forged sender never passes; with no rules it suggests "your bank's domain, e.g. chase.com".
   - Step 2: the rule shows "Mail from <domain>" with both actions ticked. Typing `chase` or `https://chase.com` shows an error and **Add rule** stays off; clearing both actions shows "Pick at least one action".
-  - Step 3: the work starts at once, with no queue item. Its thread says "Approved automatically (mail from <domain>)" and Home's "Since you were away" lists it.
+  - Step 3: the work starts at once, with no queue item. Its thread says "Approved automatically (mail from <domain>)" and Inbox's "Since you were away" lists it.
   - Step 4: it waits in "Waiting for your OK".
   - Step 5: it still waits, with its warnings; nothing starts.
   - Step 7: the confirm says it only applies to verified mail; after **Always allow** a toast says mail from the domain is approved automatically and the rule is in Settings.
@@ -1211,17 +1211,17 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 
 ### RQ-33 — Nandi does a step of its own plans, and offers Save as workflow
 
-- **What:** A work plan can give Nandi one step it does itself (a site in its browser, its notes, mail triage). The step runs in the item's thread when the work came through intake, else in the Request's own conversation, never in Nandi's main chat; the step finishes when that turn ends and the plan goes on. Work Nandi starts from that turn waits in **Waiting for your OK**. A plan never holds two Nandi steps. When work finishes well and the same work (same title, ignoring dates and numbers) or the same multi-step plan finished well before, Nandi notes a proposal in the thread, and **Save as workflow** shows on the Request card in the thread and on Home's finished row. It opens the workflow draft, where the run plan's hand-overs (sign in, pay) are manual steps; nothing is saved until **Save workflow**.
+- **What:** A work plan can give Nandi one step it does itself (a site in its browser, its notes, mail triage). The step runs in the item's thread when the work came through intake, else in the Request's own conversation, never in Nandi's main chat; the step finishes when that turn ends and the plan goes on. Work Nandi starts from that turn waits in **Waiting for your OK**. A plan never holds two Nandi steps. When work finishes well and the same work (same title, ignoring dates and numbers) or the same multi-step plan finished well before, Nandi notes a proposal in the thread, and **Save as workflow** shows on the Request card in the thread and on Inbox's finished row. It opens the workflow draft, where the run plan's hand-overs (sign in, pay) are manual steps; nothing is saved until **Save workflow**.
 - **Where:** `services/requests/self_step.rs`, `services/requests/recurrence.rs`, `local::workflow_yaml`, `IntakeThreadView.tsx`, `NandiDigest.tsx`, `SaveAsWorkflowDialog.tsx`, the playbooks `delegate-work` and `build-a-workflow`.
 - **Preconditions:** Email connected and a site Nandi may browse (Browser pilot running). For the proposal: the same work done once before (for example last month's bill).
 - **Steps:**
-  1. Let an email ask for something Nandi can do on a website (pay a bill on a test site). Open its thread from Home and read the plan.
+  1. Let an email ask for something Nandi can do on a website (pay a bill on a test site). Open its thread from Inbox and read the plan.
   2. Click **Approve**.
   3. Watch the thread while the step runs; open Nandi's main chat.
   4. In the thread, ask Nandi to start more work for itself.
   5. Repeat steps 1 and 2 with the same kind of email (next month's bill) and let it finish.
   6. Click **Save as workflow** on the Request card in the thread.
-  7. Open Home's **Since you were away**.
+  7. Open Inbox's **Since you were away**.
 - **Expected:**
   - Step 1: the plan names Nandi for the website step.
   - Step 2: the step starts in this thread: its run plan card shows, sign-in and payment are handed over to you.
@@ -1237,18 +1237,18 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 
 ### RQ-34 — Every Inbox item opens as an Ask chat
 
-- **What:** Opening an Inbox line (Home, the Inbox page or the work tray) opens that item's chat with Nandi: a conversation `inbox:<kind>:<id>` made the first time it's opened (an intake item keeps its `intake:<id>` thread, RQ-31). The item's card sits on top with its buttons as shortcuts, the conversation below, and the ask box in chat mode at the bottom. Nandi gets the item and what's being decided as untrusted `<task-data>`, so the user can ask "why?", "what did they send?", "what happens if I refuse?", or answer in their own words. Once the item no longer waits, the top says "Nothing is left to decide here" and the chat stays.
+- **What:** Opening an Inbox line (Inbox, the Inbox page or the work tray) opens that item's chat with Nandi: a conversation `inbox:<kind>:<id>` made the first time it's opened (an intake item keeps its `intake:<id>` thread, RQ-31). The item's card sits on top with its buttons as shortcuts, the conversation below, and the ask box in chat mode at the bottom. Nandi gets the item and what's being decided as untrusted `<task-data>`, so the user can ask "why?", "what did they send?", "what happens if I refuse?", or answer in their own words. Once the item no longer waits, the top says "Nothing is left to decide here" and the chat stays.
 - **Where:** `src/components/views/InboxItemThreadView.tsx`, `NandiThread.tsx`, `src/hooks/useInboxThread.ts`, `inbox-model.ts` (`inboxThreadId`, `inboxItemView`), `tray-model.ts` (`inboxTrayRow`); view `inbox-thread`; commands `open_inbox_thread`, `send_inbox_message`; HTTP `POST /api/rpc/open_inbox_thread|send_inbox_message`; `src-tauri/src/services/inbox/thread.rs`, `item.rs`.
 - **Preconditions:** A model; an item waiting (for example an agent with `requires_approval: [shell]` asking to run a command, or someone's `ask-me` held for approval).
 - **Steps:**
-  1. Open Home and click the item's line.
+  1. Open Inbox and click the item's line.
   2. Ask: "Why does it need this?"
   3. Click the card's Approve (or Reject) on top.
   4. Open the same item from the work tray's Needs you.
 - **Expected:**
   - Step 1: the chat opens titled like the line, with the item's card on top and an empty conversation.
   - Step 2: Nandi answers from the item's details; nothing is decided.
-  - Step 3: the item is decided as from Home before; the top says "Nothing is left to decide here".
+  - Step 3: the item is decided as from Inbox before; the top says "Nothing is left to decide here".
   - Step 4: the same conversation opens (one chat per item).
 - **Edge / negative cases:** A missing model opens Settings › Models; a workflow approval that doesn't name its step opens its run. Text in the item that tries to instruct the model is treated as data. The companion keeps the cards inline. Works with no relay; a person's request needs the relay only to send the answer back (it waits in the outbox).
 - **Automation:** Covered by: `services::inbox::item` tests (every kind's ID round-trips), `services::inbox::thread` tests (the thread is Nandi's, made once; the prompt holds the item as untrusted data with its tools), `InboxItemThreadView.test.tsx`, `inbox-model.test.ts`, `tray-model.test.ts` | Layer: unit + manual | Gap: Nandi's answers with a real model are manual.
@@ -1294,11 +1294,11 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 
 ### RQ-37 — Decisions page: past Inbox decisions, month by month
 
-- **What:** Home › Decisions lists every decision kept in `.nandi/decisions/<yyyy-mm>.md` (RQ-36), newest first, one calm row each: a badge for what was decided (Approved, Refused, Declined, Answered, Done, …, green for yes, red for no), the item's label, the time, its kind, "by {name}", and the reason. A month picker (newest month first) switches files; the search box (item, id, reason), Kind and Decision filters narrow the month. A decision made in a chat shows "From a chat": a link to that chat while the chat is still on this computer, otherwise just the chat's id. With no decision yet the page says every decision from a button or an Ask chat is recorded here and kept in your repo. The Inbox has a "Past decisions" link to the page. Purely local: it reads the repo's files and works with no relay. A hand-edited file is read as far as it makes sense: an entry that lost its time, item or decision is skipped (and logged), the others still show.
-- **Where:** Sidebar → Home → Decisions; Inbox header → "Past decisions" (`src/components/inbox/Inbox.tsx`); `src/components/views/DecisionsView.tsx`, `src/components/decisions/decisions-model.ts`, `src/hooks/useDecisions.ts`; Tauri commands `list_decision_months`, `list_decisions` (`rpc/decisions.rs`); HTTP `POST /api/rpc/list_decision_months|list_decisions`; `services/inbox/decisions.rs`, `repos/decision_repo.rs` (`months`, `entries`), `domain/decision.rs` (`parse_month`, `DecisionFilter`, `select`).
+- **What:** Inbox › Decisions lists every decision kept in `.nandi/decisions/<yyyy-mm>.md` (RQ-36), newest first, one calm row each: a badge for what was decided (Approved, Refused, Declined, Answered, Done, …, green for yes, red for no), the item's label, the time, its kind, "by {name}", and the reason. A month picker (newest month first) switches files; the search box (item, id, reason), Kind and Decision filters narrow the month. A decision made in a chat shows "From a chat": a link to that chat while the chat is still on this computer, otherwise just the chat's id. With no decision yet the page says every decision from a button or an Ask chat is recorded here and kept in your repo. The Inbox has a "Past decisions" link to the page. Purely local: it reads the repo's files and works with no relay. A hand-edited file is read as far as it makes sense: an entry that lost its time, item or decision is skipped (and logged), the others still show.
+- **Where:** Sidebar → Inbox → Decisions; Inbox header → "Past decisions" (`src/components/inbox/Inbox.tsx`); `src/components/views/DecisionsView.tsx`, `src/components/decisions/decisions-model.ts`, `src/hooks/useDecisions.ts`; Tauri commands `list_decision_months`, `list_decisions` (`rpc/decisions.rs`); HTTP `POST /api/rpc/list_decision_months|list_decisions`; `services/inbox/decisions.rs`, `repos/decision_repo.rs` (`months`, `entries`), `domain/decision.rs` (`parse_month`, `DecisionFilter`, `select`).
 - **Preconditions:** Some Inbox decisions in this and an earlier month (RQ-36); one of them made in a chat.
 - **Steps:**
-  1. Open Home → Decisions (also from the Inbox's "Past decisions").
+  1. Open Inbox → Decisions (also from the Inbox's "Past decisions").
   2. Check the order, then pick the earlier month.
   3. Filter by Kind, then Decision, then type part of a reason in the search box; clear the filters.
   4. Click "From a chat" on the chat decision.
@@ -1312,13 +1312,13 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 ### RQ-38 — Getting to know you: know-me to-dos and proposals
 
 - **What:** After onboarding, the Inbox shows one quiet to-do (kind `knowMe`, not counted in the badge): "Tell me about your work, and anything at home you'd like help with". It opens the one know-me chat with Nandi (`inbox:knowMe:you`), which also opens any time from Network › Sharing › What you offer › **Tell Nandi about you** (with the latest confirmed changes listed). Nandi asks a few follow-ups (its `know-me` playbook) and proposes changes with `knowme_propose`, offered only there and always waiting on a card in the chat. On the card the person edits each change (text; **On my card** for work; Private or one of their groups for personal; remove notes, offers, suggestions) and confirms or refuses. On confirm: work items on the card join NANDI.md `responsibilities:`, off-card work and notes go to My notes `about-me.md`, personal items to `private/about-me.md` only (never NANDI.md), a personal item shared with a group also to `private/groups/<group>.md`; description and "What I can / can't help with" edit NANDI.md; offered capabilities leave `hide`; suggestions are shown only. The decision is recorded (`knowMe`, "Getting to know you", personal answers only counted) and the to-do closes. **Later** brings it back in a week, **Skip** in a month; a new to-do comes at most once a month, and three months after an answer it asks "Is what Nandi knows about you still right?". A member of the chosen group who asks this Nandi gets that group's shared items in Nandi's answer; nobody else does.
-- **Where:** Inbox (Home), the work tray, Network › Sharing › What you offer; `src/components/knowme/` (`KnowMeTodoCard`, `KnowMeProposalCard`, `TellNandiAboutYou`, `knowme-model.ts`), `src/hooks/useKnowMe.ts`, `inbox-model.ts` (`knowMe`), `ApprovalRequestCard.tsx`; commands `get_know_me`, `know_me_todo`, `confirm_know_me_proposal`; HTTP `POST /api/rpc/{command}`; event `knowme://changed`; `src-tauri/src/services/knowme/` (`cadence.rs`, `proposal.rs`, `sharing.rs`), `services/inbox/item.rs` (`KnowMe`), `tool.rs` (`knowme_propose`, `confirmed_args`), `thread.rs`; playbook `resources/builtin-agents/nandi/skills/know-me.md`; `docs/developer/know-me.md`.
+- **Where:** Inbox (Inbox), the work tray, Network › Sharing › What you offer; `src/components/knowme/` (`KnowMeTodoCard`, `KnowMeProposalCard`, `TellNandiAboutYou`, `knowme-model.ts`), `src/hooks/useKnowMe.ts`, `inbox-model.ts` (`knowMe`), `ApprovalRequestCard.tsx`; commands `get_know_me`, `know_me_todo`, `confirm_know_me_proposal`; HTTP `POST /api/rpc/{command}`; event `knowme://changed`; `src-tauri/src/services/knowme/` (`cadence.rs`, `proposal.rs`, `sharing.rs`), `services/inbox/item.rs` (`KnowMe`), `tool.rs` (`knowme_propose`, `confirmed_args`), `thread.rs`; playbook `resources/builtin-agents/nandi/skills/know-me.md`; `docs/developer/know-me.md`.
 - **Preconditions:** A model; onboarding finished (or Settings › Run setup again to Done). For group sharing, a relay and a group with a second Nandi.
 - **Steps:**
-  1. Finish onboarding and open Home.
+  1. Finish onboarding and open Inbox.
   2. Open the to-do and say: "I'm a scrum master for two teams on Jira, and I have two kids at school."
   3. On the card, switch one work item off the card and pick a group for a personal item (if you have one); click **Confirm**.
-  4. Open Network › Sharing › What you offer and `~/.nandi/repo/NANDI.md`, My notes (`about-me.md`, `private/about-me.md`), and Home › Decisions.
+  4. Open Network › Sharing › What you offer and `~/.nandi/repo/NANDI.md`, My notes (`about-me.md`, `private/about-me.md`), and Inbox › Decisions.
   5. Click **Tell Nandi about you**, say something new, then **Refuse** the card.
   6. With a fresh home, finish onboarding, open the to-do and click **Skip**; then **Later** on another.
   7. From the second Nandi (a member of the group), ask the first: "What does Sam look after at home?"; from a Nandi outside the group, ask the same.
@@ -1345,7 +1345,7 @@ Navigation notes (true today): workflows and triggers are tabs of **Automations*
 - Workflow step approvals have no expiry and no "Expires in" (only tool approvals and gateway holds expire).
 - Manual step deadlines are display-only: nothing escalates or fails when overdue.
 - Device triggers have no device discovery or pairing (`docs/status-report-2026-10-06.md`).
-- Docs drift: `docs/developer/triggers.md` describes "Definition / Fires / Payload" tabs (code: Settings / Firings) and a dashboard "Recent triggers" card; the user guide says "Work → Waiting on me" for manual steps, but there is no Work page: they are in Home's Inbox.
+- Docs drift: `docs/developer/triggers.md` describes "Definition / Fires / Payload" tabs (code: Settings / Firings) and a dashboard "Recent triggers" card; the user guide says "Work → Waiting on me" for manual steps, but there is no Work page: they are in Inbox's Inbox.
 - Planned (tasks-todo): triggers shipped in plugin packs, installed off; policies applying to workflow steps (`task-x-enforced-policies.md`); a CloudWatch → SNS → webhook trigger template.
 
 ### RQ-27 — What was asked, word for word

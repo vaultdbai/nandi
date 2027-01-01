@@ -26,6 +26,7 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
 use super::{tunnel, ProxyContext};
+use crate::services::domain::net_guard;
 
 /// Largest request body and (non-streaming) reply
 pub const MAX_BYTES: usize = 20 * 1024 * 1024;
@@ -45,7 +46,7 @@ const HOP_BY_HOP: &[&str] = &[
 ];
 
 fn is_loopback_host(host: Option<&str>) -> bool {
-    matches!(host, Some("127.0.0.1" | "localhost"))
+    host.is_some_and(net_guard::is_loopback_name)
 }
 
 fn hop_by_hop(name: &HeaderName) -> bool {

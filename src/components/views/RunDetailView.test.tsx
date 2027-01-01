@@ -171,7 +171,7 @@ describe('RunDetailView', () => {
     expect(within(timeline).getByText('Save a file')).toBeInTheDocument()
     expect(within(timeline).getByText('Run Completed')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('tab', { name: 'Outputs' }))
+    await user.click(screen.getByRole('tab', { name: 'Output' }))
     expect(screen.getByText('Final output')).toBeInTheDocument()
     expect(screen.getByText('Quarterly numbers:')).toBeInTheDocument()
 
@@ -188,7 +188,7 @@ describe('RunDetailView', () => {
     expect(screen.getByText(/#41 · agent:\/\/run/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Copy log' })).toBeInTheDocument()
 
-    await user.click(screen.getByRole('tab', { name: 'Summary' }))
+    await user.click(screen.getByRole('tab', { name: 'Analysis' }))
     expect(
       await within(screen.getByRole('tabpanel')).findByText(
         'It wrote a report.'
@@ -213,7 +213,7 @@ describe('RunDetailView', () => {
     )
     render(<RunDetailView runId="run-1" />)
     await screen.findByRole('heading', { name: /^Writer · Do the thing/ })
-    await user.click(screen.getByRole('tab', { name: 'Outputs' }))
+    await user.click(screen.getByRole('tab', { name: 'Output' }))
     await user.click(screen.getByText(/Full conversation/))
     const card = await screen.findByTestId('approval-card')
     await user.click(within(card).getByRole('button', { name: /Approve/ }))
@@ -224,18 +224,18 @@ describe('RunDetailView', () => {
     )
   })
 
-  it('summarizes only on the Summary tab', async () => {
+  it('summarizes only on the Analysis tab', async () => {
     const user = userEvent.setup()
     render(<RunDetailView runId="run-1" />)
     await screen.findByRole('heading', { name: /^Writer · Do the thing/ })
     expect(mockClient.summarizeRun).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole('tab', { name: 'Summary' }))
+    await user.click(screen.getByRole('tab', { name: 'Analysis' }))
     expect(await screen.findByText('It wrote a report.')).toBeInTheDocument()
     expect(mockClient.summarizeRun).toHaveBeenCalledWith('run-1')
   })
 
-  it('asks from any tab, opens Summary, and answers with sources', async () => {
+  it('asks from any tab, opens Analysis, and answers with sources', async () => {
     const user = userEvent.setup()
     render(<RunDetailView runId="run-1" />)
     await screen.findByRole('heading', { name: /^Writer · Do the thing/ })
@@ -247,7 +247,7 @@ describe('RunDetailView', () => {
     )
     await user.click(screen.getByRole('button', { name: 'Send' }))
 
-    expect(screen.getByRole('tab', { name: 'Summary' })).toHaveAttribute(
+    expect(screen.getByRole('tab', { name: 'Analysis' })).toHaveAttribute(
       'aria-selected',
       'true'
     )

@@ -105,7 +105,7 @@ Phase 1 (built): detection, the checklist UI, the no-admin **Start Docker** acti
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Settings › This computer    | `settings/sections/ThisComputerSection.tsx` (polls every 10 s, Check again)                                                                                 |
 | Onboarding step 4, Computer | `onboarding/StepComputer.tsx` (skippable; Continue once Docker answers)                                                                                     |
-| Home                        | `machine/MachineHomeItem.tsx` until `dockerReady`                                                                                                           |
+| Inbox                       | `machine/MachineHomeItem.tsx` until `dockerReady`                                                                                                           |
 | Agent page                  | `AgentWarningBanner` renders `machine/DockerSetupPrompt.tsx` for the core's "Tool execution unavailable" warning (the `agent://warning` event is unchanged) |
 
 `machine/machine-model.ts` is pure: the steps for each check, reason, OS and Linux family (`stepsFor`), the why sentence (`machine.why.<checkId>`), link labels, and `isToolsUnavailable`. `MachineChecklist.tsx` renders `GetReadyCard`, then rows, steps (commands copyable and `dir="ltr"`) and `MachineActions`. Data comes from `hooks/useMachine.ts` (`['machine','report']`; `['machine','ready']`, kept live by `machine://ready`; `['machine','settings']`).
@@ -146,5 +146,5 @@ when a model exists, the model answers.
 - Rust: `services::machine::parse::tests`, `services::machine::assess::tests` (Windows, macOS, Linux fixtures for every state, including "unable to start", WSL not installed and old WSL, socket permission denied), `probe::tests::an_unreachable_registry_says_so_quickly`, and the offline suite's `with_no_relay_the_computer_checklist_answers`.
 - Live: `cargo test --lib live_machine_report -- --ignored --nocapture` prints this computer's report; `live_registry_reach` checks ghcr.io.
 - Rust, phase 2: `services::machine::ready::tests` (the plan for every combination, the commands per OS, the run loop with a fake `Runner`, so `cargo test` never runs `wsl` or an installer), `parse::tests::line_splitter_*`, `machine::tests` (start on open, the setting).
-- Vitest: `machine-model.test.ts`, `ready-model.test.ts`, `MachineChecklist.test.tsx` (checklist, Settings section, onboarding step, Home item, the agent prompt), `GetReadyCard.test.tsx`, `OnboardingView.test.tsx`.
+- Vitest: `machine-model.test.ts`, `ready-model.test.ts`, `MachineChecklist.test.tsx` (checklist, Settings section, onboarding step, Inbox item, the agent prompt), `GetReadyCard.test.tsx`, `OnboardingView.test.tsx`.
 - Catalog: ON-16, ST-33, ST-35, SH-37, SH-38 in `docs/testing/shell-onboarding-settings.md`.

@@ -16,7 +16,7 @@ Don't propose for one-off work, work that needs judgement at every step, or some
 
 ## Nandi proposes finished work for you
 
-When a Request finishes well and the same work (or the same plan) finished well before, Nandi adds your proposal to the task's thread and to Home's "Since you were away", with a **Save as workflow** button. Don't repeat it in chat; answer questions about it. The draft turns the hand-overs of your run plan into manual steps for the user, and nothing is saved until the user checks the draft and saves it.
+When a Request finishes well and the same work (or the same plan) finished well before, Nandi adds your proposal to the task's thread and to the "Since you were away" list in Inbox, with a **Save as workflow** button. Don't repeat it in chat; answer questions about it. The draft turns the hand-overs of your run plan into manual steps for the user, and nothing is saved until the user checks the draft and saves it.
 
 ## How to propose
 

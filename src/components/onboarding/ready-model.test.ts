@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   initialItems,
+  isChecking,
   jobOutcome,
   retryItem,
   settle,
@@ -63,5 +64,10 @@ describe('getting Nandi ready', () => {
     expect(
       jobOutcome({ working: false, ready: false, error: 'pull denied' })
     ).toEqual({ state: 'failed', error: 'pull denied' })
+  })
+
+  it('shows the checking line only while an item runs', () => {
+    const items = withState(initialItems(), 'docker', 'running')
+    expect(items.filter(isChecking).map(i => i.id)).toEqual(['docker'])
   })
 })

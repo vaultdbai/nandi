@@ -24,15 +24,15 @@ the run: mail_* tools (host) + filesystem__* notes tools, no container, nothing 
 | Grants per agent and connector | The one grant model ([connector-hub.md](./connector-hub.md)): connecting gives Nandi a saved read grant naming that mailbox; a grant covers every mailbox unless it names some; signing one out takes it off every grant |
 | Not in the Library             | Mailboxes are in Settings › Email, not `connectors.yaml`: the connection belongs to this computer's keyring, not the gold copy                                                                                           |
 
-## At first-run setup and on Home
+## At first-run setup and on Inbox
 
 - Setup opens with email (step 1, `StepEmail.tsx`, skippable; the order is `ONBOARDING_STEPS` in `identity-model.ts`). One sign-in covers which mailboxes (Outlook, Gmail or both, connected in turn with `ConnectMailbox`) and how often (5, 15, 30, 60 or 120 minutes; **30 is the default**, `DEFAULT_INTERVAL_MINUTES` in Rust and the UI). Skip and Continue both save the interval and go to the name step.
 - **Connected:** the name step defaults from the mailbox (`mailboxIdentity`, `draftFromMailbox`) and reads "You're <name> (<email>) · Change": the name and address from the sign-in (Gmail: its profile and userinfo; Outlook: `/me`), the handle from the address's local part through `slugify` and `validateSlug`. Outlook also gives title, department and manager (`email/profile.rs`: Graph `/me?$select=jobTitle,department` and `/me/manager`, both inside `User.Read`), stored on the `EmailAccount` (`profile`) and sent to the UI as `MailboxStatus.profile`. Reading them is best effort: a failed call leaves them empty and never fails the sign-in. Every value stays editable (Change in setup, Settings › Account after, which says when the name came from the mailbox).
-- **Skipped:** the name step asks, as before. Home's email to-do stays until a mailbox is connected.
+- **Skipped:** the name step asks, as before. Inbox's email to-do stays until a mailbox is connected.
 - Not read yet: time zone and working hours need `MailboxSettings.Read`, a new scope that waits for its own change.
 - Finishing setup calls `check_email_now`, so the first read starts at once.
 - Connecting writes the mailbox owner into Nandi's My role (`builtin_agents::note_identity`, through the agent repository): the template's "Name and title" placeholder becomes "<name>, <email>", a line the user wrote gets the address added, and a role without that line is left alone. Every Nandi run then knows who "me" is. With a profile, the name line also carries the job title ("<name>, <title>, <email>") and `profile::note_profile` fills the "Team and manager" placeholder ("<department>, reports to <manager> (<title>)"). A line the user wrote is never replaced.
-- Home's `EmailTodo` shows "Connect your email" while nothing is connected, then a one-line offer of the other provider (`email-model.ts` `emailTodo`).
+- Inbox's `EmailTodo` shows "Connect your email" while nothing is connected, then a one-line offer of the other provider (`email-model.ts` `emailTodo`).
 
 ## Older mail (backfill)
 

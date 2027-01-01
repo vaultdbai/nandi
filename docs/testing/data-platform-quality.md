@@ -546,7 +546,7 @@ Conventions used below: `HOME` means `~/.nandi` (or `NANDI_HOME`). "Repo" means 
   2. Add a new `.md` file to the notes folder in Explorer.
   3. Edit `.nandi/connectors.yaml` or `.nandi/settings.yaml` by hand with Library or Settings open.
   4. Save a file into `~/.nandi/local/work/<agent>/` while that agent's page is open.
-- **Expected:** Step 1: the note's text changes within about a second, "Updated just now outside Nandi". Step 2: the new note appears in the list. Step 3: the open screen shows the new values. Step 4: Home's Recent changes lists the file under that agent.
+- **Expected:** Step 1: the note's text changes within about a second, "Updated just now outside Nandi". Step 2: the new note appears in the list. Step 3: the open screen shows the new values. Step 4: Inbox's Recent changes lists the file under that agent.
 - **Edge / negative cases:**
   - Editor temp files (`.x.md.swp`, `x.md~`, `x.md.tmp`), hidden files and `.git/` are ignored; so are `node_modules`, `target`, `__pycache__`, `.venv`, `venv`, `.cache` and `dist` in work folders.
   - A notes folder shared as a drive root or the home folder isn't watched (log: "Not watching …"); Refresh still works (DT-46).
@@ -574,12 +574,12 @@ Conventions used below: `HOME` means `~/.nandi` (or `NANDI_HOME`). "Repo" means 
 - **Needs relay:** no
 - **Status:** Shipped
 
-### DT-45 — Recent changes on Home
+### DT-45 — Recent changes on Inbox
 
-- **What:** Home lists the latest 8 file changes (Recent changes): "Changed deadlines.md", "Added Analyst" with the files, who and when. Each row opens its page: the note, the agent, the workflow, the trigger, the Library or Settings. Hidden until something changes; the core keeps the last 200 this session.
+- **What:** Inbox lists the latest 8 file changes (Recent changes): "Changed deadlines.md", "Added Analyst" with the files, who and when. Each row opens its page: the note, the agent, the workflow, the trigger, the Library or Settings. Hidden until something changes; the core keeps the last 200 this session.
 - **Where:** `src/components/live/RecentChanges.tsx`, `src/hooks/useLiveChanges.ts` (`useRecentChanges`), `services/live/mod.rs` (`ChangeFeed::recent`), command `list_recent_changes`, `POST /api/rpc/list_recent_changes`.
 - **Preconditions:** App running.
-- **Steps:** Edit a note outside Nandi, save an agent in Studio, add a file to an agent's work folder; open Home.
+- **Steps:** Edit a note outside Nandi, save an agent in Studio, add a file to an agent's work folder; open Inbox.
 - **Expected:** Three rows, newest first, each with its author; clicking one opens its page.
 - **Edge / negative cases:** A restart empties the list (it's in memory).
 - **Automation:** Covered by: `RecentChanges.test.tsx`, `live/tests.rs` `the_recent_list_keeps_the_latest_changes_newest_first`, `live-changes.test.ts` | Layer: unit | Gap: none.
@@ -588,7 +588,7 @@ Conventions used below: `HOME` means `~/.nandi` (or `NANDI_HOME`). "Repo" means 
 
 ### DT-46 — Refresh, F5 and Ctrl+R
 
-- **What:** A **Refresh** button on My notes, an agent's page, Workflows, Triggers and Home's Recent changes, F5 and Ctrl/Cmd+R anywhere in the main window, and **Refresh** in the command palette re-read every definition from disk and refetch every file-backed screen. It works with no watcher at all (a network drive, a laptop that slept). F5 no longer reloads the webview.
+- **What:** A **Refresh** button on My notes, an agent's page, Workflows, Triggers and Inbox's Recent changes, F5 and Ctrl/Cmd+R anywhere in the main window, and **Refresh** in the command palette re-read every definition from disk and refetch every file-backed screen. It works with no watcher at all (a network drive, a laptop that slept). F5 no longer reloads the webview.
 - **Where:** `services/live/mod.rs` (`refresh_from_disk`), command `refresh_from_disk`, `POST /api/rpc/refresh_from_disk`, `src/lib/live-changes.ts` (`refreshFromDisk`, `FILE_BACKED_KEYS`), `src/components/live/RefreshButton.tsx`, `src/lib/commands/live-commands.ts`, `src/hooks/use-keyboard-shortcuts.ts`.
 - **Preconditions:** App running.
 - **Steps:**

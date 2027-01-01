@@ -48,6 +48,9 @@ export const READY_TOPICS: Record<ReadyItemId, string[]> = {
   sdk: ['claude-sign-in', 'package-registries'],
 }
 
+/** An item whose check is running now: the row says so in a short line */
+export const isChecking = (item: ReadyItem): boolean => item.state === 'running'
+
 export function initialItems(): ReadyItem[] {
   return READY_ITEMS.map(id => ({ id, state: 'pending', error: null }))
 }

@@ -1,6 +1,6 @@
 # App shell, first run and Settings
 
-Covers app launch, the first-run gate and onboarding, the main window (title bar, sidebar, panes), Home, the command palette and command system, shortcuts, menus, toasts and notifications, the updater, the error boundary and recovery files, logging, themes and languages, the mascot, and every Settings section. Data paths: identity lives in `~/.nandi/repo/NANDI.md`. Portable settings live in `~/.nandi/repo/.nandi/settings.yaml`. Machine config lives in `~/.nandi/config.json`. Machine-local state lives in `~/.nandi/local/state.db` (`local_settings`). Secrets live in the OS keychain. The startup copy of the preferences and the `recovery/` folder live in the Tauri app data dir. Its identifier is `com.tauri-app.app`, so on Windows that is `%APPDATA%\com.tauri-app.app\`.
+Covers app launch, the first-run gate and onboarding, the main window (title bar, sidebar, panes), Inbox, the command palette and command system, shortcuts, menus, toasts and notifications, the updater, the error boundary and recovery files, logging, themes and languages, the mascot, and every Settings section. Data paths: identity lives in `~/.nandi/repo/NANDI.md`. Portable settings live in `~/.nandi/repo/.nandi/settings.yaml`. Machine config lives in `~/.nandi/config.json`. Machine-local state lives in `~/.nandi/local/state.db` (`local_settings`). Secrets live in the OS keychain. The startup copy of the preferences and the `recovery/` folder live in the Tauri app data dir. Its identifier is `com.tauri-app.app`, so on Windows that is `%APPDATA%\com.tauri-app.app\`.
 
 There is no sign-in today. Identity is local: a display name and a handle (the "user slug") in `NANDI.md`. See Gaps for the GitHub and Entra docs, which are stale.
 
@@ -15,7 +15,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   1. Start with a fresh `NANDI_HOME` (no `NANDI.md`) and launch the app.
   2. Finish onboarding, then quit and relaunch.
   3. Set `onboarding.step` to `"packs"` in `local_settings` (or quit during step 2–4) and relaunch.
-- **Expected:** (1) The spinner shows, then the "Welcome to Nandi" onboarding (`data-testid="onboarding-gate"`). (2) The app opens straight on Home. (3) Onboarding opens again at the stored step. `IdentityStatus` reports `onboarded`, `displayName`, `userSlug`, `branch` (`<prefix>/<slug>`) and `onboardingStep`. The workspace opens only when the home is onboarded (a saved name) and the stored step is `done`.
+- **Expected:** (1) The spinner shows, then the "Welcome to Nandi" onboarding (`data-testid="onboarding-gate"`). (2) The app opens straight on Inbox. (3) Onboarding opens again at the stored step. `IdentityStatus` reports `onboarded`, `displayName`, `userSlug`, `branch` (`<prefix>/<slug>`) and `onboardingStep`. The workspace opens only when the home is onboarded (a saved name) and the stored step is `done`.
 - **Edge / negative cases:**
   - Make `get_identity_status` error (for example, unreadable `NANDI.md` frontmatter): the app opens and a warning is logged ("Failed to load identity status; opening the app").
   - A home with a name but no stored step opens onboarding (resuming at Model), not the workspace.
@@ -95,7 +95,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Expected:**
   - (1) `onboarding.step = "model"` is stored before the name is written.
   - (2) Setup opens on Model, with Email and Name marked done. Quitting before a name is saved opens on Email (or on Name once Email was left).
-  - (3) The step becomes `done` and the app opens on Home.
+  - (3) The step becomes `done` and the app opens on Inbox.
 - **Edge / negative cases:**
   - A failed step save is only logged ("Onboarding: saving the step failed"). Setup continues.
   - `POST /api/rpc/set_onboarding_step` without `step` returns 400 "Body needs a \"step\"".
@@ -271,24 +271,24 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   2. Try to pick a 4th pack.
   3. Make one install fail (offline registry).
 - **Expected:**
-  - (1) Agents are written under `~/.nandi/repo/.nandi/agents/`, then the Ready step opens (Ready follows Packs); finishing it opens Home with the welcome strip.
+  - (1) Agents are written under `~/.nandi/repo/.nandi/agents/`, then the Ready step opens (Ready follows Packs); finishing it opens Inbox with the welcome strip.
   - (2) The limit message.
   - (3) "Packs that didn't install: n. You can try again later.", with Retry and Continue without them.
 - **Edge / negative cases:**
-  - Skip with nothing picked: the Ready step, then Home without a welcome.
+  - Skip with nothing picked: the Ready step, then Inbox without a welcome.
   - Back returns to Network.
-- **Automation:** Covered by: `OnboardingView.test.tsx` ('installs the chosen packs…', 'allows at most three packs', 'skipping packs lands on Home'), `src/components/views/StarterPacksView.test.tsx` (incl. 'starts with the official packs ticked…'), Rust `marketplace::tests::verified_official_entries_come_first` | Layer: unit | Gap: real pack install is in the marketplace area.
+- **Automation:** Covered by: `OnboardingView.test.tsx` ('installs the chosen packs…', 'allows at most three packs', 'skipping packs lands on Inbox'), `src/components/views/StarterPacksView.test.tsx` (incl. 'starts with the official packs ticked…'), Rust `marketplace::tests::verified_official_entries_come_first` | Layer: unit | Gap: real pack install is in the marketplace area.
 - **Needs relay:** no
 - **Status:** Shipped
 
 ### ON-12 — Finishing setup and the welcome strip
 
-- **What:** Finishing stores `onboarding.step = done` and opens Home. If packs were installed, a one-time welcome strip lists what was installed and suggests something to try. It is dismissible and rides on the navigation, so it is not shown again.
+- **What:** Finishing stores `onboarding.step = done` and opens Inbox. If packs were installed, a one-time welcome strip lists what was installed and suggests something to try. It is dismissible and rides on the navigation, so it is not shown again.
 - **Where:** `OnboardingView.tsx` (`finish`, `leave`), `src/components/dashboard/FirstRunHints.tsx` (`WelcomeStrip`), `dashboard-model.ts` (`welcomeFor`).
 - **Preconditions:** Onboarding in progress.
 - **Steps:**
   1. Install a pack in step 4.
-  2. Read Home.
+  2. Read Inbox.
   3. Navigate away and back.
 - **Expected:** (2) "You're set up. n agents installed from <packs>.", "Agents: <names>" and "Try:" suggestions. (3) The strip is gone.
 - **Edge / negative cases:** If saving `done` fails, it is logged and the app still opens. The next launch reopens setup at the stored step.
@@ -302,7 +302,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Where:** `src/components/onboarding/StepEmail.tsx`, `components/email/ConnectMailbox.tsx`, `EmailReads.tsx`, `EmailSignInStatus.tsx`, `components/views/OnboardingView.tsx`, `onboarding/identity-model.ts` (`ONBOARDING_STEPS`); `OnboardingStep::Email` (`services/auth/mod.rs`); `set_email_settings`.
 - **Preconditions:** A fresh `NANDI_HOME`; a build with `NANDI_MICROSOFT_CLIENT_ID` (and the Google ID and secret for Gmail).
 - **Steps:** 1. Start setup on a fresh home. 2. Tick Outlook and Gmail. 3. **Connect Outlook**, sign in; **Connect Gmail**, sign in. 4. Pick 15 minutes. 5. **Continue**: the Name step reads "You're <name> (<address>) · Change" (ON-03). Finish setup. 6. Repeat on another fresh home and choose **Skip for now**: the Name step asks.
-- **Expected:** Both cards say "Connected as …"; Settings › Email shows both, checking every 15 minutes. Right after setup, one "Email: N new emails" run starts for Nandi (not one interval later), and its My role holds who the user is: the "Name and title" line gets the name, the Outlook job title and the address, and the "Team and manager" line the department and manager (only the template placeholders are replaced; a line the user wrote is kept). Quitting on this step resumes on it. Skipping goes on with the interval saved and leaves the Home to-do (SH-35).
+- **Expected:** Both cards say "Connected as …"; Settings › Email shows both, checking every 15 minutes. Right after setup, one "Email: N new emails" run starts for Nandi (not one interval later), and its My role holds who the user is: the "Name and title" line gets the name, the Outlook job title and the address, and the "Team and manager" line the department and manager (only the template placeholders are replaced; a line the user wrote is kept). Quitting on this step resumes on it. Skipping goes on with the interval saved and leaves the Inbox to-do (SH-35).
 - **Edge / negative cases:** Sign-in problems explain themselves as in CP-03 (admin approval link, declined, network). There is no Back (it is the first step). The title, department and manager come from Graph `/me` and `/me/manager` (`User.Read`); if either call fails they stay empty and sign-in still succeeds. Gmail gives name and address only. A mailbox connected earlier shows as connected and its box can't be unticked.
 - **Automation:** Covered by: `StepEmail.test.tsx` (both mailboxes, default 30 and skip, unavailable provider), `email-model.test.ts`, `OnboardingView.test.tsx`, `builtin_agents.rs` (`the_mailbox_owner_goes_into_my_role`), `email/profile.rs` tests, `email/tests.rs` (`outlook_pages_to_the_delta_link_and_resumes_from_it`: profile read at connect) | Layer: unit | Gap: a live sign-in during setup (manual); time zone and working hours need `MailboxSettings.Read` and are not read yet.
 - **Needs relay:** no
@@ -310,7 +310,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### ON-16 — Step 4: get your computer ready (recommended, skippable)
 
-- **What:** After Model, setup shows "Get your computer ready" with the line "Without Docker, agents can only talk, not act." and the same checklist as Settings › This computer (ST-33), re-checked every 30 seconds while the window is in front (it pauses when minimised or behind other windows and checks at once on return). **Skip for now** goes on while Docker isn't ready; **Continue** replaces it once Docker answers. **Back** returns to Model, and Network's Back returns here. Skipping leaves the Home item (SH-37).
+- **What:** After Model, setup shows "Get your computer ready" with the line "Without Docker, agents can only talk, not act." and the same checklist as Settings › This computer (ST-33), re-checked every 30 seconds while the window is in front (it pauses when minimised or behind other windows and checks at once on return). **Skip for now** goes on while Docker isn't ready; **Continue** replaces it once Docker answers. **Back** returns to Model, and Network's Back returns here. Skipping leaves the Inbox item (SH-37).
 - **Where:** `src/components/onboarding/StepComputer.tsx`, `identity-model.ts` (`ONBOARDING_STEPS` has `computer`), Rust `auth::OnboardingStep::Computer` (stored as `"computer"`).
 - **Preconditions:** A home that is not onboarded. Docker stopped (or not installed), then running.
 - **Steps:**
@@ -372,7 +372,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### ON-17 — Settings › Account › Run setup again
 
-- **What:** **Run setup again** (Settings › Account, "Setup") opens the whole setup from the Email step with the saved choices filled in: the saved name and handle, the configured relay, the default model, connected mailboxes. Nothing is removed. The step reached is not recorded while re-running, so quitting or **Cancel and go back** (under the steps) leaves setup finished and changes nothing else; each step still saves its own choice when left with Continue. Finishing returns to Home as usual.
+- **What:** **Run setup again** (Settings › Account, "Setup") opens the whole setup from the Email step with the saved choices filled in: the saved name and handle, the configured relay, the default model, connected mailboxes. Nothing is removed. The step reached is not recorded while re-running, so quitting or **Cancel and go back** (under the steps) leaves setup finished and changes nothing else; each step still saves its own choice when left with Continue. Finishing returns to Inbox as usual.
 - **Where:** `src/components/settings/sections/AccountSection.tsx`, `OnboardingView.tsx` (`again`), the `{ kind: 'onboarding', again: true }` view (`MainPane.tsx`).
 - **Preconditions:** A home that finished setup.
 - **Steps:**
@@ -383,7 +383,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Expected:**
   - (1) Setup opens on Email with "Running setup again: each step starts from what you saved, and nothing is removed."
   - (2) The saved name is in the field.
-  - (3) Home opens; after relaunch the app opens normally (`onboarding.step` is still `done`).
+  - (3) Inbox opens; after relaunch the app opens normally (`onboarding.step` is still `done`).
   - (4) The new name is saved (Settings › Account shows it); setup isn't reopened at launch.
 - **Edge / negative cases:**
   - A name step left without Continue saves nothing.
@@ -561,7 +561,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Where:** `Sidebar.tsx` (`onKeyDown`), `src/store/nav-tree-store.ts`, `nav-tree.ts` (`visibleIds`, `parentOf`).
 - **Preconditions:** None.
 - **Steps:**
-  1. Focus Home and press Down three times.
+  1. Focus Inbox and press Down three times.
   2. On Agents, press Right, then Left.
   3. Expand Automations and relaunch.
 - **Expected:** (1) Focus moves. (2) The branch expands, then collapses. (3) Automations is still expanded.
@@ -573,7 +573,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 ### SH-11 — Sidebar badges and dots
 
 - **What:**
-  - Home shows the Inbox count, which leaves failures out. The aria label is "Home, n waiting".
+  - Inbox shows the Inbox count, which leaves failures out. The aria label is "Inbox, n waiting".
   - Settings shows an amber dot when any section needs attention (ST-01).
   - Network shows a health dot: green when reachable, amber when connecting or not listed, red when the relay refuses, and none without a network.
 - **Where:** `nav-tree.ts`, `Sidebar.tsx` (`NetworkDot`), `useInbox`, `src/hooks/useSettingsAttention.ts`, `useNetworkHealth`.
@@ -582,9 +582,9 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   1. Have one pending approval.
   2. Remove all keys and the trial.
   3. Connect to a relay.
-- **Expected:** (1) A "1" badge on Home. (2) A dot on Settings. (3) A green or amber dot on Network.
+- **Expected:** (1) A "1" badge on Inbox. (2) A dot on Settings. (3) A green or amber dot on Network.
 - **Edge / negative cases:** A failed run is not counted in the badge.
-- **Automation:** Covered by: `Sidebar.test.tsx` ('counts the Inbox on Home…', 'shows the connection as a dot…', 'is amber while connected…', 'shows no dot without a network') | Layer: unit | Gap: none.
+- **Automation:** Covered by: `Sidebar.test.tsx` ('counts the Inbox on Inbox…', 'shows the connection as a dot…', 'is amber while connected…', 'shows no dot without a network') | Layer: unit | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 
@@ -613,9 +613,9 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Preconditions:** A workflow or trigger.
 - **Steps:**
   1. Edit a trigger without saving.
-  2. Click Home in the sidebar.
+  2. Click Inbox in the sidebar.
   3. Choose Stay, then repeat and choose Leave and discard.
-- **Expected:** (2) The dialog "Leave without saving?" opens. (3) Stay keeps the edits and the page. Leave and discard opens Home and drops the edits.
+- **Expected:** (2) The dialog "Leave without saving?" opens. (3) Stay keeps the edits and the page. Leave and discard opens Inbox and drops the edits.
 - **Edge / negative cases:**
   - Esc acts as Stay.
   - Palette navigation and companion hand-offs are held too.
@@ -629,11 +629,11 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Duplicate:** tested under AI-18. This ID is kept so old references stay valid; don't test it separately.
 - **Needs relay:** no
 
-## 1.4 Home
+## 1.4 Inbox
 
-### SH-15 — Home page
+### SH-15 — Inbox page
 
-- **What:** Home is one scrolling page with:
+- **What:** Inbox is one scrolling page with:
   - "Ask Nandi…": typed text is sent to Ask, and empty text opens Ask.
   - A network line: "Connected · n people online", or "Not connected." with "Join a network".
   - The email to-do and Nandi's digest.
@@ -649,7 +649,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   2. Start a long workflow.
 - **Expected:**
   - (1) Ask opens with the message sent.
-  - (2) Home doesn't list it; the work tray shows it under Working.
+  - (2) Inbox doesn't list it; the work tray shows it under Working.
 - **Edge / negative cases:**
   - An approval decided elsewhere disappears on the next event.
   - A step waiting for approval is in the Inbox, not under Working.
@@ -657,9 +657,9 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Needs relay:** no
 - **Status:** Shipped
 
-### SH-16 — Home on a fresh install (Get started)
+### SH-16 — Inbox on a fresh install (Get started)
 
-- **What:** With no agents, runs or waiting items, Home shows Get started instead of empty sections. Its cards are "Install a starter pack" (button "Browse packs", until there is an agent), "Create an agent by describing it" (button "Open Ask") and "Join a network" (button "Set up network", until a relay is set). It also shows the no-model notice. "Hide Get started" dismisses it (localStorage).
+- **What:** With no agents, runs or waiting items, Inbox shows Get started instead of empty sections. Its cards are "Install a starter pack" (button "Browse packs", until there is an agent), "Create an agent by describing it" (button "Open Ask") and "Join a network" (button "Set up network", until a relay is set). It also shows the no-model notice. "Hide Get started" dismisses it (localStorage).
 - **Where:** `src/components/dashboard/FirstRunHints.tsx` (`GetStarted`), `dashboard-model.ts` (`isFreshDashboard`, `getStartedCards`), `src/lib/dismissals.ts`.
 - **Preconditions:** A fresh home.
 - **Steps:**
@@ -696,7 +696,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### SH-19 — All activity
 
-- **What:** Home › All activity lists runs and delegations (both ways) in one table: When, Request, Source, Agent or member, Took, State. It has search and filters for Date, Status, Source, Direction, Agent and Member, plus "Clear filters". "Export CSV" exports exactly the filtered rows. "Load more" pages the list. Filters live in the view, so they survive Back.
+- **What:** Inbox › All activity lists runs and delegations (both ways) in one table: When, Request, Source, Agent or member, Took, State. It has search and filters for Date, Status, Source, Direction, Agent and Member, plus "Clear filters". "Export CSV" exports exactly the filtered rows. "Load more" pages the list. Filters live in the view, so they survive Back.
 - **Where:** `src/components/home/AllActivityView.tsx`, `activity-model.ts`; view `{kind:'home-activity', filters}`; `POST /api/rpc/list_all_runs`.
 - **Preconditions:** Activity exists.
 - **Steps:**
@@ -713,7 +713,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### SH-20 — "No model connected" notice
 
-- **What:** While no model can be called (no key for any provider, no Claude Code sign-in, no Ollama default, and no trial), a notice says "No model connected. Nandi can't run agents yet." When the trial is used up it says "Your free tokens are used up. Connect your own model to keep going."; paused: "The free trial is paused for today. ..."; unreachable: "Can't reach the free trial (offline?). Nandi's built-in help still works." "Connect a model" opens Settings › Models & runtimes; **How?** opens the help guide on "Connect a model" (SH-41). It shows on Ask, on the agent message box, and on a fresh Home.
+- **What:** While no model can be called (no key for any provider, no Claude Code sign-in, no Ollama default, and no trial), a notice says "No model connected. Nandi can't run agents yet." When the trial is used up it says "Your free tokens are used up. Connect your own model to keep going."; paused: "The free trial is paused for today. ..."; unreachable: "Can't reach the free trial (offline?). Nandi's built-in help still works." "Connect a model" opens Settings › Models & runtimes; **How?** opens the help guide on "Connect a model" (SH-41). It shows on Ask, on the agent message box, and on a fresh Inbox.
 - **Where:** `src/components/layout/LlmKeyNotice.tsx`, `MainPane.tsx`, `src/components/agent-console/AgentComposer.tsx`, `HomeView.tsx`, `useDefaultModel` (`effectiveModel === null`).
 - **Preconditions:** No model available.
 - **Steps:**
@@ -728,11 +728,11 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### SH-36 — Work tray (Needs you · Working · Done)
 
-- **What:** A right-hand pane on every page shows three groups in small type, each row one line with a coloured dot: **Needs you** (the Inbox, amber), **Working** (Home's Running, blue, pulsing) and **Done** (Home's Recent: green, red when it failed, grey when cancelled; finished rows read quieter). Each group shows its count and a few rows (5, 6, 8), and an **All** link: Needs you opens the Inbox page, Working opens All activity filtered to running, Done opens All activity. A row opens its own page; a tool approval has ✓ and ✗ to decide it in place. The open page's row is highlighted.
+- **What:** A right-hand pane on every page shows three groups in small type, each row one line with a coloured dot: **Needs you** (the Inbox, amber), **Working** (Inbox's Running, blue, pulsing) and **Done** (Inbox's Recent: green, red when it failed, grey when cancelled; finished rows read quieter). Each group shows its count and a few rows (5, 6, 8), and an **All** link: Needs you opens the Inbox page, Working opens All activity filtered to running, Done opens All activity. A row opens its own page; a tool approval has ✓ and ✗ to decide it in place. The open page's row is highlighted.
 - **Where:** `src/components/tray/WorkTray.tsx`, `tray-model.ts` (`buildTray`, `inboxTrayRow`, `homeTrayRow`), `src/components/inbox/InboxView.tsx`; data from `useHomeFeed`.
 - **Preconditions:** None. With a relay, held requests, assignments and trust requests also show under Needs you.
 - **Steps:**
-  1. Start an agent run that asks for a tool approval, from any page other than Home.
+  1. Start an agent run that asks for a tool approval, from any page other than Inbox.
   2. Click ✓ on its tray row.
   3. Let a workflow run finish; click its row under Done.
   4. Click **All** on each group.
@@ -744,20 +744,20 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Needs relay:** no
 - **Status:** Shipped
 
-### SH-42 — To-dos and reminders (Home, the Inbox and the tray)
+### SH-42 — To-dos and reminders (Inbox, the Inbox and the tray)
 
-- **What:** The user's to-dos are assignments to the user (`gateway_assignments` with a `source`, no remote caller). Nandi adds them from mail, events and chats (`todo_add`, no approval, one per ask, numbered within the email (`<message-id>#1`, `#2`): the same `source_ref` returns the one already there); the user adds them with **Add a to-do** (text, kind Do / Check / Reminder, optional date) in the Inbox header, or next to "Nothing needs you." on Home.
-  - **Home / Inbox:** to-dos are grouped **Do now**, **Check and close** and **Reminders**, each soonest due first (overdue on top), as full cards: the sentence (a reminder leads with its date, "Dec 8 · …"), the due time, where it came from ("From an email"), "Nandi has it queued for your approval" / "Nandi prepared something: open it" when it links an item (`related_ref`), **Hand to an agent** and **Done** (no Decline; Done marks it done at once, **Done with a note** opens a note field first). A date-only due (`YYYY-MM-DD`, "N days", stored as the end of that day) reads by the day: "Due today", "Due tomorrow", "Due Wed, Nov 25", "Was due yesterday", "Overdue 2 days"; hours and minutes only for a due with a time. With other Inbox items above, a line of buttons jumps to each group. Opening the sentence opens its Ask chat (`inbox:assignment:<id>`, Done only). **Done recently (n)** lists the last 7 days, collapsed, each with **Undo**.
+- **What:** The user's to-dos are assignments to the user (`gateway_assignments` with a `source`, no remote caller). Nandi adds them from mail, events and chats (`todo_add`, no approval, one per ask, numbered within the email (`<message-id>#1`, `#2`): the same `source_ref` returns the one already there); the user adds them with **Add a to-do** (text, kind Do / Check / Reminder, optional date) in the Inbox header, or next to "Nothing needs you." on Inbox.
+  - **Inbox / Inbox:** to-dos are grouped **Do now**, **Check and close** and **Reminders**, each soonest due first (overdue on top), as full cards: the sentence (a reminder leads with its date, "Dec 8 · …"), the due time, where it came from ("From an email"), "Nandi has it queued for your approval" / "Nandi prepared something: open it" when it links an item (`related_ref`), **Hand to an agent** and **Done** (no Decline; Done marks it done at once, **Done with a note** opens a note field first). A date-only due (`YYYY-MM-DD`, "N days", stored as the end of that day) reads by the day: "Due today", "Due tomorrow", "Due Wed, Nov 25", "Was due yesterday", "Overdue 2 days"; hours and minutes only for a due with a time. With other Inbox items above, a line of buttons jumps to each group. Opening the sentence opens its Ask chat (`inbox:assignment:<id>`, Done only). **Done recently (n)** lists the last 7 days, collapsed, each with **Undo**.
   - **Colours:** overdue red (destructive), due within 2 days amber (warning), other Do the primary accent, Check the info tone; a reminder has a bell and its own violet accent (highlight), and rings (`BellRing`) within 3 days of its date or past it, then takes the urgency colours.
   - **Hand to an agent:** a menu with Nandi first, then the user's agents that loaded (not broken). The agent gets "Please do this: <text>" in the chat the hand-off runs in (Nandi: the to-do's Ask chat; another agent: a child chat `child:<id>`), and the tray's Working row opens that chat. While its run goes, the card says "<agent> is on it" and the to-do leaves Needs you for the tray's Working; once the run ends it comes back with "<agent> finished: mark done?". Only Nandi may close it itself (`todo_done`).
   - **What it was read from:** Nandi keeps the source as it saw it (`todo_add` `context`: from, title, when, account, the lines that ask, why it matters; migration 014). The card's source line adds who and the subject ("From an email · Lena · Deposit"), and **Details** unfolds the rest: when and "To <mailbox>", the quoted lines, "Why it matters: …". Folded in the Inbox, open on the to-do's own page (its Ask chat). To-dos from before 0.3.3, and those added by hand, have no Details.
   - **Tray:** Needs you shows each to-do as one line: truncated text, a due chip by the day for a date-only due ("today", "tomorrow", "4d", "overdue 3d"; hours only for a due with a time) and a marker by kind and urgency (a small bell for a reminder). Working shows a handed one ("<agent> is on it") in place of its run's row; Done shows those done today. Rows open the Ask chat (Working: the agent's chat); no buttons.
-  - **Counts:** one rule (`inbox-model.ts` `waitingOnYou`) for the Home badge, the Inbox header and the tray's Needs you, which lists exactly what it counts, every row. Left out: failures, returns and know-me (offered, still in the Inbox), a reminder more than 3 days from its date (listed on Home, not counted) and a to-do an agent is working on.
+  - **Counts:** one rule (`inbox-model.ts` `waitingOnYou`) for the Inbox badge, the Inbox header and the tray's Needs you, which lists exactly what it counts, every row. Left out: failures, returns and know-me (offered, still in the Inbox), a reminder more than 3 days from its date (listed on Inbox, not counted) and a to-do an agent is working on.
   - **Record:** every add, hand-off, done and Undo is in Decisions (kind Assigned work: Added, Handed to an agent, Done, Reopened), Nandi's under its name.
 - **Where:** `src-tauri/src/services/gateway/todos.rs` (`add`, `list`, `done`, `reopen`, `hand_off`), `todos/tool.rs` (`todo_add`, `todo_list`, `todo_done`), `gateway/assignments.rs` (`by_source`, `reopen`, `hand_off`, `done_todos_since`), `domain/todo.rs`, migration `008_todos.sql`; `src/components/inbox/todo-model.ts`, `TodoParts.tsx`, `Inbox.tsx` (`AssignmentRow`), `src/components/tray/tray-model.ts`. Commands: `list_todos`, `add_todo`, `reopen_todo`, `hand_todo_to_agent`, and `close_gateway_assignment` for Done.
 - **Preconditions:** None. A mailbox for Nandi's to-dos from mail.
 - **Steps:**
-  1. On Home, click **Add a to-do**, type "Renew the passport", pick Reminder and a date next month, Add.
+  1. On Inbox, click **Add a to-do**, type "Renew the passport", pick Reminder and a date next month, Add.
   2. Add a Do to-do due yesterday, and a Check one with no date.
   3. Click **Hand to an agent** on the Do one and pick an agent.
   4. Wait for its run to end; click **Done**, then open **Done recently** and click **Undo**.
@@ -776,22 +776,22 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Needs relay:** no
 - **Status:** Shipped
 
-### SH-37 — Home: "Agents can talk, but need Docker to act"
+### SH-37 — Inbox: "Agents can talk, but need Docker to act"
 
-- **What:** Until Docker answers, Home shows a calm line "Agents can talk, but need Docker to act." with **Set up**, which opens Settings › This computer. It disappears once Docker runs. Nothing else on Home waits on it.
+- **What:** Until Docker answers, Inbox shows a calm line "Agents can talk, but need Docker to act." with **Set up**, which opens Settings › This computer. It disappears once Docker runs. Nothing else on Inbox waits on it.
 - **Where:** `src/components/machine/MachineHomeItem.tsx` in `HomeView.tsx`; `useMachineReport` (`check_machine`, `POST /api/rpc/check_machine`).
 - **Preconditions:** Docker stopped or not installed.
 - **Steps:**
-  1. Open Home.
+  1. Open Inbox.
   2. Click Set up.
-  3. Start Docker and come back to Home.
+  3. Start Docker and come back to Inbox.
 - **Expected:**
   - (1) The line shows, without a warning colour.
   - (2) Settings › This computer opens.
   - (3) The line is gone (within 30 seconds, or on reload).
 - **Edge / negative cases:**
   - While the check runs, or if it fails, nothing shows.
-- **Automation:** Covered by: `MachineChecklist.test.tsx` ('Home shows a calm Set up line until Docker is ready', 'Home shows nothing once Docker is ready') | Layer: unit | Gap: none.
+- **Automation:** Covered by: `MachineChecklist.test.tsx` ('Inbox shows a calm Set up line until Docker is ready', 'Inbox shows nothing once Docker is ready') | Layer: unit | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 
@@ -818,7 +818,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 
 ### SH-21 — Command palette: open, search, open results
 
-- **What:** Cmd/Ctrl+K toggles the palette, even from inside inputs. Shift and Alt variants are ignored. Typing searches agents, workflows, runs, packages, tools and actions on the server (debounced 150 ms) plus the local commands. Results are grouped (Ask, Actions, Agents, Workflows, Runs, Packages, Tools) and ranked: exact, prefix, word prefix, contains, then description. A run ranks below its agent. Keys: Up, Down, Home, End, Enter, Esc. Choosing an entity opens its view.
+- **What:** Cmd/Ctrl+K toggles the palette, even from inside inputs. Shift and Alt variants are ignored. Typing searches agents, workflows, runs, packages, tools and actions on the server (debounced 150 ms) plus the local commands. Results are grouped (Ask, Actions, Agents, Workflows, Runs, Packages, Tools) and ranked: exact, prefix, word prefix, contains, then description. A run ranks below its agent. Keys: Up, Down, Inbox, End, Enter, Esc. Choosing an entity opens its view.
 - **Where:** `src/components/palette/CommandPalette.tsx`, `PaletteResult.tsx`, `palette-items.ts`, `src/hooks/usePalette.ts`; `search_palette` (`src-tauri/src/rpc/palette.rs`, `services/palette.rs`); `POST /api/rpc/search_palette` `{query}`.
 - **Preconditions:** Some agents and workflows.
 - **Steps:**
@@ -877,7 +877,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 ### SH-24 — Palette server actions
 
 - **What:** The built-in actions run through the core:
-  - "Open view" for the listed pages: Home, Ask, Agents, All activity, Workflows, Triggers, Library, Tools, Shared with me, People, Connection, Trust graph, Shared by me, Internet access, Logs.
+  - "Open view" for the listed pages: Inbox, Ask, Agents, All activity, Workflows, Triggers, Library, Tools, Shared with me, People, Connection, Trust graph, Shared by me, Internet access, Logs.
   - "Pause <agent>" and "Resume <agent>" (per agent).
   - "Pause all agents" and "Resume all agents" (restarts the ones the palette paused).
   - "Install <agent>" (per marketplace entry).
@@ -1081,7 +1081,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Preconditions:** None.
 - **Steps:**
   1. Open Settings from the sidebar.
-  2. Open Backup, go to Home, and open Settings again.
+  2. Open Backup, go to Inbox, and open Settings again.
   3. Narrow the window below 900 px.
   4. Remove all model access.
 - **Expected:**
@@ -1303,7 +1303,7 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
   - (4) WSL, virtualization, disk and image rows are re-read (otherwise kept for a minute).
   - (5) Docker running: Blocked, with `sudo usermod -aG docker $USER` and "Log out and back in".
 - **Edge / negative cases:**
-  - Offline or ghcr.io blocked with the image not downloaded: Nandi's images is Ready, "Not downloaded yet. Nandi downloads it the first time it's needed." (the check from this computer to ghcr.io is only a hint; hover for what it saw). The summary stays "ready". The first pull goes through the computer's Docker, and if it fails Home says why (a problem with Try again). Docker not running still blocks.
+  - Offline or ghcr.io blocked with the image not downloaded: Nandi's images is Ready, "Not downloaded yet. Nandi downloads it the first time it's needed." (the check from this computer to ghcr.io is only a hint; hover for what it saw). The summary stays "ready". The first pull goes through the computer's Docker, and if it fails Inbox says why (a problem with Try again). Docker not running still blocks.
   - Podman's `docker`, or rootless Docker only: Couldn't tell, with a note that it isn't supported yet.
   - Intel Docker Desktop on Apple silicon: Needs an update, with the Apple silicon download.
   - Arabic: steps read right to left, commands stay left to right.
@@ -1532,12 +1532,12 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Needs relay:** no
 - **Status:** Shipped
 
-### SH-35 — Home: connect your email to-do
+### SH-35 — Inbox: connect your email to-do
 
-- **What:** With no mailbox connected (skipped at setup, or disconnected later), Home shows a card "Connect your email so Nandi can keep your notes." with **Connect Outlook** and **Connect Gmail** (each provider this build can connect) and **Email settings**. Connecting signs in from the card. The card goes away once a mailbox is connected; while the other provider is still free, one quiet line says "You can also connect <name>." with **Email settings**. Nothing shows when both are connected or the build can connect neither.
+- **What:** With no mailbox connected (skipped at setup, or disconnected later), Inbox shows a card "Connect your email so Nandi can keep your notes." with **Connect Outlook** and **Connect Gmail** (each provider this build can connect) and **Email settings**. Connecting signs in from the card. The card goes away once a mailbox is connected; while the other provider is still free, one quiet line says "You can also connect <name>." with **Email settings**. Nothing shows when both are connected or the build can connect neither.
 - **Where:** `src/components/home/EmailTodo.tsx`, `HomeView.tsx`, `settings/email/email-model.ts` (`emailTodo`), `useEmailStatus` (refreshes on `email://changed`).
 - **Preconditions:** A build with at least one email client ID.
-- **Steps:** 1. Skip the email step at setup; open Home. 2. **Connect Outlook** from the card and sign in. 3. Settings › Email › **Sign out**; back to Home.
+- **Steps:** 1. Skip the email step at setup; open Inbox. 2. **Connect Outlook** from the card and sign in. 3. Settings › Email › **Sign out**; back to Inbox.
 - **Expected:** Step 1: the card. Step 2: the card goes; the "You can also connect Gmail." line remains (if Gmail is available). Step 3: the card is back.
 - **Edge / negative cases:** No dismiss: it is a to-do until a mailbox is connected. A mailbox that needs a new sign-in is handled in Settings › Email (Reconnect), not here.
 - **Automation:** Covered by: `EmailTodo.test.tsx`, `email-model.test.ts` (`emailTodo`) | Layer: unit | Gap: none.

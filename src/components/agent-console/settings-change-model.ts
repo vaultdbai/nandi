@@ -10,7 +10,7 @@
 export const SETTINGS_CHANGE_TOOL = 'settings_change'
 
 /** The fields a change may name, in the order the card shows them */
-export const SETTINGS_FIELDS = [
+const SETTINGS_FIELDS = [
   'theme',
   'palette',
   'language',

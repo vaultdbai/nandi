@@ -1563,6 +1563,38 @@
           "label": "account"
         }
       ]
+    },
+    {
+      "id": "run-files",
+      "keywords": {
+        "en": [
+          "run files",
+          "files from a run",
+          "generated files",
+          "file chip",
+          "where is the file",
+          "agent made a file",
+          "open a file"
+        ],
+        "fr": [
+          "fichiers d'une exécution",
+          "fichiers générés",
+          "où est le fichier"
+        ],
+        "es": [
+          "archivos de una ejecución",
+          "archivos generados",
+          "dónde está el archivo"
+        ],
+        "ar": ["ملفات التشغيل", "الملفات المنشأة", "أين الملف"],
+        "ja": ["実行のファイル", "生成されたファイル", "ファイルはどこ"]
+      },
+      "links": [
+        {
+          "target": "agents",
+          "label": "agents"
+        }
+      ]
     }
   ]
 }

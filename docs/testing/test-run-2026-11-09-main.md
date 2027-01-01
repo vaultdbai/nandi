@@ -23,7 +23,7 @@
 
 ## Screenshots (shots/)
 
-01 Ada's Home · 02 People on a groups relay (the note) · 03 What you offer: Availability · 04 the offer editor with "Show my responsibilities on my card" · 05 Groups list · 06 group detail: access level and verified policy · 07 members and invites · 08 Create group with the policy template · 09 Bob's Inbox, one line · 10 the item's Ask chat · 11–12 Bob's group detail and access level · 13 Cy: an invite for her · 14 Cy's People: nobody.
+01 Ada's Inbox · 02 People on a groups relay (the note) · 03 What you offer: Availability · 04 the offer editor with "Show my responsibilities on my card" · 05 Groups list · 06 group detail: access level and verified policy · 07 members and invites · 08 Create group with the policy template · 09 Bob's Inbox, one line · 10 the item's Ask chat · 11–12 Bob's group detail and access level · 13 Cy: an invite for her · 14 Cy's People: nobody.
 
 ## Not covered
 

@@ -25,7 +25,7 @@ view (`askContextForView` in `src/lib/ask.ts`):
 
 | View                                 | `currentView`                      | Focused artifact           |
 | ------------------------------------ | ---------------------------------- | -------------------------- |
-| Home (dashboard)                     | `home`                             | none                       |
+| Inbox (dashboard)                    | `home`                             | none                       |
 | Agent                                | `agent:<id>`                       | `{ agent, id }`            |
 | Capability                           | `capability:<id>`                  | `{ capability, id }`       |
 | Workflow, workflow builder, run view | `workflow:<id>`                    | `{ workflow, id }`         |
@@ -69,7 +69,7 @@ It's loaded once per ask and shared by every step.
   (`completeRequestStep`). **Do this again** (`rerunRequest`) starts the
   same plan as a new Request; **Save as workflow**
   (`draftWorkflowFromRequest`) drafts a workflow file the user confirms,
-  and `createWorkflow` validates it. Local Requests list on Home as work
+  and `createWorkflow` validates it. Local Requests list on Inbox as work
   items of kind `request`; the runs, workflow runs and tasks they start
   don't list on their own.
 - **Edit** (`editor.rs`): the artifact is the focused one, or the one the
@@ -248,8 +248,8 @@ agent, add what's missing. The orchestrator gives those turns the task
 (`thread::prompt`, inside `<task-data>`, untrusted). Work Nandi
 starts or news it adds there always queues for approval in the same
 thread (`requests::tool::call` with the thread), even when the user asked
-for it: Approve is a click, never a chat message. Home's rows open the
-thread, and a step waiting on the user can be marked done from Home
+for it: Approve is a click, never a chat message. Inbox's rows open the
+thread, and a step waiting on the user can be marked done from Inbox
 (`DigestItem.waiting_step`, `complete_request_step`).
 
 The intake queue is an Inbox kind too (`buildInbox`, one line per thread),
@@ -307,7 +307,7 @@ and tells it to explain any risk to the user before they approve.
   numbers, dates and month names) or the same steps (two or more). When it
   finishes (`local::tick`), Nandi notes the proposal in its
   intake thread; the thread page (`IntakeThread.workflow_proposals`) and
-  Home's finished row (`DigestItem.workflow_proposal`) show **Save as
+  Inbox's finished row (`DigestItem.workflow_proposal`) show **Save as
   workflow**. It opens the existing draft dialog
   (`draft_workflow_from_request`): `workflow_yaml` cuts an agent step at
   its run plan's hand-overs (`run_plan::store`), so signing in and paying
@@ -319,7 +319,7 @@ and tells it to explain any risk to the user before they approve.
   `POST /api/rpc/get_nandi_digest`): the queue waiting for approval, then
   Requests Nandi started, news it added and work that finished
   since the user last looked (`mark_nandi_digest_seen`). Work
-  waiting on the user stays until it's done. Home shows it under the email
+  waiting on the user stays until it's done. Inbox shows it under the email
   to-do.
 - The email batch tells it not to start work from backfill, and on the
   first read only for what is still open and due soon. Its behaviour is
@@ -421,7 +421,7 @@ neither is a projection of the gold copy).
 
 Every Inbox item is an Ask chat with Nandi (`services::inbox`).
 The Inbox list stays calm, one line per item (`InboxRow`, label from
-`inboxRowLabel`); opening a line (Home, the Inbox page, the work tray)
+`inboxRowLabel`); opening a line (Inbox, the Inbox page, the work tray)
 opens the item's chat (`InboxItemThreadView`, view `inbox-thread`). The
 companion keeps the full cards (`InboxItemCard`), so it still decides in
 place.
@@ -491,7 +491,7 @@ The same files hold the decisions no person made here: an auto-approve
 rule's, the groups', and a policy's refusals.
 The chat's text stays in `state.db`.
 
-**Reading the audit back.** Home › Decisions (`DecisionsView`, view `decisions`; the Inbox's
+**Reading the audit back.** Inbox › Decisions (`DecisionsView`, view `decisions`; the Inbox's
 "Past decisions" link opens it too) lists those files: a month picker, a Kind
 and a Decision filter and a text search, newest first, read-only.
 `list_decision_months` and `list_decisions` (`POST /api/rpc/{command}`) go through `services::inbox::decisions`, which reads

@@ -19,6 +19,7 @@ const TOPICS = [
   'groups',
   'inbox',
   'find-your-way',
+  'run-files',
 ]
 
 describe('help links', () => {

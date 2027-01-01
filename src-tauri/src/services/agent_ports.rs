@@ -31,6 +31,7 @@ use specta::Type;
 
 use crate::runtime::{AgentUser, DEFAULT_RUNTIME_IMAGE};
 use crate::sandbox::{SandboxSpec, BRIDGE_NETWORK};
+use crate::services::domain::net_guard;
 
 /// The only address a port is published on
 pub const BIND_ADDRESS: Ipv4Addr = Ipv4Addr::LOCALHOST;
@@ -108,7 +109,7 @@ fn is_own_port(mappings: &[PortMapping], url: &str) -> bool {
         return false;
     };
     parsed.scheme() == "http"
-        && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+        && parsed.host_str().is_some_and(net_guard::is_loopback_name)
         && parsed.username().is_empty()
         && parsed.password().is_none()
         && parsed

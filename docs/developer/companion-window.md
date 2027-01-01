@@ -1,6 +1,6 @@
 # Companion Window
 
-The companion is Nandi's second window: an always-available orb that expands to a pocket Home and Studio. It's the app's multi-window example. It replaces the template's quick pane, which was removed in task 16.
+The companion is Nandi's second window: an always-available orb that expands to a pocket Inbox and Studio. It's the app's multi-window example. It replaces the template's quick pane, which was removed in task 16.
 
 ## Entry points
 
@@ -17,11 +17,11 @@ In the web build there's no second window. `MainWindow` renders `<CompanionApp d
 
 ## Sharing data, not state
 
-The companion reads the same TanStack queries as Home (`useHomeFeed`, `useInbox`, `useRequest`). Each webview has its own cache, and both stay live through the same backend events. So the orb's count is always the Home badge's. Don't read the agent store in shared hooks: the companion's webview doesn't sync it, so use `useAgents()` instead.
+The companion reads the same TanStack queries as Inbox (`useHomeFeed`, `useInbox`, `useRequest`). Each webview has its own cache, and both stay live through the same backend events. So the orb's count is always the Inbox badge's. Don't read the agent store in shared hooks: the companion's webview doesn't sync it, so use `useAgents()` instead.
 
 ## Opening views: `ViewOpener`
 
-Rows shared with Home (`InboxRow`, `RunningRow`, `RecentRow`, `RequestCard`) never navigate directly. They call `useViewOpener()` (`src/hooks/useViewOpener.ts`):
+Rows shared with Inbox (`InboxRow`, `RunningRow`, `RecentRow`, `RequestCard`) never navigate directly. They call `useViewOpener()` (`src/hooks/useViewOpener.ts`):
 
 ```tsx
 const { open, openSettings } = useViewOpener()

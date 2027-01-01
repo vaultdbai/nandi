@@ -2,7 +2,6 @@ import { useId } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
-import { Switch } from '@/components/ui/switch'
 import { getField, setField } from '@/lib/yaml-fields'
 
 /** Every form edits the raw file through these */
@@ -77,22 +76,6 @@ export function NumberField({ text, onChange, path, label }: FieldProps) {
         }}
       />
     </Field>
-  )
-}
-
-export function SwitchField({ text, onChange, path, label }: FieldProps) {
-  const id = useId()
-  return (
-    <div className="flex items-center gap-2">
-      <Switch
-        id={id}
-        checked={getField(text, path) === true}
-        onCheckedChange={checked => onChange(setField(text, path, checked))}
-      />
-      <Label htmlFor={id} className="text-sm">
-        {label}
-      </Label>
-    </div>
   )
 }
 

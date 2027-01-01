@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { AlertCircle, Check, CircleDashed, Minus } from 'lucide-react'
 import { HelpGuideDialog } from '@/components/help/HelpGuideDialog'
 import {
+  isChecking,
   READY_TOPICS,
   type ReadyItem,
 } from '@/components/onboarding/ready-model'
@@ -95,6 +96,11 @@ function ReadyRow({ item, onRetry }: { item: ReadyItem; onRetry: () => void }) {
           {t(`onboarding.ready.state.${item.state}`)}
         </span>
       </div>
+      {isChecking(item) && (
+        <p className="text-xs text-muted-foreground ps-6">
+          {t('onboarding.ready.checking')}
+        </p>
+      )}
       {item.state === 'skipped' && (
         <p className="text-xs text-muted-foreground ps-6">
           {t(`onboarding.ready.skipped.${item.id}`)}

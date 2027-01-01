@@ -140,7 +140,7 @@ Notes that apply to the whole section:
 - **Preconditions:** A provider is reachable: local, or on the relay and trusting you.
 - **Steps:** 1. Click **Call**. 2. Keep Auto and enter `{"text":"hi"}`. 3. Click **Send**. 4. Repeat with a named provider.
 - **Expected:**
-  - The toast reads "Task {id} sent", and the task shows in the delegation thread and in Home activity.
+  - The toast reads "Task {id} sent", and the task shows in the delegation thread and in Inbox activity.
   - With Auto, the hint reads `shared.autoHint`; with a named provider it reads `shared.pickedHint`.
   - When no one is free, the dialog shows "Auto: no one is free right now".
 - **Edge / negative cases:**
@@ -203,14 +203,14 @@ Notes that apply to the whole section:
 - **Needs relay:** yes
 - **Status:** Shipped
 
-### TM-18 — Trust requests (refused "Ask" attempts), in Sharing and in the Home Inbox
+### TM-18 — Trust requests (refused "Ask" attempts), in Sharing and in the Inbox
 
 - **What:** When someone you don't trust is refused because the policy is Ask, the refusal shows as one request per person ("Sam wants to send you work · tried N times") with what they asked for.
   - **Trust** makes them a trusted peer.
   - **Deny** dismisses the request until they ask again.
   - **Deny** with "and block" asks for confirmation, then blocks them.
   - There is no "trust once".
-- **Where:** The strip at the top of Network → Sharing (`src/components/network/TrustRequestsStrip.tsx`) and the Home Inbox (`src/components/inbox/Inbox.tsx`, kind `trustRequest`). Code: `services/network/trust_requests.rs`, `rpc/network.rs` (`list_trust_requests`, `respond_trust_request`). HTTP: `POST /api/rpc/list_trust_requests`, `POST /api/rpc/respond_trust_request {"answer":"trust"|"deny","block":bool}`. Event: `trust://request_received`.
+- **Where:** The strip at the top of Network → Sharing (`src/components/network/TrustRequestsStrip.tsx`) and the Inbox (`src/components/inbox/Inbox.tsx`, kind `trustRequest`). Code: `services/network/trust_requests.rs`, `rpc/network.rs` (`list_trust_requests`, `respond_trust_request`). HTTP: `POST /api/rpc/list_trust_requests`, `POST /api/rpc/respond_trust_request {"answer":"trust"|"deny","block":bool}`. Event: `trust://request_received`.
 - **Preconditions:** Two instances. B has an agent accepting delegation, B's policy for A is Ask, and A is not trusted.
 - **Steps:** 1. A calls B's agent twice. 2. On B, open Network → Sharing. 3. Click **Trust**. 4. A calls again.
 - **Expected:**
@@ -791,10 +791,10 @@ Notes that apply to the whole section:
 
 ### RL-18 — Delegation history and audit log
 
-- **What:** Every delegation, in both directions, is recorded in `delegations` (one row per task and side) and in `~/.nandi/local/logs/delegations.log` (JSONL: who, capability, status, duration, error; never the input or output). It shows in Home → All activity next to runs. Each row opens its Request.
-- **Where:** Home → All activity (`{kind:'home-activity'}`; `src/components/home/activity-model.ts` `delegationRow`). Code: `rpc/delegation.rs` (`list_delegation_history`), `services/a2a/history.rs`. HTTP: `POST /api/rpc/list_delegation_history`.
+- **What:** Every delegation, in both directions, is recorded in `delegations` (one row per task and side) and in `~/.nandi/local/logs/delegations.log` (JSONL: who, capability, status, duration, error; never the input or output). It shows in Inbox → All activity next to runs. Each row opens its Request.
+- **Where:** Inbox → All activity (`{kind:'home-activity'}`; `src/components/home/activity-model.ts` `delegationRow`). Code: `rpc/delegation.rs` (`list_delegation_history`), `services/a2a/history.rs`. HTTP: `POST /api/rpc/list_delegation_history`.
 - **Preconditions:** At least one delegation.
-- **Steps:** 1. Make a delegation. 2. Open Home → All activity. 3. Read `delegations.log`.
+- **Steps:** 1. Make a delegation. 2. Open Inbox → All activity. 3. Read `delegations.log`.
 - **Expected:** The row shows direction, the other party, status and duration. The log has no payload.
 - **Edge / negative cases:** None.
 - **Automation:** Covered by: `a2a/history.rs` (`rows_round_trip_newest_first`, `the_audit_log_leaves_out_input_and_output`), `src/components/home/activity-model.test.ts` | Layer: api | Gap: none.
@@ -1256,7 +1256,7 @@ Notes that apply to the whole section:
 - **What:** A person-to-person action with no relay connected or configured answers one typed error, `RelayUnavailable`, instead of ad-hoc strings. The UI shows one calm state for it, "Connect to your company's relay" with **Open connection settings**, only in person-to-person places: People (NW-03), Ask {name} (NW-08), Sharing (a line at the top while disconnected), Call (Library › Shared), delegating a capability, reassigning, and asking a provider for status. Local screens never show it, and it never shows as a raw error toast.
 - **Where:** Rust `services/relay/unavailable.rs` (`RelayUnavailable`, `RELAY_UNAVAILABLE = "relay_unavailable"`, `connected`, `configured`), used by `relay/client.rs`, `relay/presence.rs`, `a2a/{task,reassign,clarification,delegator}.rs`, `a2a/mod.rs` (`delegate_task` to another Nandi's card), `relay/mod.rs` (`get_relay_instances`). The constant is exported to `src/lib/bindings.ts`. HTTP answers `503 {"error":"relay_unavailable: …"}` (`http/routes.rs` `ApiResult`). Frontend: `isRelayUnavailable` and the `relayUnavailable` error kind (`src/lib/friendly-error.ts`), `RelayConnectNotice` (`src/components/network/RelayConnectNotice.tsx`), `toastPersonError` (`src/lib/toast-error.ts`), `useRelayConnected` (`useRelay.ts`).
 - **Preconditions:** No relay configured (or Disconnect), or a relay URL nothing listens on.
-- **Steps:** 1. Open Network › People. 2. Open a member you saw before and try Ask. 3. Library › Shared › Call someone's agent. 4. Use Home, Agents, Automations, Library, Settings.
+- **Steps:** 1. Open Network › People. 2. Open a member you saw before and try Ask. 3. Library › Shared › Call someone's agent. 4. Use Inbox, Agents, Automations, Library, Settings.
 - **Expected:**
   - Steps 1 to 3 show "Connect to your company's relay"; the button opens Network › Connection.
   - Step 4: no relay notice or toast anywhere.
@@ -1462,7 +1462,7 @@ A phone paired with your own Nandi, reaching it only through sealed envelopes on
 - **Userguide §9 says delegation settings live in the agent's "Permissions" tab**: they are in Agent → Settings → Sharing.
 - **Userguide §10 "Delegate: the Relay screen lists agents online … Call"**: the old Relay screen and its strings (`relay.agents.*`, `relay.call.*`) no longer render. Calling now happens from Library → Shared (TM-14).
 - **LAN warning banner** ("Running on the local network. Public relay coming soon."), promised by `docs/developer/relay-defaults.md` and userguide §10: the `relay.lanBanner.*` strings exist, but no component renders them.
-- **Delegation history page with filters** (status, capability, owner, tokens columns; `delegation.history.*` strings): there is no such page; delegations show in Home → All activity, and the history filters UI is not rendered.
+- **Delegation history page with filters** (status, capability, owner, tokens columns; `delegation.history.*` strings): there is no such page; delegations show in Inbox → All activity, and the history filters UI is not rendered.
 - **The live public relay** (`wss://relay.vaultdb.ai/relay`): joining it is built (RL-45 to RL-47); the relay itself isn't deployed yet (DNS, TLS, the GitHub, Google and Microsoft OAuth apps). See `docs/developer/relay-defaults.md` "The public relay".
 - **Relay token UX**: the token flow exists in nandi-relay's `src/server.rs`, but there is no way to issue or enter tokens other than by hand (`relay-defaults.md`).
 - **Relay downloads and release packaging** (`nandi-relay` zip/tar.gz, container image, `--version` flag): planned. The relay is built in nandi-relay, which has no release workflow yet.

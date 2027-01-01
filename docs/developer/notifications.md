@@ -140,7 +140,7 @@ Native notifications require the `notification:default` permission in `src-tauri
 
 ## Problems
 
-A toast disappears. A failure the user must not miss (Docker is off, an image didn't download, a network wasn't created, a port is taken) goes into the **problems record** (`src-tauri/src/services/problems/`) instead. Home lists it with the real message, the help guide's fix and Try again.
+A toast disappears. A failure the user must not miss (Docker is off, an image didn't download, a network wasn't created, a port is taken) goes into the **problems record** (`src-tauri/src/services/problems/`) instead. Inbox lists it with the real message, the help guide's fix and Try again.
 
 - **One record, in memory, rebuilt each start.** Keyed by `source + code`. A problem has its message (secrets removed by `audit::redact_text`), a help topic (`help.topics.<id>`) when the fix is known, and a retry action when the step can be repeated.
 - **Report one line per site, never change what the step returns.** `problems::report(Report::new(source, code, error).retry(...))` on failure, `problems::clear_source(source)` on success. `report_unless_known` for a failure another step already reported.
