@@ -12,7 +12,8 @@ Nandi has approvals per tool call, per workflow step, and per incoming request, 
 - An approval nobody decides expires after an hour and counts as a reject. The model is told and should change its plan, not retry.
 - The run is suspended while it waits: no tokens, and it survives a restart.
 - Approvals apply on every runtime. On a CLI runtime the CLI waits while the call is in the Inbox, and a run that stops while waiting is cancelled.
-- Good default for a new agent: put `shell` and `write_file` (and any tool that sends or posts) in `requires_approval`. Relax it once the user trusts the agent.
+- Approvals follow what crosses the sandbox, not every command. The container's own tools (`shell`, `read_file`, `write_file`, `list_dir`) run without asking by default. A write into a folder shared read-only asks, with Allow once and Always for this folder. Tools that reach past the container keep their own gates: connector writes, pilots, delegation, new sites, the Lock box, settings.
+- Put a container tool in `requires_approval` only when the user wants each call to wait. A policy's `tools.ask` makes any tool ask, whatever agent.md says.
 
 ## Per workflow step
 

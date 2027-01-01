@@ -1010,7 +1010,8 @@ Shared preconditions used below:
   - Approval ID for another agent via `/agents/{other}/approve`: "Approval not found".
   - Approve stays a single click (no confirm) by design.
   - A tool a policy denies (`tools.deny`) is refused before it's asked about: no card, even when it's in `requires_approval` (PO-14).
-- **Automation:** Covered by: Rust tests in `services/chat.rs` (`runs_suspend_for_approval_and_resume`, `rejection_skips_the_tool_and_completes`); `approvals_suite.rs` `approvals_and_refusals_are_on_the_record` over the HTTP API (the run waits, is approved and completes, a second decision is refused, the entry in the decisions file), `a_denied_tool_is_refused_without_asking_first` (a denied tool gets no card) | Layer: api | Gap: card UI untested.
+  - Without `requires_approval`, the container's own tools (`shell`, `read_file`, `write_file`, `list_dir`) run without a card: approvals follow what crosses the sandbox (`capability::reach`). A policy's `tools.ask` still adds a card. An agent.md saved before format 3 loses `shell` and `write_file` from `requires_approval` once, at the format upgrade.
+- **Automation:** Covered by: `policies.rs` `approvals_follow_what_crosses_the_sandbox` (each asks / doesn't ask row, a policy and the person's choice win), `formats_tests.rs` `agent_md_sandbox_tools_stop_asking`; Rust tests in `services/chat.rs` (`runs_suspend_for_approval_and_resume`, `rejection_skips_the_tool_and_completes`); `approvals_suite.rs` `approvals_and_refusals_are_on_the_record` over the HTTP API (the run waits, is approved and completes, a second decision is refused, the entry in the decisions file), `a_denied_tool_is_refused_without_asking_first` (a denied tool gets no card) | Layer: api | Gap: card UI untested.
 - **Needs relay:** no
 - **Status:** Shipped
 

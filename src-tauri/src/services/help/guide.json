@@ -513,6 +513,40 @@
       ]
     },
     {
+      "id": "approvals",
+      "keywords": {
+        "en": [
+          "what needs approval",
+          "what asks for approval",
+          "needs approval",
+          "why does it ask",
+          "stop asking",
+          "asks every time",
+          "approval card"
+        ],
+        "fr": [
+          "ce qui demande une approbation",
+          "approbation requise",
+          "pourquoi il demande",
+          "arrêter de demander"
+        ],
+        "es": [
+          "qué pide aprobación",
+          "requiere aprobación",
+          "por qué pregunta",
+          "dejar de preguntar"
+        ],
+        "ar": ["يطلب الموافقة", "يتطلب موافقة", "لماذا يسأل"],
+        "ja": ["承認が必要", "なぜ確認", "確認なし"]
+      },
+      "links": [
+        {
+          "target": "inbox",
+          "label": "inbox"
+        }
+      ]
+    },
+    {
       "id": "know-me",
       "keywords": {
         "en": [

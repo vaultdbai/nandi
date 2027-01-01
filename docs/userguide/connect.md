@@ -84,7 +84,7 @@ You can also ask in Ask: "give the report agent read access to docs".
 | Setting            | The agent can                                                  |
 | ------------------ | -------------------------------------------------------------- |
 | **Read only**      | Read and list files. The container mounts the folder read-only |
-| **Read and write** | Also create and change files. Each write still asks first      |
+| **Read and write** | Also create and change files, without asking                   |
 | **Not shared**     | Nothing. This is the starting point for every folder           |
 
 An agent's own setting can narrow a folder to read-only. It can never widen it past what the folder allows.
@@ -92,6 +92,8 @@ An agent's own setting can narrow a folder to read-only. It can never widen it p
 ### Approvals you will see
 
 If an agent asks for files it doesn't have yet, a card reads "<agent> wants to read your files (docs)". Choose **Allow once**, **Allow for this agent** or **Don't allow**.
+
+If an agent wants to write in a folder it has **Read only**, a card reads "<agent> wants to write in your shared folder docs". Choose **Allow once** (this run), **Always for this folder** (kept for that agent, and the folder mounts read-write from then on) or **Don't allow**. A policy that keeps the folder read-only wins: no card, the write is refused.
 
 - ✅ Share a folder made for the agent: `~/agent-share`.
 - ❌ Share your whole home folder.

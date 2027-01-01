@@ -248,7 +248,6 @@ name: Shell Helper
 description: Runs commands in its sandbox and explains the output
 model: deepseek:deepseek-flash
 allowed-tools: [shell, read_file, write_file, list_dir]
-requires_approval: [shell, write_file]
 ---
 
 You are a careful assistant with a Linux sandbox. Before running a command,
@@ -306,14 +305,14 @@ Then watch it work:
 
 1. **Starting agent runtime…** The first message starts the agent's container (`nandi-agent-<tag>-shell-helper` in `docker ps`, where `<tag>` is eight letters and digits that tell your Nandi's containers apart from another Nandi's on the same computer). It stays up for later messages.
 2. **Thinking…** Tokens stream in as the model plans.
-3. A **tool call card** appears for `shell`. Because `shell` is in `requires_approval`, it waits for your approval: the card says what it will do in plain words ("Run a command: uname -a"), how long it has left, and the raw arguments under **Details**, with **Approve** and **Reject**.
-4. After you approve, the card shows the result (`stdout`, `exit_code`), the model reads it, and it writes the final answer.
+3. A **tool call card** appears for `shell` and runs straight away: the command stays inside the agent's sandbox, so it doesn't ask. The card says what it did in plain words ("Run a command: uname -a") and shows the raw arguments under **Details**. Add `requires_approval: [shell]` to the frontmatter if you want each command to wait for **Approve** and **Reject**.
+4. The card shows the result (`stdout`, `exit_code`), the model reads it, and it writes the final answer.
 
 Each agent works on **one request at a time**. Send another while it's busy and it's queued: the strip above the chat says "+1 queued", and **Show queue** lets you drag requests to reorder or remove them. **Stop** cancels the current turn.
 
 ### What the agent sees
 
-Inside its container, the agent's folder is mounted read-only at `/agent/skill` and its working folder (`~/.nandi/local/work/<agent-id>` on your machine) read-write at `/agent/workdir`. File paths in its tools are relative to that working folder, so files it makes land there. Folders you share with it appear at `/agent/folders/<name>`, read-only unless you shared them for writing, and its file tools reach them too. Nothing else on your disk is visible to it. When a tool fails, the chat shows why on the tool's card.
+Inside its container, the agent's folder is mounted read-only at `/agent/skill` and its working folder (`~/.nandi/local/work/<agent-id>` on your machine) read-write at `/agent/workdir`. File paths in its tools are relative to that working folder, so files it makes land there. Folders you share with it appear at `/agent/folders/<name>`, read-only unless you shared them for writing, and its file tools reach them too. When it wants to write in a read-only one, it asks first ([Approvals](#approvals)). Nothing else on your disk is visible to it. When a tool fails, the chat shows why on the tool's card.
 
 ---
 
@@ -378,7 +377,21 @@ Every approval waiting on you is in the **Inbox** (Nandi › Inbox in the sideba
 
 Approvals work the same on every runtime. On Claude Code, Codex or Gemini CLI, the CLI waits while its tool call is in your Inbox: approve and it runs, reject (or leave it an hour) and the CLI is told no. If Nandi quits while a call waits, that run is cancelled.
 
-Our advice: put `shell` and `write_file` in `requires_approval` for any new agent, run it a few times, then relax it once you trust its behaviour. Approvals for agents you didn't write (marketplace, teammates) are the cheapest insurance you have.
+**What asks and what doesn't.** Approvals follow what crosses the agent's sandbox, not every command. Inside its container the agent has an internal network, the egress proxy as its only way out, no Linux capabilities and a read-only root, so what stays there is low risk.
+
+| Runs without asking (inside the agent's sandbox)       | Still asks (crosses the boundary)                                                      |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Shell commands                                         | Writing in a folder you shared read-only: **Allow once** or **Always for this folder** |
+| Reading, writing and deleting files in its work folder | Opening a new website (the site card)                                                  |
+| Installing packages through Nandi's registry proxy     | Releasing a Lock box secret                                                            |
+| Starting a server on its own port                      | Opening a port on your computer                                                        |
+| Building and running code                              | Acting as you: sending email, posting, `git push`, AWS changes, browser submit or pay  |
+| Writing in a folder you shared **Read and write**      | Settings changes, and anything on a connector or pilot that runs on your computer      |
+
+- **Always for this folder** is kept as a grant for that agent and folder. The folder mounts read-write from the agent's next container. Remove it in **Settings › Connector access**.
+- A company policy (`tools.ask` in `.nandi/policies/`) still makes any tool ask, and so does **Needs approval** on the agent's page (`requires_approval` in its `agent.md`).
+- Every command still lands in the run's record, asked or not.
+- Agents saved before this change listed `shell` and `write_file` under `requires_approval` because the old default did. Nandi takes them off once, when it upgrades the agent's file. Add them back if you want them to ask.
 
 **Requests from other Nandis that need your approval.** If you set one of your gateway's capabilities to **Needs my approval**, a request for it waits instead of being turned away. It shows in the Inbox as "Sam asked for finance.risk", with what they asked, when it's due, **Approve** and **Decline**. Approve and the request goes on. Decline asks you first, then Sam sees "You declined this request" and can send it elsewhere. Nobody deciding by its due date counts as no. While it waits, Sam sees "Waiting for you to approve this request" on their Request page. A workflow step waiting for approval can be approved or rejected from the Inbox too.
 
@@ -719,7 +732,7 @@ Every card shows what it is, who publishes it, one status (Installed, Running, N
 
 Built-in tools (Run shell commands, Read files, Write files, List folders, Ask other agents) each have an **On/Off** switch; switching one off asks first, because agents that use it lose it. A connector that needs something shows **Set up**: its details have the settings (saved to `.nandi/connectors.yaml`, so they travel with your repo), a masked field for each key (saved to your keychain and never shown again; **Replace** or **Clear**, which asks first). **Start** stays off, with the reason, until setup is complete. Email isn't a Library connector: connect it in **Settings › Email** ([Connect your email](#connect-your-email)). Pilots install, start, and stop from their card; one that can't run on this computer says so.
 
-**Shared folders.** The **Filesystem** connector holds the folders agents can be given: **Add a folder**, give it a short name, and choose **Read only** or **Read and write**. No agent gets a folder until you give it one: on the agent's page, under **Permissions**, turn on Filesystem and pick each folder (**Not shared**, **Read only**, or **Read and write** where the folder allows it). Writing a file still asks first. You can also ask in Ask: "give the report agent read access to docs". Agents that run in a container see the folders at `/agent/folders/<name>`. A folder that is missing, or a network drive or share (Docker Desktop can't mount those), isn't given to the agent: Inbox shows why, with the fix. Copy a network share to a local folder and share that.
+**Shared folders.** The **Filesystem** connector holds the folders agents can be given: **Add a folder**, give it a short name, and choose **Read only** or **Read and write**. No agent gets a folder until you give it one: on the agent's page, under **Permissions**, turn on Filesystem and pick each folder (**Not shared**, **Read only**, or **Read and write** where the folder allows it). Writing in a **Read and write** folder doesn't ask; writing in a **Read only** one asks first, with **Allow once** and **Always for this folder**. You can also ask in Ask: "give the report agent read access to docs". Agents that run in a container see the folders at `/agent/folders/<name>`. A folder that is missing, or a network drive or share (Docker Desktop can't mount those), isn't given to the agent: Inbox shows why, with the fix. Copy a network share to a local folder and share that.
 
 <!-- studio-guide: use-the-browser -->
 

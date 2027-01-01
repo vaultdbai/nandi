@@ -18,6 +18,7 @@ const TOPICS = [
   'agents',
   'groups',
   'inbox',
+  'approvals',
   'find-your-way',
   'run-files',
 ]

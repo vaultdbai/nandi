@@ -135,11 +135,11 @@ Use a throwaway home so your real data stays untouched: set `NANDI_HOME` to an e
 
 Before this step, get the new runtime image: `docker pull ghcr.io/vaultdbai/nandi-runtime:sandbox-7` (the one from step 2's day may be older).
 
-1. Give an agent two folders: one **Read and write**, one **Read only**. In its chat ask, one at a time: "Write hello.md in your work folder", "Write hello.md in <the writable folder>", "Write hello.md in <the read-only folder>". Approve the writes.
+1. Give an agent two folders: one **Read and write**, one **Read only**. In its chat ask, one at a time: "Write hello.md in your work folder", "Write hello.md in <the writable folder>", "Write hello.md in <the read-only folder>". The first two don't ask. On the read-only folder's card press **Allow once**; ask again for another file and press **Always for this folder**.
 2. In a chat with Nandi, say "Remember: I prefer short answers".
 3. **Expected:**
    - The work folder file is in `~/.nandi/local/work/<agent-id>/`, and the writable folder's file is in that folder on disk.
-   - The read-only write fails, and the chat shows the reason on the tool card without opening it ("… is shared read-only with this agent"). The agent says it couldn't write there and offers another place.
+   - The read-only folder's writes land after the card. After **Always for this folder**, Settings › Connector access lists "Shared folder <name>", and a new run writes there without asking. **Don't allow** fails the write with the reason on the tool card.
    - Nandi's note shows on **My notes**.
    - Any tool that fails shows its reason in red in the chat, never only "Failed" or nothing.
 
