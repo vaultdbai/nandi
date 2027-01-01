@@ -1134,6 +1134,7 @@
   "home.running.on": "On {{agent}}",
   "home.running.working": "Working",
   "home.quiet": "Nothing needs you.",
+  "home.dashboardError": "Couldn't load the overview. Your Inbox items are below.",
   "home.retry": "Retry",
   "home.retried": "Started again",
   "home.retryConfirm.title": "Run \"{{title}}\" again?",

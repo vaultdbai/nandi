@@ -1134,6 +1134,7 @@
   "home.running.on": "Sur {{agent}}",
   "home.running.working": "En cours",
   "home.quiet": "Rien ne vous attend.",
+  "home.dashboardError": "Impossible de charger l'aperçu. Vos éléments de la boîte sont ci-dessous.",
   "home.retry": "Réessayer",
   "home.retried": "Relancé",
   "home.retryConfirm.title": "Relancer « {{title}} » ?",

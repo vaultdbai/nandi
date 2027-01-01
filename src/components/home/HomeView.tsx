@@ -17,7 +17,8 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useHomeFeed } from '@/hooks/useHome'
 import { useRelay } from '@/hooks/useRelay'
-import { useDashboard } from '@/store/agent-store'
+import { useDashboard, useDashboardError } from '@/store/agent-store'
+import { loadDashboard } from '@/lib/agent-sync'
 import { useNavigationStore, type View } from '@/store/navigation-store'
 import { ViewHeader } from '@/components/views/ViewHeader'
 import { NandiDigest } from './NandiDigest'
@@ -44,6 +45,7 @@ export function HomeView({
 }) {
   const { t } = useTranslation()
   const dashboard = useDashboard()
+  const dashboardError = useDashboardError()
   const home = useHomeFeed()
   const inboxItems = home.inbox.items.length
   // Open or recently done to-dos: the Inbox shows them, working ones too
@@ -73,7 +75,26 @@ export function HomeView({
           {dashboard && <BackupNudge snapshot={dashboard} />}
           <EmailTodo />
           <NandiDigest />
-          {dashboard === null || home.isPending ? (
+          {dashboard === null && dashboardError !== null ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p
+                  className="text-sm text-muted-foreground"
+                  data-testid="home-dashboard-error"
+                >
+                  {t('home.dashboardError')}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadDashboard()}
+                >
+                  {t('home.retry')}
+                </Button>
+              </div>
+              {inboxItems > 0 || todos > 0 ? <Inbox /> : null}
+            </>
+          ) : dashboard === null || home.isPending ? (
             <HomeSkeleton />
           ) : fresh ? (
             <GetStarted snapshot={dashboard} />

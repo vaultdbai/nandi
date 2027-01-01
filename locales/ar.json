@@ -1134,6 +1134,7 @@
   "home.running.on": "على {{agent}}",
   "home.running.working": "قيد العمل",
   "home.quiet": "لا شيء ينتظرك.",
+  "home.dashboardError": "تعذّر تحميل النظرة العامة. عناصر صندوق الوارد أدناه.",
   "home.retry": "إعادة المحاولة",
   "home.retried": "بدأ من جديد",
   "home.retryConfirm.title": "تشغيل \"{{title}}\" مرة أخرى؟",

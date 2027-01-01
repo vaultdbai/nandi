@@ -138,6 +138,21 @@ beforeEach(() => {
 })
 
 describe('Home, first run', () => {
+  it('shows a calm error with Retry when the dashboard cannot load', async () => {
+    const user = userEvent.setup()
+    useAgentStore.setState({ dashboard: null, dashboardError: 'db locked' })
+    render(<HomeView />)
+    expect(
+      await screen.findByTestId('home-dashboard-error')
+    ).toBeInTheDocument()
+    mocks().getDashboardSnapshot = ok(dashboardSnapshot())
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('home-dashboard-error')).toBeNull()
+    )
+    expect(useAgentStore.getState().dashboardError).toBeNull()
+  })
+
   it('shows Get started only', async () => {
     render(<HomeView />)
     expect(await screen.findByText('Get started')).toBeInTheDocument()

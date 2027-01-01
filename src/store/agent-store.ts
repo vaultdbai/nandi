@@ -57,6 +57,8 @@ interface AgentStoreState {
   /** Agent and Studio conversations, by conversation ID */
   conversations: Record<string, ConversationState>
   dashboard: DashboardSnapshot | null
+  /** Why the last dashboard load failed; null once one loaded */
+  dashboardError: string | null
   studio: StudioConversationSummary[] | null
   /** Each agent's waiting runs, next to run first (by agent ID) */
   queue: Record<string, QueueEntry[]>
@@ -73,6 +75,7 @@ interface AgentStoreState {
   ) => void
   setConversation: (snapshot: ConversationSnapshot) => void
   setDashboard: (dashboard: DashboardSnapshot) => void
+  setDashboardError: (error: string) => void
   setStudio: (conversations: StudioConversationSummary[]) => void
   upsertStudioConversation: (conversation: StudioConversationSummary) => void
   /** Applies an event; returns false if the snapshot needs a reload */
@@ -111,6 +114,7 @@ export const useAgentStore = create<AgentStoreState>()(
       agents: {},
       conversations: {},
       dashboard: null,
+      dashboardError: null,
       studio: null,
       queue: {},
       current: {},
@@ -185,7 +189,11 @@ export const useAgentStore = create<AgentStoreState>()(
           'setConversation'
         ),
 
-      setDashboard: dashboard => set({ dashboard }, undefined, 'setDashboard'),
+      setDashboard: dashboard =>
+        set({ dashboard, dashboardError: null }, undefined, 'setDashboard'),
+
+      setDashboardError: dashboardError =>
+        set({ dashboardError }, undefined, 'setDashboardError'),
 
       setStudio: studio => set({ studio }, undefined, 'setStudio'),
 
@@ -424,5 +432,7 @@ export const useConversation = (conversationId: string | null) =>
   )
 
 export const useDashboard = () => useAgentStore(state => state.dashboard)
+export const useDashboardError = () =>
+  useAgentStore(state => state.dashboardError)
 
 export const useStudioConversations = () => useAgentStore(state => state.studio)
