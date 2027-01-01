@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowRight,
@@ -47,7 +48,8 @@ const GROUP_TEXT: Record<TrayGroupId, string> = {
 /**
  * The work tray, on the right of every page: what needs you, what's
  * working, and what finished today, one small line each with a colour for
- * its state. A row opens its page; a tool approval can be decided in place.
+ * its state. A row opens its page; a read-only tool's approval can be
+ * decided in place, any other shows Open, to its full approval card.
  * Each group links to All. Hidden with the title bar's toggle or Ctrl+2.
  */
 export function WorkTray() {
@@ -210,7 +212,19 @@ function Row({
           </span>
         )}
       </button>
-      {row.approval && <ApprovalButtons approval={row.approval} />}
+      {row.approval &&
+        (row.approval.oneClick ? (
+          <ApprovalButtons approval={row.approval} />
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="me-1 h-5 px-1.5 text-[11px]"
+            onClick={() => navigate(row.view)}
+          >
+            {t('tray.openApproval')}
+          </Button>
+        ))}
     </div>
   )
 }
@@ -239,15 +253,25 @@ function Marker({ row }: { row: TrayRow }) {
   )
 }
 
-/** Approve or reject a tool call without leaving the page */
+/**
+ * Approve or reject a read-only tool call without leaving the page. Both
+ * buttons wait while a decision is on its way, so one click is one decision.
+ */
 function ApprovalButtons({
   approval,
 }: {
   approval: NonNullable<TrayRow['approval']>
 }) {
   const { t } = useTranslation()
-  const decide = (decision: 'approved' | 'rejected') =>
-    void decideApproval(approval.agentId, approval.approvalId, decision)
+  const [deciding, setDeciding] = useState(false)
+  const decide = async (decision: 'approved' | 'rejected') => {
+    setDeciding(true)
+    try {
+      await decideApproval(approval.agentId, approval.approvalId, decision)
+    } finally {
+      setDeciding(false)
+    }
+  }
   return (
     <span className="flex shrink-0 items-center pe-1">
       <Button
@@ -256,7 +280,8 @@ function ApprovalButtons({
         className="size-5 text-success"
         title={t('tray.approve')}
         aria-label={t('tray.approve')}
-        onClick={() => decide('approved')}
+        disabled={deciding}
+        onClick={() => void decide('approved')}
       >
         <Check className="size-3" />
       </Button>
@@ -266,7 +291,8 @@ function ApprovalButtons({
         className="size-5 text-destructive"
         title={t('tray.reject')}
         aria-label={t('tray.reject')}
-        onClick={() => decide('rejected')}
+        disabled={deciding}
+        onClick={() => void decide('rejected')}
       >
         <X className="size-3" />
       </Button>

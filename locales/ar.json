@@ -4879,6 +4879,7 @@
   "tray.tone.quiet": "أُلغي",
   "tray.approve": "موافقة",
   "tray.reject": "رفض",
+  "tray.openApproval": "فتح",
   "tray.noModel": "اربط نموذجًا",
   "tray.approval": "السماح بـ {{tool}}؟",
   "tray.approvalTool.connector_access": "السماح بالوصول إلى الموصل؟",

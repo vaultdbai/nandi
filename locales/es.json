@@ -4879,6 +4879,7 @@
   "tray.tone.quiet": "Cancelado",
   "tray.approve": "Aprobar",
   "tray.reject": "Rechazar",
+  "tray.openApproval": "Abrir",
   "tray.noModel": "Conecta un modelo",
   "tray.approval": "¿Permitir {{tool}}?",
   "tray.approvalTool.connector_access": "¿Permitir acceso al conector?",

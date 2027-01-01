@@ -733,14 +733,14 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Preconditions:** None. With a relay, held requests, assignments and trust requests also show under Needs you.
 - **Steps:**
   1. Start an agent run that asks for a tool approval, from any page other than Inbox.
-  2. Click ✓ on its tray row.
+  2. For a `read_file` or `list_dir` approval, click ✓ on its tray row. For any other tool (`shell`, `write_file`), click **Open**.
   3. Let a workflow run finish; click its row under Done.
   4. Click **All** on each group.
-- **Expected:** (1) The approval appears under Needs you, the run under Working, without leaving the page. (2) The run goes on; the row leaves Needs you. (3) The run's page opens. (4) The Inbox page, All activity (running) and All activity open.
+- **Expected:** (1) The approval appears under Needs you, the run under Working, without leaving the page. (2) Read-only: the run goes on; the row leaves Needs you; both buttons are disabled until the decision lands. Any other tool: no ✓ or ✗ in the tray; **Open** opens the item's chat with its full approval card. (3) The run's page opens. (4) The Inbox page, All activity (running) and All activity open.
 - **Edge / negative cases:**
   - An empty group says so in one muted line ("Nothing running").
   - No relay: the tray works the same; person-to-person rows just never appear.
-- **Automation:** Covered by: `src/components/tray/tray-model.test.ts`, `WorkTray.test.tsx` (empty groups, ✓ and ✗ decide, rows and All open, the close button), `AppShell.test.tsx` | Layer: unit | Gap: none.
+- **Automation:** Covered by: `src/components/tray/tray-model.test.ts`, `WorkTray.test.tsx` (empty groups, ✓ and ✗ decide a read-only tool, Open for any other, one decision at a time, rows and All open, the close button), `AppShell.test.tsx` | Layer: unit | Gap: none.
 - **Needs relay:** no
 - **Status:** Shipped
 

@@ -8,6 +8,7 @@ import {
   buildTray,
   homeTrayRow,
   inboxTrayRow,
+  isOneClickTool,
   TRAY_LIMITS,
 } from './tray-model'
 
@@ -30,7 +31,9 @@ const work = (overrides: Partial<WorkItem> = {}): WorkItem => ({
   ...overrides,
 })
 
-const approval: InboxItem = {
+type ApprovalItem = Extract<InboxItem, { kind: 'approval' }>
+
+const approval: ApprovalItem = {
   ...base('approval:a1'),
   kind: 'approval',
   agentName: 'Writer',
@@ -66,7 +69,7 @@ const homeRow = (overrides: Partial<HomeRow> = {}): HomeRow => ({
 const noModel: InboxItem = { ...base('noModel'), kind: 'noModel' }
 
 describe('inboxTrayRow', () => {
-  it('lets a tool approval be decided in place, and opens its chat', () => {
+  it('opens a tool approval on its chat, never one click for a command', () => {
     const row = inboxTrayRow(approval)
     expect(row.tone).toBe('needsYou')
     expect(row.label).toEqual({ key: 'tray.approvalTool.shell' })
@@ -75,7 +78,39 @@ describe('inboxTrayRow', () => {
       kind: 'inbox-thread',
       conversationId: 'inbox:approval:a1',
     })
-    expect(row.approval).toEqual({ agentId: 'writer', approvalId: 'a1' })
+    expect(row.approval).toEqual({
+      agentId: 'writer',
+      approvalId: 'a1',
+      oneClick: false,
+    })
+  })
+
+  it('lets a read-only tool approval be decided in place', () => {
+    const read: ApprovalItem = {
+      ...approval,
+      approval: { ...approval.approval, tool: 'read_file' },
+    }
+    expect(inboxTrayRow(read).approval?.oneClick).toBe(true)
+  })
+
+  it('decides in one click only for tools that only read', () => {
+    for (const tool of ['read_file', 'list_dir']) {
+      expect(isOneClickTool(tool)).toBe(true)
+    }
+    for (const tool of [
+      'shell',
+      'write_file',
+      'edit_file',
+      'delete_file',
+      'connector_access',
+      'delegate_to_agent',
+      'github__get_file',
+      'filesystem__read_file',
+      'browser_navigate',
+      '',
+    ]) {
+      expect(isOneClickTool(tool)).toBe(false)
+    }
   })
 
   it('sends a missing model to Settings › Models', () => {

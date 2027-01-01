@@ -14,7 +14,13 @@
 //! | Token-gated       | The page token is a keyed hash of the web token and the agent ([`page_token`]): unguessable, and one agent's never opens another's |
 //! | Its own folder    | [`resolve`] refuses `..`, absolute parts, backslashes and anything (a symlink too) that resolves outside `pages/` |
 //! | Read-only         | `GET` and `HEAD` only; files only, a folder means its `index.html`                       |
-//! | Nothing reaches out | [`CSP`]: a sandboxed origin, scripts and styles from the page itself, no `fetch`, no forms, no frames |
+//! | Nothing reaches out | [`CSP`]: a sandboxed origin, scripts and styles from the page itself, no `fetch`, no forms, no frames, no popups |
+//! | Nowhere to go     | A page opened in a tab gets Nandi's [`wrapper`]: it frames the page (`sandbox="allow-scripts"`) and lets frames go to this server only ([`WRAPPER_CSP`]), so a page can't navigate itself, the tab or a popup to another site |
+//!
+//! How a request is answered depends on how the browser loads it ([`Load`]):
+//! a tab gets the wrapper for an HTML or SVG page, the wrapper's frame gets
+//! the page itself ([`FRAMED_CSP`]), and anything else (a script, a style,
+//! an image) gets the file with [`CSP`].
 //!
 //! The agent's own browser pilot may open its own pages and nothing else on
 //! the computer ([`own_page`]): the browser's allowed-sites check and the
@@ -37,12 +43,57 @@ const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
 /// No script reaches out: the page is its own opaque origin (no cookies,
 /// no storage of Nandi's), loads only its own files, and can't fetch,
-/// post a form, frame anything or be framed
-pub const CSP: &str = "sandbox allow-scripts allow-popups; default-src 'none'; \
+/// post a form, open a popup, frame anything or be framed
+pub const CSP: &str = "sandbox allow-scripts; default-src 'none'; \
 script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: blob:; media-src 'self'; font-src 'self' data:; \
 connect-src 'none'; form-action 'none'; frame-src 'none'; \
 frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
+
+/// [`CSP`] for the page inside Nandi's [`wrapper`]: the same, but framed by
+/// this server only
+pub const FRAMED_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
+script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: blob:; media-src 'self'; font-src 'self' data:; \
+connect-src 'none'; form-action 'none'; frame-src 'none'; \
+frame-ancestors 'self'; base-uri 'none'; object-src 'none'";
+
+/// The wrapper's own policy: no script, and its frame may only ever hold a
+/// page of this server. A page that navigates its frame elsewhere is refused.
+pub const WRAPPER_CSP: &str = "default-src 'none'; frame-src 'self'; \
+style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; \
+base-uri 'none'; object-src 'none'";
+
+/// The query the wrapper's frame asks with, for browsers that don't say
+/// how they load a page (`Sec-Fetch-Dest`)
+pub const FRAME_QUERY: &str = "nandi-frame";
+
+/// How the browser loads a page
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Load {
+    /// In a tab (or a browser that doesn't say): an HTML or SVG page gets
+    /// the [`wrapper`]
+    Top,
+    /// In the wrapper's frame: the page itself, framed by this server only
+    Framed,
+    /// A script, a style, an image, a font: the file
+    Resource,
+}
+
+impl Load {
+    /// From the request's `Sec-Fetch-Dest` and its query
+    pub fn of(dest: Option<&str>, query: Option<&str>) -> Self {
+        let marked = query.is_some_and(|q| q.split('&').any(|part| part == FRAME_QUERY));
+        if marked {
+            return Self::Framed;
+        }
+        match dest.map(str::to_ascii_lowercase).as_deref() {
+            Some("iframe" | "frame") => Self::Framed,
+            None | Some("document") => Self::Top,
+            Some(_) => Self::Resource,
+        }
+    }
+}
 
 /// The web server's secret and port, set when it starts
 static SERVER: RwLock<Option<(String, u16)>> = RwLock::new(None);
@@ -225,19 +276,63 @@ pub fn content_type(path: &Path) -> &'static str {
 
 fn plain(status: StatusCode, text: &'static str) -> Response {
     let mut response = (status, text).into_response();
-    harden(&mut response);
+    harden(&mut response, Load::Resource);
     response
 }
 
-fn harden(response: &mut Response) {
+/// Whether a tab gets this file inside the [`wrapper`]: the kinds a browser
+/// shows as a document that can run script
+fn is_document(path: &Path) -> bool {
+    matches!(
+        content_type(path),
+        "text/html; charset=utf-8" | "image/svg+xml"
+    )
+}
+
+/// `&`, `<`, `>`, `"` and `'` escaped for an HTML attribute
+fn escape_attribute(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Nandi's page around an agent's page `src` (a path on this server): one
+/// full-size frame, scripts only, no popups and no way to move the tab
+pub fn wrapper(src: &str) -> String {
+    let src = escape_attribute(src);
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+<meta name=\"referrer\" content=\"no-referrer\">\
+<style>html,body{{margin:0;height:100%}}\
+iframe{{display:block;border:0;width:100%;height:100%}}</style></head>\
+<body><iframe src=\"{src}\" sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\"></iframe>\
+</body></html>"
+    )
+}
+
+fn harden(response: &mut Response, load: Load) {
+    let (csp, frame_options) = match load {
+        Load::Framed => (FRAMED_CSP, "SAMEORIGIN"),
+        Load::Top | Load::Resource => (CSP, "DENY"),
+    };
     let headers = response.headers_mut();
     for (name, value) in [
-        (header::CONTENT_SECURITY_POLICY, CSP),
+        (header::CONTENT_SECURITY_POLICY, csp),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         // The token is in the URL: never send it on
         (header::REFERRER_POLICY, "no-referrer"),
         (header::CACHE_CONTROL, "no-store"),
-        (header::X_FRAME_OPTIONS, "DENY"),
+        (header::X_FRAME_OPTIONS, frame_options),
     ] {
         if let Ok(value) = header::HeaderValue::from_str(value) {
             headers.insert(name, value);
@@ -250,8 +345,8 @@ fn harden(response: &mut Response) {
 }
 
 /// Serves `rel` of `agent_id`'s pages from `root`, when `token` is the
-/// agent's page token. The one place both the web server and the egress
-/// proxy answer from.
+/// agent's page token, as the browser loads it (`load`). The one place
+/// both the web server and the egress proxy answer from.
 pub fn respond(
     secret: &str,
     root_of: impl Fn(&str) -> Result<PathBuf, String>,
@@ -259,6 +354,7 @@ pub fn respond(
     agent_id: &str,
     token: &str,
     rel: &str,
+    load: Load,
 ) -> Response {
     if method != Method::GET && method != Method::HEAD {
         return plain(StatusCode::METHOD_NOT_ALLOWED, "Pages are read-only");
@@ -288,8 +384,15 @@ pub fn respond(
     if too_big {
         return plain(StatusCode::PAYLOAD_TOO_LARGE, "This page is too big");
     }
-    let Ok(bytes) = std::fs::read(&file) else {
-        return plain(StatusCode::NOT_FOUND, "No such page");
+    let wrapped = load == Load::Top && is_document(&file);
+    let (bytes, kind) = if wrapped {
+        let src = format!("{ROUTE}{agent_id}/{token}/{rel}?{FRAME_QUERY}");
+        (wrapper(&src).into_bytes(), "text/html; charset=utf-8")
+    } else {
+        let Ok(bytes) = std::fs::read(&file) else {
+            return plain(StatusCode::NOT_FOUND, "No such page");
+        };
+        (bytes, content_type(&file))
     };
     let body = if method == Method::HEAD {
         Body::empty()
@@ -298,15 +401,23 @@ pub fn respond(
     };
     let mut response = Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type(&file))
+        .header(header::CONTENT_TYPE, kind)
         .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
-    harden(&mut response);
+    harden(&mut response, load);
+    if wrapped {
+        if let Ok(value) = header::HeaderValue::from_str(WRAPPER_CSP) {
+            response
+                .headers_mut()
+                .insert(header::CONTENT_SECURITY_POLICY, value);
+        }
+    }
     response
 }
 
-/// The web server's answer for `/pages/<agent>/<token>/<rel>`
-pub fn serve_path(secret: &str, method: &Method, path: &str) -> Response {
+/// The web server's answer for `/pages/<agent>/<token>/<rel>`, loaded as
+/// `load`
+pub fn serve_path(secret: &str, method: &Method, path: &str, load: Load) -> Response {
     let Some(rest) = path.strip_prefix(ROUTE) else {
         return plain(StatusCode::NOT_FOUND, "No such page");
     };
@@ -315,14 +426,23 @@ pub fn serve_path(secret: &str, method: &Method, path: &str) -> Response {
         return plain(StatusCode::NOT_FOUND, "No such page");
     };
     let rel = parts.next().unwrap_or("");
-    respond(secret, pages_dir, method, agent_id, token, rel)
+    respond(secret, pages_dir, method, agent_id, token, rel, load)
 }
 
 /// The egress proxy's answer when `agent_id`'s browser asks for `url`
-/// through it: the agent's own page, or `None` for anything else
-pub fn serve_own(agent_id: &str, method: &Method, url: &str) -> Option<Response> {
+/// through it: the agent's own page, or `None` for anything else.
+/// `dest` is the request's `Sec-Fetch-Dest`.
+pub fn serve_own(
+    agent_id: &str,
+    method: &Method,
+    url: &str,
+    dest: Option<&str>,
+) -> Option<Response> {
     let (secret, _) = server()?;
     let rel = own_page(agent_id, url)?;
+    let query = reqwest::Url::parse(url.trim())
+        .ok()
+        .and_then(|parsed| parsed.query().map(str::to_string));
     Some(respond(
         &secret,
         pages_dir,
@@ -330,6 +450,7 @@ pub fn serve_own(agent_id: &str, method: &Method, url: &str) -> Option<Response>
         agent_id,
         &page_token(&secret, agent_id),
         &rel,
+        Load::of(dest, query.as_deref()),
     ))
 }
 
@@ -460,6 +581,10 @@ mod tests {
     }
 
     fn get(base: &Path, agent: &str, token: &str, rel: &str) -> Response {
+        load(base, agent, token, rel, Load::Resource)
+    }
+
+    fn load(base: &Path, agent: &str, token: &str, rel: &str, how: Load) -> Response {
         let base = base.to_path_buf();
         respond(
             SECRET,
@@ -468,6 +593,7 @@ mod tests {
             agent,
             token,
             rel,
+            how,
         )
     }
 
@@ -637,6 +763,7 @@ mod tests {
             "writer",
             &page_token(SECRET, "writer"),
             "",
+            Load::Top,
         );
         assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
     }
@@ -751,9 +878,90 @@ mod tests {
     #[test]
     fn the_web_path_splits_into_agent_token_and_page() {
         let token = page_token(SECRET, "writer");
-        let response = serve_path(SECRET, &Method::GET, "/pages/writer");
+        let response = serve_path(SECRET, &Method::GET, "/pages/writer", Load::Top);
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        let response = serve_path(SECRET, &Method::GET, &format!("/pages/writer/{token}x/"));
+        let response = serve_path(
+            SECRET,
+            &Method::GET,
+            &format!("/pages/writer/{token}x/"),
+            Load::Top,
+        );
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn how_a_page_is_loaded_comes_from_the_browser_and_the_frame_query() {
+        assert_eq!(Load::of(Some("document"), None), Load::Top);
+        assert_eq!(Load::of(None, None), Load::Top);
+        assert_eq!(Load::of(Some("iframe"), None), Load::Framed);
+        assert_eq!(Load::of(Some("Frame"), None), Load::Framed);
+        assert_eq!(Load::of(None, Some(FRAME_QUERY)), Load::Framed);
+        assert_eq!(
+            Load::of(Some("document"), Some("a=1&nandi-frame")),
+            Load::Framed
+        );
+        assert_eq!(Load::of(Some("script"), None), Load::Resource);
+        assert_eq!(
+            Load::of(Some("image"), Some("nandi-frame-x")),
+            Load::Resource
+        );
+    }
+
+    /// A page opened in a tab is framed by Nandi's wrapper, which lets its
+    /// frame go to this server only; the frame gets the page itself
+    #[tokio::test]
+    async fn a_tab_gets_the_wrapper_and_its_frame_gets_the_page() {
+        let (dir, _) = site();
+        let token = page_token(SECRET, "writer");
+        let top = load(dir.path(), "writer", &token, "", Load::Top);
+        assert_eq!(top.status(), StatusCode::OK);
+        assert_eq!(top.headers()[header::CONTENT_SECURITY_POLICY], WRAPPER_CSP);
+        assert_eq!(top.headers()[header::X_FRAME_OPTIONS], "DENY");
+        assert_eq!(
+            top.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+        let html = body(top).await;
+        let frame =
+            format!("<iframe src=\"/pages/writer/{token}/?nandi-frame\" sandbox=\"allow-scripts\"");
+        assert!(html.contains(&frame), "{html}");
+        assert!(!html.contains("Results"), "the page itself isn't inlined");
+        // An SVG opened in a tab is a document too
+        let svg = load(dir.path(), "writer", &token, "charts/a.svg", Load::Top);
+        assert_eq!(svg.headers()[header::CONTENT_SECURITY_POLICY], WRAPPER_CSP);
+        // Other files in a tab are served as they are, with the strict policy
+        let json = load(dir.path(), "writer", &token, "data.json", Load::Top);
+        assert_eq!(json.headers()[header::CONTENT_SECURITY_POLICY], CSP);
+        assert_eq!(body(json).await, "{}");
+        // The frame gets the page, framed by this server only
+        let framed = load(dir.path(), "writer", &token, "", Load::Framed);
+        assert_eq!(
+            framed.headers()[header::CONTENT_SECURITY_POLICY],
+            FRAMED_CSP
+        );
+        assert_eq!(framed.headers()[header::X_FRAME_OPTIONS], "SAMEORIGIN");
+        assert_eq!(body(framed).await, "<h1>Results</h1>");
+        // A wrong token still opens nothing, in a tab too
+        let wrong = load(dir.path(), "writer", "wrong", "", Load::Top);
+        assert_eq!(wrong.status(), StatusCode::NOT_FOUND);
+        assert_eq!(wrong.headers()[header::CONTENT_SECURITY_POLICY], CSP);
+    }
+
+    #[test]
+    fn the_wrapper_frames_without_popups_or_top_navigation() {
+        assert!(WRAPPER_CSP.contains("frame-src 'self'"));
+        assert!(WRAPPER_CSP.contains("default-src 'none'"));
+        assert!(WRAPPER_CSP.contains("frame-ancestors 'none'"));
+        assert!(!WRAPPER_CSP.contains("script-src"));
+        for policy in [CSP, FRAMED_CSP] {
+            assert!(!policy.contains("allow-popups"), "{policy}");
+            assert!(!policy.contains("allow-top-navigation"), "{policy}");
+            assert!(!policy.contains("allow-same-origin"), "{policy}");
+        }
+        assert!(FRAMED_CSP.contains("frame-ancestors 'self'"));
+        let html = wrapper("/pages/a/t/x\"><script>.html?nandi-frame");
+        assert!(html.contains("sandbox=\"allow-scripts\""));
+        assert!(!html.contains("<script>"));
+        assert!(!html.contains("allow-popups") && !html.contains("allow-top-navigation"));
     }
 }
