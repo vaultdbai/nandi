@@ -99,12 +99,14 @@ pub fn admits_folder_write(store: &RepoStore, id: &str, folder: &str) -> bool {
         agent: &skill.id,
         tags: &tags,
     };
-    policies.effective(&request, &subject).is_ok_and(|effective| {
-        effective
-            .folders
-            .iter()
-            .any(|f| f.id == folder && f.mode == FileMode::Write)
-    })
+    policies
+        .effective(&request, &subject)
+        .is_ok_and(|effective| {
+            effective
+                .folders
+                .iter()
+                .any(|f| f.id == folder && f.mode == FileMode::Write)
+        })
 }
 
 /// The most browsing that isn't agent `id`'s own may reach under the
@@ -429,7 +431,11 @@ mod tests {
         let rows: Vec<(&str, bool, bool)> = vec![
             // Runs without asking: inside the agent's own container
             ("shell command", skill.needs_approval("shell"), false),
-            ("write in the work folder", skill.needs_approval("write_file"), false),
+            (
+                "write in the work folder",
+                skill.needs_approval("write_file"),
+                false,
+            ),
             ("read a file", skill.needs_approval("read_file"), false),
             ("list a folder", skill.needs_approval("list_dir"), false),
             (
@@ -448,10 +454,26 @@ mod tests {
                 delegation.asks(DELEGATE, false, false, false),
                 true,
             ),
-            ("browser submit", browser::needs_approval(Action::Submit, None), true),
-            ("browser pay", browser::needs_approval(Action::Pay, None), true),
-            ("browser types a secret", browser::needs_approval(Action::Secret, None), true),
-            ("browser upload", browser::needs_approval(Action::Upload, None), true),
+            (
+                "browser submit",
+                browser::needs_approval(Action::Submit, None),
+                true,
+            ),
+            (
+                "browser pay",
+                browser::needs_approval(Action::Pay, None),
+                true,
+            ),
+            (
+                "browser types a secret",
+                browser::needs_approval(Action::Secret, None),
+                true,
+            ),
+            (
+                "browser upload",
+                browser::needs_approval(Action::Upload, None),
+                true,
+            ),
         ];
         for (row, asks, expected) in rows {
             assert_eq!(asks, expected, "{row}");
@@ -498,7 +520,10 @@ mod tests {
             || false,
             || false,
         );
-        assert!(matches!(gate, crate::services::folder_writes::Gate::Refused(_)));
+        assert!(matches!(
+            gate,
+            crate::services::folder_writes::Gate::Refused(_)
+        ));
     }
 
     #[test]

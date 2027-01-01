@@ -86,7 +86,11 @@ pub fn widen(folders: Vec<SharedFolder>, grants: &Grants, agent: &str) -> Vec<Sh
         .into_iter()
         .map(|folder| {
             let granted = grants.allows(agent, &grant_id(&folder.id), GrantAccess::Write);
-            let access = if granted { Access::Write } else { folder.access };
+            let access = if granted {
+                Access::Write
+            } else {
+                folder.access
+            };
             SharedFolder { access, ..folder }
         })
         .collect()
@@ -210,7 +214,10 @@ mod tests {
         }
         let read = json!({"path": "/agent/folders/docs/a.md"});
         assert_eq!(target("read_file", &read), None);
-        assert_eq!(target("shell", &json!({"cmd": "rm -rf /agent/folders/docs"})), None);
+        assert_eq!(
+            target("shell", &json!({"cmd": "rm -rf /agent/folders/docs"})),
+            None
+        );
     }
 
     #[test]
@@ -263,14 +270,49 @@ mod tests {
         let none = Earlier::default();
         let cases: Vec<(&str, Access, Earlier, bool, bool, Gate)> = vec![
             ("read-only: asks", read, none, true, false, Gate::Ask),
-            ("allowed in this run", read, allowed, true, false, Gate::OnHost),
+            (
+                "allowed in this run",
+                read,
+                allowed,
+                true,
+                false,
+                Gate::OnHost,
+            ),
             ("shared writable", write, none, false, true, Gate::NotGated),
             // A grant from an earlier run: the container mounts it writable
-            ("always, before this run", write, none, true, false, Gate::NotGated),
-            ("always, in this run", write, allowed, true, false, Gate::OnHost),
+            (
+                "always, before this run",
+                write,
+                none,
+                true,
+                false,
+                Gate::NotGated,
+            ),
+            (
+                "always, in this run",
+                write,
+                allowed,
+                true,
+                false,
+                Gate::OnHost,
+            ),
             ("a policy wins", read, none, false, false, policy.clone()),
-            ("a policy wins over once", read, allowed, false, false, policy.clone()),
-            ("a policy wins over always", write, allowed, false, false, policy),
+            (
+                "a policy wins over once",
+                read,
+                allowed,
+                false,
+                false,
+                policy.clone(),
+            ),
+            (
+                "a policy wins over always",
+                write,
+                allowed,
+                false,
+                false,
+                policy,
+            ),
             ("never Nandi's own files", read, none, true, true, own),
         ];
         for (case, access, earlier, admits, nandi, expected) in cases {

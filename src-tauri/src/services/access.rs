@@ -1065,11 +1065,7 @@ async fn read_only_again(state: &AppState, agent: &str) {
     let id = agent.to_string();
     let busy = state
         .db()
-        .call(move |conn| {
-            Ok(db::active_runs(conn)?
-                .iter()
-                .any(|run| run.agent_id == id))
-        })
+        .call(move |conn| Ok(db::active_runs(conn)?.iter().any(|run| run.agent_id == id)))
         .await
         .unwrap_or(true);
     if !busy {

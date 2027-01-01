@@ -323,7 +323,10 @@ fn agent_md_sandbox_tools_stop_asking() {
         !text.contains("shell") && !text.contains("write_file"),
         "{text}"
     );
-    assert!(repos.upgrade_formats().is_empty(), "a second start does nothing");
+    assert!(
+        repos.upgrade_formats().is_empty(),
+        "a second start does nothing"
+    );
 }
 
 #[test]

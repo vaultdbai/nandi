@@ -369,6 +369,32 @@ fn is_link(meta: &std::fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
+/// Whether a reparse tag belongs to the Windows cloud-file family
+/// (`IO_REPARSE_TAG_CLOUD` through `IO_REPARSE_TAG_CLOUD_F`, 0x9000001A with
+/// the variant nibble free): OneDrive's placeholders. Symlinks (0xA000000C),
+/// junctions (0xA0000003) and every other tag are not.
+fn is_cloud_placeholder_tag(tag: u32) -> bool {
+    tag & 0xFFFF_0FFF == 0x9000_001A
+}
+
+/// The reparse tag of `path` itself, or `None` when it is not a reparse
+/// point (or can't be read)
+#[cfg(windows)]
+fn reparse_tag(path: &Path) -> Option<u32> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{
+        FindClose, FindFirstFileW, FILE_ATTRIBUTE_REPARSE_POINT, WIN32_FIND_DATAW,
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut data = WIN32_FIND_DATAW::default();
+    // SAFETY: `wide` is NUL-terminated and outlives the call; `data` is a valid out value
+    let handle = unsafe { FindFirstFileW(PCWSTR(wide.as_ptr()), &mut data) }.ok()?;
+    // SAFETY: the handle came from FindFirstFileW above
+    let _ = unsafe { FindClose(handle) };
+    (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0).then_some(data.dwReserved0)
+}
+
 /// Writes `content` to `path` without following a link at `path`: a new
 /// file is created exclusively (which never follows a link, even one
 /// pointing nowhere), and an existing one must be a plain file that is
@@ -381,9 +407,13 @@ fn write_no_follow(path: &Path, content: &str) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // Open a reparse point itself, never what it points to
+        // Open a reparse point itself, never what it points to. A cloud
+        // placeholder (OneDrive) is the one exception: it is a plain file
+        // that must be opened through its filter to be written
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        if !reparse_tag(path).is_some_and(is_cloud_placeholder_tag) {
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
     }
     let mut file = match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => options.create_new(true).open(path)?,
@@ -527,6 +557,20 @@ impl Connector for FilesystemConnector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_reparse_tags_are_placeholders_and_links_are_not() {
+        // IO_REPARSE_TAG_CLOUD, _1 .. _F
+        assert!(is_cloud_placeholder_tag(0x9000_001A));
+        assert!(is_cloud_placeholder_tag(0x9000_101A));
+        assert!(is_cloud_placeholder_tag(0x9000_F01A));
+        // symlink, mount point (junction), dedup, app execution alias, none
+        assert!(!is_cloud_placeholder_tag(0xA000_000C));
+        assert!(!is_cloud_placeholder_tag(0xA000_0003));
+        assert!(!is_cloud_placeholder_tag(0x8000_0013));
+        assert!(!is_cloud_placeholder_tag(0x8000_001B));
+        assert!(!is_cloud_placeholder_tag(0));
+    }
 
     fn folder(id: &str, path: &Path, access: Access) -> SharedFolder {
         SharedFolder {
