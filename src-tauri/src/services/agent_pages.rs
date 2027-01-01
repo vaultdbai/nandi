@@ -922,9 +922,8 @@ mod tests {
             "text/html; charset=utf-8"
         );
         let html = body(top).await;
-        let frame = format!(
-            "<iframe src=\"/pages/writer/{token}/?nandi-frame\" sandbox=\"allow-scripts\""
-        );
+        let frame =
+            format!("<iframe src=\"/pages/writer/{token}/?nandi-frame\" sandbox=\"allow-scripts\"");
         assert!(html.contains(&frame), "{html}");
         assert!(!html.contains("Results"), "the page itself isn't inlined");
         // An SVG opened in a tab is a document too
