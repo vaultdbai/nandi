@@ -977,7 +977,7 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - Container harness turn completing on a Claude subscription token not verified; a host token with under 15 minutes left is refused.
 - ChatGPT and Google OAuth logins not usable in the container (`docs/developer/harness-container.md`).
 - `nandi:` model prefix (remote inference servers) and a Nandi-managed local model container are reservations only; `parse_model` rejects `nandi:` (`docs/developer/reserved-conventions.md`).
-- Free trial: key is the same in every copy and recoverable from the binary; a Nandi-run proxy holding the key is future work; CI secret and DeepSeek spending cap still to set (`docs/developer/sign-in.md`, memory `free-trial-tokens.md`).
+- Free trial: key is the same in every copy and recoverable from the binary; a Nandi-run proxy holding the key is future work (`docs/developer/sign-in.md`).
 - Cost logging only for DeepSeek (`cost_usd` is `None` for Anthropic, OpenAI, Ollama, Claude Code) (`src-tauri/src/llm/*.rs`).
 - `verify` does not consider Claude Code sign-in, the trial, or CLI runtimes/harness image (`src-tauri/src/verify.rs`).
 - `scripts/e2e-smoke.ps1` only checks for a DeepSeek key (paths, schema and identifier were fixed on 2026-10-22).
