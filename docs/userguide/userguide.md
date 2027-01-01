@@ -380,7 +380,7 @@ Some pages have had other names. This is where they are now:
 
 | You may remember | Now                                                                                                                                    |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Dashboard**    | Not in the sidebar any more. Start on the **Nandi** page: **What should I do?**, **Live** and your chats                                   |
+| **Dashboard**    | Not in the sidebar any more. Start on the **Nandi** page: **What should I do?**, **Live** and your chats                               |
 | **Harnesses**    | **Settings › Models & runtimes › Coding agents**: Claude Code, Codex and Gemini CLI, with their status                                 |
 | **Directory**    | **Network › People**                                                                                                                   |
 | **Gateway**      | **Network › Sharing**                                                                                                                  |

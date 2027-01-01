@@ -106,7 +106,7 @@ describe('WorkTray', () => {
   it('waits for one decision before taking another', async () => {
     const user = userEvent.setup()
     mocks.decideApproval.mockImplementationOnce(
-      () => new Promise<boolean>(() => {})
+      () => new Promise<boolean>(() => undefined)
     )
     mocks.feed.inbox.items = [readApproval]
     render(<WorkTray />)
