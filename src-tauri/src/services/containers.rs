@@ -14,6 +14,7 @@ use bollard::Docker;
 use serde::Serialize;
 use specta::Type;
 
+use crate::model::RunStatus;
 use crate::services::agent_ports::FOR_LABEL;
 use crate::services::agents::AGENT_ID_LABEL;
 use crate::services::egress::reset::{self, is_nandi_container};
@@ -163,6 +164,34 @@ pub(crate) fn sweep_selection(
         .collect()
 }
 
+/// What the startup sweep makes of the live runs
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct SweepRuns {
+    /// Runs working now: the sweep waits while any is
+    pub running: usize,
+    /// Agents with a run waiting on an approval: their containers are
+    /// kept, the rest of the home is swept
+    pub waiting: Vec<String>,
+}
+
+/// Sorts the live runs (`status`, agent) for the startup sweep. A run
+/// waiting on an approval doesn't hold the whole sweep back, only its
+/// agent's containers.
+pub(crate) fn sweep_runs<'a>(runs: impl IntoIterator<Item = (RunStatus, &'a str)>) -> SweepRuns {
+    let mut sorted = SweepRuns::default();
+    for (status, agent) in runs {
+        match status {
+            RunStatus::AwaitingApproval => {
+                if !sorted.waiting.iter().any(|a| a == agent) {
+                    sorted.waiting.push(agent.to_string());
+                }
+            }
+            _ => sorted.running += 1,
+        }
+    }
+    sorted
+}
+
 fn rows(all: Vec<ContainerSummary>, instance: &str) -> Vec<ContainerRow> {
     let mut rows: Vec<ContainerRow> = all
         .into_iter()
@@ -296,7 +325,8 @@ async fn remove(docker: &Docker, id: &str) -> Result<(), String> {
 /// At startup: removes this home's sandboxes, browsers, port relays and
 /// tools installs a session that did not exit cleanly left behind. Careful:
 /// it does nothing when Docker cannot be asked, or a run or harness session
-/// is live, and it skips every agent that has a runtime or an open window.
+/// is working, and it skips every agent that has a runtime, an open window
+/// or a run waiting on an approval ([`sweep_runs`]).
 /// Never the network relay, the gateway or connectors.
 pub async fn sweep_leftovers(state: &AppState) {
     // Holds back new starts while it looks and removes
@@ -308,7 +338,8 @@ pub async fn sweep_leftovers(state: &AppState) {
         return;
     };
     let live_sessions = sessions.iter().filter(|s| s.status.is_live()).count();
-    if reset::refusal(active.len(), live_sessions).is_some() {
+    let runs = sweep_runs(active.iter().map(|run| (run.status, run.agent_id.as_str())));
+    if reset::refusal(runs.running, live_sessions).is_some() {
         return;
     }
     let Ok(docker) = connect() else {
@@ -318,7 +349,11 @@ pub async fn sweep_leftovers(state: &AppState) {
         return;
     };
     let running = state.runtimes().running_agents();
-    let in_use = |agent: &str| running.iter().any(|a| a == agent) || browser::has_open_pages(agent);
+    let in_use = |agent: &str| {
+        running.iter().any(|a| a == agent)
+            || browser::has_open_pages(agent)
+            || runs.waiting.iter().any(|a| a == agent)
+    };
     let mut removed = 0;
     for row in sweep_selection(&rows, now_secs(), in_use) {
         if remove(&docker, &row.id).await.is_ok() {
@@ -426,6 +461,44 @@ mod tests {
             .map(|r| r.name.as_str())
             .collect();
         assert_eq!(names, ["sandbox-a", "port-a", "install"]);
+    }
+
+    /// A run waiting on an approval keeps its agent's containers but no
+    /// longer holds the whole sweep back; a working run still does
+    #[test]
+    fn only_working_runs_hold_the_sweep_back() {
+        let runs = sweep_runs([
+            (RunStatus::AwaitingApproval, "a"),
+            (RunStatus::AwaitingApproval, "a"),
+            (RunStatus::AwaitingApproval, "b"),
+        ]);
+        assert_eq!(
+            runs,
+            SweepRuns {
+                running: 0,
+                waiting: vec!["a".to_string(), "b".to_string()],
+            }
+        );
+        assert!(reset::refusal(runs.running, 0).is_none());
+        let rows = [
+            row("sandbox-a", ContainerKind::Sandbox, Some("a")),
+            row("sandbox-c", ContainerKind::Sandbox, Some("c")),
+        ];
+        let names: Vec<&str> = sweep_selection(&rows, 1_000, |agent| {
+            runs.waiting.iter().any(|a| a == agent)
+        })
+        .iter()
+        .map(|r| r.name.as_str())
+        .collect();
+        assert_eq!(names, ["sandbox-c"]);
+
+        let busy = sweep_runs([
+            (RunStatus::Running, "c"),
+            (RunStatus::AwaitingApproval, "a"),
+        ]);
+        assert_eq!(busy.running, 1);
+        assert!(reset::refusal(busy.running, 0).is_some());
+        assert_eq!(sweep_runs(Vec::<(RunStatus, &str)>::new()).running, 0);
     }
 
     #[test]
