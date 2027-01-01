@@ -49,7 +49,13 @@ Both go through Nandi's internet proxy, so the agent can open only the sites you
 | A page needs sites that only track people | **Allow once** or **Always** for that exact site. Trackers are blocked until you choose                   |
 | A click, a typed value or a form          | **Approve** or **Reject**                                                                                 |
 
-Choose *_Allow *.example.com*_ to cover its subdomains too (not offered for a whole public suffix such as `co.uk`). The same card appears when an agent's own web request (reading a page, a command's download) is refused a site. IP addresses, local names such as `printer.local` and other ports are refused without asking.
+The site card gives you one click each way: **Allow example.com once**, **Always allow example.com**, or the same for `*.example.com` to cover its subdomains too (not offered for a whole public suffix such as `co.uk`). When a page needs several sites, one answer covers them all ("Allow all 3 sites"). The same card appears in the chat when an agent's own web request (reading a page, a command's download) is refused a site.
+
+**Its own dashboard on this computer.** When an agent runs a dashboard or dev server and wants to open it, the card says "wants to reach this computer, port 3000" and offers **Allow this computer, port 3000 once** or **Always allow this computer, port 3000**. It covers `localhost` and `127.0.0.1` on that one port. Local ports are always asked: nothing on your computer opens until you click. You can also add a port ahead of time under **Allow a port on this computer** in the agent's **Settings › Internet access**. Other IP addresses and local names such as `printer.local` are refused without asking.
+
+**Sites that show the browser's own sign-in popup** (an HTTP sign-in) are answered from your Lock box. The agent opens the site and Nandi fills the popup from a saved login for that exact `https` site. The agent never sees the username or password. The box must be unlocked.
+
+**Stop and the window.** Stop never closes the visible browser window on its own: it asks, and you can keep it open. The window also stays open after an error so you can see what happened. An idle window closes later, after about 30 minutes (about an hour after an error).
 
 Signing in to sites: give the agent a secret on its **Permissions** tab (the agent types the secret's name, the browser fills in the value), or let it use [My Nandi browser](./userguide.md#my-nandi-browser). More in [Tools, connectors and pilots](./userguide.md#tools-connectors-and-pilots).
 
