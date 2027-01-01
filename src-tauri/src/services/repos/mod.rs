@@ -73,6 +73,8 @@ pub enum RepoError {
         path: PathBuf,
         declared: String,
     },
+    /// settings.yaml failed to load, so it isn't written over
+    SettingsUnreadable,
 }
 
 pub type RepoResult<T> = Result<T, RepoError>;
@@ -128,6 +130,10 @@ impl fmt::Display for RepoError {
                 f,
                 "{} declares id '{declared}'; it must match the file name",
                 path.display()
+            ),
+            Self::SettingsUnreadable => write!(
+                f,
+                "Nandi couldn't read your settings file, so it won't change it. Fix or restore settings.yaml, then try again."
             ),
         }
     }

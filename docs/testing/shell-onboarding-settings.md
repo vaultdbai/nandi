@@ -1499,6 +1499,26 @@ There is no sign-in today. Identity is local: a display name and a handle (the "
 - **Needs relay:** no
 - **Status:** Shipped
 
+### ST-39 — A settings file that fails to load is never written over
+
+- **What:** When `.nandi/settings.yaml` doesn't load (a newer Nandi wrote it, another computer synced it, a typo), Nandi lists "Nandi couldn't read …settings.yaml" on Problems (help topic `settings-unreadable`) and refuses every settings change (theme, grants, keys, budget, consent, registries) with "Nandi couldn't read your settings file, so it won't change it. Fix or restore settings.yaml, then try again." The file stays byte for byte. Once the file is fixed or restored and reloaded (the watcher, or a restart), the problem goes away and changes save again.
+- **Where:** `services/repos/settings_repo.rs` (`save` refuses), `services/repo_store.rs` (`set_unread`, the Problems entry), `services/problems/codes.rs` (`SettingsUnreadable`).
+- **Preconditions:** None.
+- **Steps:**
+  1. Add a line `from_a_newer_app: true` to `settings.yaml`.
+  2. Open Inbox.
+  3. Change the theme, or save a connector grant.
+  4. Remove the line.
+  5. Change the theme again.
+- **Expected:**
+  - (2) The problem is listed.
+  - (3) The refusal message; `settings.yaml` is unchanged.
+  - (4) The problem goes away.
+  - (5) The theme saves and the file keeps its other values.
+- **Automation:** Covered by: Rust `services/repo_store.rs` (`a_settings_file_that_failed_to_load_is_never_written_over`), `services/preferences.rs` (`a_theme_change_never_writes_over_a_settings_file_that_failed_to_load`) | Layer: unit | Gap: none.
+- **Needs relay:** no
+- **Status:** Shipped
+
 ## Gaps and planned (not testable yet)
 
 - **Sign-in as identity is v2.** Signing in to Nandi itself (Entra ID) is planned for v2 (`docs/tasks-todo/task-x-v2-sign-in.md`); AuthGate routes on local identity only. The optional GitHub sign-in in Settings › Account (ST-32) only supplies a token for github.com repositories.

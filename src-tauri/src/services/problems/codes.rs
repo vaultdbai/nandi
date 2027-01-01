@@ -32,6 +32,8 @@ pub enum ProblemCode {
     /// A shared folder can't be bound into an agent's container: missing,
     /// or a network share Docker Desktop can't mount
     SharedFolderUnavailable,
+    /// settings.yaml failed to load, so Nandi won't write over it
+    SettingsUnreadable,
 }
 
 impl ProblemCode {
@@ -45,6 +47,7 @@ impl ProblemCode {
             Self::PortInUse => Some("port-in-use"),
             Self::NoDiskSpace => Some("no-disk-space"),
             Self::SharedFolderUnavailable => Some("shared-folder-unavailable"),
+            Self::SettingsUnreadable => Some("settings-unreadable"),
             Self::ImageBuildFailed
             | Self::ContainerStartFailed
             | Self::EgressProxyFailed

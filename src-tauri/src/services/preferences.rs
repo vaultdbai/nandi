@@ -64,22 +64,17 @@ async fn save_portable_settings(
     preferences: &AppPreferences,
 ) -> Result<(), String> {
     use crate::services::domain::settings::Theme;
-    use crate::services::domain::EntityKind;
-    use crate::services::repos::SingletonRepository;
 
-    let mut settings = state.store().read(|repo| repo.settings().clone());
-    let before = settings.clone();
-    settings.set_theme(Theme::parse(&preferences.theme)?);
-    settings.set_palette(preferences.palette.clone())?;
-    settings.set_language(preferences.language.clone())?;
-    if settings == before && state.store().layout().settings_path().is_file() {
-        return Ok(());
-    }
+    let theme = Theme::parse(&preferences.theme)?;
+    let (palette, language) = (preferences.palette.clone(), preferences.language.clone());
     let store = state.store().clone();
     tokio::task::spawn_blocking(move || {
-        store.repos().settings.save(&settings)?;
-        store.commit(EntityKind::Settings, "settings")?;
-        Ok::<_, String>(())
+        store.update_settings(|settings| {
+            settings.set_theme(theme);
+            settings.set_palette(palette)?;
+            settings.set_language(language)?;
+            Ok(())
+        })
     })
     .await
     .map_err(|e| format!("Settings write failed: {e}"))?
@@ -174,6 +169,48 @@ mod tests {
         );
         let loaded = load_preferences(&state).await.unwrap();
         assert_eq!(loaded.theme, "light");
+        state.shutdown();
+    }
+    #[tokio::test]
+    async fn a_theme_change_never_writes_over_a_settings_file_that_failed_to_load() {
+        use crate::services::domain::{ChangedBy, EntityKind};
+        let state = AppState::for_tests(vec![]);
+        let path = state.store().layout().settings_path();
+        let newer = "theme: dark
+connector_grants_v2: {}
+";
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, newer).unwrap();
+        state
+            .store()
+            .reload(EntityKind::Settings, "settings", ChangedBy::Git);
+        let preferences = AppPreferences {
+            theme: "light".into(),
+            palette: None,
+            language: None,
+            sidebar_visible: None,
+            work_tray_visible: None,
+        };
+
+        let err = save_preferences(&state, preferences.clone())
+            .await
+            .unwrap_err();
+        assert!(err.contains("couldn't read your settings file"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), newer.as_bytes());
+
+        // Restored and reloaded: the change saves
+        std::fs::write(
+            &path,
+            "theme: dark
+",
+        )
+        .unwrap();
+        state
+            .store()
+            .reload(EntityKind::Settings, "settings", ChangedBy::Git);
+        save_preferences(&state, preferences).await.unwrap();
+        let yaml = std::fs::read_to_string(&path).unwrap();
+        assert!(yaml.contains("theme: light"), "{yaml}");
         state.shutdown();
     }
 }

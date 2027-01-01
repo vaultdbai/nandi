@@ -478,12 +478,10 @@ pub async fn set_default_model(
     }
     let store = state.store().clone();
     tokio::task::spawn_blocking(move || {
-        use crate::services::repos::SingletonRepository;
-        let mut settings = store.read(|repo| repo.settings().clone());
-        settings.set_default_model(model_ref);
-        store.repos().settings.save(&settings)?;
-        store.commit(crate::services::domain::EntityKind::Settings, "settings")?;
-        Ok::<_, String>(())
+        store.update_settings(|settings| {
+            settings.set_default_model(model_ref);
+            Ok(())
+        })
     })
     .await
     .map_err(|e| format!("Saving the default model failed: {e}"))??;
