@@ -106,7 +106,11 @@ export function AskMemberComposer({
         placeholder={t('members.ask.placeholder')}
         onChange={event => setText(event.target.value)}
         onKeyDown={event => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+          if (
+            event.key === 'Enter' &&
+            (event.metaKey || event.ctrlKey) &&
+            !event.nativeEvent.isComposing
+          ) {
             event.preventDefault()
             void send()
           }
