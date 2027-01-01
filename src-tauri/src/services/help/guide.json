@@ -1065,7 +1065,10 @@
           "cloudwatch",
           "ecs",
           "aws profile",
-          "aws credentials"
+          "aws credentials",
+          "login helper",
+          "renew aws",
+          "aws login command"
         ],
         "fr": [
           "aws",
@@ -1074,7 +1077,9 @@
           "connecteur aws",
           "cloudwatch",
           "profil aws",
-          "identifiants aws"
+          "identifiants aws",
+          "assistant de connexion",
+          "renouveler aws"
         ],
         "es": [
           "aws",
@@ -1084,7 +1089,9 @@
           "conector aws",
           "cloudwatch",
           "perfil de aws",
-          "credenciales de aws"
+          "credenciales de aws",
+          "asistente de inicio de sesión",
+          "renovar aws"
         ],
         "ar": [
           "aws",
@@ -1093,7 +1100,9 @@
           "موصل aws",
           "cloudwatch",
           "ملف aws",
-          "بيانات اعتماد aws"
+          "بيانات اعتماد aws",
+          "مساعد تسجيل الدخول",
+          "تجديد aws"
         ],
         "ja": [
           "aws",
@@ -1101,7 +1110,9 @@
           "awsコネクタ",
           "cloudwatch",
           "awsプロファイル",
-          "aws認証情報"
+          "aws認証情報",
+          "ログインヘルパー",
+          "aws 更新"
         ]
       },
       "links": [

@@ -28,6 +28,7 @@ import {
   SettingsGroup,
   SettingsSectionFrame,
 } from '../SettingsFrame'
+import { LoginHelperPanel } from './LoginHelperPanel'
 
 /**
  * Settings › Cloud credentials: the one place for AWS. The profile / SSO
@@ -55,6 +56,7 @@ export function CloudCredentialsSection() {
           </p>
           <AwsAuthPanel />
         </div>
+        <LoginHelperPanel />
         <div
           className="flex flex-col gap-3 rounded-lg border p-4"
           data-settings-focus="aws-access-key"

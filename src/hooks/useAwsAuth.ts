@@ -8,6 +8,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { client } from '@/lib/client'
 import type {
   KeyProfileInput,
+  LoginHelper,
   SsoSetupFinish,
   SsoSetupInput,
 } from '@/lib/bindings'
@@ -22,6 +23,7 @@ export const awsQueryKeys = {
   apiKey: ['aws', 'api-key'] as const,
   login: (loginId: string) => ['aws', 'login', loginId] as const,
   setup: (setupId: string) => ['aws', 'setup', setupId] as const,
+  loginHelper: ['aws', 'login-helper'] as const,
 }
 
 /** How often a pending SSO login is checked */
@@ -142,4 +144,32 @@ export function useSsoLogin(loginId: string | null) {
     }
   }, [done, queryClient])
   return query
+}
+
+/** The login helper, whether it is approved, and its last run */
+export function useLoginHelper() {
+  return useClientQuery(awsQueryKeys.loginHelper, () =>
+    client.getAwsLoginHelper()
+  )
+}
+
+/** Saves the login helper and approves it; `null` removes it */
+export function useSaveLoginHelper() {
+  return useClientMutation(
+    (helper: LoginHelper | null) => client.saveAwsLoginHelper(helper),
+    { invalidates: awsQueryKeys.loginHelper }
+  )
+}
+
+/**
+ * Renew: runs the saved helper on this computer, then asks AWS whose the
+ * profile is. Credentials are refreshed after it.
+ */
+export function useRenewLoginHelper() {
+  const queryClient = useQueryClient()
+  return useClientMutation(() => client.renewAwsLoginHelper(), {
+    invalidates: awsQueryKeys.loginHelper,
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ['aws', 'credentials'] }),
+  })
 }

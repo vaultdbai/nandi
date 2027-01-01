@@ -859,6 +859,25 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Needs relay:** no
 - **Status:** Shipped
 
+### SB-21 — AWS login helper: the company's own renew program
+
+- **What:** Settings → Cloud credentials → AWS → **Login helper** holds one definition: name, program (a full path or a name on PATH, never a shell line, never a `.bat`/`.cmd`), arguments one per line with `{profile}` `{account}` `{role}` `{region}` `{username}`, the AWS profile, the placeholder values, Show its window, and a timeout (300 s default, 900 s max). **Save and approve** writes it to `settings.yaml` (`aws_login_helper:`) and keeps its SHA-256 in the keychain as the approval. **Renew** runs it on the host with a cleared environment and `AWS_PROFILE` set, kills the process tree on timeout, then runs the AWS whoami on the profile. The last run line shows the ARN and account, or why it failed. A definition edited since it was approved doesn't run.
+- **Where:** `services/domain/login_helper.rs` (definition, placeholders, hash, scrubbing), `services/harness/login_helper.rs` (runner, env, approval, log), `rpc/aws_auth.rs` (`get_aws_login_helper`, `save_aws_login_helper`, `renew_aws_login_helper`); `LoginHelperPanel.tsx`, `login-helper-model.ts`, `useAwsAuth.ts`. Keychain `nandi.aws.login_helper.approved`. Log `~/.nandi/local/logs/aws-login-helper.log` (hash chained: helper, hash, times, exit code, account and ARN, a scrubbed output tail).
+- **Preconditions:** A profile your own login program refreshes (or `aws` with an SSO profile: program `aws`, arguments `sso`, `login`, `--profile`, `{profile}`).
+- **Steps:**
+  1. Fill the form, turn on Show its window, Save and approve.
+  2. Press Renew and finish the login in its window or browser.
+  3. Edit `aws_login_helper.args` in `settings.yaml` by hand, reopen Settings, press Renew.
+  4. Set the timeout to 5 and use a program that waits longer.
+- **Expected:**
+  - Step 2: "Renewed now: arn:aws:… (account …)".
+  - Step 3: Settings says the helper changed since it was approved; Renew is off until you save it again; a run refused this way is logged.
+  - Step 4: "didn't finish within 5 seconds"; the program and its children are gone.
+- **Edge / negative cases:** a placeholder with no value, a relative path, a value with a line break, or a timeout over 900 is refused before saving; a program not on PATH says to use its full path; an exit code other than 0 says so without running whoami; no agent tool can start it.
+- **Automation:** Covered by: `domain/login_helper.rs` tests (placeholders, no split, refused values, hash, scrubbing), `harness/login_helper_tests.rs` (cleared env, exit codes, timeout kills the tree, scrubbed output, approval, result words, log), `domain/settings.rs` (round trip), `login-helper-model.test.ts` | Layer: unit | Gap: a company login program with MFA (`manual`).
+- **Needs relay:** no
+- **Status:** Shipped
+
 ### SB-09 — Egress audit log (`egress.log`)
 
 - **What:** Every `aws`, `fetch` and `tunnel` request, allowed or denied, is appended as JSON to `~/.nandi/local/logs/egress.log`, with URL query strings and userinfo dropped.
