@@ -776,6 +776,36 @@
       ]
     },
     {
+      "id": "settings-unreadable",
+      "keywords": {
+        "en": [
+          "settings file",
+          "settings.yaml",
+          "couldn't read your settings",
+          "settings won't save",
+          "settings not saving"
+        ],
+        "fr": [
+          "fichier de réglages",
+          "réglages illisibles",
+          "réglages non enregistrés"
+        ],
+        "ar": ["ملف الإعدادات", "تعذرت قراءة الإعدادات", "الإعدادات لا تحفظ"],
+        "ja": ["設定ファイル", "設定を読み込めません", "設定が保存されない"],
+        "es": [
+          "archivo de ajustes",
+          "no se pueden leer los ajustes",
+          "los ajustes no se guardan"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings",
+          "label": "settings"
+        }
+      ]
+    },
+    {
       "id": "no-disk-space",
       "keywords": {
         "en": [

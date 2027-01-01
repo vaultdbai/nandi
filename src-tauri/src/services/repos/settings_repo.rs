@@ -2,6 +2,7 @@
 //! resolving them is the caller's job (`services::secrets`).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use super::fs_atomic::write_if_changed;
@@ -13,11 +14,34 @@ use crate::services::domain::Settings;
 pub struct SettingsRepository {
     layout: Arc<RepoLayout>,
     git: GitIndex,
+    /// The live settings didn't come from the file: it failed to load, so
+    /// they are defaults. Set by the store.
+    unread: Arc<AtomicBool>,
 }
 
 impl SettingsRepository {
     pub(super) fn new(layout: Arc<RepoLayout>, git: GitIndex) -> Self {
-        Self { layout, git }
+        Self {
+            layout,
+            git,
+            unread: Arc::default(),
+        }
+    }
+
+    /// Whether the file failed to load last time it was read into the app.
+    /// While it did, [`SingletonRepository::save`] refuses.
+    pub fn set_unread(&self, unread: bool) {
+        self.unread.store(unread, Ordering::Relaxed);
+    }
+
+    /// A file that doesn't load (newer app, a synced copy, a typo) is
+    /// refused, never rewritten: saving would put defaults plus one change
+    /// over the keys, grants, consent and budget it holds.
+    fn check_writable(&self, path: &std::path::Path) -> RepoResult<()> {
+        if self.unread.load(Ordering::Relaxed) || (path.is_file() && self.load().is_err()) {
+            return Err(RepoError::SettingsUnreadable);
+        }
+        Ok(())
     }
 }
 
@@ -35,6 +59,7 @@ impl SingletonRepository for SettingsRepository {
 
     fn save(&self, settings: &Settings) -> RepoResult<PathBuf> {
         let path = self.path();
+        self.check_writable(&path)?;
         if write_if_changed(
             &path,
             formats::SETTINGS.stamp(&settings.to_yaml()).as_bytes(),
