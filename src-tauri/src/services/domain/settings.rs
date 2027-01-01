@@ -657,8 +657,39 @@ pub struct Settings {
     budget: Budget,
     package_registries: PackageRegistries,
     /// The person approves it in Settings; the approval is kept outside
-    /// this file (`harness::login_helper`). Boxed: most settings have none
-    aws_login_helper: Option<Box<LoginHelper>>,
+    /// this file (`harness::login_helper`)
+    aws_login_helper: Option<StoredHelper>,
+}
+
+/// The `aws_login_helper:` the file holds. One that doesn't check out is
+/// kept as written (so saving other settings doesn't drop it) but never
+/// used: a bad helper must not stop the rest of the settings loading.
+#[derive(Debug, Clone, PartialEq)]
+enum StoredHelper {
+    Valid(Box<LoginHelper>),
+    Invalid(Box<serde_yaml::Value>),
+}
+
+impl StoredHelper {
+    fn from_file(value: serde_yaml::Value) -> Self {
+        let helper = serde_yaml::from_value::<LoginHelper>(value.clone())
+            .map_err(|e| e.to_string())
+            .and_then(|h| h.validated().map_err(|e| e.to_string()));
+        match helper {
+            Ok(helper) => Self::Valid(Box::new(helper)),
+            Err(e) => {
+                log::warn!("settings.yaml: the AWS login helper is ignored: {e}");
+                Self::Invalid(Box::new(value))
+            }
+        }
+    }
+
+    fn to_file(&self) -> Option<serde_yaml::Value> {
+        match self {
+            Self::Valid(helper) => serde_yaml::to_value(helper).ok(),
+            Self::Invalid(value) => Some((**value).clone()),
+        }
+    }
 }
 
 impl Default for Settings {
@@ -713,7 +744,7 @@ struct SettingsFile {
     #[serde(default, skip_serializing_if = "is_default_package_registries")]
     package_registries: PackageRegistries,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    aws_login_helper: Option<LoginHelper>,
+    aws_login_helper: Option<serde_yaml::Value>,
 }
 
 fn is_default_delegation(value: &DelegationPrefs) -> bool {
@@ -753,11 +784,7 @@ impl Settings {
             connector_grants: Grants::new(file.connector_grants.iter().cloned().collect())?,
             budget: file.budget,
             package_registries: file.package_registries.validated()?,
-            aws_login_helper: file
-                .aws_login_helper
-                .map(LoginHelper::validated)
-                .transpose()?
-                .map(Box::new),
+            aws_login_helper: file.aws_login_helper.map(StoredHelper::from_file),
         };
         settings.check()?;
         Ok(settings)
@@ -834,7 +861,10 @@ impl Settings {
             connector_grants: self.connector_grants.clone(),
             budget: self.budget,
             package_registries: self.package_registries.clone(),
-            aws_login_helper: self.aws_login_helper.as_deref().cloned(),
+            aws_login_helper: self
+                .aws_login_helper
+                .as_ref()
+                .and_then(StoredHelper::to_file),
         };
         serde_yaml::to_string(&file).unwrap_or_default()
     }
@@ -856,9 +886,13 @@ impl Settings {
         Ok(())
     }
 
-    /// The AWS login helper, as the file holds it (approved or not)
+    /// The AWS login helper, as the file holds it (approved or not); `None`
+    /// when the file's one doesn't check out
     pub fn aws_login_helper(&self) -> Option<&LoginHelper> {
-        self.aws_login_helper.as_deref()
+        match &self.aws_login_helper {
+            Some(StoredHelper::Valid(helper)) => Some(helper),
+            _ => None,
+        }
     }
 
     /// Replaces the AWS login helper (`None` removes it); refused (and
@@ -867,7 +901,7 @@ impl Settings {
         self.aws_login_helper = helper
             .map(LoginHelper::validated)
             .transpose()?
-            .map(Box::new);
+            .map(|h| StoredHelper::Valid(Box::new(h)));
         Ok(())
     }
 
@@ -1486,6 +1520,29 @@ secret_refs:
         assert!(settings.aws_login_helper().is_some(), "unchanged");
         settings.set_aws_login_helper(None).unwrap();
         assert!(settings.aws_login_helper().is_none());
+    }
+
+    #[test]
+    fn a_bad_aws_login_helper_never_stops_settings_loading() {
+        for helper in [
+            "aws_login_helper:\n  name: x\n  program: C:\\t\\login.cmd\n  profile: dev\n",
+            "aws_login_helper:\n  name: x\n  program: aws\n  profile: dev\n  later: 1\n",
+            "aws_login_helper:\n  name: x\n  args: 5\n",
+        ] {
+            let yaml = format!("theme: dark\n{helper}");
+            let loaded = Settings::from_yaml(&yaml).unwrap();
+            assert_eq!(loaded.theme(), Theme::Dark, "{helper}");
+            if helper.contains("later") {
+                assert!(
+                    loaded.aws_login_helper().is_some(),
+                    "an unknown field is fine"
+                );
+            } else {
+                assert!(loaded.aws_login_helper().is_none(), "{helper}");
+                // Kept as written, so another save doesn't drop it
+                assert!(loaded.to_yaml().contains("aws_login_helper:"));
+            }
+        }
     }
 
     #[test]

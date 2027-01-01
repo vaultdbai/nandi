@@ -1842,6 +1842,7 @@
   "audit.tab.triggers": "トリガー",
   "audit.tab.pilots": "パイロット",
   "audit.tab.connectors": "コネクタ",
+  "audit.tab.logins": "ログイン",
   "audit.column.label": "検索対象",
   "audit.column.all": "すべての列",
   "audit.column.agent": "エージェント",

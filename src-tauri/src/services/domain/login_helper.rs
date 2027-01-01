@@ -43,7 +43,7 @@ const ENTITY: &str = "aws_login_helper";
 /// What `{account}`, `{role}`, `{region}` and `{username}` stand for. The
 /// person fills them in once; `{profile}` is the helper's profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct LoginValues {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
@@ -63,7 +63,6 @@ impl LoginValues {
 
 /// One login helper definition
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
-#[serde(deny_unknown_fields)]
 pub struct LoginHelper {
     pub name: String,
     /// An absolute path, or a bare program name found on PATH. Never a
@@ -110,9 +109,20 @@ fn checked_text(field: &'static str, text: &str) -> DomainResult<()> {
 }
 
 /// A program that Windows runs through `cmd.exe`
-fn is_batch_file(program: &str) -> bool {
-    let lower = program.to_ascii_lowercase();
+/// A program that Windows runs through `cmd.exe`. Windows ignores trailing
+/// dots and spaces, so `login.cmd. ` is a batch file too.
+pub fn is_batch_file(program: &str) -> bool {
+    let lower = program.trim_end_matches(['.', ' ']).to_ascii_lowercase();
     lower.ends_with(".bat") || lower.ends_with(".cmd")
+}
+
+/// A `:` past the drive letter: an NTFS alternate data stream
+/// (`tool.exe:hidden.cmd`), never a plain program path
+pub fn has_stream_name(program: &str) -> bool {
+    let bytes = program.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    let rest = if drive { &program[2..] } else { program };
+    rest.contains(':')
 }
 
 /// An absolute path on this or any platform (`C:\`, `\\server\`, `/`)
@@ -148,6 +158,12 @@ impl LoginHelper {
             return Err(invalid(
                 "program",
                 "must be an absolute path or a program name on PATH",
+            ));
+        }
+        if has_stream_name(&program) {
+            return Err(invalid(
+                "program",
+                "can't hold a ':' after the drive letter",
             ));
         }
         if is_batch_file(&program) {
@@ -215,9 +231,15 @@ impl LoginHelper {
     }
 
     /// `sha256:<hex>` over the canonical definition (its JSON, fields in
-    /// declaration order, empty values left out). What a person approves.
-    pub fn hash(&self) -> String {
-        let canonical = serde_json::to_vec(self).unwrap_or_default();
+    /// declaration order, empty values left out) and the absolute path its
+    /// program resolved to. What a person approves: a different program on
+    /// PATH asks again.
+    pub fn approval_hash(&self, resolved_program: &str) -> String {
+        let canonical = serde_json::to_vec(&serde_json::json!({
+            "definition": self,
+            "resolved_program": resolved_program,
+        }))
+        .unwrap_or_default();
         let digest = Sha256::digest(&canonical);
         let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
         format!("sha256:{hex}")
@@ -411,6 +433,9 @@ mod tests {
             "C:\\t\\login.cmd",
             "run.BAT",
             "a\nb",
+            "login.cmd. .",
+            "C:\\t\\tool.exe:hidden.cmd",
+            "tool.exe:x",
         ] {
             let mut h = helper(&[]);
             h.program = bad.into();
@@ -431,19 +456,21 @@ mod tests {
     }
 
     #[test]
-    fn the_hash_pins_every_field() {
+    fn the_hash_pins_every_field_and_the_resolved_program() {
         let h = helper(&["{profile}"]).validated().unwrap();
-        assert!(h.hash().starts_with("sha256:"));
-        assert_eq!(h.hash(), h.clone().hash());
+        let hash = |h: &LoginHelper| h.approval_hash("C:\\aws\\aws.exe");
+        assert!(hash(&h).starts_with("sha256:"));
+        assert_eq!(hash(&h), hash(&h.clone()));
         let mut edited = h.clone();
         edited.args.push("--extra".into());
-        assert_ne!(h.hash(), edited.hash());
+        assert_ne!(hash(&h), hash(&edited));
         let mut edited = h.clone();
         edited.program = "C:\\evil.exe".into();
-        assert_ne!(h.hash(), edited.hash());
+        assert_ne!(hash(&h), hash(&edited));
         let mut edited = h.clone();
         edited.visible = false;
-        assert_ne!(h.hash(), edited.hash());
+        assert_ne!(hash(&h), hash(&edited));
+        assert_ne!(hash(&h), h.approval_hash("D:\\other\\aws.exe"));
     }
 
     #[test]
@@ -451,10 +478,11 @@ mod tests {
         let h: LoginHelper = serde_yaml::from_str("name: x\nprogram: aws\nprofile: dev\n").unwrap();
         assert_eq!(h.timeout_secs, DEFAULT_TIMEOUT_SECS);
         assert!(!h.visible && h.args.is_empty() && h.values.is_empty());
+        // A field this version doesn't know doesn't break loading
         assert!(serde_yaml::from_str::<LoginHelper>(
             "name: x\nprogram: aws\nprofile: d\nextra: 1\n"
         )
-        .is_err());
+        .is_ok());
     }
 
     #[test]

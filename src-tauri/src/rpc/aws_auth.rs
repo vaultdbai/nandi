@@ -3,13 +3,11 @@
 //! `save_aws_key_profile` takes a secret, which goes straight to the AWS
 //! CLI's stdin.
 
-use crate::services::domain::login_helper::LoginHelper;
 use crate::services::harness::aws_auth;
 use crate::services::harness::aws_auth::{
     AwsCliInfo, AwsProfile, BedrockApiKeyStatus, CredentialStatus, KeyProfileInput, SsoLoginResult,
     SsoSetup, SsoSetupFinish, SsoSetupInput,
 };
-use crate::services::harness::login_helper::{self, LoginHelperRun, LoginHelperSettings};
 
 super::commands! {
     fn detect_aws_cli(state) -> AwsCliInfo => aws_auth::detect_aws_cli(&state).await;
@@ -43,13 +41,4 @@ super::commands! {
     fn check_aws_credentials(state, profile: Option<String>, region: Option<String>) -> CredentialStatus => aws_auth::check_aws_credentials(&state, profile, region).await;
 
     fn get_aws_bedrock_api_key_status(state) -> BedrockApiKeyStatus => aws_auth::get_aws_bedrock_api_key_status(&state).await;
-
-    /// The login helper, whether it is approved, and its last run
-    fn get_aws_login_helper(state) -> LoginHelperSettings => login_helper::settings(&state).await;
-
-    /// Saves the login helper and approves it (`None` removes it)
-    fn save_aws_login_helper(state, helper: Option<LoginHelper>) -> LoginHelperSettings => login_helper::save(&state, helper).await;
-
-    /// Renew: runs the approved login helper on the host, then whoami
-    fn renew_aws_login_helper(state) -> LoginHelperRun => login_helper::renew(&state).await;
 }

@@ -126,6 +126,10 @@ const handWritten: HandWrittenCommands = {
   removeProfile: () => notSupported(),
   openProfile: () => notSupported(),
   // Installers raise an admin prompt on the host: only from its own window
+  // Runs a program on this computer, approved in a native dialog
+  getAwsLoginHelper: () => notSupported(),
+  saveAwsLoginHelper: () => notSupported(),
+  renewAwsLoginHelper: () => notSupported(),
   getComputerReady: () =>
     Promise.resolve({ status: 'error', error: INSTALL_ON_THIS_COMPUTER }),
 

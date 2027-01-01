@@ -67,8 +67,11 @@ fn the_environment_keeps_only_what_a_login_tool_needs() {
         ("PATH", "/bin"),
         ("HOME", "/home/ada"),
         ("TEMP", "/tmp"),
+        ("https_proxy", "http://proxy.example.com:8080"),
+        ("SSL_CERT_FILE", "/etc/company-ca.pem"),
         ("AWS_CONFIG_FILE", "/home/ada/.aws/config"),
         ("AWS_PROFILE", "someone-else"),
+        ("GITHUB_TOKEN", "shh"),
         ("AWS_SECRET_ACCESS_KEY", "shh"),
         ("ANTHROPIC_API_KEY", "shh"),
         ("NANDI_RELAY_SECRET", "shh"),
@@ -83,7 +86,15 @@ fn the_environment_keeps_only_what_a_login_tool_needs() {
         .collect();
     assert_eq!(
         names,
-        ["PATH", "HOME", "TEMP", "AWS_CONFIG_FILE", "AWS_PROFILE"]
+        [
+            "PATH",
+            "HOME",
+            "TEMP",
+            "https_proxy",
+            "SSL_CERT_FILE",
+            "AWS_CONFIG_FILE",
+            "AWS_PROFILE"
+        ]
     );
     assert_eq!(env.last().unwrap().1, OsString::from("dev"));
     assert!(!env.iter().any(|(_, v)| v == "shh" || v == "someone-else"));
@@ -162,35 +173,82 @@ fn programs_resolve_but_never_to_a_batch_file() {
     let err = resolve_program(batch.to_str().unwrap(), None).unwrap_err();
     assert!(err.contains("batch file"), "{err}");
 
+    // Windows ignores trailing dots and spaces: still a batch file
+    let dotted = format!("{}. .", batch.display());
+    assert!(resolve_program(&dotted, None).is_err());
+
     let missing = dir.path().join("nope.exe");
     assert!(resolve_program(missing.to_str().unwrap(), None).is_err());
     assert!(resolve_program("nandi-no-such-tool", Some(dir.path().as_os_str())).is_err());
 }
 
+/// A program named `tool` in `dir` that PATH lookups find
+fn fake_tool(dir: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join(if cfg!(windows) { "tool.exe" } else { "tool" });
+    std::fs::write(&path, "not really a program").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+fn path_env(dir: &std::path::Path) -> Vec<(OsString, OsString)> {
+    vec![("PATH".into(), dir.as_os_str().to_owned())]
+}
+
+#[test]
+fn prepare_resolves_the_program_and_fills_the_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = fake_tool(dir.path());
+    let mut h = helper();
+    h.program = "tool".into();
+    let prepared = prepare(h, path_env(dir.path())).unwrap();
+    assert_eq!(prepared.program, tool);
+    assert_eq!(prepared.args, ["sso", "login", "--profile", "dev"]);
+    let text = approval_text(&prepared);
+    assert!(text.contains(&tool.display().to_string()), "{text}");
+    assert!(text.contains("  --profile\n  dev"), "{text}");
+}
+
 #[test]
 fn a_definition_runs_only_under_its_approved_hash() {
-    let h = helper().validated().unwrap();
-    assert_eq!(approved_hash(&h, Some(&h.hash())).unwrap(), h.hash());
+    let dir = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    fake_tool(dir.path());
+    fake_tool(other.path());
+    let mut h = helper();
+    h.program = "tool".into();
+    let approved = prepare(h.clone(), path_env(dir.path())).unwrap().hash;
+    assert!(check_approval(&approved, Some(&approved)).is_ok());
 
     let mut edited = h.clone();
     edited.args.push("--and-more".into());
-    let err = approved_hash(&edited, Some(&h.hash())).unwrap_err();
+    let edited = prepare(edited, path_env(dir.path())).unwrap().hash;
+    let err = check_approval(&edited, Some(&approved)).unwrap_err();
     assert!(err.contains("changed since you approved it"), "{err}");
-    assert!(approved_hash(&h, None)
+
+    // The same definition finds a different program on PATH: asks again
+    let moved = prepare(h, path_env(other.path())).unwrap().hash;
+    assert!(check_approval(&moved, Some(&approved)).is_err());
+
+    assert!(check_approval(&approved, None)
         .unwrap_err()
         .contains("isn't approved"));
 }
 
 #[test]
 fn approval_lives_in_the_keyring() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_tool(dir.path());
+    let mut h = helper();
+    h.program = "tool".into();
+    let prepared = prepare(h, path_env(dir.path())).unwrap();
     let secrets = Secrets::in_memory();
-    let h = helper().validated().unwrap();
-    assert!(!is_approved(&secrets, &h));
-    secrets.set(APPROVED_ENTRY, &h.hash()).unwrap();
-    assert!(is_approved(&secrets, &h));
-    let mut edited = h;
-    edited.program = "/tmp/other".into();
-    assert!(!is_approved(&secrets, &edited));
+    assert!(!is_approved(&secrets, &prepared));
+    secrets.set(APPROVED_ENTRY, &prepared.hash).unwrap();
+    assert!(is_approved(&secrets, &prepared));
 }
 
 #[test]
@@ -257,4 +315,16 @@ async fn runs_are_logged_and_the_last_one_reads_back() {
     assert!(text.contains("\"kind\":\"aws_login_helper\""));
     assert!(text.contains("\"outputTail\":\"bad [redacted]\""));
     assert_eq!(last_run_in(&path), Some(first));
+}
+
+#[test]
+fn the_last_run_reads_only_the_end_of_a_long_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(LOG_FILE);
+    let old = "{\"note\": \"an older line\"}\n".repeat(20_000);
+    let last = r#"{"name":"AWS login","hash":"sha256:ab","profile":"dev","startedAt":1.0,"finishedAt":2.0,"exitCode":0,"outcome":"ok","accountId":"123456789012","arn":null,"error":null}"#;
+    std::fs::write(&path, format!("{old}{last}\n")).unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() > LAST_RUN_READ * 4);
+    let run = last_run_in(&path).unwrap();
+    assert_eq!(run.account_id.as_deref(), Some("123456789012"));
 }

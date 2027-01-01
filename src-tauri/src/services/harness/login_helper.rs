@@ -2,9 +2,10 @@
 //! person, when the person asks (Settings › Cloud credentials › Renew).
 //! Agents never trigger it and never see what it prints.
 //!
-//! - The definition lives in settings.yaml; the person's approval is its hash,
-//!   in the OS keyring ([`APPROVED_ENTRY`]). A definition edited since it was
-//!   approved doesn't run.
+//! - The definition lives in settings.yaml; the person's approval is the hash
+//!   of it and the program it resolves to, in the OS keyring
+//!   ([`APPROVED_ENTRY`]). A definition edited, or a different program found
+//!   on PATH, since it was approved doesn't run.
 //! - The program is started directly with an argument array, never through a
 //!   shell, with a cleared environment ([`login_env`]) and `AWS_PROFILE` set.
 //! - The timeout kills the whole process tree.
@@ -27,7 +28,9 @@ use tokio::io::AsyncReadExt;
 use super::aws_auth::CredentialStatus;
 use crate::db::{now_ms, ts};
 use crate::model::Timestamp;
-use crate::services::domain::login_helper::{scrubbed_tail, LoginHelper};
+use crate::services::domain::login_helper::{
+    has_stream_name, is_batch_file, scrubbed_tail, LoginHelper,
+};
 use crate::services::secrets::Secrets;
 use crate::services::AppState;
 use crate::utils::nandi_config;
@@ -39,28 +42,48 @@ pub const LOG_FILE: &str = "aws-login-helper.log";
 /// The most output kept in memory while the helper runs
 const CAPTURE_BYTES: usize = 64 * 1024;
 
-/// Host variables a login tool needs: finding programs, the home and app
-/// data folders, temp files, the user's name, the AWS files, the company
-/// proxy and CA, and (Linux) opening the browser
-const KEPT_VARS: [&str; 21] = [
+/// Host variables a login tool needs, none of them secrets: finding
+/// programs, the system and home folders, temp files, the user and their
+/// domain, the AWS files, the company proxy and CA bundles, the language,
+/// and (Linux) opening the browser. On Windows names match in any case.
+const KEPT_VARS: [&str; 40] = [
     "PATH",
     "PATHEXT",
     "SYSTEMROOT",
+    "SYSTEMDRIVE",
     "WINDIR",
+    "COMSPEC",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
     "USERPROFILE",
     "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
     "APPDATA",
     "LOCALAPPDATA",
     "TEMP",
     "TMP",
+    "TMPDIR",
     "USERNAME",
     "USER",
+    "USERDOMAIN",
+    "USERDNSDOMAIN",
+    "LOGONSERVER",
+    "LANG",
+    "LC_ALL",
     "AWS_CONFIG_FILE",
     "AWS_SHARED_CREDENTIALS_FILE",
     "AWS_CA_BUNDLE",
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
     "HTTPS_PROXY",
     "HTTP_PROXY",
     "NO_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
     "DISPLAY",
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
@@ -143,10 +166,11 @@ pub fn resolve_program(program: &str, path: Option<&OsStr>) -> Result<PathBuf, S
         which::which_in(program, path, cwd)
             .map_err(|_| format!("{program} isn't on PATH. Use its full path."))?
     };
-    let extension = found
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase());
-    if matches!(extension.as_deref(), Some("bat" | "cmd")) {
+    let text = found.to_string_lossy();
+    if has_stream_name(&text) {
+        return Err(format!("{text} isn't a plain program path"));
+    }
+    if is_batch_file(&text) {
         return Err(format!(
             "{} is a batch file, which Windows runs through cmd.exe. Use the program it starts.",
             found.display()
@@ -215,12 +239,9 @@ fn spawn(launch: &Launch) -> std::io::Result<tokio::process::Child> {
         // Its own process group, so a timeout kills its children too
         command.process_group(0);
     }
-    if cfg!(windows) && launch.visible {
-        command
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit());
-    } else {
+    // A visible helper on Windows gets no stdio of ours: its new console
+    // gives it one, so its prompts show there
+    if !(cfg!(windows) && launch.visible) {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -384,13 +405,70 @@ pub fn outcome(
     }
 }
 
-/// The hash to run under, or why the helper may not run
-pub fn approved_hash(helper: &LoginHelper, approved: Option<&str>) -> Result<String, String> {
-    let hash = helper.hash();
+// --- Approval ----------------------------------------------------------------------
+
+/// A definition made ready to run or approve: the program it resolves to on
+/// this computer, the arguments as they will be passed, the environment,
+/// and the hash a person approves
+#[derive(Debug, Clone)]
+pub struct Prepared {
+    pub helper: LoginHelper,
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(OsString, OsString)>,
+    pub hash: String,
+}
+
+/// Checks `helper`, resolves its program on the cleared environment's PATH
+/// and fills its arguments
+pub fn prepare(
+    helper: LoginHelper,
+    host: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Result<Prepared, String> {
+    let helper = helper.validated().map_err(|e| e.to_string())?;
+    let env = login_env(host, &helper.profile);
+    let path = env
+        .iter()
+        .find(|(k, _)| same_name(k, "PATH"))
+        .map(|(_, v)| v.clone());
+    let program = resolve_program(&helper.program, path.as_deref())?;
+    let args = helper.filled_args().map_err(|e| e.to_string())?;
+    let hash = helper.approval_hash(&program.to_string_lossy());
+    Ok(Prepared {
+        helper,
+        program,
+        args,
+        env,
+        hash,
+    })
+}
+
+/// What the person reads before approving: exactly what will run
+pub fn approval_text(prepared: &Prepared) -> String {
+    let args = if prepared.args.is_empty() {
+        "  (none)".to_string()
+    } else {
+        prepared
+            .args
+            .iter()
+            .map(|a| format!("  {a}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    format!(
+        "When you press Renew, Nandi will run this program on this computer, as you:\n\n{}\n\nArguments, one per line:\n{args}\n\nAWS profile: {}\n\nApprove only a program you trust. Agents never run it.",
+        prepared.program.display(),
+        prepared.helper.profile
+    )
+}
+
+/// Whether `hash` is the one the person approved, or why the helper may not
+/// run
+pub fn check_approval(hash: &str, approved: Option<&str>) -> Result<(), String> {
     match approved {
-        Some(approved) if approved == hash => Ok(hash),
+        Some(approved) if approved == hash => Ok(()),
         Some(_) => Err(
-            "The login helper changed since you approved it. Check it in Settings › Cloud credentials and save it again."
+            "The login helper, or the program it finds, changed since you approved it. Check it in Settings › Cloud credentials and save it again."
                 .to_string(),
         ),
         None => Err(
@@ -413,6 +491,10 @@ struct LogEntry<'a> {
     output_tail: &'a str,
 }
 
+/// Bytes read from the end of the log for the last run: each entry is a few
+/// KB at most (the output tail is capped)
+const LAST_RUN_READ: u64 = 16 * 1024;
+
 fn log_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
@@ -433,9 +515,16 @@ async fn record(path: Option<PathBuf>, run: &LoginHelperRun, tail: &str) {
     crate::audit::append(path, &entry).await;
 }
 
-/// The newest run in the log at `path`
+/// The newest run in the log at `path`, read from its end only
 fn last_run_in(path: &Path) -> Option<LoginHelperRun> {
-    let text = std::fs::read_to_string(path).ok()?;
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(LAST_RUN_READ);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
     text.lines()
         .rev()
         .find_map(|line| serde_json::from_str::<LoginHelperRun>(line).ok())
@@ -463,9 +552,14 @@ impl Drop for RunningGuard {
     }
 }
 
-fn is_approved(secrets: &Secrets, helper: &LoginHelper) -> bool {
+/// This process's environment, before [`login_env`] clears it
+pub fn host_env() -> Vec<(OsString, OsString)> {
+    std::env::vars_os().collect()
+}
+
+fn is_approved(secrets: &Secrets, prepared: &Prepared) -> bool {
     let approved = secrets.get(APPROVED_ENTRY).ok().flatten();
-    approved_hash(helper, approved.as_deref()).is_ok()
+    check_approval(&prepared.hash, approved.as_deref()).is_ok()
 }
 
 pub async fn settings(state: &AppState) -> Result<LoginHelperSettings, String> {
@@ -473,8 +567,9 @@ pub async fn settings(state: &AppState) -> Result<LoginHelperSettings, String> {
         .store()
         .read(|repo| repo.settings().aws_login_helper().cloned());
     let approved = helper
-        .as_ref()
-        .is_some_and(|h| is_approved(state.secrets(), h));
+        .clone()
+        .and_then(|h| prepare(h, host_env()).ok())
+        .is_some_and(|p| is_approved(state.secrets(), &p));
     let last_run = match log_path() {
         Some(path) => tokio::task::spawn_blocking(move || last_run_in(&path))
             .await
@@ -488,21 +583,19 @@ pub async fn settings(state: &AppState) -> Result<LoginHelperSettings, String> {
     })
 }
 
-/// Saves the definition (settings.yaml) and records the person's approval
-/// of it. `None` removes the helper and its approval.
+/// Saves the definition (settings.yaml) and records its approval. The caller
+/// shows the person [`approval_text`] first and saves only on their yes.
+/// `None` removes the helper and its approval.
 pub async fn save(
     state: &AppState,
-    helper: Option<LoginHelper>,
+    prepared: Option<Prepared>,
 ) -> Result<LoginHelperSettings, String> {
     use crate::services::domain::EntityKind;
     use crate::services::repos::SingletonRepository;
 
-    let helper = helper
-        .map(LoginHelper::validated)
-        .transpose()
-        .map_err(|e| e.to_string())?;
+    let helper = prepared.as_ref().map(|p| p.helper.clone());
     let mut file = state.store().read(|repo| repo.settings().clone());
-    file.set_aws_login_helper(helper.clone())
+    file.set_aws_login_helper(helper)
         .map_err(|e| e.to_string())?;
     let store = state.store().clone();
     tokio::task::spawn_blocking(move || {
@@ -512,15 +605,16 @@ pub async fn save(
     })
     .await
     .map_err(|e| format!("Settings write failed: {e}"))??;
-    match &helper {
-        Some(helper) => state.secrets().set(APPROVED_ENTRY, &helper.hash())?,
+    match &prepared {
+        Some(prepared) => state.secrets().set(APPROVED_ENTRY, &prepared.hash)?,
         None => state.secrets().delete(APPROVED_ENTRY)?,
     }
     settings(state).await
 }
 
 /// Renew: runs the approved helper, then checks the profile with whoami.
-/// Refused (and logged) when the definition changed since it was approved.
+/// Refused (and logged) when the definition, or the program it resolves
+/// to, changed since it was approved.
 pub async fn renew(state: &AppState) -> Result<LoginHelperRun, String> {
     let helper = state
         .store()
@@ -528,52 +622,41 @@ pub async fn renew(state: &AppState) -> Result<LoginHelperRun, String> {
         .ok_or_else(|| "No login helper is set up.".to_string())?;
     let _running = RunningGuard::take()?;
     let started_at = ts(now_ms());
-    let approved = state.secrets().get(APPROVED_ENTRY)?;
-    let hash = match approved_hash(&helper, approved.as_deref()) {
-        Ok(hash) => hash,
+    let ended = |outcome, hash: String, error: String| LoginHelperRun {
+        name: helper.name.clone(),
+        hash,
+        profile: helper.profile.clone(),
+        started_at,
+        finished_at: ts(now_ms()),
+        exit_code: None,
+        outcome,
+        account_id: None,
+        arn: None,
+        error: Some(error),
+    };
+    let prepared = match prepare(helper.clone(), host_env()) {
+        Ok(prepared) => prepared,
         Err(why) => {
-            let run = LoginHelperRun {
-                name: helper.name.clone(),
-                hash: helper.hash(),
-                profile: helper.profile.clone(),
-                started_at,
-                finished_at: ts(now_ms()),
-                exit_code: None,
-                outcome: LoginHelperOutcome::Refused,
-                account_id: None,
-                arn: None,
-                error: Some(why),
-            };
+            let run = ended(LoginHelperOutcome::Failed, String::new(), why);
             record(log_path(), &run, "").await;
             return Ok(run);
         }
     };
+    let approved = state.secrets().get(APPROVED_ENTRY)?;
+    if let Err(why) = check_approval(&prepared.hash, approved.as_deref()) {
+        let run = ended(LoginHelperOutcome::Refused, prepared.hash, why);
+        record(log_path(), &run, "").await;
+        return Ok(run);
+    }
 
-    let host: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let env = login_env(host, &helper.profile);
-    let path = env
-        .iter()
-        .find(|(k, _)| same_name(k, "PATH"))
-        .map(|(_, v)| v.clone());
-    let ran = match (
-        resolve_program(&helper.program, path.as_deref()),
-        helper.filled_args().map_err(|e| e.to_string()),
-    ) {
-        (Ok(program), Ok(args)) => {
-            run(&Launch {
-                program,
-                args,
-                env,
-                visible: helper.visible,
-                timeout: Duration::from_secs(u64::from(helper.timeout_secs)),
-            })
-            .await
-        }
-        (Err(why), _) | (_, Err(why)) => Ran {
-            exit: Exit::NotStarted(why),
-            tail: String::new(),
-        },
-    };
+    let ran = run(&Launch {
+        program: prepared.program,
+        args: prepared.args,
+        env: prepared.env,
+        visible: helper.visible,
+        timeout: Duration::from_secs(u64::from(helper.timeout_secs)),
+    })
+    .await;
     let whoami = match ran.exit {
         Exit::Code(0) => Some(
             state
@@ -595,7 +678,7 @@ pub async fn renew(state: &AppState) -> Result<LoginHelperRun, String> {
     );
     let run = LoginHelperRun {
         name: helper.name.clone(),
-        hash,
+        hash: prepared.hash,
         profile: helper.profile.clone(),
         started_at,
         finished_at: ts(now_ms()),

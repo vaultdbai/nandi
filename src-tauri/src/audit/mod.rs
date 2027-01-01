@@ -52,7 +52,14 @@ impl AuditLog {
 // renamed or removed.
 
 /// The logs the viewer can read, by `AuditEntry::kind`.
-pub const AUDIT_KINDS: [&str; 5] = ["llm", "egress", "triggers", "pilots", "connectors"];
+pub const AUDIT_KINDS: [&str; 6] = [
+    "llm",
+    "egress",
+    "triggers",
+    "pilots",
+    "connectors",
+    "logins",
+];
 
 /// The most entries one page may hold.
 pub const MAX_AUDIT_PAGE: u32 = 500;
@@ -142,6 +149,8 @@ fn log_file_name(kind: &str) -> Result<&'static str, String> {
         "pilots" => Ok(crate::services::pilots::audit::FILE_NAME),
         // Written by the connector service
         "connectors" => Ok(crate::services::connectors::audit::FILE_NAME),
+        // Written by the AWS login helper
+        "logins" => Ok(crate::services::harness::login_helper::LOG_FILE),
         _ => Err(format!(
             "Unknown audit log '{kind}': expected one of {}",
             AUDIT_KINDS.join(", ")
@@ -265,6 +274,11 @@ fn normalize(kind: &str, mut fields: Map<String, Value>) -> Option<AuditEntry> {
             };
             (tool, take_string(&mut fields, &["outcome"]))
         }
+        // The helper's name; its outcome is ok, failed or refused
+        "logins" => (
+            take_string(&mut fields, &["name"]),
+            take_string(&mut fields, &["outcome"]),
+        ),
         _ => (
             take_string(&mut fields, &["tool", "capability", "method"]),
             take_string(&mut fields, &["outcome", "status", "result"]),

@@ -1842,6 +1842,7 @@
   "audit.tab.triggers": "Triggers",
   "audit.tab.pilots": "Pilots",
   "audit.tab.connectors": "Connectors",
+  "audit.tab.logins": "Logins",
   "audit.column.label": "Search in",
   "audit.column.all": "All columns",
   "audit.column.agent": "Agent",

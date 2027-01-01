@@ -24,6 +24,7 @@ export const AUDIT_KINDS: readonly AuditKind[] = [
   'triggers',
   'pilots',
   'connectors',
+  'logins',
 ]
 
 /** Entries per page (the server pages) */

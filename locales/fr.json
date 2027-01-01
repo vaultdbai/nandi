@@ -1842,6 +1842,7 @@
   "audit.tab.triggers": "Déclencheurs",
   "audit.tab.pilots": "Pilotes",
   "audit.tab.connectors": "Connecteurs",
+  "audit.tab.logins": "Connexions",
   "audit.column.label": "Rechercher dans",
   "audit.column.all": "Toutes les colonnes",
   "audit.column.agent": "Agent",

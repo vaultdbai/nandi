@@ -1842,6 +1842,7 @@
   "audit.tab.triggers": "المُشغِّلات",
   "audit.tab.pilots": "الطيارون",
   "audit.tab.connectors": "الموصلات",
+  "audit.tab.logins": "تسجيلات الدخول",
   "audit.column.label": "البحث في",
   "audit.column.all": "كل الأعمدة",
   "audit.column.agent": "الوكيل",

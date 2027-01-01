@@ -4828,7 +4828,8 @@ async getAwsLoginHelper() : Promise<Result<LoginHelperSettings, string>> {
 }
 },
 /**
- * Saves the login helper and approves it (`None` removes it)
+ * Saves the login helper once the person approves it in a native dialog
+ * (`None` removes it, no dialog)
  */
 async saveAwsLoginHelper(helper: LoginHelper | null) : Promise<Result<LoginHelperSettings, string>> {
     try {
@@ -4839,7 +4840,7 @@ async saveAwsLoginHelper(helper: LoginHelper | null) : Promise<Result<LoginHelpe
 }
 },
 /**
- * Renew: runs the approved login helper on the host, then whoami
+ * Renew: runs the approved login helper on this computer, then whoami
  */
 async renewAwsLoginHelper() : Promise<Result<LoginHelperRun, string>> {
     try {

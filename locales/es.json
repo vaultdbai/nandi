@@ -1842,6 +1842,7 @@
   "audit.tab.triggers": "Disparadores",
   "audit.tab.pilots": "Pilotos",
   "audit.tab.connectors": "Conectores",
+  "audit.tab.logins": "Inicios de sesión",
   "audit.column.label": "Buscar en",
   "audit.column.all": "Todas las columnas",
   "audit.column.agent": "Agente",

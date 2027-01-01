@@ -6,6 +6,7 @@
 //!
 //! | Module          | Why it isn't RPC                                                   |
 //! | --------------- | ------------------------------------------------------------------ |
+//! | `aws_login_helper` | Saving approves a host program through a native dialog; main window only |
 //! | `attachments`   | `pick_attachments` opens the native file picker on this computer   |
 //! | `companion`     | Shows, places and pins the companion window; the global hotkey     |
 //! | `events`        | Not a command: emits core events to the webview (`TauriSink`)      |
@@ -20,6 +21,7 @@
 //! `src/lib/client/types.ts`), mostly with "use the desktop app".
 
 pub mod attachments;
+pub mod aws_login_helper;
 pub mod companion;
 pub mod events;
 pub mod lock_box;
@@ -52,4 +54,7 @@ pub const COMMANDS: &[&str] = &[
     "rename_profile",
     "remove_profile",
     "open_profile",
+    "get_aws_login_helper",
+    "save_aws_login_helper",
+    "renew_aws_login_helper",
 ];
