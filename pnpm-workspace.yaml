@@ -4,5 +4,5 @@ overrides:
   seroval: 1.6.11
   seroval-plugins: 1.6.11
   source-map-js: 1.2.2
-  '@typescript-eslint/typescript-estree>minimatch': 11.0.10
+  '@typescript-eslint/typescript-estree>minimatch': 11.0.25
   'cross-spawn@<7.1.1': ^7.1.1
