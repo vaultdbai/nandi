@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::definition::{normalize_id, LatencyClass, ToolDefinition, ToolSource};
 use crate::services::a2a::people;
-use crate::services::domain::capability::{DEFAULT_REQUIRES_APPROVAL, DELEGATION_TOOL};
+use crate::services::domain::capability::DELEGATION_TOOL;
 
 /// Every built-in, in the order the runtime lists them
 pub fn builtin_tools() -> Vec<ToolDefinition> {
@@ -88,7 +88,9 @@ fn builtin(
         description: description.to_string(),
         source: ToolSource::Builtin,
         input_schema: (!input_schema.is_null()).then_some(input_schema),
-        requires_approval: DEFAULT_REQUIRES_APPROVAL.contains(&name),
+        // The container's tools act inside the sandbox: they run without
+        // asking unless agent.md or a policy says so (`capability::reach`)
+        requires_approval: false,
         cost_estimate: None,
         latency_class,
         tags: tags.iter().map(|t| t.to_string()).collect(),
@@ -136,8 +138,10 @@ mod tests {
                 .unwrap()
                 .requires_approval
         };
-        assert!(approval("builtin.shell") && approval("builtin.write_file"));
+        // Inside the sandbox: no approval by default
+        assert!(!approval("builtin.shell") && !approval("builtin.write_file"));
         assert!(!approval("builtin.read_file") && !approval("builtin.list_dir"));
+        // Crosses the boundary: asks
         assert!(approval("builtin.delegate_to_agent"));
     }
 }

@@ -2218,10 +2218,10 @@ Body";
     }
 
     #[test]
-    fn defaults_to_approving_mutating_tools_and_the_settings_model() {
+    fn defaults_to_sandboxed_tools_without_asking_and_the_settings_model() {
         let agent = Agent::from_agent_md(id("a"), "---\nname: A\n---\n").unwrap();
         assert!(agent.allows_tool("anything"));
-        assert!(agent.requires_approval_for("shell") && agent.requires_approval_for("write_file"));
+        assert!(!agent.requires_approval_for("shell") && !agent.requires_approval_for("write_file"));
         let default = ModelRef::parse("deepseek:deepseek-flash").unwrap();
         assert_eq!(agent.effective_model(&default), default);
     }

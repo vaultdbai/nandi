@@ -1,5 +1,5 @@
 ---
-format_version: 2
+format_version: 3
 name: Nandi
 description: Your representative on your team. Finds who is responsible for what, asks people and assigns them work with your approval, tracks it, and answers questions about your work for others.
 allowed-tools:
@@ -18,7 +18,7 @@ allowed-tools:
     settings_read,
     settings_change,
   ]
-requires_approval: [delegate_to_agent, write_file]
+requires_approval: [delegate_to_agent]
 accepts_delegation: true
 serves:
   - name: ask-me

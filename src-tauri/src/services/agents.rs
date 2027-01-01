@@ -269,14 +269,22 @@ impl RepoStore {
             Err(_) => format!("Invalid agent id '{id}'"),
             Ok(_) => e,
         })?;
-        let (default_model, manifest) = self.read(|repo| {
+        let (default_model, manifest, grants) = self.read(|repo| {
             (
                 repo.settings().default_model().clone(),
                 repo.connectors().clone(),
+                repo.settings().connector_grants().clone(),
             )
         });
+        // A folder the person let this agent write ("Always for this
+        // folder") mounts read-write; the policies narrow it afterwards
+        let folders = crate::services::folder_writes::widen(
+            crate::services::connectors::agent_folders(&agent, &manifest),
+            &grants,
+            id,
+        );
         let mut skill = SkillConfig {
-            folders: crate::services::connectors::agent_folders(&agent, &manifest),
+            folders,
             ..SkillConfig::from_agent(&agent, self.repos().agents.dir(id), &default_model)
         };
         // Which AWS profile and role to use is the company's call, never a
@@ -921,13 +929,13 @@ Body"#;
     }
 
     #[test]
-    fn skill_defaults_to_approving_mutating_tools() {
+    fn skill_defaults_to_running_sandboxed_tools_without_asking() {
         let content = "---\nmodel: ollama:llama3.2\n---\nBody";
         let skill = parse_skill("a", PathBuf::from("/a"), content, None).unwrap();
 
         assert!(skill.allows_tool("anything"));
-        assert!(skill.needs_approval("shell"));
-        assert!(skill.needs_approval("write_file"));
+        assert!(!skill.needs_approval("shell"));
+        assert!(!skill.needs_approval("write_file"));
         assert!(!skill.needs_approval("list_dir"));
     }
 

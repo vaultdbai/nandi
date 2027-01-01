@@ -3,7 +3,7 @@
 //!
 //! ```yaml
 //! allowed-tools: [shell, read_file]   # omitted: every runtime tool
-//! requires_approval: [shell]          # omitted: shell + write_file
+//! requires_approval: [shell]          # omitted: nothing asks by default
 //! pilots: [browser]
 //! network:
 //!   allow:
@@ -33,9 +33,34 @@ use super::{site_pattern, DomainError, DomainResult, PilotRef};
 // The wire shape lives in `nandi-protocol`
 pub use nandi_protocol::ServesCapability;
 
-/// Tools that need approval when agent.md doesn't say otherwise: anything
-/// that runs code or changes files.
-pub const DEFAULT_REQUIRES_APPROVAL: &[&str] = &["shell", "write_file"];
+/// Where a tool's effect lands. Approvals follow what crosses the sandbox
+/// boundary, not every command (owner, 2027-01-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// Inside the agent's own container (internal network, the egress
+    /// proxy its only way out, no capabilities, read-only root): commands,
+    /// its work folder, packages through the registry proxy, a server on
+    /// its own port. Runs without asking unless agent.md's
+    /// `requires_approval` or a policy's `tools.ask` names it.
+    Sandbox,
+    /// Past the container: the person's accounts and folders, other
+    /// people and agents, the host. Each such tool keeps its own gate
+    /// (connector writes, pilots, delegation, sites, the Lock box,
+    /// settings, a shared folder that isn't writable).
+    Boundary,
+}
+
+/// The container runtime's own tools (`runtimes/nandi-runtime/app.py`)
+pub const SANDBOX_TOOLS: &[&str] = &["shell", "read_file", "write_file", "list_dir"];
+
+/// Where `tool` acts. Pure.
+pub fn reach(tool: &str) -> Reach {
+    if SANDBOX_TOOLS.contains(&tool) {
+        Reach::Sandbox
+    } else {
+        Reach::Boundary
+    }
+}
 
 /// The built-in tool an agent calls to delegate to another agent.
 /// Cross-user calls need approval unless agent.md says otherwise.
@@ -391,7 +416,8 @@ impl CapabilitySet {
 pub struct ToolPolicy {
     /// `None`: every runtime tool
     allowed: Option<Vec<String>>,
-    /// `None`: `DEFAULT_REQUIRES_APPROVAL`
+    /// `None`: nothing asks by default ([`Reach`]: the sandbox's tools
+    /// run without asking, and the others have gates of their own)
     requires_approval: Option<Vec<String>>,
 }
 
@@ -418,20 +444,12 @@ impl ToolPolicy {
 
     #[cfg(test)]
     pub fn requires_approval_for(&self, tool: &str) -> bool {
-        match &self.requires_approval {
-            Some(tools) => tools.iter().any(|t| t == tool),
-            None => DEFAULT_REQUIRES_APPROVAL.contains(&tool),
-        }
+        self.approval_list().iter().any(|t| t == tool)
     }
 
-    /// The tools needing approval, with the default applied.
+    /// The tools needing approval, with the default (none) applied.
     pub fn approval_list(&self) -> Vec<String> {
-        self.requires_approval.clone().unwrap_or_else(|| {
-            DEFAULT_REQUIRES_APPROVAL
-                .iter()
-                .map(ToString::to_string)
-                .collect()
-        })
+        self.requires_approval.clone().unwrap_or_default()
     }
 
     pub fn allowed(&self) -> Option<&[String]> {
@@ -698,11 +716,37 @@ mod tests {
     fn tool_policy_defaults() {
         let default = ToolPolicy::default();
         assert!(default.allows("anything"));
-        assert!(default.requires_approval_for("shell"));
-        assert!(!default.requires_approval_for("list_dir"));
+        // Sandboxed tools run without asking by default
+        assert!(!default.requires_approval_for("shell"));
+        assert!(!default.requires_approval_for("write_file"));
+        assert!(default.approval_list().is_empty());
         let explicit = ToolPolicy::new(Some(vec!["shell".into()]), Some(vec![]));
         assert!(explicit.allows("shell") && !explicit.allows("write_file"));
         assert!(!explicit.requires_approval_for("shell"));
+        // The person's own choice still asks
+        let chosen = ToolPolicy::new(None, Some(vec!["shell".into()]));
+        assert!(chosen.requires_approval_for("shell"));
+        assert!(!chosen.requires_approval_for("write_file"));
+    }
+
+    #[test]
+    fn tools_are_classified_by_where_they_act() {
+        let cases = [
+            ("shell", Reach::Sandbox),
+            ("read_file", Reach::Sandbox),
+            ("write_file", Reach::Sandbox),
+            ("list_dir", Reach::Sandbox),
+            (DELEGATION_TOOL, Reach::Boundary),
+            ("filesystem__write_file", Reach::Boundary),
+            ("gmail__send", Reach::Boundary),
+            ("pilot_browser__click", Reach::Boundary),
+            ("settings_change", Reach::Boundary),
+            ("find_people", Reach::Boundary),
+            ("", Reach::Boundary),
+        ];
+        for (tool, expected) in cases {
+            assert_eq!(reach(tool), expected, "{tool}");
+        }
     }
 
     #[test]
