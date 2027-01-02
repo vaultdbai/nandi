@@ -23,7 +23,9 @@ vi.mock('@/lib/agent-actions', () => ({
   decideApproval: mocks.decideApproval,
 }))
 
-const approval: InboxItem = {
+type ApprovalItem = Extract<InboxItem, { kind: 'approval' }>
+
+const approval: ApprovalItem = {
   id: 'approval:a1',
   createdAt: NOW,
   deadline: null,
@@ -39,6 +41,11 @@ const approval: InboxItem = {
     createdAt: NOW,
     expiresAt: null,
   },
+}
+
+const readApproval: ApprovalItem = {
+  ...approval,
+  approval: { ...approval.approval, tool: 'read_file' },
 }
 
 const running: HomeRow = {
@@ -77,9 +84,46 @@ describe('WorkTray', () => {
     )
   })
 
-  it('decides a tool approval in place', async () => {
+  it('opens the full card for a tool that changes things', async () => {
     const user = userEvent.setup()
     mocks.feed.inbox.items = [approval]
+    render(<WorkTray />)
+    const needsYou = screen.getByTestId('tray-needsYou')
+    expect(
+      within(needsYou).queryByRole('button', { name: 'Approve' })
+    ).not.toBeInTheDocument()
+    expect(
+      within(needsYou).queryByRole('button', { name: 'Reject' })
+    ).not.toBeInTheDocument()
+    await user.click(within(needsYou).getByRole('button', { name: 'Open' }))
+    expect(useNavigationStore.getState().current).toEqual({
+      kind: 'inbox-thread',
+      conversationId: 'inbox:approval:a1',
+    })
+    expect(mocks.decideApproval).not.toHaveBeenCalled()
+  })
+
+  it('waits for one decision before taking another', async () => {
+    const user = userEvent.setup()
+    mocks.decideApproval.mockImplementationOnce(
+      () => new Promise<boolean>(() => undefined)
+    )
+    mocks.feed.inbox.items = [readApproval]
+    render(<WorkTray />)
+    const needsYou = screen.getByTestId('tray-needsYou')
+    await user.click(within(needsYou).getByRole('button', { name: 'Approve' }))
+    expect(
+      within(needsYou).getByRole('button', { name: 'Approve' })
+    ).toBeDisabled()
+    expect(
+      within(needsYou).getByRole('button', { name: 'Reject' })
+    ).toBeDisabled()
+    expect(mocks.decideApproval).toHaveBeenCalledTimes(1)
+  })
+
+  it('decides a read-only tool approval in place', async () => {
+    const user = userEvent.setup()
+    mocks.feed.inbox.items = [readApproval]
     render(<WorkTray />)
     const needsYou = screen.getByTestId('tray-needsYou')
     await user.click(within(needsYou).getByRole('button', { name: 'Approve' }))

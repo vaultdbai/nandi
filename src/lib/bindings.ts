@@ -9671,7 +9671,11 @@ export type ProblemCode = "dockerNotInstalled" | "dockerNotRunning" | "imagePull
  * A shared folder can't be bound into an agent's container: missing,
  * or a network share Docker Desktop can't mount
  */
-"sharedFolderUnavailable"
+"sharedFolderUnavailable" | 
+/**
+ * settings.yaml failed to load, so Nandi won't write over it
+ */
+"settingsUnreadable"
 /**
  * Title, department and manager, each only when the directory has it
  */

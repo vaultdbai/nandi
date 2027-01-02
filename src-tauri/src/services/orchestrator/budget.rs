@@ -437,21 +437,16 @@ pub fn settings(state: &AppState) -> BudgetSettings {
 
 /// Saves the caps in Settings (`settings.yaml`, validated by the domain)
 pub async fn save_settings(state: &AppState, caps: BudgetSettings) -> Result<(), String> {
-    use crate::services::domain::EntityKind;
-    use crate::services::repos::SingletonRepository;
-
-    let mut settings = state.store().read(|repo| repo.settings().clone());
-    settings
-        .set_budget(Budget {
-            run_tokens: caps.run_tokens,
-            tree_tokens: caps.tree_tokens,
-        })
-        .map_err(|e| e.to_string())?;
     let store = state.store().clone();
     tokio::task::spawn_blocking(move || {
-        store.repos().settings.save(&settings)?;
-        store.commit(EntityKind::Settings, "settings")?;
-        Ok::<_, String>(())
+        store.update_settings(|settings| {
+            settings
+                .set_budget(Budget {
+                    run_tokens: caps.run_tokens,
+                    tree_tokens: caps.tree_tokens,
+                })
+                .map_err(|e| e.to_string())
+        })
     })
     .await
     .map_err(|e| format!("Settings write failed: {e}"))?

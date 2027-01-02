@@ -35,6 +35,20 @@ export function connectorName(id: string, names: GrantNames): string {
   return names.connector(id) ?? ACCOUNT_NAMES[id] ?? id
 }
 
+/** What a folder grant's connector ID starts with (`folder_writes.rs`) */
+const FOLDER_GRANT_PREFIX = 'folder__'
+
+/**
+ * The shared folder an "Always for this folder" grant is for, or null for
+ * any other grant
+ */
+export function folderOfGrant(id: string): string | null {
+  const folder = id.startsWith(FOLDER_GRANT_PREFIX)
+    ? id.slice(FOLDER_GRANT_PREFIX.length)
+    : ''
+  return folder || null
+}
+
 const ACCESS_ORDER: Record<GrantAccess, number> = { read: 0, write: 1 }
 
 /** Grants per agent, agents and connectors by name, read before write */

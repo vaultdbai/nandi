@@ -1,7 +1,9 @@
 # Nandi trademark policy
 
-"Nandi", the bull mascot and the Nandi logos are trademarks of VaultDB.ai.
-The Apache License covers the code in this repository. It does not grant
+"Nandi", the sitting bison mascot and the Nandi logos are trademarks of VaultDB.ai.
+Files under `src/assets/brand/` and the app icons are trademarks and are not
+covered by the Apache License. The Apache License covers the code in this
+repository. It does not grant
 rights to these trademarks (Apache License 2.0, section 6).
 
 ## You may
@@ -16,7 +18,7 @@ rights to these trademarks (Apache License 2.0, section 6).
 ## You may not, without written permission
 
 - Ship a modified build, fork or derived product under the Nandi name or
-  with the bull or logos.
+  with the bison or logos.
 - Use the name or logos in a way that suggests VaultDB.ai made, endorses or
   supports your product.
 - Use the name in a product, company, domain or package name.

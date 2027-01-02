@@ -15,6 +15,7 @@ use crate::services::repo_service::GitService;
 use crate::services::repo_store::RepoStore;
 
 const WRITER: &str = "---
+format_version: 3
 name: Writer
 description: Drafts posts
 allowed-tools: [read_file, write_file]

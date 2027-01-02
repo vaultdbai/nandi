@@ -376,14 +376,14 @@ mod tests {
     #[test]
     fn key_locations_parse() {
         assert_eq!(
-            KeyLocation::parse(Some("keyring:nest-publisher")).unwrap(),
-            KeyLocation::Keychain("nest-publisher".into())
+            KeyLocation::parse(Some("keyring:publisher")).unwrap(),
+            KeyLocation::Keychain("publisher".into())
         );
         assert!(KeyLocation::parse(Some("keyring:")).is_err());
         assert!(KeyLocation::parse(Some("keyring:a b")).is_err());
         assert_eq!(
-            KeyLocation::parse(Some("C:/keys/nest publisher.key")).unwrap(),
-            KeyLocation::File("C:/keys/nest publisher.key".into())
+            KeyLocation::parse(Some("C:/keys/my publisher.key")).unwrap(),
+            KeyLocation::File("C:/keys/my publisher.key".into())
         );
     }
 

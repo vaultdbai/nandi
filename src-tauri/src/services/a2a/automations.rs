@@ -17,9 +17,7 @@ use serde_json::Value;
 use crate::model::STUDIO_AGENT_ID;
 use crate::services::builtin_agents::DEFAULT_AGENT;
 use crate::services::domain::automation::Automation;
-use crate::services::domain::EntityKind;
 use crate::services::repo_store::RepoStore;
-use crate::services::repos::SingletonRepository;
 use crate::services::AppState;
 
 /// The rules, in the order the person added them
@@ -44,25 +42,24 @@ pub async fn add(state: &AppState, work: String, agent_id: String) -> Result<Aut
     }
     let id: String = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
     let rule = Automation::new(&id, &work, &agent_id).map_err(|e| e.to_string())?;
-    let mut settings = store.read(|repo| repo.settings().clone());
-    settings
-        .add_automation(rule.clone())
-        .map_err(|e| e.to_string())?;
-    store.repos().settings.save(&settings)?;
-    store.commit(EntityKind::Settings, "settings")?;
+    store.update_settings(|settings| {
+        settings
+            .add_automation(rule.clone())
+            .map_err(|e| e.to_string())
+    })?;
     Ok(rule)
 }
 
 /// The person removes rule `id`
 pub async fn remove(state: &AppState, id: String) -> Result<(), String> {
     let store = state.store();
-    let mut settings = store.read(|repo| repo.settings().clone());
-    if !settings.remove_automation(&id) {
-        return Err("That automation isn't there".to_string());
-    }
-    store.repos().settings.save(&settings)?;
-    store.commit(EntityKind::Settings, "settings")?;
-    Ok(())
+    store.update_settings(|settings| {
+        if settings.remove_automation(&id) {
+            Ok(())
+        } else {
+            Err("That automation isn't there".to_string())
+        }
+    })
 }
 
 /// The rule a `delegate_to_agent` call of `agent_id` names, when it may run

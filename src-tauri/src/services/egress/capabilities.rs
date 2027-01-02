@@ -250,8 +250,11 @@ impl Capabilities {
         let port = Self::tunnel_port(port);
         let aws_host = is_aws_host(host);
         match self.aws.as_ref().map(|aws| aws.mode) {
-            // Keys agents call AWS directly with their scoped credentials
-            Some(AwsMode::Keys) if aws_host && port.is_none() => return true,
+            // Keys agents call AWS directly with their scoped credentials,
+            // still only where every company ceiling reaches
+            Some(AwsMode::Keys) if aws_host && port.is_none() => {
+                return self.ceilings_allow(host, port, Call::Tunnel)
+            }
             // Proxy agents' AWS calls go through Nandi's endpoint only: an
             // SDK that ignores AWS_ENDPOINT_URL fails here instead of going
             // to AWS directly, whatever `network.allow` says
@@ -910,6 +913,32 @@ network:
         assert!(!caps.allows_tunnel("s3.us-east-1.amazonaws.com", 80));
         let proxy_only = parse("aws:\n  mode: proxy\n");
         assert!(!proxy_only.allows_tunnel("s3.amazonaws.com", 443));
+    }
+
+    /// A Keys agent reaches AWS directly without a rule for it, but never
+    /// past a company ceiling that leaves AWS out
+    #[test]
+    fn keys_agents_tunnel_to_aws_only_within_the_ceiling() {
+        let keys = |ceilings: &[&[&str]]| {
+            let mut caps = parse(SAMPLE);
+            caps.network.ceilings = ceilings
+                .iter()
+                .map(|list| {
+                    list.iter()
+                        .map(|host| HostRule {
+                            host: host.to_string(),
+                            methods: Vec::new(),
+                        })
+                        .collect()
+                })
+                .collect();
+            caps
+        };
+        let aws = "s3.us-east-1.amazonaws.com";
+        assert!(keys(&[]).allows_tunnel(aws, 443));
+        assert!(keys(&[&["*.amazonaws.com"]]).allows_tunnel(aws, 443));
+        assert!(!keys(&[&["*.corp.example"]]).allows_tunnel(aws, 443));
+        assert!(!keys(&[&["*.amazonaws.com"], &["*.corp.example"]]).allows_tunnel(aws, 443));
     }
 
     #[test]

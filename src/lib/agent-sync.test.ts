@@ -16,6 +16,7 @@ import {
   handleEvent,
   handleNandiEvent,
   loadAgent,
+  loadDashboard,
   startAgentSync,
 } from './agent-sync'
 import { sendAgentMessage } from './agent-actions'
@@ -437,5 +438,29 @@ describe('agent-sync', () => {
     })
     await loadAgent('writer')
     expect(useAgentStore.getState().agents.writer?.warning).toBeNull()
+  })
+})
+
+describe('agent-sync: dashboard load', () => {
+  beforeEach(() => {
+    useAgentStore.setState(useAgentStore.getInitialState())
+  })
+
+  it('keeps the error when the dashboard cannot load, and clears it on success', async () => {
+    vi.mocked(commands.getDashboardSnapshot).mockResolvedValueOnce({
+      status: 'error',
+      error: 'db locked',
+    })
+    await loadDashboard()
+    expect(useAgentStore.getState().dashboard).toBeNull()
+    expect(useAgentStore.getState().dashboardError).toBe('db locked')
+
+    vi.mocked(commands.getDashboardSnapshot).mockResolvedValueOnce({
+      status: 'ok',
+      data: dashboardSnapshot(),
+    })
+    await loadDashboard()
+    expect(useAgentStore.getState().dashboard).not.toBeNull()
+    expect(useAgentStore.getState().dashboardError).toBeNull()
   })
 })

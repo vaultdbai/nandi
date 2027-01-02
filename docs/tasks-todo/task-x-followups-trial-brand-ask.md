@@ -6,7 +6,6 @@
 
 ## Owner actions (no code)
 
-- [ ] **DeepSeek spending cap.** Set a hard monthly cap on the DeepSeek account the trial gateway uses (`nandi-cloud/trial-gateway`). The key now lives only on the gateway, which counts each person's tokens; the cap is the backstop.
 - [x] **Key rotation plan.** Done: rotating is a server change only (trial-gateway README, "Rotating the key"); the app holds no key.
 - [ ] **Trial gateway live.** Deploy the gateway at `trial.vaultdb.ai` (key file, GitHub OAuth app with device flow, Caddy) before v0.2.0; the app has no baked key and no repo secret any more.
 - [x] **Untracked files in the main checkout.** Done 2026-11-01: the brand kit and `docs/ideas/` moved out of this repo.

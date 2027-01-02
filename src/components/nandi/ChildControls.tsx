@@ -28,7 +28,7 @@ export function ChildMessageBox({
   const message = childMessage(text)
 
   const send = async () => {
-    if (!message) return
+    if (!message || sending) return
     setSending(true)
     if (await messageChildChat(conversationId, message)) setText('')
     setSending(false)
@@ -43,7 +43,11 @@ export function ChildMessageBox({
         placeholder={t('childChat.message.placeholder', { name: agentName })}
         onChange={event => setText(event.target.value)}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !event.shiftKey) {
+          if (
+            event.key === 'Enter' &&
+            !event.shiftKey &&
+            !event.nativeEvent.isComposing
+          ) {
             event.preventDefault()
             void send()
           }

@@ -16,7 +16,7 @@ pub mod ws;
 use std::net::SocketAddr;
 
 use axum::extract::DefaultBodyLimit;
-use axum::http::{Method, Uri};
+use axum::http::{HeaderMap, Method, Uri};
 use axum::middleware;
 use axum::response::Response;
 use axum::routing::get;
@@ -44,9 +44,20 @@ pub fn router(state: AppState, token: WebToken) -> Router {
         .with_state(state)
 }
 
-/// An agent's page: read-only, checked against its page token
-async fn pages(Extension(token): Extension<WebToken>, method: Method, uri: Uri) -> Response {
-    crate::services::agent_pages::serve_path(token.as_str(), &method, uri.path())
+/// An agent's page: read-only, checked against its page token, answered
+/// by how the browser loads it (`Sec-Fetch-Dest`, the frame query)
+async fn pages(
+    Extension(token): Extension<WebToken>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    use crate::services::agent_pages;
+    let dest = headers
+        .get("sec-fetch-dest")
+        .and_then(|value| value.to_str().ok());
+    let load = agent_pages::Load::of(dest, uri.query());
+    agent_pages::serve_path(token.as_str(), &method, uri.path(), load)
 }
 
 /// Binds and starts serving in the background. Records the bound port in

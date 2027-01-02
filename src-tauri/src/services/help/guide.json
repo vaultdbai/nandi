@@ -513,6 +513,40 @@
       ]
     },
     {
+      "id": "approvals",
+      "keywords": {
+        "en": [
+          "what needs approval",
+          "what asks for approval",
+          "needs approval",
+          "why does it ask",
+          "stop asking",
+          "asks every time",
+          "approval card"
+        ],
+        "fr": [
+          "ce qui demande une approbation",
+          "approbation requise",
+          "pourquoi il demande",
+          "arrêter de demander"
+        ],
+        "es": [
+          "qué pide aprobación",
+          "requiere aprobación",
+          "por qué pregunta",
+          "dejar de preguntar"
+        ],
+        "ar": ["يطلب الموافقة", "يتطلب موافقة", "لماذا يسأل"],
+        "ja": ["承認が必要", "なぜ確認", "確認なし"]
+      },
+      "links": [
+        {
+          "target": "inbox",
+          "label": "inbox"
+        }
+      ]
+    },
+    {
       "id": "know-me",
       "keywords": {
         "en": [
@@ -772,6 +806,36 @@
         {
           "target": "library",
           "label": "library"
+        }
+      ]
+    },
+    {
+      "id": "settings-unreadable",
+      "keywords": {
+        "en": [
+          "settings file",
+          "settings.yaml",
+          "couldn't read your settings",
+          "settings won't save",
+          "settings not saving"
+        ],
+        "fr": [
+          "fichier de réglages",
+          "réglages illisibles",
+          "réglages non enregistrés"
+        ],
+        "ar": ["ملف الإعدادات", "تعذرت قراءة الإعدادات", "الإعدادات لا تحفظ"],
+        "ja": ["設定ファイル", "設定を読み込めません", "設定が保存されない"],
+        "es": [
+          "archivo de ajustes",
+          "no se pueden leer los ajustes",
+          "los ajustes no se guardan"
+        ]
+      },
+      "links": [
+        {
+          "target": "settings",
+          "label": "settings"
         }
       ]
     },

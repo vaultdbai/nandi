@@ -26,10 +26,32 @@ use std::sync::{Arc, Mutex, RwLock};
 use crate::db::Db;
 use crate::services::domain::repo::Problem;
 use crate::services::domain::{
-    Agent, AgentRepo, ChangeAction, ChangedBy, DomainEvent, Entity, EntityKind,
+    Agent, AgentRepo, ChangeAction, ChangedBy, DomainEvent, Entity, EntityKind, Settings,
 };
+use crate::services::problems::{self, ProblemCode, Report};
 use crate::services::projection::{Fingerprint, ProjectionSink, ProjectionStats, SqliteProjection};
 use crate::services::repos::{RepoError, RepoLayout, Repos};
+
+const SETTINGS_ID: &str = "settings";
+/// The Problems source of a settings file that failed to load
+const SETTINGS_PROBLEM_SOURCE: &str = "file:settings";
+
+/// The Problems entry for a settings file that failed to load, if it did.
+fn settings_problem(repo: &AgentRepo) -> Option<Report> {
+    let problem = repo.load_problem(EntityKind::Settings, SETTINGS_ID)?;
+    let file = problem.source_path.as_ref().map_or_else(
+        || "settings.yaml".to_string(),
+        |path| path.display().to_string(),
+    );
+    Some(Report::new(
+        SETTINGS_PROBLEM_SOURCE,
+        ProblemCode::SettingsUnreadable,
+        format!(
+            "Nandi couldn't read {file}: {}. It won't change the file until it can, so your keys, grants and budget there stay as they are.",
+            problem.error
+        ),
+    ))
+}
 
 /// What a reload did.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +101,8 @@ struct Inner {
     /// One reload or rebuild at a time, so a file's state and its
     /// projection never interleave with another writer's
     writer: Mutex<()>,
+    /// Held across a settings change's read, change, save and commit
+    settings_writer: Mutex<()>,
 }
 
 impl RepoStore {
@@ -91,6 +115,7 @@ impl RepoStore {
             projection,
             hashes: Mutex::default(),
             writer: Mutex::new(()),
+            settings_writer: Mutex::new(()),
         }))
     }
 
@@ -149,6 +174,7 @@ impl RepoStore {
     }
 
     fn publish(&self, notices: Vec<Notice>, changed_by: ChangedBy) {
+        self.report_settings_problem();
         if notices.is_empty() {
             return;
         }
@@ -181,7 +207,23 @@ impl RepoStore {
     }
 
     fn write_aggregate<R>(&self, f: impl FnOnce(&mut AgentRepo) -> R) -> R {
-        f(&mut self.0.aggregate.write().unwrap_or_else(|e| e.into_inner()))
+        let mut repo = self.0.aggregate.write().unwrap_or_else(|e| e.into_inner());
+        let result = f(&mut repo);
+        // Settings that failed to load are defaults in memory: never save them
+        self.0
+            .repos
+            .settings
+            .set_unread(repo.has_load_problem(EntityKind::Settings, SETTINGS_ID));
+        result
+    }
+
+    /// Lists a settings file that failed to load on Problems, and takes it
+    /// off once it loads.
+    fn report_settings_problem(&self) {
+        match self.read(settings_problem) {
+            Some(report) => problems::report(report),
+            None => problems::clear_source(SETTINGS_PROBLEM_SOURCE),
+        }
     }
 
     fn hashes(&self) -> std::sync::MutexGuard<'_, HashMap<(EntityKind, String), String>> {
@@ -269,6 +311,7 @@ impl RepoStore {
             .map(|f| ((f.kind, f.id.clone()), f.hash.clone()))
             .collect();
         self.write_aggregate(|repo| *repo = aggregate);
+        self.report_settings_problem();
     }
 
     /// Re-reads one entity from its file(s), updates the aggregate and the
@@ -431,6 +474,39 @@ impl RepoStore {
         changed
     }
 
+    // -- Settings writes --------------------------------------------------------
+
+    /// The one way to change the settings: reads the live settings, lets
+    /// `change` edit them, then saves `settings.yaml` and commits, all under
+    /// one lock, so two changes never write over each other. Saves only
+    /// when `change` changed something. A settings file that failed to
+    /// load is refused (`SettingsRepository::save`). Blocks: async callers
+    /// use `spawn_blocking`, and `change` never awaits.
+    pub fn update_settings<R>(
+        &self,
+        change: impl FnOnce(&mut Settings) -> Result<R, String>,
+    ) -> Result<R, String> {
+        use crate::services::repos::SingletonRepository;
+
+        let _settings = self
+            .0
+            .settings_writer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let before = self.read(|repo| repo.settings().clone());
+        let mut settings = before.clone();
+        let result = change(&mut settings)?;
+        if settings != before {
+            self.0
+                .repos
+                .settings
+                .save(&settings)
+                .map_err(|e| e.to_string())?;
+            self.commit(EntityKind::Settings, SETTINGS_ID)?;
+        }
+        Ok(result)
+    }
+
     // -- Agent reads ----------------------------------------------------------
 
     /// The agent, re-checked against its files.
@@ -472,6 +548,132 @@ mod tests {
     fn write(path: std::path::PathBuf, content: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn a_settings_file_that_failed_to_load_is_never_written_over() {
+        use crate::services::domain::settings::Theme;
+        use crate::services::repos::SingletonRepository;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store(&tmp.path().join("repo"));
+        let path = store.layout().settings_path();
+        let bytes = |path: &std::path::Path| fs::read(path).unwrap();
+
+        // Valid: saves go through
+        write(
+            path.clone(),
+            "theme: dark
+",
+        );
+        store.load().unwrap();
+        assert!(store.read(settings_problem).is_none());
+        let mut settings = store.read(|r| r.settings().clone());
+        settings.set_theme(Theme::Light);
+        store.repos().settings.save(&settings).unwrap();
+        store.commit(EntityKind::Settings, SETTINGS_ID).unwrap();
+        assert_eq!(store.read(|r| r.settings().theme()), Theme::Light);
+
+        // Broken on disk (a newer app wrote it), not yet reloaded: refused
+        let newer = "theme: dark
+secret_refs:
+  deepseek_api_key: nandi.llm.deepseek
+from_a_newer_app: true
+";
+        write(path.clone(), newer);
+        assert!(matches!(
+            store.repos().settings.save(&settings),
+            Err(RepoError::SettingsUnreadable)
+        ));
+        assert_eq!(bytes(&path), newer.as_bytes());
+
+        // Reloaded: a load problem, listed on Problems, and still refused
+        assert!(matches!(
+            store.reload(EntityKind::Settings, SETTINGS_ID, ChangedBy::Watcher),
+            Reload::Invalid(_)
+        ));
+        assert!(store.read(|r| r.has_load_problem(EntityKind::Settings, SETTINGS_ID)));
+        let listed = problems::Problems::new();
+        listed.report(store.read(settings_problem).expect("listed on Problems"));
+        let problem = &listed.list()[0];
+        assert_eq!(problem.code, ProblemCode::SettingsUnreadable);
+        assert_eq!(problem.help_topic.as_deref(), Some("settings-unreadable"));
+        assert!(
+            problem.message.contains("settings.yaml"),
+            "{}",
+            problem.message
+        );
+        let err = store.repos().settings.save(&settings).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Nandi couldn't read your settings file, so it won't change it. Fix or restore settings.yaml, then try again."
+        );
+        assert_eq!(bytes(&path), newer.as_bytes());
+
+        // Fixed on disk but not reloaded: the live settings are not the
+        // file's, so still refused
+        let fixed = "theme: dark
+secret_refs:
+  deepseek_api_key: nandi.llm.deepseek
+";
+        write(path.clone(), fixed);
+        assert!(matches!(
+            store.repos().settings.save(&settings),
+            Err(RepoError::SettingsUnreadable)
+        ));
+        assert_eq!(bytes(&path), fixed.as_bytes());
+
+        // Reloaded: the problem is gone and saves keep what the file holds
+        store.reload(EntityKind::Settings, SETTINGS_ID, ChangedBy::Watcher);
+        assert!(store.read(settings_problem).is_none());
+        let mut settings = store.read(|r| r.settings().clone());
+        settings.set_theme(Theme::Light);
+        store.repos().settings.save(&settings).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("theme: light") && text.contains("deepseek_api_key: nandi.llm.deepseek"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn concurrent_settings_changes_all_land() {
+        use crate::services::repos::SingletonRepository;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store(&tmp.path().join("repo"));
+        store.load().unwrap();
+        let writers: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|who| {
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    for i in 0..10 {
+                        store
+                            .update_settings(|settings| {
+                                settings
+                                    .set_preferred_provider(
+                                        &format!("cap-{who}-{i}"),
+                                        Some("instance/agent"),
+                                    )
+                                    .map_err(|e| e.to_string())
+                            })
+                            .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        assert_eq!(store.read(|r| r.settings().preferred_providers().len()), 20);
+        let on_disk = store.repos().settings.load().unwrap();
+        assert_eq!(on_disk.preferred_providers().len(), 20);
+
+        // Nothing changed: nothing written
+        let before = fs::read(store.layout().settings_path()).unwrap();
+        store.update_settings(|_| Ok(())).unwrap();
+        assert_eq!(fs::read(store.layout().settings_path()).unwrap(), before);
     }
 
     #[test]

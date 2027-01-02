@@ -1092,6 +1092,20 @@ describe('OnboardingView', () => {
       expect(mocks().setOnboardingStep).toHaveBeenCalledWith('done')
     })
 
+    it('offers no skip before a name is saved', async () => {
+      Object.assign(commands, {
+        getIdentityStatus: ok({ ...fresh, onboardingStep: 'name' }),
+      })
+      render(<OnboardingView onComplete={vi.fn()} />)
+
+      expect(
+        await screen.findByText('What should we call you?')
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Skip the rest of setup' })
+      ).toBeNull()
+    })
+
     it('renders nothing on a home that finished setup', async () => {
       const onComplete = vi.fn()
       Object.assign(commands, {

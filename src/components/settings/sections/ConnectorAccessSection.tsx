@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/empty'
 import { Spinner } from '@/components/ui/spinner'
 import {
+  folderOfGrant,
   groupGrants,
   isMailConnector,
   mailboxChoices,
@@ -58,9 +59,19 @@ export function ConnectorAccessSection() {
   const grants = useConnectorGrants()
   const agents = useAgents()
   const connectors = useConnectors()
+  // A run going: a removed folder grant turns read-only after it
+  const agentBusy = (id: string) => {
+    const status = agents.data?.find(a => a.id === id)?.status
+    return status === 'running' || status === 'waitingApproval'
+  }
   const groups = groupGrants(grants.data ?? [], {
     agent: id => agents.data?.find(a => a.id === id)?.name,
-    connector: id => connectors.data?.find(c => c.id === id)?.name,
+    connector: id => {
+      const folder = folderOfGrant(id)
+      return folder
+        ? t('grants.folder', { folder })
+        : connectors.data?.find(c => c.id === id)?.name
+    },
   })
 
   return (
@@ -91,6 +102,7 @@ export function ConnectorAccessSection() {
                 key={`${row.grant.connector}-${row.grant.access}-${row.grant.scope}`}
                 row={row}
                 agentName={group.agentName}
+                agentBusy={agentBusy(group.agentId)}
               />
             ))}
           </ul>
@@ -103,9 +115,12 @@ export function ConnectorAccessSection() {
 function GrantRowView({
   row,
   agentName,
+  agentBusy,
 }: {
   row: GrantRow
   agentName: string
+  /** The agent has a run going */
+  agentBusy: boolean
 }) {
   const { t } = useTranslation()
   const change = useChangeGrant()
@@ -162,6 +177,9 @@ function GrantRowView({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {t('grants.removeBody')}
+              {agentBusy && folderOfGrant(row.grant.connector) && (
+                <> {t('grants.folderAfterRun')}</>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

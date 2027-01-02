@@ -1,5 +1,5 @@
 /**
- * Run analysis: the Summary tab (a generated summary, then questions answered
+ * Run analysis: the Analysis tab (a generated summary, then questions answered
  * from the run's own record, each with the sources it cites) and the ask box
  * pinned under every tab of the run page.
  */
@@ -169,7 +169,7 @@ export function AnswerCard({
   )
 }
 
-/** The Summary tab: the run's summary, then every answer asked so far */
+/** The Analysis tab: the run's summary, then every answer asked so far */
 export function RunSummaryTab({
   analysis,
   onOpenSource,
@@ -234,7 +234,7 @@ export function RunSummaryTab({
   )
 }
 
-/** The ask box under every tab; asking opens the Summary tab for the answer */
+/** The ask box under every tab; asking opens the Analysis tab for the answer */
 export function RunAskBox({
   ask,
   onAsk,
@@ -264,7 +264,11 @@ export function RunAskBox({
         value={question}
         onChange={event => setQuestion(event.target.value)}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !event.shiftKey) {
+          if (
+            event.key === 'Enter' &&
+            !event.shiftKey &&
+            !event.nativeEvent.isComposing
+          ) {
             event.preventDefault()
             submit()
           }

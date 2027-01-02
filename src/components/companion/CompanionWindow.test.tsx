@@ -159,7 +159,7 @@ describe('the orb', () => {
     ).toBeInTheDocument()
   })
 
-  it('counts what needs you, like the Home badge', async () => {
+  it('counts what needs you, like the Inbox badge', async () => {
     Object.assign(commands, { listPendingApprovals: ok([approval]) })
     render(<CompanionApp docked />)
     const orb = await screen.findByRole('button', { name: /companion/i })

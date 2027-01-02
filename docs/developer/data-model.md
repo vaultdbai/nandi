@@ -186,7 +186,7 @@ A fresh database runs the same chain as an upgraded one, so their schemas are al
 
 ### File Format Versions
 
-Each kind of definition file has a format version (`services::repos::formats`), in its top-level `format_version` key. A file without one is at format 1. Agents are at format 2 (`aws.mode: sts` became `keys`, step `aws_mode_sts_to_keys`; every saved `agent.md` carries `format_version: 2`, and the agent type drops the key so a raw read and save never doubles it). Every other kind is at format 1, so those files carry no key yet.
+Each kind of definition file has a format version (`services::repos::formats`), in its top-level `format_version` key. A file without one is at format 1. Agents are at format 3 (format 2: `aws.mode: sts` became `keys`, step `aws_mode_sts_to_keys`; format 3: the container's own tools left `requires_approval`, step `sandbox_tools_run_without_asking`, because approvals follow what crosses the sandbox and older files listed them only for the old default; every saved `agent.md` carries `format_version: 3`, and the agent type drops the key so a raw read and save never doubles it). Every other kind is at format 1, so those files carry no key yet.
 
 | Kind              | `FileFormat` | Where the version sits              |
 | ----------------- | ------------ | ----------------------------------- |

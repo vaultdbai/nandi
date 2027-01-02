@@ -116,7 +116,7 @@ pub fn package_instructions(state: &AppState, agent: &str, declared: &[String]) 
 pub(crate) fn builtin_ids() -> Vec<String> {
     catalog::builtins().into_iter().map(|d| d.id).collect()
 }
-pub use filesystem::expand_home;
+pub use filesystem::{expand_home, write_allowed};
 pub use mcp::{connector_of_identity, proxy_identity};
 /// Shared with the browser pilot (`pilots::browser`)
 pub(crate) use mcp::{host_command, LineTransport};

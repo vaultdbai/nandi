@@ -23,13 +23,12 @@ use specta::Type;
 use super::a2a::delegator::{self, USER_REQUESTER};
 use super::a2a::{route, TaskStatus};
 use super::domain::agent_card::{card_from_agent, OwnerRef};
-use super::domain::{Agent, AgentCard, EntityKind};
+use super::domain::{Agent, AgentCard};
 use super::network;
 use super::network::member_trust::TrustFilter;
 use super::relay;
 use super::relay::protocol::{RoutePlan, RouteReason, MAX_CANDIDATES};
 use super::repo_store::RepoStore;
-use super::repos::SingletonRepository;
 use super::trust::{self, TrustPolicy, TrustRule};
 use super::AppState;
 use crate::db::{self, now_ms, Db};
@@ -632,16 +631,14 @@ pub async fn set_provider_pin(
     }
     let card_id = card_id.map(str::trim).filter(|id| !id.is_empty());
     let store = state.store();
-    let mut settings = store.read(|repo| repo.settings().clone());
-    if settings.preferred_provider(capability) == card_id {
-        return Ok(());
-    }
-    settings
-        .set_preferred_provider(capability, card_id)
-        .map_err(|e| e.to_string())?;
-    store.repos().settings.save(&settings)?;
-    store.commit(EntityKind::Settings, "settings")?;
-    Ok(())
+    store.update_settings(|settings| {
+        if settings.preferred_provider(capability) == card_id {
+            return Ok(());
+        }
+        settings
+            .set_preferred_provider(capability, card_id)
+            .map_err(|e| e.to_string())
+    })
 }
 
 pub async fn list_trust_policies(state: &AppState) -> Result<Vec<TrustRule>, String> {
@@ -672,7 +669,7 @@ pub async fn set_trust_policy(
 mod tests {
     use super::*;
 
-    use crate::services::domain::AgentId;
+    use crate::services::domain::{AgentId, EntityKind};
     use crate::services::repos::Repository;
 
     fn card(instance: &str, agent: &str, name: &str) -> AgentCard {

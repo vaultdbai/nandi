@@ -196,9 +196,8 @@ pub fn allowed_tool_kinds(allowed: Option<&[String]>) -> Vec<String> {
     kinds
 }
 
-/// ACP tool kinds a person approves first: `requires_approval` (`shell`
-/// and `write_file` unless agent.md says otherwise, plus a policy's `ask`),
-/// as for native runs
+/// ACP tool kinds a person approves first: `requires_approval` (none
+/// unless agent.md says so, plus a policy's `ask`), as for native runs
 pub fn approval_tool_kinds(approval: &[String]) -> Vec<String> {
     tool_kinds(approval)
 }
@@ -1448,9 +1447,10 @@ cpu: 2.5
                 .approvals
                 .kinds
         };
-        // Default: shell and write_file
+        // Default: nothing asks (the harness runs in the sandbox)
+        assert!(kinds("runtime: custom:mine\n").is_empty());
         assert_eq!(
-            kinds("runtime: custom:mine\n"),
+            kinds("runtime: custom:mine\nrequires_approval: [shell, write_file]\n"),
             ["delete", "edit", "execute", "move"]
         );
         assert_eq!(

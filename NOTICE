@@ -5,8 +5,9 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE),
 except for the brand assets listed below.
 
 Brand assets (not licensed under the Apache License)
-The Nandi name, the bull mascot and the Nandi logos are trademarks of
-VaultDB.ai. The image files in these paths are Copyright 2026 VaultDB.ai,
+The Nandi name, the sitting bison mascot and the Nandi logos are trademarks of
+VaultDB.ai. The files under `src/assets/brand/` and the app icons are
+trademarks, not covered by the Apache License. The image files in these paths are Copyright 2026 VaultDB.ai,
 All Rights Reserved, and are included only so the official build can show
 them:
 

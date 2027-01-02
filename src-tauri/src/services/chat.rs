@@ -461,6 +461,10 @@ fn approval_subject(approval: &db::ApprovalRow) -> String {
     if let Some(site) = args["site"]["display"].as_str() {
         return format!("the site {site}");
     }
+    if args["family"].as_str() == Some("folder") {
+        let folder = args["connectors"][0]["name"].as_str().unwrap_or_default();
+        return format!("write to the folder {folder}");
+    }
     let names: Vec<&str> = args["connectors"]
         .as_array()
         .into_iter()

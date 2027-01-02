@@ -292,9 +292,14 @@ impl AgentRepo {
 
     /// Whether the entity's file failed to load last time.
     pub fn has_load_problem(&self, kind: EntityKind, id: &str) -> bool {
+        self.load_problem(kind, id).is_some()
+    }
+
+    /// Why the entity's file failed to load last time, if it did.
+    pub fn load_problem(&self, kind: EntityKind, id: &str) -> Option<&Problem> {
         self.load_problems
             .iter()
-            .any(|p| p.kind == kind && p.id.as_deref() == Some(id))
+            .find(|p| p.kind == kind && p.id.as_deref() == Some(id))
     }
 
     fn clear_problems(&mut self, kind: EntityKind, id: &str) {

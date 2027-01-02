@@ -129,6 +129,7 @@ fn every_known_fix_has_a_topic_in_the_guide() {
         ProblemCode::NetworkCreateFailed,
         ProblemCode::PortInUse,
         ProblemCode::NoDiskSpace,
+        ProblemCode::SettingsUnreadable,
     ] {
         let topic = code.help_topic().expect("a known fix has a topic");
         assert!(
@@ -201,6 +202,7 @@ fn every_known_fix_has_english_words_for_nandi() {
         ProblemCode::NetworkCreateFailed,
         ProblemCode::PortInUse,
         ProblemCode::NoDiskSpace,
+        ProblemCode::SettingsUnreadable,
     ] {
         let topic = code.help_topic().unwrap();
         let fix = suggestions::suggestion(topic).expect("english words");

@@ -51,9 +51,7 @@ use crate::services::domain::installed::{self, InstallKind};
 use crate::services::domain::settings::{
     normalize_registry_url, RegistryConfig, RegistryKind, SecretRef, DEFAULT_REGISTRY,
 };
-use crate::services::domain::EntityKind;
 use crate::services::events::emit;
-use crate::services::repos::SingletonRepository;
 use crate::services::AppState;
 
 /// A registry with this `auth` uses the signed-in GitHub account.
@@ -522,16 +520,14 @@ async fn pin_first_use(
     let SignatureCheck::Verified { pin: Some(key) } = check else {
         return;
     };
-    let mut settings = state.store().read(|repo| repo.settings().clone());
-    if let Err(e) = settings.pin_publisher_key(registry_url, publisher, key) {
-        log::warn!("Couldn't pin @{publisher}'s key for {registry_url}: {e}");
-        return;
-    }
     let store = state.store().clone();
+    let (url, who, pin) = (registry_url.to_string(), publisher.to_string(), key.clone());
     let saved = blocking(move || {
-        store.repos().settings.save(&settings)?;
-        store.commit(EntityKind::Settings, "settings")?;
-        Ok(())
+        store.update_settings(|settings| {
+            settings
+                .pin_publisher_key(&url, &who, &pin)
+                .map_err(|e| e.to_string())
+        })
     })
     .await;
     match saved {
@@ -1244,15 +1240,10 @@ fn registry_secret_ref(url: &str) -> Result<SecretRef, String> {
 }
 
 async fn save_registries(state: &AppState, configs: Vec<RegistryConfig>) -> Result<(), String> {
-    let mut settings = state.store().read(|repo| repo.settings().clone());
-    settings
-        .set_registries(configs)
-        .map_err(|e| e.to_string())?;
     let store = state.store().clone();
     blocking(move || {
-        store.repos().settings.save(&settings)?;
-        store.commit(EntityKind::Settings, "settings")?;
-        Ok(())
+        store
+            .update_settings(|settings| settings.set_registries(configs).map_err(|e| e.to_string()))
     })
     .await
 }

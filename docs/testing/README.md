@@ -251,6 +251,7 @@ Fill in **Last verified** as you test (`2026-10-22 pass`, `2026-10-22 FAIL: <sho
 | ST-36 | Check GitHub security (findings become to-dos)                           | Shipped                                              | unit       | no          |                                        |
 | ST-37 | Settings › Browser: My Nandi browser                                     | Shipped                                              | unit       | no          |                                        |
 | ST-38 | Settings › This computer › Reset sandbox                                 | Shipped                                              | unit       | no          |                                        |
+| ST-39 | A settings file that fails to load is never written over                 | Shipped                                              | unit       | no          |                                        |
 | ST-26 | Language and right-to-left layout                                        | Shipped                                              | unit       | no          |                                        |
 | ST-27 | Light, dark and system mode                                              | Shipped                                              | unit       | no          |                                        |
 | ST-28 | Color palettes and window icon                                           | Shipped                                              | unit       | no          |                                        |

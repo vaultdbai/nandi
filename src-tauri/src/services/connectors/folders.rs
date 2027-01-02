@@ -296,7 +296,7 @@ pub fn tools_prompt(folders: &[SharedFolder], mount: &str) -> String {
         return String::new();
     };
     format!(
-        "{}\nWith `filesystem__read_file`, `filesystem__write_file` and `filesystem__list_dir`, name a file by its folder: `{}/notes.md`. In `shell`, `read_file`, `write_file` and `list_dir`, use the full path above: `{mount}/{}/notes.md`.",
+        "{}\nWith `filesystem__read_file`, `filesystem__write_file` and `filesystem__list_dir`, name a file by its folder: `{}/notes.md`. In `shell`, `read_file`, `write_file` and `list_dir`, use the full path above: `{mount}/{}/notes.md`. To change a read-only folder, call `write_file` with its full path: the user is asked first (`shell` can't write there).",
         prompt(folders, mount),
         first.id,
         first.id

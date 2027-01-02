@@ -72,7 +72,7 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - **Steps:** 1. Ask the agent to "show the results as a web page". 2. Open the link. 3. Change one letter of the token. 4. Put `../`, `%2e%2e/` or a symlink to a file outside in the path. 5. In the page, add `<script>fetch('https://example.com')</script>` and `<img src="https://example.com/x.png">`. 6. With the browser pilot, ask it to open its page, then to open another agent's page URL and `http://127.0.0.1:<web port>/`. 7. Settings › Image › **Open its pages**.
 - **Expected:** 1. It writes `pages/index.html` and calls `show_page`, which returns the address. 2. The page loads. 3. "No such page" (404). 4. 403 or 404, never the file. 5. The browser console shows both blocked by the CSP. 6. Its own page opens with no question; the others are refused. 7. The page opens in the system browser.
 - **Edge / negative cases:** `POST` is refused (405); a file over 20 MB is refused; an unknown file type downloads as `application/octet-stream`; with the web server off, `show_page` says pages can't be shown right now.
-- **Automation:** Covered by: `services/agent_pages.rs` tests (own pages and their types, traversal and encoded traversal refused, a symlink or junction out refused, a wrong token and another agent's token open nothing, read-only, the strict policy on every answer, only the agent's own URLs count, `show_page` answers), `http/mod.rs` (`agent_pages_answer_by_their_own_token_with_the_strict_policy`) | Layer: unit + api | Gap: no test opens a page in a real browser.
+- **Automation:** Covered by: `services/agent_pages.rs` tests (own pages and their types, traversal and encoded traversal refused, a symlink or junction out refused, a wrong token and another agent's token open nothing, read-only, the strict policy on every answer, only the agent's own URLs count, `show_page` answers, a tab gets the no-popup wrapper and its frame the page: `a_tab_gets_the_wrapper_and_its_frame_gets_the_page`), `http/mod.rs` (`agent_pages_answer_by_their_own_token_with_the_strict_policy`) | Layer: unit + api | Gap: no test opens a page in a real browser.
 - **Needs relay:** no
 - **Status:** Shipped (0.3.6)
 
@@ -996,7 +996,7 @@ What runs an agent's turns (Nandi's own loop, or a coding-agent CLI in the `nand
 - Container harness turn completing on a Claude subscription token not verified; a host token with under 15 minutes left is refused.
 - ChatGPT and Google OAuth logins not usable in the container (`docs/developer/harness-container.md`).
 - `nandi:` model prefix (remote inference servers) and a Nandi-managed local model container are reservations only; `parse_model` rejects `nandi:` (`docs/developer/reserved-conventions.md`).
-- Free trial: key is the same in every copy and recoverable from the binary; a Nandi-run proxy holding the key is future work; CI secret and DeepSeek spending cap still to set (`docs/developer/sign-in.md`, memory `free-trial-tokens.md`).
+- Free trial: key is the same in every copy and recoverable from the binary; a Nandi-run proxy holding the key is future work (`docs/developer/sign-in.md`).
 - Cost logging only for DeepSeek (`cost_usd` is `None` for Anthropic, OpenAI, Ollama, Claude Code) (`src-tauri/src/llm/*.rs`).
 - `verify` does not consider Claude Code sign-in, the trial, or CLI runtimes/harness image (`src-tauri/src/verify.rs`).
 - `scripts/e2e-smoke.ps1` only checks for a DeepSeek key (paths, schema and identifier were fixed on 2026-10-22).

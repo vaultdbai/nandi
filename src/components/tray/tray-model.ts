@@ -53,8 +53,11 @@ export interface TrayRow {
   view: View
   /** A short note on the right: step n of m, the agent */
   meta: NavLabel | null
-  /** A tool approval the tray can decide in place */
-  approval: { agentId: string; approvalId: string } | null
+  /**
+   * A tool approval. `oneClick`: a read-only tool, decided in place;
+   * anything else shows Open, to the full approval card
+   */
+  approval: { agentId: string; approvalId: string; oneClick: boolean } | null
   /** A to-do's marker: its tone, and a bell for a reminder */
   todo?: { tone: TodoTone; bell: 'none' | 'quiet' | 'ringing' }
 }
@@ -84,6 +87,18 @@ const APPROVAL_TOOLS = new Set([
 ])
 
 /**
+ * Tools that only read (a file, a folder listing), so Approve or Reject in
+ * the tray is enough. Every other approval opens its full card, which shows
+ * what the call would do.
+ */
+const READ_ONLY_TOOLS = new Set(['read_file', 'list_dir'])
+
+/** Whether a tool's approval may be decided with one click in the tray */
+export function isOneClickTool(tool: string): boolean {
+  return READ_ONLY_TOOLS.has(tool)
+}
+
+/**
  * "Allow …?" in words, never a raw tool name: a known tool's own line,
  * else its name as words (`github__get_file` → "Get file")
  */
@@ -107,8 +122,8 @@ const STATUS_TONES: Record<ActivityStatus, TrayTone> = {
 }
 
 /**
- * One Inbox item as a line, opening its Ask chat (`inboxItemView`); a tool
- * approval can also be decided in place
+ * One Inbox item as a line, opening its Ask chat (`inboxItemView`); a
+ * read-only tool's approval can also be decided in place
  */
 export function inboxTrayRow(item: InboxItem, now = 0): TrayRow {
   const row = (label: NavLabel, tone: TrayTone = 'needsYou'): TrayRow => ({
@@ -129,6 +144,7 @@ export function inboxTrayRow(item: InboxItem, now = 0): TrayRow {
         approval: {
           agentId: item.approval.agentId,
           approvalId: item.approval.id,
+          oneClick: isOneClickTool(item.approval.tool),
         },
       }
     case 'workflowApproval':

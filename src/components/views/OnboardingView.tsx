@@ -350,7 +350,7 @@ export function OnboardingView({
             {t('onboarding.again.cancel')}
           </Button>
         )}
-        {resumed && (
+        {resumed && identity.data?.onboarded && (
           <Button
             variant="link"
             className="self-center"

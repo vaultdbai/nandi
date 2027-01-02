@@ -57,7 +57,7 @@ pub const AGENT: FileFormat = FileFormat::new(
     "agent",
     "agents",
     Syntax::Frontmatter,
-    &[aws_mode_sts_to_keys],
+    &[aws_mode_sts_to_keys, sandbox_tools_run_without_asking],
 );
 /// A workflow's `.yaml`, global or agent-scoped
 pub const WORKFLOW: FileFormat = FileFormat::new("workflow", "workflows", Syntax::Yaml, &[]);
@@ -81,6 +81,25 @@ fn aws_mode_sts_to_keys(yaml: &mut Mapping) -> Result<(), String> {
             *mode = Value::String("keys".to_string());
         }
     }
+    Ok(())
+}
+
+/// Format 2 to 3: the container's own tools (`shell`, `read_file`,
+/// `write_file`, `list_dir`) leave `requires_approval`. They act inside
+/// the sandbox, so they run without asking (owner, 2027-01-01,
+/// `capability::reach`); older files listed them because the old default
+/// and the pack rule demanded it, not because the person chose it. The key
+/// stays, even empty: without it, `delegate_to_agent` would ask again.
+/// A person who wants them to ask adds them back, at format 3.
+fn sandbox_tools_run_without_asking(yaml: &mut Mapping) -> Result<(), String> {
+    use crate::services::domain::capability::{reach, Reach};
+    let Some(Value::Sequence(tools)) = yaml.get_mut("requires_approval") else {
+        return Ok(());
+    };
+    tools.retain(|tool| {
+        let name = tool.as_str().unwrap_or_default().trim();
+        reach(name) != Reach::Sandbox
+    });
     Ok(())
 }
 

@@ -220,7 +220,7 @@ Body
     let proxy = STS_AGENT.replace("mode: sts", "mode: proxy");
     assert!(AGENT.read(&proxy).unwrap().contains("mode: proxy"));
 
-    // On disk at startup: written back at format 2, committed, once
+    // On disk at startup: written back at the current format, committed, once
     let file = ".nandi/agents/ops/agent.md";
     let (_tmp, layout, path) = repo_with(file, STS_AGENT);
     let repos = Repos::new(layout.clone());
@@ -231,7 +231,7 @@ Body
     assert!(
         text.starts_with(
             "---
-format_version: 2
+format_version: 3
 "
         ),
         "{text}"
@@ -252,12 +252,81 @@ Body
         repos.upgrade_formats().is_empty(),
         "a second start does nothing"
     );
-    // The loaded agent saves again at format 2 with one version line
+    // The loaded agent saves again at the current format with one version line
     let id = crate::services::domain::AgentId::parse("ops").unwrap();
     let agent = repos.agents.load(&id).unwrap();
     repos.agents.save(&agent).unwrap();
     let saved = std::fs::read_to_string(&path).unwrap();
     assert_eq!(saved.matches("format_version").count(), 1, "{saved}");
+}
+
+#[test]
+fn agent_md_sandbox_tools_stop_asking() {
+    // (frontmatter in, requires_approval after the upgrade; `None`: no key)
+    let cases: &[(&str, &str, Option<&str>)] = &[
+        (
+            "the old pack rule: both go, the key stays",
+            "requires_approval: [shell, write_file]",
+            Some("[]"),
+        ),
+        (
+            "a tool that crosses the boundary stays",
+            "requires_approval: [delegate_to_agent, write_file]",
+            Some("- delegate_to_agent"),
+        ),
+        (
+            "every container tool goes",
+            "requires_approval: [shell, read_file, write_file, list_dir, gmail__send]",
+            Some("- gmail__send"),
+        ),
+        ("no key: nothing added", "name: A", None),
+    ];
+    for (case, frontmatter, after) in cases {
+        let text = format!("---\nformat_version: 2\n{frontmatter}\n---\nBody\n");
+        let read = AGENT.read(&text).unwrap();
+        assert!(!read.contains("format_version"), "{case}: {read}");
+        for tool in ["shell", "write_file", "read_file", "list_dir"] {
+            assert!(!read.contains(tool), "{case}: {tool} in {read}");
+        }
+        match after {
+            Some(kept) => assert!(
+                read.contains("requires_approval") && read.contains(kept),
+                "{case}: {read}"
+            ),
+            None => assert!(!read.contains("requires_approval"), "{case}: {read}"),
+        }
+        assert!(read.ends_with("---\nBody\n"), "{case}: {read}");
+    }
+    // Chosen at format 3, it stays: the person's override wins
+    let chosen = "---\nformat_version: 3\nrequires_approval: [shell]\n---\nBody\n";
+    let agent = crate::services::domain::Agent::from_agent_md(
+        crate::services::domain::AgentId::parse("a").unwrap(),
+        &AGENT.read(chosen).unwrap(),
+    )
+    .unwrap();
+    assert!(agent.requires_approval_for("shell"));
+    assert!(!agent.requires_approval_for("write_file"));
+
+    // On disk at startup: written back at format 3, committed, once
+    let file = ".nandi/agents/helper/agent.md";
+    let old = "---\nname: Helper\n\
+               requires_approval: [shell, write_file, delegate_to_agent]\n---\nBody\n";
+    let (_tmp, layout, path) = repo_with(file, old);
+    let repos = Repos::new(layout.clone());
+    let upgrade = repos.upgrade_formats();
+    assert_eq!(upgrade.paths, std::slice::from_ref(&path));
+    commit_format_upgrade(&layout, upgrade).unwrap().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("---\nformat_version: 3\n"), "{text}");
+    assert!(text.contains("delegate_to_agent"), "{text}");
+    assert!(
+        !text.contains("shell") && !text.contains("write_file"),
+        "{text}"
+    );
+    assert!(
+        repos.upgrade_formats().is_empty(),
+        "a second start does nothing"
+    );
 }
 
 #[test]
@@ -316,8 +385,9 @@ fn today_only_agents_are_past_format_1_and_every_kind_is_listed() {
     for format in [&WORKFLOW, &TRIGGER, &SETTINGS, &CONNECTORS] {
         assert_eq!(format.current(), 1, "{}", format.noun);
     }
-    // Format 2: `aws.mode: sts` became `keys`
-    assert_eq!(AGENT.current(), 2);
+    // Format 2: `aws.mode: sts` became `keys`. Format 3: the sandbox's
+    // tools left `requires_approval`
+    assert_eq!(AGENT.current(), 3);
     let listed: Vec<&str> = repos
         .definition_files()
         .iter()

@@ -3,7 +3,7 @@
  * orb's state and badge, the one-sentence summary, which Inbox items get
  * an OS notification, and how Request links in chat are recognised. The
  * counts come from Home's queries (`useInbox`, `useHomeFeed`), so the orb's
- * badge and the Home nav badge can't disagree.
+ * badge and the Inbox nav badge can't disagree.
  */
 import type { CompanionBlocker } from '@/lib/bindings'
 import type { InboxItem } from '@/components/inbox/inbox-model'
