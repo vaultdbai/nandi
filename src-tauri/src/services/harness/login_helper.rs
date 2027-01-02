@@ -590,18 +590,14 @@ pub async fn save(
     state: &AppState,
     prepared: Option<Prepared>,
 ) -> Result<LoginHelperSettings, String> {
-    use crate::services::domain::EntityKind;
-    use crate::services::repos::SingletonRepository;
-
     let helper = prepared.as_ref().map(|p| p.helper.clone());
-    let mut file = state.store().read(|repo| repo.settings().clone());
-    file.set_aws_login_helper(helper)
-        .map_err(|e| e.to_string())?;
     let store = state.store().clone();
     tokio::task::spawn_blocking(move || {
-        store.repos().settings.save(&file)?;
-        store.commit(EntityKind::Settings, "settings")?;
-        Ok::<_, String>(())
+        store.update_settings(|settings| {
+            settings
+                .set_aws_login_helper(helper)
+                .map_err(|e| e.to_string())
+        })
     })
     .await
     .map_err(|e| format!("Settings write failed: {e}"))??;
